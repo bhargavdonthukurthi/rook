@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"C:\\\\Users\\\\bdonthukurthi\\\\claude\\\\business_saas\" -Force)",
+      "Bash(Select-Object Name, PSIsContainer)",
+      "Bash(flutter analyze *)",
+      "Bash(cd /mnt/c/Users/bdonthukurthi/claude/business_saas && flutter analyze 2>&1)"
+    ]
+  }
+}
