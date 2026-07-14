@@ -5,6 +5,8 @@ import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/session.dart';
+import '../services/turso_client.dart';
 import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -13,6 +15,15 @@ import 'invoice_list_screen.dart' show StatusBadge;
 
 /// Statuses where the invoice content can still be edited.
 const _editableStatuses = {DocumentStatus.draft, DocumentStatus.open};
+
+const _invoiceStatuses = [
+  DocumentStatus.draft,
+  DocumentStatus.pendingApproval,
+  DocumentStatus.approved,
+  DocumentStatus.overdue,
+  DocumentStatus.partiallyPaid,
+  DocumentStatus.paid,
+];
 
 class InvoiceDetailScreen extends StatefulWidget {
   final Document doc;
@@ -26,13 +37,53 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   late Document _doc;
   bool _didChange = false;
   bool _statusBusy = false;
+  List<InvoicePayment> _payments = [];
 
   bool get _canEdit => _editableStatuses.contains(_doc.status);
+
+  Organization? _org;
 
   @override
   void initState() {
     super.initState();
     _doc = widget.doc;
+    _loadOrg();
+    _loadPayments();
+  }
+
+  Future<void> _loadPayments() async {
+    if (_doc.id == null) return;
+    try {
+      final payments = await Database.getPaymentsForInvoice(_doc.id!);
+      if (mounted) {
+        setState(() {
+          _payments = payments;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _reloadDoc() async {
+    if (_doc.id == null) return;
+    try {
+      final orgId = Session.requireOrgId();
+      final rows = await TursoClient.query('SELECT * FROM documents WHERE org_id = ? AND id = ?', [orgId, _doc.id]);
+      if (rows.isNotEmpty && mounted) {
+        setState(() {
+          _doc = Document.fromRow(rows.first);
+          _didChange = true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadOrg() async {
+    try {
+      final org = await Database.getOrganization();
+      if (mounted) {
+        setState(() => _org = org);
+      }
+    } catch (_) {}
   }
 
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
@@ -95,10 +146,159 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     }
   }
 
+  Future<void> _showRecordPaymentDialog() async {
+    final amountController = TextEditingController(text: _doc.balanceDue.toStringAsFixed(2));
+    final notesController = TextEditingController();
+    DateTime selectedDate = DateTime.now();
+    String selectedMethod = 'Bank Transfer';
+
+    final methods = ['Bank Transfer', 'Cash', 'Check', 'Card', 'Other'];
+
+    await showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Record Payment'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: amountController,
+                    decoration: const InputDecoration(
+                      labelText: 'Amount Paid',
+                      hintText: 'Enter amount',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedMethod,
+                    decoration: const InputDecoration(labelText: 'Payment Method'),
+                    items: methods.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDialogState(() => selectedMethod = v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2030),
+                      );
+                      if (picked != null) {
+                        setDialogState(() => selectedDate = picked);
+                      }
+                    },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(labelText: 'Payment Date'),
+                      child: Text(DateFormat('yyyy-MM-dd').format(selectedDate)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesController,
+                    decoration: const InputDecoration(
+                      labelText: 'Notes / Reference',
+                      hintText: 'e.g. Check number or Bank TXID',
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    final amt = double.tryParse(amountController.text.trim());
+                    if (amt == null || amt <= 0) {
+                      showSnack(context, 'Please enter a valid payment amount');
+                      return;
+                    }
+                    if (amt > _doc.balanceDue + 0.01) {
+                      showSnack(context, 'Payment amount cannot exceed the balance due');
+                      return;
+                    }
+
+                    try {
+                      await Database.recordPayment(
+                        invoiceId: _doc.id!,
+                        amount: amt,
+                        date: selectedDate,
+                        method: selectedMethod,
+                        notes: notesController.text.trim(),
+                      );
+                      await _reloadDoc();
+                      await _loadPayments();
+                      if (context.mounted) {
+                        Navigator.pop(context);
+                        showSnack(context, 'Payment recorded successfully');
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        showSnack(context, 'Error recording payment: $e');
+                      }
+                    }
+                  },
+                  child: const Text('Record'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _deletePayment(int paymentId) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Payment'),
+        content: const Text('Are you sure you want to delete this payment log? This will update the invoice balance due.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    try {
+      await Database.deletePayment(paymentId);
+      await _reloadDoc();
+      await _loadPayments();
+      if (mounted) {
+        showSnack(context, 'Payment deleted successfully');
+      }
+    } catch (e) {
+      if (mounted) {
+        showSnack(context, 'Error deleting payment: $e');
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final dateFmt = DateFormat('MMM d, yyyy');
-    final numFmt = NumberFormat.currency(symbol: '₹', decimalDigits: 2);
+    final numFmt = NumberFormat.currency(symbol: _org?.currency ?? '₹', decimalDigits: 2);
+    final valFmt = NumberFormat.currency(symbol: '', decimalDigits: 2);
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -113,7 +313,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         title: Row(children: [
           Text(
             _doc.reference,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
                 color: AppTheme.text),
@@ -157,6 +357,20 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                 label: const Text('Edit'),
               ),
             ),
+          if (_doc.status == DocumentStatus.approved ||
+              _doc.status == DocumentStatus.partiallyPaid ||
+              _doc.status == DocumentStatus.overdue) ...[
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _showRecordPaymentDialog,
+              icon: const Icon(Icons.payments_outlined, size: 16),
+              label: const Text('Record Payment'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
           const SizedBox(width: 16),
         ],
       ),
@@ -165,7 +379,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         children: [
           // ── Left panel: invoice meta + line items ──────────────────
           SizedBox(
-            width: 340,
+            width: 500,
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -200,89 +414,220 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   SectionCard(
                     title: 'Line items',
                     padding: EdgeInsets.zero,
-                    child: Column(children: [
-                      // Header
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 10),
-                        color: AppTheme.subtle,
-                        child: const Row(children: [
-                          Expanded(flex: 4, child: _TH('DESCRIPTION')),
-                          Expanded(flex: 1, child: _TH('QTY')),
-                          Expanded(flex: 2, child: _TH('RATE')),
-                          Expanded(flex: 2, child: _TH('AMOUNT')),
-                        ]),
-                      ),
-                      for (final item in _doc.items)
+                    child: Column(
+                      children: [
+                        if (_doc.isCustomTable && _doc.customTable != null) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            color: AppTheme.subtle,
+                            child: Row(
+                              children: [
+                                for (int i = 0; i < _doc.customTable!.headers.length; i++)
+                                  Expanded(
+                                    flex: i == 0 ? 4 : 2,
+                                    child: _TH(_doc.customTable!.headers[i].toUpperCase()),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          for (int rowIdx = 0; rowIdx < _doc.customTable!.rows.length; rowIdx++)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: Builder(
+                                builder: (context) {
+                                  final row = _doc.customTable!.rows[rowIdx];
+                                  final List<({String text, int columnIndex, int colSpan})> mergedCells = [];
+                                  int i = 0;
+                                  while (i < row.length) {
+                                    final text = row[i];
+                                    int span = 1;
+                                    int start = i;
+                                    while (i + 1 < row.length && row[i + 1] == '<<') {
+                                      span++;
+                                      i++;
+                                    }
+                                    mergedCells.add((text: text, columnIndex: start, colSpan: span));
+                                    i++;
+                                  }
+
+                                  int getFlexForSpan(int startIndex, int colSpan) {
+                                    int totalFlex = 0;
+                                    for (int i = startIndex; i < startIndex + colSpan; i++) {
+                                      totalFlex += (i == 0 ? 4 : 2);
+                                    }
+                                    return totalFlex;
+                                  }
+
+                                  bool isCellMergedAbove(int rIdx, int cIdx) {
+                                    if (rIdx <= 0 || rIdx >= _doc.customTable!.rows.length) return false;
+                                    final prevRow = _doc.customTable!.rows[rIdx - 1];
+                                    final currentRow = _doc.customTable!.rows[rIdx];
+                                    return cIdx < prevRow.length && cIdx < currentRow.length && currentRow[cIdx] == '^^';
+                                  }
+
+                                  return IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (final cell in mergedCells)
+                                          Expanded(
+                                            flex: getFlexForSpan(cell.columnIndex, cell.colSpan),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                              decoration: BoxDecoration(
+                                                border: Border(
+                                                  top: isCellMergedAbove(rowIdx, cell.columnIndex)
+                                                      ? BorderSide.none
+                                                      : BorderSide(color: AppTheme.border),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                cell.text == '^^' ? '' : cell.text,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: cell.columnIndex == _doc.customTable!.amountColumnIndex
+                                                      ? FontWeight.w600
+                                                      : FontWeight.normal,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                        ] else ...[
+                          // Header
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            color: AppTheme.subtle,
+                            child: const Row(children: [
+                              Expanded(flex: 4, child: _TH('DESCRIPTION')),
+                              Expanded(flex: 1, child: _TH('QTY')),
+                              Expanded(flex: 2, child: _TH('RATE')),
+                              Expanded(flex: 2, child: _TH('AMOUNT')),
+                            ]),
+                          ),
+                          for (final item in _doc.items)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                    top: BorderSide(color: AppTheme.border)),
+                              ),
+                              child: Row(children: [
+                                Expanded(
+                                    flex: 4,
+                                    child: Text(item.description,
+                                        style: const TextStyle(fontSize: 13))),
+                                Expanded(
+                                    flex: 1,
+                                    child: Text(
+                                        item.type == LineItemType.standard
+                                            ? item.quantity.toStringAsFixed(
+                                                item.quantity % 1 == 0 ? 0 : 2)
+                                            : '',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: AppTheme.muted))),
+                                Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                        item.type == LineItemType.standard
+                                            ? valFmt.format(item.unitPrice)
+                                            : '',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: AppTheme.muted))),
+                                Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                        item.type == LineItemType.descriptionOnly
+                                            ? ''
+                                            : valFmt.format(item.total),
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600))),
+                              ]),
+                            ),
+                        ],
+                        // Totals
                         Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 10),
-                          decoration: const BoxDecoration(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppTheme.subtle,
                             border: Border(
                                 top: BorderSide(color: AppTheme.border)),
                           ),
-                          child: Row(children: [
-                            Expanded(
-                                flex: 4,
-                                child: Text(item.description,
-                                    style: const TextStyle(fontSize: 13))),
-                            Expanded(
-                                flex: 1,
-                                child: Text(item.quantity.toStringAsFixed(
-                                    item.quantity % 1 == 0 ? 0 : 2),
-                                    style: const TextStyle(
-                                        fontSize: 13,
-                                        color: AppTheme.muted))),
-                            Expanded(
-                                flex: 2,
-                                child: Text(
-                                    numFmt.format(item.unitPrice),
-                                    style: const TextStyle(
-                                        fontSize: 13,
-                                        color: AppTheme.muted))),
-                            Expanded(
-                                flex: 2,
-                                child: Text(numFmt.format(item.total),
-                                    style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600))),
+                          child: Column(children: [
+                            _TotalRow('Subtotal',
+                                numFmt.format(_doc.subtotal)),
+                            if (_doc.taxPercent > 0)
+                              _TotalRow(
+                                  'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
+                                  numFmt.format(_doc.tax)),
+                            const SizedBox(height: 6),
+                            _TotalRow('Total', numFmt.format(_doc.total),
+                                bold: true),
+                            _TotalRow('Balance due',
+                                numFmt.format(_doc.balanceDue),
+                                bold: true,
+                                color: _doc.balanceDue > 0
+                                    ? const Color(0xFFDC2626)
+                                    : const Color(0xFF16A34A)),
                           ]),
                         ),
-                      // Totals
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: const BoxDecoration(
-                          color: AppTheme.subtle,
-                          border: Border(
-                              top: BorderSide(color: AppTheme.border)),
-                        ),
-                        child: Column(children: [
-                          _TotalRow('Subtotal',
-                              numFmt.format(_doc.subtotal)),
-                          if (_doc.taxPercent > 0)
-                            _TotalRow(
-                                'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
-                                numFmt.format(_doc.tax)),
-                          const SizedBox(height: 6),
-                          _TotalRow('Total', numFmt.format(_doc.total),
-                              bold: true),
-                          _TotalRow('Balance due',
-                              numFmt.format(_doc.balanceDue),
-                              bold: true,
-                              color: _doc.balanceDue > 0
-                                  ? const Color(0xFFDC2626)
-                                  : const Color(0xFF16A34A)),
-                        ]),
-                      ),
-                    ]),
+                      ],
+                    ),
                   ),
                   if (_doc.notes.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     SectionCard(
                       title: 'Notes',
                       child: Text(_doc.notes,
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 13, color: AppTheme.muted)),
+                    ),
+                  ],
+                  if (_payments.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SectionCard(
+                      title: 'Payment History',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final p in _payments) ...[
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '${p.method} - ${numFmt.format(p.amount)}',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                                    onPressed: () => _deletePayment(p.id!),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                  ),
+                                ],
+                              ),
+                              subtitle: Text(
+                                '${dateFmt.format(p.paymentDate)}${p.notes.isNotEmpty ? ' • ${p.notes}' : ''}',
+                                style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                              ),
+                            ),
+                            if (p != _payments.last) Divider(height: 1, color: AppTheme.border),
+                          ],
+                        ],
+                      ),
                     ),
                   ],
                   if (_doc.storageKey != null) ...[
@@ -297,22 +642,28 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           Expanded(
             child: Container(
               margin: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.border),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
               clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: PdfPreview(
                 key: ValueKey('${_doc.id}-${_doc.status.dbValue}'),
                 build: _buildPdf,
+                scrollViewDecoration: BoxDecoration(
+                  color: themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+                ),
+                pdfPreviewPageDecoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                useActions: false,
                 allowPrinting: true,
                 allowSharing: true,
                 canChangePageFormat: false,
@@ -349,7 +700,7 @@ class _StatusMenu extends StatelessWidget {
     return PopupMenuButton<DocumentStatus>(
       tooltip: 'Change status',
       initialValue: current,
-      itemBuilder: (_) => DocumentStatus.values
+      itemBuilder: (_) => _invoiceStatuses
           .where((s) => s != current)
           .map((s) => PopupMenuItem(
                 value: s,
@@ -363,10 +714,10 @@ class _StatusMenu extends StatelessWidget {
           border: Border.all(color: AppTheme.border),
           borderRadius: BorderRadius.circular(6),
         ),
-        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
           Text('Change status',
               style: TextStyle(fontSize: 13, color: AppTheme.muted)),
-          SizedBox(width: 4),
+          const SizedBox(width: 4),
           Icon(Icons.expand_more, size: 16, color: AppTheme.muted),
         ]),
       ),
@@ -428,7 +779,7 @@ class _Field extends StatelessWidget {
           SizedBox(
             width: 90,
             child: Text(label,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 11.5,
                     color: AppTheme.muted,
                     fontWeight: FontWeight.w500)),
@@ -451,7 +802,7 @@ class _TH extends StatelessWidget {
   const _TH(this.t);
   @override
   Widget build(BuildContext context) => Text(t,
-      style: const TextStyle(
+      style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w700,
           color: AppTheme.muted,

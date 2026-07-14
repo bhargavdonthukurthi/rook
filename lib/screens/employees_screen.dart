@@ -19,6 +19,9 @@ class EmployeesScreen extends StatefulWidget {
 
 class _EmployeesScreenState extends State<EmployeesScreen> {
   Future<List<Employee>>? _future;
+  String _search = '';
+  String _selectedDept = 'All';
+  String _selectedStatus = 'All';
 
   @override
   void initState() { super.initState(); _reload(); }
@@ -28,71 +31,220 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   Widget build(BuildContext context) {
     return ModulePage(
       title: 'Employees',
-      subtitle: 'Manage your team — add, edit, or remove records.',
+      subtitle: 'Manage your team members, roles, departments, and records.',
       actions: [
-        ElevatedButton.icon(onPressed: _addEmployee,
-            icon: const Icon(Icons.add, size: 18), label: const Text('Add employee')),
-      ],
-      body: SectionCard(
-        padding: const EdgeInsets.all(0),
-        child: FutureBuilder<List<Employee>>(
-          future: _future,
-          builder: (_, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Padding(padding: EdgeInsets.all(40),
-                  child: Center(child: CircularProgressIndicator()));
-            }
-            if (snap.hasError) return _errorState(snap.error.toString());
-            final items = snap.data ?? [];
-            if (items.isEmpty) return _emptyState();
-            return Column(children: [
-              const _HeaderRow(),
-              for (int i = 0; i < items.length; i++) ...[
-                _EmployeeRow(
-                  employee: items[i],
-                  canDelete: auth.isAdmin,
-                  onView: () => _viewEmployee(items[i]),
-                  onDelete: () => _deleteEmployee(items[i]),
-                ),
-                if (i < items.length - 1) const Divider(height: 1),
-              ],
-            ]);
-          },
+        ElevatedButton.icon(
+          onPressed: _addEmployee,
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add Employee'),
         ),
+      ],
+      body: FutureBuilder<List<Employee>>(
+        future: _future,
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Padding(
+              padding: EdgeInsets.all(80),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (snap.hasError) return _errorState(snap.error.toString());
+          final all = snap.data ?? [];
+
+          // Extract departments dynamically
+          final depts = ['All', ...all.map((e) => e.department).where((d) => d.isNotEmpty).toSet()];
+
+          // Apply filters
+          final items = all.where((e) {
+            final matchSearch = _search.isEmpty ||
+                e.name.toLowerCase().contains(_search) ||
+                e.role.toLowerCase().contains(_search) ||
+                e.department.toLowerCase().contains(_search) ||
+                e.email.toLowerCase().contains(_search);
+
+            final matchDept = _selectedDept == 'All' || e.department == _selectedDept;
+            final matchStatus = _selectedStatus == 'All' || e.status == _selectedStatus;
+
+            return matchSearch && matchDept && matchStatus;
+          }).toList();
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // ── Search & Filter Controls ──
+              SectionCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      decoration: InputDecoration(
+                        hintText: 'Search team by name, role, department or email…',
+                        prefixIcon: Icon(Icons.search, size: 18, color: AppTheme.muted),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      onChanged: (v) => setState(() => _search = v.toLowerCase()),
+                    ),
+                    const SizedBox(height: 12),
+                    const Divider(height: 1),
+                    const SizedBox(height: 12),
+                    
+                    // Filter Rows
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Department:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.muted)),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final dept in depts) ...[
+                                _filterChip(
+                                  label: dept,
+                                  selected: _selectedDept == dept,
+                                  onTap: () => setState(() => _selectedDept = dept),
+                                ),
+                                const SizedBox(width: 8),
+                              ]
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text('Status:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.muted)),
+                        const SizedBox(width: 12),
+                        _filterChip(
+                          label: 'All',
+                          selected: _selectedStatus == 'All',
+                          onTap: () => setState(() => _selectedStatus = 'All'),
+                        ),
+                        const SizedBox(width: 8),
+                        _filterChip(
+                          label: 'Active',
+                          selected: _selectedStatus == 'Active',
+                          onTap: () => setState(() => _selectedStatus = 'Active'),
+                        ),
+                        const SizedBox(width: 8),
+                        _filterChip(
+                          label: 'Terminated',
+                          selected: _selectedStatus == 'Terminated',
+                          onTap: () => setState(() => _selectedStatus = 'Terminated'),
+                        ),
+                      ],
+                    )
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              if (all.isEmpty) _emptyState()
+              else if (items.isEmpty) _noResultsState()
+              else
+                LayoutBuilder(builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final cols = width >= 1100 ? 3 : width >= 700 ? 2 : 1;
+
+                  return GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: items.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: cols,
+                      crossAxisSpacing: 18,
+                      mainAxisSpacing: 18,
+                      childAspectRatio: cols == 1 ? 2.3 : cols == 2 ? 1.5 : 1.55,
+                    ),
+                    itemBuilder: (context, index) {
+                      final employee = items[index];
+                      return _EmployeeCard(
+                        employee: employee,
+                        canDelete: auth.isAdmin,
+                        onView: () => _viewEmployee(employee),
+                        onDelete: () => _deleteEmployee(employee),
+                      );
+                    },
+                  );
+                }),
+            ],
+          );
+        },
       ),
     );
   }
 
   Widget _emptyState() => Padding(
+        padding: const EdgeInsets.all(48),
+        child: Column(children: [
+          Icon(Icons.people_outline, size: 48, color: AppTheme.muted),
+          const SizedBox(height: 16),
+          Text('No employees registered yet', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Text('Click "Add Employee" in the top bar to create your first record.',
+              style: Theme.of(context).textTheme.bodySmall),
+        ]),
+      );
+
+  Widget _noResultsState() => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(children: [
-          const Icon(Icons.people_outline, size: 40, color: AppTheme.muted),
+          Icon(Icons.search_off_outlined, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
-          Text('No employees yet', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text('Click "Add employee" to create your first record.',
-              style: Theme.of(context).textTheme.bodySmall),
+          Text('No employees match the active filters', style: Theme.of(context).textTheme.titleMedium),
         ]),
       );
 
   Widget _errorState(String msg) => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(children: [
-          const Icon(Icons.cloud_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.cloud_off_outlined, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('Couldn\'t load employees', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(msg, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           OutlinedButton(onPressed: _reload, child: const Text('Retry')),
         ]),
       );
 
+  Widget _filterChip({required String label, required bool selected, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.accent : AppTheme.subtle,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.white : AppTheme.text,
+            fontWeight: FontWeight.w600,
+            fontSize: 11.5,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _addEmployee() async {
     final saved = await showDialog<Employee>(context: context, builder: (_) => _EmployeeDialog());
     if (saved != null) {
-      try { await Database.createEmployee(saved); _reload(); }
-      catch (e) { if (mounted) showSnack(context, 'Error: $e'); }
+      try {
+        await Database.createEmployee(saved);
+        _reload();
+      } catch (e) {
+        if (mounted) showSnack(context, 'Error: $e');
+      }
     }
   }
 
@@ -112,13 +264,20 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   Future<void> _editEmployee(Employee e) async {
     final saved = await showDialog<Employee>(context: context, builder: (_) => _EmployeeDialog(existing: e));
     if (saved != null) {
-      try { await Database.updateEmployee(saved); _reload(); }
-      catch (err) { if (mounted) showSnack(context, 'Error: $err'); }
+      try {
+        await Database.updateEmployee(saved);
+        _reload();
+      } catch (err) {
+        if (mounted) showSnack(context, 'Error: $err');
+      }
     }
   }
 
   Future<void> _deleteEmployee(Employee e) async {
-    if (!auth.isAdmin) { showSnack(context, 'Only admins can delete employees.'); return; }
+    if (!auth.isAdmin) {
+      showSnack(context, 'Only admins can delete employees.');
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -128,125 +287,186 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true), child: const Text('Delete'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
     if (ok == true && e.id != null) {
-      try { await Database.deleteEmployee(e.id!); _reload(); }
-      catch (err) { if (mounted) showSnack(context, 'Error: $err'); }
+      try {
+        await Database.deleteEmployee(e.id!);
+        _reload();
+      } catch (err) {
+        if (mounted) showSnack(context, 'Error: $err');
+      }
     }
   }
 }
 
-class _HeaderRow extends StatelessWidget {
-  const _HeaderRow();
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      decoration: const BoxDecoration(
-        color: AppTheme.subtle,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-      ),
-      child: const Row(children: [
-        Expanded(flex: 3, child: _H('Name')),
-        Expanded(flex: 3, child: _H('Role')),
-        Expanded(flex: 2, child: _H('Department')),
-        Expanded(flex: 2, child: _H('Joined')),
-        Expanded(flex: 2, child: _H('Status')),
-        SizedBox(width: 80),
-      ]),
-    );
-  }
-}
+// ─────────────────────────────────────────────────────────
+//  Employee visual card
+// ─────────────────────────────────────────────────────────
 
-class _H extends StatelessWidget {
-  final String t;
-  const _H(this.t);
-  @override
-  Widget build(BuildContext context) => Text(t,
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.muted, letterSpacing: 0.3));
-}
-
-class _EmployeeRow extends StatelessWidget {
+class _EmployeeCard extends StatelessWidget {
   final Employee employee;
   final bool canDelete;
   final VoidCallback onView;
   final VoidCallback onDelete;
-  const _EmployeeRow({required this.employee, required this.canDelete,
-      required this.onView, required this.onDelete});
+
+  const _EmployeeCard({
+    required this.employee,
+    required this.canDelete,
+    required this.onView,
+    required this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      child: Row(children: [
-        Expanded(flex: 3,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Flexible(
-                // ONLY the name is clickable
-                child: InkWell(
-                  onTap: onView,
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text(employee.name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                          color: AppTheme.accent,
-                          decoration: TextDecoration.underline,
-                          decorationColor: AppTheme.accent,
-                        ),
-                        overflow: TextOverflow.ellipsis),
+    final initials = employee.name.trim().isNotEmpty
+        ? employee.name.trim().split(RegExp(r'\s+')).map((p) => p[0]).join().toUpperCase()
+        : 'E';
+    final avatarLetter = initials.substring(0, initials.length.clamp(0, 2));
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: AppTheme.subtle,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Center(
+                  child: Text(
+                    avatarLetter,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: AppTheme.accent,
+                    ),
                   ),
                 ),
               ),
-              if (employee.hasId) ...[
-                const SizedBox(width: 6),
-                Tooltip(
-                  message: employee.passportExpiringSoon
-                      ? 'Passport expiring soon'
-                      : 'ID / passport on file',
-                  child: Icon(
-                    Icons.badge_outlined,
-                    size: 14,
-                    color: employee.passportExpiringSoon
-                        ? const Color(0xFFB91C1C)
-                        : AppTheme.muted,
-                  ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            employee.name,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (employee.hasId) ...[
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: employee.passportExpiringSoon
+                                ? 'Passport expiring soon'
+                                : 'ID / Passport on file',
+                            child: Icon(
+                              Icons.badge_outlined,
+                              size: 14,
+                              color: employee.passportExpiringSoon
+                                  ? const Color(0xFFB91C1C)
+                                  : AppTheme.muted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${employee.role} · ${employee.department}',
+                      style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
-              ],
-            ]),
-            if (employee.email.isNotEmpty) ...[
-              const SizedBox(height: 2),
-              Text(employee.email, style: Theme.of(context).textTheme.bodySmall),
+              ),
+              const SizedBox(width: 8),
+              _StatusChip(employee.status),
             ],
-          ]),
+          ),
+          const SizedBox(height: 16),
+          const Divider(height: 1),
+          const SizedBox(height: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _infoRow(Icons.phone_outlined, employee.phone.isNotEmpty ? employee.phone : '—'),
+                _infoRow(Icons.mail_outline, employee.email.isNotEmpty ? employee.email : '—'),
+                _infoRow(Icons.calendar_today_outlined, 'Joined: ${DateFormat.yMMMd().format(employee.joiningDate)}'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Divider(height: 1),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: onView,
+                child: const Text('View profile', style: TextStyle(fontSize: 12.5)),
+              ),
+              if (canDelete)
+                IconButton(
+                  icon: Icon(Icons.delete_outline, size: 18, color: AppTheme.muted),
+                  onPressed: onDelete,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: 'Delete employee',
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _infoRow(IconData icon, String val) {
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: AppTheme.muted),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            val,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-        Expanded(flex: 3, child: Text(employee.role)),
-        Expanded(flex: 2, child: Text(employee.department)),
-        Expanded(flex: 2,
-          child: Text(DateFormat.yMMMd().format(employee.joiningDate),
-              style: const TextStyle(color: AppTheme.muted)),
-        ),
-        Expanded(flex: 2, child: _StatusChip(employee.status)),
-        SizedBox(
-          width: 80,
-          child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            IconButton(icon: const Icon(Icons.delete_outline, size: 18),
-                onPressed: canDelete ? onDelete : null,
-                color: canDelete ? AppTheme.muted : AppTheme.border,
-                tooltip: canDelete ? 'Delete' : 'Admin only'),
-          ]),
-        ),
-      ]),
+      ],
     );
   }
 }
+
 
 // ── Read-only employee overview dialog ───────────────────────────────────────
 
@@ -276,7 +496,7 @@ class _EmployeeOverviewDialog extends StatelessWidget {
                     color: AppTheme.subtle,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.person_outline,
+                  child: Icon(Icons.person_outline,
                       size: 22, color: AppTheme.accent),
                 ),
                 const SizedBox(width: 14),
@@ -308,6 +528,7 @@ class _EmployeeOverviewDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _section('Basics'),
+                    _detailRow('Phone', employee.phone),
                     _detailRow('Email', employee.email),
                     _detailRow('Role / position', employee.role),
                     _detailRow('Department', employee.department),
@@ -394,7 +615,7 @@ class _EmployeeOverviewDialog extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 10),
         child: Text(
           title.toUpperCase(),
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.8,
@@ -413,7 +634,7 @@ class _EmployeeOverviewDialog extends StatelessWidget {
           SizedBox(
             width: 140,
             child: Text(label,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12,
                     color: AppTheme.muted,
                     fontWeight: FontWeight.w500)),
@@ -832,6 +1053,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
   late final Employee _e = widget.existing ?? Employee(status: 'Active');
   late final _name = TextEditingController(text: _e.name);
   late final _email = TextEditingController(text: _e.email);
+  late final _phone = TextEditingController(text: _e.phone);
   late final _role = TextEditingController(text: _e.role);
   late final _dept = TextEditingController(text: _e.department);
   late final _salary = TextEditingController(text: _e.salary == 0 ? '' : _e.salary.toString());
@@ -841,7 +1063,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
 
   @override
   void dispose() {
-    for (final c in [_name, _email, _role, _dept, _salary,
+    for (final c in [_name, _email, _phone, _role, _dept, _salary,
         _nationality, _nationalId, _passport]) {
       c.dispose();
     }
@@ -865,7 +1087,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                 Expanded(child: Text(isEdit ? 'Edit employee' : 'Add employee',
                     style: Theme.of(context).textTheme.titleMedium)),
                 IconButton(onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, size: 20), color: AppTheme.muted),
+                    icon: Icon(Icons.close, size: 20), color: AppTheme.muted),
               ]),
             ),
             const Divider(height: 1),
@@ -878,8 +1100,13 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                     _section('Basics'),
                     TField(label: 'Full name', controller: _name, onChanged: (v) => _e.name = v),
                     const SizedBox(height: 12),
-                    TField(label: 'Email', controller: _email,
-                        keyboard: TextInputType.emailAddress, onChanged: (v) => _e.email = v),
+                    Row(children: [
+                      Expanded(child: TField(label: 'Phone', controller: _phone,
+                          keyboard: TextInputType.phone, onChanged: (v) => _e.phone = v)),
+                      const SizedBox(width: 12),
+                      Expanded(child: TField(label: 'Email', controller: _email,
+                          keyboard: TextInputType.emailAddress, onChanged: (v) => _e.email = v)),
+                    ]),
                     const SizedBox(height: 12),
                     Row(children: [
                       Expanded(child: TField(label: 'Role / position',
@@ -902,7 +1129,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                     Labeled(
                       label: 'Status',
                       child: DropdownButtonFormField<String>(
-                        value: _e.status,
+                        initialValue: _e.status,
                         items: const [
                           DropdownMenuItem(value: 'Active', child: Text('Active')),
                           DropdownMenuItem(value: 'On leave', child: Text('On leave')),
@@ -981,7 +1208,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Row(children: [
-                          const Icon(Icons.info_outline,
+                          Icon(Icons.info_outline,
                               size: 16, color: AppTheme.muted),
                           const SizedBox(width: 10),
                           Expanded(
@@ -1026,7 +1253,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
   Widget _section(String title) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Text(title.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.8,

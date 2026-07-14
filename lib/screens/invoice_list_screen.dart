@@ -21,6 +21,8 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   String? _error;
   String _search = '';
 
+  Organization? _org;
+
   @override
   void initState() {
     super.initState();
@@ -31,10 +33,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     setState(() { _loading = true; _error = null; });
     try {
       final docs = await Database.listDocuments('invoice');
+      final org = await Database.getOrganization();
       if (!mounted) return;
       setState(() {
         _all = docs;
         _summary = Database.computeInvoiceSummary(docs);
+        _org = org;
         _applySearch();
         _loading = false;
       });
@@ -92,11 +96,11 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                   const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(8),
-                borderSide: const BorderSide(color: AppTheme.border),
+                borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(8),
-                borderSide: const BorderSide(color: AppTheme.border),
+                borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
             onChanged: (v) =>
@@ -119,7 +123,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _SummaryBar(summary: _summary),
+                    _SummaryBar(summary: _summary, currencySymbol: _org?.currency ?? '₹'),
                     const SizedBox(height: 16),
                     SectionCard(
                       padding: EdgeInsets.zero,
@@ -132,6 +136,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                             _InvoiceRow(
                               doc: _filtered[i],
                               onTap: () => _openDetail(_filtered[i]),
+                              currencySymbol: _org?.currency ?? '₹',
                             ),
                             if (i < _filtered.length - 1)
                               const Divider(height: 1),
@@ -146,7 +151,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   Widget _emptyState() => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(children: [
-          const Icon(Icons.receipt_long_outlined,
+          Icon(Icons.receipt_long_outlined,
               size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('No invoices yet',
@@ -168,11 +173,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
 class _SummaryBar extends StatelessWidget {
   final InvoiceSummary summary;
-  const _SummaryBar({required this.summary});
+  final String currencySymbol;
+  const _SummaryBar({required this.summary, required this.currencySymbol});
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.currency(symbol: '₹', decimalDigits: 2);
+    final fmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
     final tiles = [
       _SummaryTile(
           label: 'Total Outstanding',
@@ -225,7 +231,7 @@ class _SummaryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(right: BorderSide(color: AppTheme.border)),
       ),
       child: Column(
@@ -233,7 +239,7 @@ class _SummaryTile extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(label,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 11,
                   color: AppTheme.muted,
                   fontWeight: FontWeight.w500)),
@@ -263,9 +269,9 @@ class _TableHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppTheme.subtle,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
         border:
             Border(bottom: BorderSide(color: AppTheme.border)),
       ),
@@ -287,7 +293,7 @@ class _H extends StatelessWidget {
   const _H(this.t);
   @override
   Widget build(BuildContext context) => Text(t,
-      style: const TextStyle(
+      style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
           color: AppTheme.muted,
@@ -297,13 +303,14 @@ class _H extends StatelessWidget {
 class _InvoiceRow extends StatelessWidget {
   final Document doc;
   final VoidCallback onTap;
-  const _InvoiceRow({required this.doc, required this.onTap});
+  final String currencySymbol;
+  const _InvoiceRow({required this.doc, required this.onTap, required this.currencySymbol});
 
   @override
   Widget build(BuildContext context) {
     final dateFmt = DateFormat('MMM d, yyyy');
     final numFmt =
-        NumberFormat.currency(symbol: '₹', decimalDigits: 2);
+        NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -311,7 +318,7 @@ class _InvoiceRow extends StatelessWidget {
         Expanded(
             flex: 2,
             child: Text(dateFmt.format(doc.issueDate),
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 13, color: AppTheme.muted))),
         Expanded(
           flex: 2,

@@ -13,6 +13,14 @@ class Database {
     await TursoClient.batch(_ddl);
     await _seedSuperAdmin();
     await _migrateV2();
+    await _migrateV3();
+    await _migrateV4();
+    await _migrateV5();
+    await _migrateV6();
+    await _migrateV7();
+    await _migrateV8();
+    await _migrateV9();
+    await _migrateV10();
   }
 
   /// Adds new columns to documents table. Each ALTER is tried individually
@@ -53,6 +61,221 @@ class Database {
     } catch (e) {
       // ignore: avoid_print
       print('[DB migrate] WARNING — verification failed: $e');
+    }
+  }
+
+  static Future<void> _migrateV3() async {
+    try {
+      await TursoClient.execute("ALTER TABLE employees ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+      // ignore: avoid_print
+      print('[DB migrate] Added column: employees.phone');
+    } catch (e) {
+      // Column already exists — safe to ignore.
+      // ignore: avoid_print
+      print('[DB migrate] Column employees.phone already exists (ok): $e');
+    }
+  }
+
+  static Future<void> _migrateV4() async {
+    try {
+      await TursoClient.execute("ALTER TABLE documents ADD COLUMN client_id INTEGER");
+      // ignore: avoid_print
+      print('[DB migrate] Added column: documents.client_id');
+    } catch (e) {
+      // Column already exists — safe to ignore.
+      // ignore: avoid_print
+      print('[DB migrate] Column documents.client_id already exists (ok): $e');
+    }
+  }
+
+  static Future<void> _migrateV5() async {
+    try {
+      await TursoClient.execute('''
+        CREATE TABLE IF NOT EXISTS letters (
+          id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+          org_id              INTEGER NOT NULL,
+          employee_id         INTEGER,
+          candidate_name      TEXT NOT NULL DEFAULT '',
+          letter_type         TEXT NOT NULL,
+          issue_date          TEXT NOT NULL,
+          subject             TEXT NOT NULL DEFAULT '',
+          signatory_name      TEXT NOT NULL DEFAULT '',
+          signatory_title     TEXT NOT NULL DEFAULT '',
+          details             TEXT NOT NULL DEFAULT '',
+          meta_json           TEXT NOT NULL DEFAULT '{}',
+          storage_key         TEXT,
+          created_by_user_id  INTEGER,
+          created_at          TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      ''');
+      await TursoClient.execute('CREATE INDEX IF NOT EXISTS idx_letters_org ON letters(org_id)');
+      // ignore: avoid_print
+      print('[DB migrate] Created letters table and index');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[DB migrate] Warning: letters table creation failed/ignored: $e');
+    }
+  }
+
+  static Future<void> _migrateV6() async {
+    final alters = {
+      'project': "ALTER TABLE documents ADD COLUMN project TEXT NOT NULL DEFAULT ''",
+      'payment_terms': "ALTER TABLE documents ADD COLUMN payment_terms TEXT NOT NULL DEFAULT ''",
+      'bank_details': "ALTER TABLE documents ADD COLUMN bank_details TEXT NOT NULL DEFAULT ''",
+      'pdf_layout': "ALTER TABLE documents ADD COLUMN pdf_layout TEXT NOT NULL DEFAULT 'letterhead'",
+    };
+    for (final entry in alters.entries) {
+      try {
+        await TursoClient.execute(entry.value);
+        // ignore: avoid_print
+        print('[DB migrate] Added column: ${entry.key}');
+      } catch (e) {
+        // ignore: avoid_print
+        print('[DB migrate] Column ${entry.key} already exists (ok): $e');
+      }
+    }
+    // Update any existing records to use the letterhead layout as default
+    try {
+      await TursoClient.execute("UPDATE documents SET pdf_layout = 'letterhead' WHERE pdf_layout = 'dynamic' OR pdf_layout IS NULL");
+    } catch (_) {}
+  }
+
+  static Future<void> _migrateV7() async {
+    final alters = {
+      'project_id': "ALTER TABLE documents ADD COLUMN project_id INTEGER",
+      'retention_percent': "ALTER TABLE documents ADD COLUMN retention_percent REAL NOT NULL DEFAULT 0",
+      'retention_amount': "ALTER TABLE documents ADD COLUMN retention_amount REAL NOT NULL DEFAULT 0",
+      'retention_release_date': "ALTER TABLE documents ADD COLUMN retention_release_date TEXT",
+      'retention_status': "ALTER TABLE documents ADD COLUMN retention_status TEXT NOT NULL DEFAULT 'held'",
+    };
+    for (final entry in alters.entries) {
+      try {
+        await TursoClient.execute(entry.value);
+        // ignore: avoid_print
+        print('[DB migrate] Added column: ${entry.key}');
+      } catch (e) {
+        // ignore: avoid_print
+        print('[DB migrate] Column ${entry.key} already exists (ok): $e');
+      }
+    }
+
+    try {
+      await TursoClient.execute('''
+        CREATE TABLE IF NOT EXISTS projects (
+          id              INTEGER PRIMARY KEY AUTOINCREMENT,
+          org_id          INTEGER NOT NULL,
+          client_id       INTEGER,
+          name            TEXT NOT NULL,
+          tagline         TEXT NOT NULL DEFAULT '',
+          contract_value  REAL NOT NULL DEFAULT 0,
+          status          TEXT NOT NULL DEFAULT 'Active',
+          start_date      TEXT NOT NULL,
+          end_date        TEXT,
+          created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      ''');
+      await TursoClient.execute('CREATE INDEX IF NOT EXISTS idx_projects_org ON projects(org_id)');
+      // ignore: avoid_print
+      print('[DB migrate] Created projects table and index');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[DB migrate] Warning: projects table creation failed/ignored: $e');
+    }
+
+    try {
+      await TursoClient.execute('''
+        CREATE TABLE IF NOT EXISTS project_milestones (
+          id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id          INTEGER NOT NULL,
+          title               TEXT NOT NULL DEFAULT '',
+          billing_percentage  REAL NOT NULL DEFAULT 0,
+          amount              REAL NOT NULL DEFAULT 0,
+          status              TEXT NOT NULL DEFAULT 'Pending',
+          invoice_id          INTEGER,
+          created_at          TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      ''');
+      await TursoClient.execute('CREATE INDEX IF NOT EXISTS idx_project_milestones_proj ON project_milestones(project_id)');
+      // ignore: avoid_print
+      print('[DB migrate] Created project_milestones table and index');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[DB migrate] Warning: project_milestones table creation failed/ignored: $e');
+    }
+
+    try {
+      await TursoClient.execute('''
+        CREATE TABLE IF NOT EXISTS project_expenses (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id   INTEGER NOT NULL,
+          type         TEXT NOT NULL DEFAULT 'Labor',
+          description  TEXT NOT NULL DEFAULT '',
+          amount       REAL NOT NULL DEFAULT 0,
+          date_logged  TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      ''');
+      await TursoClient.execute('CREATE INDEX IF NOT EXISTS idx_project_expenses_proj ON project_expenses(project_id)');
+      // ignore: avoid_print
+      print('[DB migrate] Created project_expenses table and index');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[DB migrate] Warning: project_expenses table creation failed/ignored: $e');
+    }
+  }
+
+  static Future<void> _migrateV8() async {
+    final alters = {
+      'bank_details': "ALTER TABLE orgs ADD COLUMN bank_details TEXT NOT NULL DEFAULT ''",
+    };
+    for (final entry in alters.entries) {
+      try {
+        await TursoClient.execute(entry.value);
+        // ignore: avoid_print
+        print('[DB migrate] Added column to orgs: ${entry.key}');
+      } catch (e) {
+        // ignore: avoid_print
+        print('[DB migrate] Column ${entry.key} already exists in orgs (ok): $e');
+      }
+    }
+  }
+
+  static Future<void> _migrateV9() async {
+    final alters = {
+      'currency': "ALTER TABLE orgs ADD COLUMN currency TEXT NOT NULL DEFAULT '₹'",
+    };
+    for (final entry in alters.entries) {
+      try {
+        await TursoClient.execute(entry.value);
+        // ignore: avoid_print
+        print('[DB migrate] Added column to orgs: ${entry.key}');
+      } catch (e) {
+        // ignore: avoid_print
+        print('[DB migrate] Column ${entry.key} already exists in orgs (ok): $e');
+      }
+    }
+  }
+
+  static Future<void> _migrateV10() async {
+    try {
+      await TursoClient.execute('''
+        CREATE TABLE IF NOT EXISTS invoice_payments (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          org_id        INTEGER NOT NULL,
+          invoice_id    INTEGER NOT NULL,
+          amount        REAL NOT NULL,
+          payment_date  TEXT NOT NULL,
+          method        TEXT NOT NULL DEFAULT 'Bank Transfer',
+          notes         TEXT NOT NULL DEFAULT '',
+          created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      ''');
+      await TursoClient.execute('CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice ON invoice_payments(invoice_id)');
+      // ignore: avoid_print
+      print('[DB migrate] Created invoice_payments table and index');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[DB migrate] Warning: invoice_payments table creation failed/ignored: $e');
     }
   }
 
@@ -109,7 +332,7 @@ class Database {
     CREATE TABLE IF NOT EXISTS employees (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       org_id INTEGER NOT NULL,
-      name TEXT NOT NULL, email TEXT, role TEXT, department TEXT,
+      name TEXT NOT NULL, email TEXT, phone TEXT NOT NULL DEFAULT '', role TEXT, department TEXT,
       salary REAL, joining_date TEXT, status TEXT DEFAULT 'Active',
       date_of_birth TEXT, nationality TEXT,
       national_id TEXT, passport_number TEXT, passport_expiry TEXT,
@@ -223,12 +446,12 @@ class Database {
       INSERT INTO orgs
         (slug, name, tagline, industry, address, phone, email, website,
          tax_id, registration_number, founded_year, company_size, logo_url,
-         created_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         bank_details, currency, created_by_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', [
       slug, o.name, o.tagline, o.industry, o.address, o.phone, o.email,
       o.website, o.taxId, o.registrationNumber, o.foundedYear, o.companySize,
-      o.logoUrl, ownerUserId,
+      o.logoUrl, o.bankDetails, o.currency, ownerUserId,
     ]);
     await TursoClient.execute('''
       INSERT INTO org_members (org_id, user_id, role, invited_by)
@@ -259,12 +482,12 @@ class Database {
       UPDATE orgs
          SET name=?, tagline=?, industry=?, address=?, phone=?, email=?,
              website=?, tax_id=?, registration_number=?, founded_year=?,
-             company_size=?, logo_url=?, updated_at=datetime('now')
+             company_size=?, logo_url=?, bank_details=?, currency=?, updated_at=datetime('now')
        WHERE id = ?
     ''', [
       o.name, o.tagline, o.industry, o.address, o.phone, o.email,
       o.website, o.taxId, o.registrationNumber, o.foundedYear,
-      o.companySize, o.logoUrl, orgId,
+      o.companySize, o.logoUrl, o.bankDetails, o.currency, orgId,
     ]);
     return (await getOrganization())!;
   }
@@ -283,11 +506,11 @@ class Database {
     final orgId = Session.requireOrgId();
     final (_, id) = await TursoClient.execute('''
       INSERT INTO employees
-        (org_id, name, email, role, department, salary, joining_date, status,
+        (org_id, name, email, phone, role, department, salary, joining_date, status,
          date_of_birth, nationality, national_id, passport_number, passport_expiry)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', [
-      orgId, e.name, e.email, e.role, e.department, e.salary,
+      orgId, e.name, e.email, e.phone, e.role, e.department, e.salary,
       e.joiningDate.toIso8601String(), e.status,
       e.dateOfBirth?.toIso8601String(), e.nationality, e.nationalId,
       e.passportNumber, e.passportExpiry?.toIso8601String(),
@@ -300,14 +523,14 @@ class Database {
     final orgId = Session.requireOrgId();
     await TursoClient.execute('''
       UPDATE employees
-         SET name=?, email=?, role=?, department=?, salary=?,
+         SET name=?, email=?, phone=?, role=?, department=?, salary=?,
              joining_date=?, status=?,
              date_of_birth=?, nationality=?, national_id=?,
              passport_number=?, passport_expiry=?,
              updated_at=datetime('now')
        WHERE org_id = ? AND id = ?
     ''', [
-      e.name, e.email, e.role, e.department, e.salary,
+      e.name, e.email, e.phone, e.role, e.department, e.salary,
       e.joiningDate.toIso8601String(), e.status,
       e.dateOfBirth?.toIso8601String(), e.nationality, e.nationalId,
       e.passportNumber, e.passportExpiry?.toIso8601String(),
@@ -393,12 +616,13 @@ class Database {
     final total = doc.computedTotal;
     final (_, id) = await TursoClient.execute('''
       INSERT INTO documents
-        (org_id, kind, reference, recipient, client_email, client_address,
+        (org_id, client_id, kind, reference, recipient, client_email, client_address,
          status, issue_date, due_date, notes, tax_percent, items_json,
-         total, balance_due, storage_key, created_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         total, balance_due, storage_key, created_by_user_id,
+         project, payment_terms, bank_details, pdf_layout)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', [
-      orgId, doc.kind, doc.reference, doc.clientName, doc.clientEmail,
+      orgId, doc.clientId, doc.kind, doc.reference, doc.clientName, doc.clientEmail,
       doc.clientAddress, doc.status.dbValue,
       doc.issueDate.toIso8601String(),
       doc.dueDate?.toIso8601String(),
@@ -406,6 +630,7 @@ class Database {
       total, total, // balance_due starts = total
       doc.storageKey,
       Session.user?.id,
+      doc.project, doc.paymentTerms, doc.bankDetails, doc.pdfLayout,
     ]);
     doc.id = id;
     doc.total = total;
@@ -418,18 +643,20 @@ class Database {
     final total = doc.computedTotal;
     await TursoClient.execute('''
       UPDATE documents
-         SET reference=?, recipient=?, client_email=?, client_address=?,
+         SET client_id=?, reference=?, recipient=?, client_email=?, client_address=?,
              status=?, issue_date=?, due_date=?, notes=?, tax_percent=?,
              items_json=?, total=?, balance_due=?, storage_key=?,
+             project=?, payment_terms=?, bank_details=?, pdf_layout=?,
              updated_at=datetime('now')
        WHERE org_id = ? AND id = ?
     ''', [
-      doc.reference, doc.clientName, doc.clientEmail, doc.clientAddress,
+      doc.clientId, doc.reference, doc.clientName, doc.clientEmail, doc.clientAddress,
       doc.status.dbValue,
       doc.issueDate.toIso8601String(),
       doc.dueDate?.toIso8601String(),
       doc.notes, doc.taxPercent, doc.itemsJson,
       total, doc.balanceDue, doc.storageKey,
+      doc.project, doc.paymentTerms, doc.bankDetails, doc.pdfLayout,
       orgId, doc.id,
     ]);
     doc.total = total;
@@ -566,6 +793,87 @@ class Database {
     return userId!;
   }
 
+  // -------------------- Letters --------------------
+
+  static Future<List<LetterRecord>> listLetters() async {
+    final orgId = Session.requireOrgId();
+    final rows = await TursoClient.query(
+        'SELECT * FROM letters WHERE org_id = ? ORDER BY created_at DESC, id DESC',
+        [orgId]);
+    return rows.map(LetterRecord.fromRow).toList();
+  }
+
+  static Future<LetterRecord> createLetter(LetterRecord l) async {
+    final orgId = Session.requireOrgId();
+    final (_, id) = await TursoClient.execute('''
+      INSERT INTO letters
+        (org_id, employee_id, candidate_name, letter_type, issue_date,
+         subject, signatory_name, signatory_title, details, meta_json,
+         storage_key, created_by_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''', [
+      orgId, l.employeeId, l.candidateName, l.letterType,
+      l.issueDate.toIso8601String(), l.subject, l.signatoryName,
+      l.signatoryTitle, l.details, l.metaJson, l.storageKey,
+      Session.user?.id,
+    ]);
+    l.id = id;
+    return l;
+  }
+
+  static Future<void> deleteLetter(int id) async {
+    final orgId = Session.requireOrgId();
+    await TursoClient.execute(
+        'DELETE FROM letters WHERE org_id = ? AND id = ?', [orgId, id]);
+  }
+
+  static Future<List<Document>> listDocumentsForClient(int clientId) async {
+    final orgId = Session.requireOrgId();
+    final rows = await TursoClient.query('''
+      SELECT * FROM documents
+       WHERE org_id = ? AND client_id = ?
+       ORDER BY created_at DESC, id DESC
+    ''', [orgId, clientId]);
+    return rows.map(Document.fromRow).toList();
+  }
+
+  static Future<AuthUser?> getUserByEmail(String email) async {
+    final rows = await TursoClient.query('''
+      SELECT id, username, display_name, email, is_super_admin, status
+        FROM users WHERE email = ? COLLATE NOCASE LIMIT 1
+    ''', [email.trim()]);
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return AuthUser(
+      id: r['id'] as int,
+      username: (r['username'] ?? '') as String,
+      displayName: (r['display_name'] ?? '') as String,
+      email: (r['email'] ?? '') as String,
+      isSuperAdmin: ((r['is_super_admin'] as int?) ?? 0) == 1,
+    );
+  }
+
+  static Future<AuthUser> provisionUser({
+    required String email,
+    required String displayName,
+    required String username,
+  }) async {
+    final passwordHash = BCrypt.hashpw(
+        DateTime.now().toIso8601String(), BCrypt.gensalt());
+    final (_, id) = await TursoClient.execute('''
+      INSERT INTO users (username, email, display_name, password_hash, is_super_admin, status)
+      VALUES (?, ?, ?, ?, 0, 'active')
+    ''', [username, email, displayName, passwordHash]);
+    
+    return AuthUser(
+      id: id!,
+      username: username,
+      displayName: displayName,
+      email: email,
+      isSuperAdmin: false,
+    );
+  }
+
   // -------------------- helpers --------------------
 
   static String _slugify(String name) {
@@ -575,5 +883,327 @@ class Database {
         .replaceAll(RegExp(r'^-+|-+$'), '');
     final suffix = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
     return base.isEmpty ? 'org-$suffix' : '$base-$suffix';
+  }
+
+  // -------------------- Projects, Milestones & Expenses --------------------
+
+  static Future<Project> saveProject(Project p) async {
+    final orgId = Session.orgId;
+    if (orgId == null) throw Exception('No active organization');
+    p.orgId = orgId;
+
+    if (p.id == null) {
+      final (_, newId) = await TursoClient.execute('''
+        INSERT INTO projects (org_id, client_id, name, tagline, contract_value, status, start_date, end_date, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      ''', [
+        p.orgId,
+        p.clientId,
+        p.name,
+        p.tagline,
+        p.contractValue,
+        p.status,
+        p.startDate.toIso8601String(),
+        p.endDate?.toIso8601String(),
+      ]);
+      p.id = newId;
+    } else {
+      await TursoClient.execute('''
+        UPDATE projects
+        SET client_id = ?, name = ?, tagline = ?, contract_value = ?, status = ?, start_date = ?, end_date = ?, updated_at = datetime('now')
+        WHERE id = ? AND org_id = ?
+      ''', [
+        p.clientId,
+        p.name,
+        p.tagline,
+        p.contractValue,
+        p.status,
+        p.startDate.toIso8601String(),
+        p.endDate?.toIso8601String(),
+        p.id,
+        p.orgId,
+      ]);
+    }
+    return p;
+  }
+
+  static Future<List<Project>> listProjects() async {
+    final orgId = Session.orgId;
+    if (orgId == null) return [];
+    final rows = await TursoClient.query(
+      'SELECT * FROM projects WHERE org_id = ? ORDER BY created_at DESC',
+      [orgId],
+    );
+    return rows.map((r) => Project.fromRow(r)).toList();
+  }
+
+  static Future<List<Project>> listProjectsForClient(int clientId) async {
+    final orgId = Session.orgId;
+    if (orgId == null) return [];
+    final rows = await TursoClient.query(
+      'SELECT * FROM projects WHERE org_id = ? AND client_id = ? ORDER BY created_at DESC',
+      [orgId, clientId],
+    );
+    return rows.map((r) => Project.fromRow(r)).toList();
+  }
+
+  static Future<Project?> getProject(int id) async {
+    final orgId = Session.orgId;
+    if (orgId == null) return null;
+    final rows = await TursoClient.query(
+      'SELECT * FROM projects WHERE org_id = ? AND id = ? LIMIT 1',
+      [orgId, id],
+    );
+    if (rows.isEmpty) return null;
+    return Project.fromRow(rows.first);
+  }
+
+  static Future<void> deleteProject(int id) async {
+    final orgId = Session.orgId;
+    if (orgId == null) return;
+    await TursoClient.execute(
+      'DELETE FROM projects WHERE org_id = ? AND id = ?',
+      [orgId, id],
+    );
+    // clean up associated milestones/expenses
+    await TursoClient.execute('DELETE FROM project_milestones WHERE project_id = ?', [id]);
+    await TursoClient.execute('DELETE FROM project_expenses WHERE project_id = ?', [id]);
+    // unbind any documents
+    await TursoClient.execute('UPDATE documents SET project_id = NULL WHERE org_id = ? AND project_id = ?', [orgId, id]);
+  }
+
+  static Future<ProjectMilestone> saveMilestone(ProjectMilestone m) async {
+    if (m.id == null) {
+      final (_, newId) = await TursoClient.execute('''
+        INSERT INTO project_milestones (project_id, title, billing_percentage, amount, status, invoice_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+      ''', [
+        m.projectId,
+        m.title,
+        m.billingPercentage,
+        m.amount,
+        m.status,
+        m.invoiceId,
+      ]);
+      m.id = newId;
+    } else {
+      await TursoClient.execute('''
+        UPDATE project_milestones
+        SET title = ?, billing_percentage = ?, amount = ?, status = ?, invoice_id = ?
+        WHERE id = ?
+      ''', [
+        m.title,
+        m.billingPercentage,
+        m.amount,
+        m.status,
+        m.invoiceId,
+        m.id,
+      ]);
+    }
+    return m;
+  }
+
+  static Future<List<ProjectMilestone>> listMilestones(int projectId) async {
+    final rows = await TursoClient.query(
+      'SELECT * FROM project_milestones WHERE project_id = ? ORDER BY id ASC',
+      [projectId],
+    );
+    return rows.map((r) => ProjectMilestone.fromRow(r)).toList();
+  }
+
+  static Future<void> deleteMilestone(int id) async {
+    await TursoClient.execute('DELETE FROM project_milestones WHERE id = ?', [id]);
+  }
+
+  static Future<ProjectExpense> saveExpense(ProjectExpense e) async {
+    if (e.id == null) {
+      final (_, newId) = await TursoClient.execute('''
+        INSERT INTO project_expenses (project_id, type, description, amount, date_logged)
+        VALUES (?, ?, ?, ?, ?)
+      ''', [
+        e.projectId,
+        e.type,
+        e.description,
+        e.amount,
+        e.dateLogged.toIso8601String(),
+      ]);
+      e.id = newId;
+    } else {
+      await TursoClient.execute('''
+        UPDATE project_expenses
+        SET type = ?, description = ?, amount = ?, date_logged = ?
+        WHERE id = ?
+      ''', [
+        e.type,
+        e.description,
+        e.amount,
+        e.dateLogged.toIso8601String(),
+        e.id,
+      ]);
+    }
+    return e;
+  }
+
+  static Future<List<ProjectExpense>> listExpenses(int projectId) async {
+    final rows = await TursoClient.query(
+      'SELECT * FROM project_expenses WHERE project_id = ? ORDER BY date_logged DESC, id DESC',
+      [projectId],
+    );
+    return rows.map((r) => ProjectExpense.fromRow(r)).toList();
+  }
+
+  static Future<void> deleteExpense(int id) async {
+    await TursoClient.execute('DELETE FROM project_expenses WHERE id = ?', [id]);
+  }
+
+  static Future<Map<String, double>> getProjectProfitability(int projectId) async {
+    final orgId = Session.orgId;
+    if (orgId == null) return {'revenue': 0, 'cost': 0, 'profit': 0};
+
+    // Calculate revenue from finalized invoices linked to the project
+    final invRows = await TursoClient.query('''
+      SELECT SUM(total) AS rev FROM documents
+      WHERE org_id = ? AND project_id = ? AND kind = 'invoice' AND status != 'draft'
+    ''', [orgId, projectId]);
+    final double revenue = (invRows.first['rev'] as num?)?.toDouble() ?? 0.0;
+
+    // Calculate costs from project expenses
+    final expRows = await TursoClient.query('''
+      SELECT SUM(amount) AS cost FROM project_expenses WHERE project_id = ?
+    ''', [projectId]);
+    final double cost = (expRows.first['cost'] as num?)?.toDouble() ?? 0.0;
+
+    return {
+      'revenue': revenue,
+      'cost': cost,
+      'profit': revenue - cost,
+    };
+  }
+
+  static Future<List<Document>> getUpcomingRetentions() async {
+    final orgId = Session.orgId;
+    if (orgId == null) return [];
+    final rows = await TursoClient.query('''
+      SELECT * FROM documents
+      WHERE org_id = ? AND kind = 'invoice' AND retention_percent > 0 AND retention_status = 'held'
+      ORDER BY retention_release_date ASC
+    ''', [orgId]);
+    return rows.map((r) => Document.fromRow(r)).toList();
+  }
+
+  static Future<List<Map<String, dynamic>>> getProjectsProfitabilitySummary() async {
+    final orgId = Session.orgId;
+    if (orgId == null) return [];
+    final rows = await TursoClient.query('''
+      SELECT 
+        p.id, p.name, p.contract_value, p.status,
+        COALESCE(inv.rev, 0.0) AS revenue,
+        COALESCE(exp.cost, 0.0) AS cost
+      FROM projects p
+      LEFT JOIN (
+        SELECT project_id, SUM(total) AS rev 
+        FROM documents 
+        WHERE kind = 'invoice' AND status != 'draft' AND org_id = ?
+        GROUP BY project_id
+      ) inv ON p.id = inv.project_id
+      LEFT JOIN (
+        SELECT project_id, SUM(amount) AS cost 
+        FROM project_expenses 
+        GROUP BY project_id
+      ) exp ON p.id = exp.project_id
+      WHERE p.org_id = ?
+      ORDER BY p.name ASC
+    ''', [orgId, orgId]);
+    return rows;
+  }
+
+  static Future<double> getTotalExpenses() async {
+    final orgId = Session.orgId;
+    if (orgId == null) return 0.0;
+    final rows = await TursoClient.query('''
+      SELECT SUM(e.amount) AS total FROM project_expenses e
+      JOIN projects p ON e.project_id = p.id
+      WHERE p.org_id = ?
+    ''', [orgId]);
+    return (rows.first['total'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  static Future<void> recordPayment({
+    required int invoiceId,
+    required double amount,
+    required DateTime date,
+    required String method,
+    required String notes,
+  }) async {
+    final orgId = Session.requireOrgId();
+    await TursoClient.execute('''
+      INSERT INTO invoice_payments (org_id, invoice_id, amount, payment_date, method, notes)
+      VALUES (?, ?, ?, ?, ?, ?)
+    ''', [orgId, invoiceId, amount, date.toIso8601String(), method, notes]);
+    await _recalculateInvoiceBalance(invoiceId);
+  }
+
+  static Future<List<InvoicePayment>> getPaymentsForInvoice(int invoiceId) async {
+    final orgId = Session.requireOrgId();
+    final rows = await TursoClient.query('''
+      SELECT * FROM invoice_payments
+      WHERE org_id = ? AND invoice_id = ?
+      ORDER BY payment_date DESC, id DESC
+    ''', [orgId, invoiceId]);
+    return rows.map((r) => InvoicePayment.fromRow(r)).toList();
+  }
+
+  static Future<void> deletePayment(int paymentId) async {
+    final orgId = Session.requireOrgId();
+    final rows = await TursoClient.query('''
+      SELECT invoice_id FROM invoice_payments WHERE org_id = ? AND id = ?
+    ''', [orgId, paymentId]);
+    if (rows.isEmpty) return;
+    final invoiceId = rows.first['invoice_id'] as int;
+
+    await TursoClient.execute('''
+      DELETE FROM invoice_payments WHERE org_id = ? AND id = ?
+    ''', [orgId, paymentId]);
+    await _recalculateInvoiceBalance(invoiceId);
+  }
+
+  static Future<void> _recalculateInvoiceBalance(int invoiceId) async {
+    final orgId = Session.requireOrgId();
+    
+    // Get invoice total
+    final invRows = await TursoClient.query('''
+      SELECT total, status FROM documents WHERE org_id = ? AND id = ?
+    ''', [orgId, invoiceId]);
+    if (invRows.isEmpty) return;
+    final total = (invRows.first['total'] as num).toDouble();
+    final currentStatus = DocumentStatus.fromDb(invRows.first['status'] as String?);
+
+    // Sum all payments
+    final payRows = await TursoClient.query('''
+      SELECT SUM(amount) AS paid FROM invoice_payments WHERE org_id = ? AND invoice_id = ?
+    ''', [orgId, invoiceId]);
+    final paid = (payRows.first['paid'] as num?)?.toDouble() ?? 0.0;
+
+    final balanceDue = (total - paid).clamp(0.0, total);
+
+    DocumentStatus newStatus;
+    if (paid <= 0) {
+      // If all payments deleted, restore to approved if it was paid/partiallyPaid, or keep draft/pendingApproval if it was that.
+      if (currentStatus == DocumentStatus.paid || currentStatus == DocumentStatus.partiallyPaid) {
+        newStatus = DocumentStatus.approved;
+      } else {
+        newStatus = currentStatus;
+      }
+    } else if (balanceDue <= 0.01) {
+      newStatus = DocumentStatus.paid;
+    } else {
+      newStatus = DocumentStatus.partiallyPaid;
+    }
+
+    await TursoClient.execute('''
+      UPDATE documents
+      SET balance_due = ?, status = ?, updated_at = datetime('now')
+      WHERE org_id = ? AND id = ?
+    ''', [balanceDue, newStatus.dbValue, orgId, invoiceId]);
   }
 }

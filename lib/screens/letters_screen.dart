@@ -1,8 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/oci_storage.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
+import '../services/session.dart';
+import '../services/turso_client.dart';
 import '../widgets/common.dart';
 
 class LettersScreen extends StatefulWidget {
@@ -27,10 +32,23 @@ class _LettersScreenState extends State<LettersScreen> {
   Organization? _org;
   bool _busy = false;
 
+  List<Employee> _employees = [];
+  Employee? _selectedEmployee;
+  bool _showHistory = false;
+
   @override
   void initState() {
     super.initState();
     _loadOrg();
+    _loadEmployees();
+  }
+
+  Future<void> _loadEmployees() async {
+    try {
+      final list = await Database.listEmployees();
+      if (!mounted) return;
+      setState(() => _employees = list);
+    } catch (_) {}
   }
 
   Future<void> _loadOrg() async {
@@ -86,11 +104,123 @@ class _LettersScreenState extends State<LettersScreen> {
       title: 'Letter Generator',
       subtitle: 'Generate any common business letter as a PDF.',
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionCard(
-            title: 'Letter type',
+          Row(
+            children: [
+              ChoiceChip(
+                label: const Text('Generator'),
+                selected: !_showHistory,
+                onSelected: (val) => setState(() => _showHistory = false),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('History'),
+                selected: _showHistory,
+                onSelected: (val) => setState(() => _showHistory = true),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          if (_showHistory)
+            FutureBuilder<List<LetterRecord>>(
+              future: Database.listLetters(),
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(40.0),
+                      child: CircularProgressIndicator(),
+                    ),
+                  );
+                }
+                final list = snap.data ?? [];
+                if (list.isEmpty) {
+                  return const SectionCard(
+                    child: Padding(
+                      padding: EdgeInsets.all(40.0),
+                      child: Center(
+                        child: Text(
+                          'No letter history found.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      ),
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: list.length,
+                  itemBuilder: (context, index) {
+                    final item = list[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: SectionCard(
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            item.letterType == 'offer'
+                                ? Icons.mail_outline
+                                : Icons.description_outlined,
+                            size: 20,
+                          ),
+                          title: Text('${item.candidateName} — ${item.subject}'),
+                          subtitle: Text(
+                              'Issued on ${DateFormat.yMMMd().format(item.issueDate)} by ${item.signatoryName}'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (item.storageKey != null)
+                                IconButton(
+                                  icon: const Icon(Icons.download_outlined, size: 18),
+                                  tooltip: 'Download / View PDF',
+                                  onPressed: () async {
+                                    try {
+                                      final bytes = await OciStorage.download(item.storageKey!);
+                                      final path = await PdfSaver.saveAndOpen(
+                                          bytes, '${item.letterType}_${item.id}.pdf');
+                                      if (context.mounted) {
+                                        showSnack(context, 'Opened PDF: $path');
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        showSnack(context, 'Error loading PDF: $e');
+                                      }
+                                    }
+                                  },
+                                ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                                onPressed: () async {
+                                  try {
+                                    await Database.deleteLetter(item.id!);
+                                    setState(() {});
+                                    if (context.mounted) {
+                                      showSnack(context, 'Letter record deleted');
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      showSnack(context, 'Error deleting record: $e');
+                                    }
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            )
+          else ...[
+            SectionCard(
+              title: 'Letter type',
             child: DropdownButtonFormField<LetterType>(
-              value: _type,
+              initialValue: _type,
               isExpanded: true,
               items: [
                 for (final t in LetterType.values)
@@ -104,17 +234,56 @@ class _LettersScreenState extends State<LettersScreen> {
             title: 'Recipient',
             child: Column(
               children: [
+                DropdownButtonFormField<Employee?>(
+                  initialValue: _selectedEmployee,
+                  decoration: const InputDecoration(
+                    labelText: 'Select existing employee profile (optional)',
+                    isDense: true,
+                  ),
+                  items: [
+                    const DropdownMenuItem<Employee?>(
+                      value: null,
+                      child: Text('Custom recipient / Enter details manually'),
+                    ),
+                    ..._employees.map((e) => DropdownMenuItem<Employee?>(
+                          value: e,
+                          child: Text('${e.name} (${e.role})'),
+                        )),
+                  ],
+                  onChanged: (e) {
+                    setState(() {
+                      _selectedEmployee = e;
+                      if (e != null) {
+                        _employee.text = e.name;
+                        _position.text = e.role;
+                        _joiningDate = e.joiningDate;
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 16),
                 Row(
                   children: [
                     Expanded(
                       child: TField(
                           label: 'Employee name',
-                          controller: _employee),
+                          controller: _employee,
+                          onChanged: (v) {
+                            if (_selectedEmployee != null && _selectedEmployee!.name != v) {
+                              setState(() => _selectedEmployee = null);
+                            }
+                          }),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: TField(
-                          label: 'Position', controller: _position),
+                          label: 'Position',
+                          controller: _position,
+                          onChanged: (v) {
+                            if (_selectedEmployee != null && _selectedEmployee!.role != v) {
+                              setState(() => _selectedEmployee = null);
+                            }
+                          }),
                     ),
                   ],
                 ),
@@ -206,12 +375,17 @@ class _LettersScreenState extends State<LettersScreen> {
               ),
             ),
           ),
+          ]
         ],
       ),
     );
   }
 
   Future<void> _generate() async {
+    if (_employee.text.trim().isEmpty) {
+      showSnack(context, 'Employee name is required');
+      return;
+    }
     setState(() => _busy = true);
     try {
       final data = <String, dynamic>{
@@ -229,15 +403,44 @@ class _LettersScreenState extends State<LettersScreen> {
         if (_showSalary)
           'new_salary': double.tryParse(_newSalary.text) ?? 0,
       };
+      // 1. Generate PDF bytes
       final org = _org ?? Organization(name: _company.text);
       final bytes = await PdfService.letter(org, _type, data);
-      final safe = _employee.text.isEmpty
-          ? 'letter'
-          : _employee.text.replaceAll(RegExp(r'\s+'), '_');
-      final path = await PdfSaver.saveAndOpen(
-          bytes, '${_type.name}_$safe.pdf');
+      
+      // 2. Upload to OCI Storage
+      final safe = _employee.text.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final ociKey = '${Session.requireOrgId()}/letters/${_type.name}_${safe}_$timestamp.pdf';
+      await OciStorage.upload(key: ociKey, bytes: bytes);
+
+      // 3. Save LetterRecord to Database
+      final letter = LetterRecord(
+        orgId: Session.requireOrgId(),
+        employeeId: _selectedEmployee?.id,
+        candidateName: _employee.text,
+        letterType: _type.name,
+        issueDate: _issueDate,
+        subject: PdfService.subjectFor(_type),
+        signatoryName: _hr.text,
+        signatoryTitle: 'Human Resources',
+        details: _details.text,
+        metaJson: jsonEncode(data),
+        storageKey: ociKey,
+      );
+      await Database.createLetter(letter);
+
+      // 4. Also add it as attachment to employee if selected
+      if (_selectedEmployee != null && _selectedEmployee!.id != null) {
+        await TursoClient.execute('''
+          INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes)
+          VALUES (?, 'employee', ?, ?, 'application/pdf', ?, ?)
+        ''', [Session.requireOrgId(), _selectedEmployee!.id, '${_type.name}_$safe.pdf', bytes.length, bytes]);
+      }
+
+      // 5. Save and open locally
+      final path = await PdfSaver.saveAndOpen(bytes, '${_type.name}_$safe.pdf');
       if (!mounted) return;
-      showSnack(context, 'Saved to $path');
+      showSnack(context, 'Letter generated, saved in history & saved to $path');
     } catch (e) {
       if (!mounted) return;
       showSnack(context, 'Error: $e');

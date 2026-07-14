@@ -6,7 +6,28 @@ import 'dashboard_screen.dart';
 import 'employees_screen.dart';
 import 'invoice_list_screen.dart';
 import 'letters_screen.dart';
-import 'quote_screen.dart';
+import 'quote_list_screen.dart';
+import 'offer_letter_screen.dart';
+import 'projects_screen.dart';
+
+class HomeShellController extends InheritedWidget {
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  const HomeShellController({
+    super.key,
+    required this.index,
+    required this.onSelect,
+    required super.child,
+  });
+
+  static HomeShellController? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HomeShellController>();
+
+  @override
+  bool updateShouldNotify(HomeShellController oldWidget) =>
+      index != oldWidget.index;
+}
 
 class _NavItem {
   final String label;
@@ -23,27 +44,33 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
-  static const _items = <_NavItem>[
-    _NavItem('Dashboard', Icons.dashboard_outlined, DashboardScreen()),
-    _NavItem('Clients', Icons.handshake_outlined, ClientsScreen()),
-    _NavItem('Quotes', Icons.request_quote_outlined, QuoteScreen()),
-    _NavItem('Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
-    _NavItem('Employees', Icons.people_alt_outlined, EmployeesScreen()),
-    _NavItem('Letters', Icons.description_outlined, LettersScreen()),
+  static final _items = <_NavItem>[
+    const _NavItem('Dashboard', Icons.dashboard_outlined, DashboardScreen()),
+    const _NavItem('Projects', Icons.assignment_outlined, ProjectsScreen()),
+    const _NavItem('Clients', Icons.handshake_outlined, ClientsScreen()),
+    const _NavItem('Quotes', Icons.request_quote_outlined, QuoteListScreen()),
+    const _NavItem('Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
+    const _NavItem('Employees', Icons.people_alt_outlined, EmployeesScreen()),
+    const _NavItem('Offer Letter', Icons.mail_outline, OfferLetterScreen()),
+    const _NavItem('Letters', Icons.description_outlined, LettersScreen()),
   ];
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 900;
-    return Scaffold(
-      body: Row(children: [
-        _Sidebar(
-          items: _items, selected: _index, extended: wide,
-          onSelect: (i) => setState(() => _index = i),
-        ),
-        const VerticalDivider(width: 1),
-        Expanded(child: _items[_index].screen),
-      ]),
+    return HomeShellController(
+      index: _index,
+      onSelect: (i) => setState(() => _index = i),
+      child: Scaffold(
+        body: Row(children: [
+          _Sidebar(
+            items: _items, selected: _index, extended: wide,
+            onSelect: (i) => setState(() => _index = i),
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(child: _items[_index].screen),
+        ]),
+      ),
     );
   }
 }
@@ -79,7 +106,7 @@ class _Sidebar extends StatelessWidget {
               ),
               if (extended) ...[
                 const SizedBox(width: 10),
-                const Text('Business Suite',
+                Text('Business Suite',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.text)),
               ],
             ]),
@@ -153,10 +180,12 @@ class _UserTileState extends State<_UserTile> {
   void initState() {
     super.initState();
     auth.addListener(_refresh);
+    themeNotifier.addListener(_refresh);
   }
   @override
   void dispose() {
     auth.removeListener(_refresh);
+    themeNotifier.removeListener(_refresh);
     super.dispose();
   }
   void _refresh() => setState(() {});
@@ -185,41 +214,65 @@ class _UserTileState extends State<_UserTile> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Material(color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: _signOut,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: widget.extended ? 10 : 16, vertical: 10),
-            child: Row(children: [
-              CircleAvatar(
-                radius: 14,
-                backgroundColor: AppTheme.subtle,
-                backgroundImage: photoUrl != null ? NetworkImage(photoUrl) : null,
-                child: photoUrl == null
-                    ? Text(
-                        (name.isNotEmpty ? name[0] : '?').toUpperCase(),
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.text),
-                      )
-                    : null,
-              ),
-              if (widget.extended) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.text)),
-                      if (email.isNotEmpty)
-                        Text(email, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10.5, color: AppTheme.muted)),
-                    ],
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: widget.extended ? 6 : 16, vertical: 10),
+          child: Row(children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: _signOut,
+                child: Row(children: [
+                  CircleAvatar(
+                    radius: 14,
+                    backgroundColor: AppTheme.subtle,
+                    backgroundImage: photoUrl != null ? NetworkImage(photoUrl) : null,
+                    child: photoUrl == null
+                        ? Text(
+                            (name.isNotEmpty ? name[0] : '?').toUpperCase(),
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.text),
+                          )
+                        : null,
                   ),
+                  if (widget.extended) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.text)),
+                          if (email.isNotEmpty)
+                            Text(email, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 10.5, color: AppTheme.muted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ]),
+              ),
+            ),
+            if (widget.extended) ...[
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: Icon(
+                  themeNotifier.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  size: 15,
+                  color: AppTheme.muted,
                 ),
-                const Icon(Icons.logout, size: 15, color: AppTheme.muted),
-              ],
-            ]),
-          ),
+                onPressed: () {
+                  themeNotifier.toggle();
+                },
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: Icon(Icons.logout, size: 15, color: AppTheme.muted),
+                onPressed: _signOut,
+              ),
+            ],
+          ]),
         ),
       ),
     );

@@ -20,6 +20,22 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
   final _notes = TextEditingController();
   final _tax = TextEditingController(text: '0');
   bool _busy = false;
+  Organization? _org;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrg();
+  }
+
+  Future<void> _loadOrg() async {
+    try {
+      final org = await Database.getOrganization();
+      if (mounted) {
+        setState(() => _org = org);
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -114,25 +130,53 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                   title: 'Line items',
                   child: Column(
                     children: [
-                      for (int i = 0; i < _inv.items.length; i++)
-                        LineItemRow(
-                          key: ValueKey(_inv.items[i]),
-                          item: _inv.items[i],
-                          onChanged: () => setState(() {}),
-                          onRemove: _inv.items.length > 1
-                              ? () => setState(
-                                  () => _inv.items.removeAt(i))
-                              : null,
-                        ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => setState(
-                              () => _inv.items.add(LineItem())),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Add item'),
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          SegmentedButton<bool>(
+                            segments: const [
+                              ButtonSegment(value: false, label: Text('Standard Items')),
+                              ButtonSegment(value: true, label: Text('Custom Table')),
+                            ],
+                            selected: {_inv.isCustomTable},
+                            onSelectionChanged: (val) {
+                              setState(() {
+                                _inv.isCustomTable = val.first;
+                                if (_inv.isCustomTable) {
+                                  _inv.customTable ??= CustomTable.defaultTable();
+                                }
+                              });
+                            },
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 16),
+                      if (_inv.isCustomTable)
+                        CustomTableEditor(
+                          table: _inv.customTable ??= CustomTable.defaultTable(),
+                          onChanged: () => setState(() {}),
+                        )
+                      else ...[
+                        for (int i = 0; i < _inv.items.length; i++)
+                          LineItemRow(
+                            key: ValueKey(_inv.items[i]),
+                            item: _inv.items[i],
+                            onChanged: () => setState(() {}),
+                            onRemove: _inv.items.length > 1
+                                ? () => setState(
+                                    () => _inv.items.removeAt(i))
+                                : null,
+                          ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => setState(
+                                () => _inv.items.add(LineItem())),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('Add item'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -173,6 +217,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
               taxPercent: _inv.taxPercent,
               busy: _busy,
               onGenerate: _generate,
+              currencySymbol: _org?.currency ?? '₹',
             ),
           ),
         ],

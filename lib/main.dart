@@ -18,14 +18,36 @@ void main() async {
   runApp(const BusinessSuiteApp());
 }
 
-class BusinessSuiteApp extends StatelessWidget {
+class BusinessSuiteApp extends StatefulWidget {
   const BusinessSuiteApp({super.key});
+
+  @override
+  State<BusinessSuiteApp> createState() => _BusinessSuiteAppState();
+}
+
+class _BusinessSuiteAppState extends State<BusinessSuiteApp> {
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_rebuild);
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_rebuild);
+    super.dispose();
+  }
+
+  void _rebuild() => setState(() {});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'SoloHQ',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: themeNotifier.isDark ? ThemeMode.dark : ThemeMode.light,
       home: const AuthGate(),
     );
   }

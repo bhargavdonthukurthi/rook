@@ -42,6 +42,8 @@ dependencies:
   pdf: ^3.11.1
   printing: ^5.13.2
   file_picker: ^8.1.2
+  url_launcher: ^6.3.0
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +66,18 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/logo.png
+    - assets/letterhead.jpeg
+    - assets/nnt-stamp.svg
+    - assets/sign.svg
+    - assets/NotoNaskhArabic-Regular.ttf
+
+  fonts:
+    - family: ArabicNoto
+      fonts:
+        - asset: assets/NotoNaskhArabic-Regular.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:
