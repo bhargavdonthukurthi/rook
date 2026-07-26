@@ -13,6 +13,10 @@ class ThemeNotifier extends ChangeNotifier {
 final themeNotifier = ThemeNotifier();
 
 class AppTheme {
+  static Color get primary => const Color(0xFF111827);
+  static Color get green => const Color(0xFF059669);
+  static Color get blue => const Color(0xFF2563EB);
+  static Color get darkColor => const Color(0xFF111827);
   static Color get bg => themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFFAFAFA);
   static Color get surface => themeNotifier.isDark ? const Color(0xFF1E293B) : Colors.white;
   static Color get border => themeNotifier.isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB);

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import '../models/models.dart';
 
 class PdfService {
@@ -126,14 +127,14 @@ class PdfService {
       
       // Update client-wide aggregates
       totalBilled += inv.total;
-      totalRetentionHeld += inv.retentionStatus == 'held' ? inv.retentionAmount : 0;
+      totalRetentionHeld += (inv.status == DocumentStatus.paidRetention && inv.retentionStatus == 'held') ? inv.retentionAmount : 0;
       totalOutstanding += inv.balanceDue;
 
       // Update project-specific counts
       if (pId != null && projectStats.containsKey(pId)) {
         final stats = projectStats[pId]!;
         stats['billed'] = stats['billed']! + inv.total;
-        stats['held'] = stats['held']! + (inv.retentionStatus == 'held' ? inv.retentionAmount : 0);
+        stats['held'] = stats['held']! + ((inv.status == DocumentStatus.paidRetention && inv.retentionStatus == 'held') ? inv.retentionAmount : 0);
         stats['released'] = stats['released']! + (inv.retentionStatus == 'released' ? inv.retentionAmount : 0);
         stats['outstanding'] = stats['outstanding']! + inv.balanceDue;
       }
@@ -923,7 +924,7 @@ class PdfService {
     final double grossTotal = subtotal + tax;
 
     // Retention
-    if (retentionPercent > 0) {
+    if (retentionPercent > 0 && !isInvoice) {
       rows.add(makeRow('Gross Total', grossTotal));
       final releaseStr = retentionReleaseDate != null
           ? ' (Release: ${DateFormat('MMM d, yyyy').format(retentionReleaseDate)})'
@@ -932,8 +933,8 @@ class PdfService {
     }
 
     // Final Total
-    final double dueNow = grossTotal - retentionAmount;
-    final String finalLabel = retentionPercent > 0 ? 'Balance Due Now' : 'Total';
+    final double dueNow = (retentionPercent > 0 && !isInvoice) ? (grossTotal - retentionAmount) : grossTotal;
+    final String finalLabel = (retentionPercent > 0 && !isInvoice) ? 'Balance Due Now' : 'Total';
     rows.add(makeRow(finalLabel, dueNow));
 
     return rows;
@@ -989,14 +990,91 @@ class PdfService {
 
       final Map<int, pw.TableColumnWidth> columnWidths = {};
       if (colCount > 0) {
-        double totalWidth = 550;
-        double unitWidth = totalWidth / (colCount + 1);
+        const double totalWidth = 535.0; // A4 width is 595. Margins are 30 left/right -> 535 printable width
+        final widths = List<double>.filled(colCount, 0.0);
+        final assigned = List<bool>.filled(colCount, false);
+        
+        int descriptionColIdx = -1;
         for (int i = 0; i < colCount; i++) {
-          if (i == 0) {
-            columnWidths[i] = pw.FixedColumnWidth(unitWidth * 2);
-          } else {
-            columnWidths[i] = pw.FixedColumnWidth(unitWidth);
+          final header = customTable.headers[i].trim().toLowerCase();
+          if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
+            widths[i] = 30.0;
+            assigned[i] = true;
+          } else if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {
+            widths[i] = 55.0;
+            assigned[i] = true;
+          } else if (header == 'unit price' || header == 'unit rate' || header == 'rate' || header == 'price' || header == 'rate per unit price') {
+            widths[i] = 65.0;
+            assigned[i] = true;
+          } else if (header.contains('%') || header == 'percent' || header == 'percentage') {
+            widths[i] = 60.0;
+            assigned[i] = true;
+          } else if (header == 'total' || header == 'amount' || header == 'total aed' || header == 'amount aed' || header == 'total.aed') {
+            widths[i] = 80.0;
+            assigned[i] = true;
+          } else if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
+            descriptionColIdx = i;
           }
+        }
+        
+        if (descriptionColIdx == -1) {
+          int maxLenIdx = -1;
+          int maxLen = -1;
+          for (int i = 0; i < colCount; i++) {
+            if (assigned[i]) continue;
+            int colLen = 0;
+            for (final row in customTable.rows) {
+              if (i < row.length) {
+                colLen += row[i].length;
+              }
+            }
+            if (colLen > maxLen) {
+              maxLen = colLen;
+              maxLenIdx = i;
+            }
+          }
+          if (maxLenIdx != -1) {
+            descriptionColIdx = maxLenIdx;
+          } else {
+            descriptionColIdx = colCount > 1 ? 1 : 0;
+          }
+        }
+
+        double sumAssignedWidths = 0;
+        int unassignedCount = 0;
+        for (int i = 0; i < colCount; i++) {
+          if (i == descriptionColIdx) continue;
+          if (assigned[i]) {
+            sumAssignedWidths += widths[i];
+          } else {
+            unassignedCount++;
+          }
+        }
+
+        double unassignedWidth = 65.0;
+        if (unassignedCount > 0) {
+          if (sumAssignedWidths + (unassignedCount * 65.0) > totalWidth - 100.0) {
+            unassignedWidth = (totalWidth - sumAssignedWidths - 100.0) / unassignedCount;
+            if (unassignedWidth < 40.0) unassignedWidth = 40.0;
+          }
+        }
+
+        for (int i = 0; i < colCount; i++) {
+          if (i == descriptionColIdx) continue;
+          if (!assigned[i]) {
+            widths[i] = unassignedWidth;
+            sumAssignedWidths += unassignedWidth;
+          }
+        }
+
+        double descWidth = totalWidth - sumAssignedWidths;
+        if (descWidth < 100.0) {
+          descWidth = 100.0;
+        }
+        widths[descriptionColIdx] = descWidth;
+
+        for (int i = 0; i < colCount; i++) {
+          columnWidths[i] = pw.FixedColumnWidth(widths[i]);
         }
       }
 
@@ -1014,6 +1092,29 @@ class PdfService {
         isInvoice: isInvoice,
         cellBorderBuilder: (cIdx) => buildCellBorder(customTable.rows.length, cIdx),
       );
+
+      pw.Alignment getAlignment(int colIdx) {
+        if (colIdx == customTable.amountColumnIndex) {
+          return pw.Alignment.centerRight;
+        }
+        final header = customTable.headers[colIdx].trim().toLowerCase();
+        if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
+          return pw.Alignment.centerLeft;
+        }
+        if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
+          return pw.Alignment.center;
+        }
+        if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {
+          return pw.Alignment.center;
+        }
+        if (header.contains('%') || header == 'percent' || header == 'percentage') {
+          return pw.Alignment.center;
+        }
+        if (header == 'unit price' || header == 'unit rate' || header == 'rate' || header == 'price') {
+          return pw.Alignment.center;
+        }
+        return colIdx == 0 ? pw.Alignment.centerLeft : pw.Alignment.center;
+      }
 
       return pw.Table(
         columnWidths: columnWidths,
@@ -1049,9 +1150,7 @@ class PdfService {
                 for (int colIdx = 0; colIdx < colCount; colIdx++)
                   pw.Container(
                     padding: const pw.EdgeInsets.all(6),
-                    alignment: colIdx == customTable.amountColumnIndex
-                        ? (isInvoice ? pw.Alignment.center : pw.Alignment.centerRight)
-                        : (colIdx == 0 ? pw.Alignment.centerLeft : pw.Alignment.center),
+                    alignment: getAlignment(colIdx),
                     decoration: pw.BoxDecoration(
                       border: buildCellBorder(rowIdx, colIdx),
                     ),
@@ -1285,5 +1384,161 @@ class PdfService {
       },
       children: rows,
     );
+  }
+
+  static Future<Uint8List> stampPdfDocument({
+    required Uint8List docBytes,
+    required bool isPdf,
+    required StampPlacement placement,
+    Uint8List? stampBytes,
+    String? stampSvg,
+    Uint8List? signBytes,
+    String? signSvg,
+  }) async {
+    final pdf = pw.Document();
+
+    String? defaultStampSvg;
+    String? defaultSignSvg;
+    try {
+      if (stampBytes == null && stampSvg == null) {
+        defaultStampSvg = await rootBundle.loadString('assets/nnt-stamp.svg');
+      }
+      if (signBytes == null && signSvg == null) {
+        defaultSignSvg = await rootBundle.loadString('assets/sign.svg');
+      }
+    } catch (_) {}
+
+    final activeStampSvg = stampSvg ?? defaultStampSvg;
+    final activeSignSvg = signSvg ?? defaultSignSvg;
+
+    if (isPdf) {
+      final pages = await Printing.raster(docBytes, dpi: 150).toList();
+      for (int i = 0; i < pages.length; i++) {
+        final page = pages[i];
+        final pngBytes = await page.toPng();
+        final bgImage = pw.MemoryImage(pngBytes);
+        final isTargetPage = (i == placement.pageIndex);
+        final pageWidth = page.width.toDouble();
+        final pageHeight = page.height.toDouble();
+
+        final sW = placement.relativeStampWidth * pageWidth;
+        final sH = placement.relativeStampHeight * pageHeight;
+        final sX = placement.stampX * pageWidth;
+        final sY = placement.stampY * pageHeight;
+
+        final sgW = placement.relativeSignWidth * pageWidth;
+        final sgH = placement.relativeSignHeight * pageHeight;
+        final sgX = placement.signX * pageWidth;
+        final sgY = placement.signY * pageHeight;
+
+        pdf.addPage(
+          pw.Page(
+            pageFormat: PdfPageFormat(pageWidth, pageHeight),
+            margin: pw.EdgeInsets.zero,
+            build: (pw.Context context) {
+              return pw.Stack(
+                children: [
+                  pw.Image(bgImage, fit: pw.BoxFit.fill),
+                  if (isTargetPage && placement.showStamp)
+                    pw.Positioned(
+                      left: sX,
+                      top: sY,
+                      child: stampBytes != null
+                          ? pw.Image(pw.MemoryImage(stampBytes),
+                              width: sW, height: sH, fit: pw.BoxFit.contain)
+                          : (activeStampSvg != null
+                              ? pw.SvgImage(
+                                  svg: activeStampSvg,
+                                  width: sW,
+                                  height: sH,
+                                  fit: pw.BoxFit.contain,
+                                )
+                              : pw.SizedBox()),
+                    ),
+                  if (isTargetPage && placement.showSign)
+                    pw.Positioned(
+                      left: sgX,
+                      top: sgY,
+                      child: signBytes != null
+                          ? pw.Image(pw.MemoryImage(signBytes),
+                              width: sgW, height: sgH, fit: pw.BoxFit.contain)
+                          : (activeSignSvg != null
+                              ? pw.SvgImage(
+                                  svg: activeSignSvg,
+                                  width: sgW,
+                                  height: sgH,
+                                  fit: pw.BoxFit.contain,
+                                )
+                              : pw.SizedBox()),
+                    ),
+                ],
+              );
+            },
+          ),
+        );
+      }
+    } else {
+      final bgImage = pw.MemoryImage(docBytes);
+      final width = bgImage.width?.toDouble() ?? 595.0;
+      final height = bgImage.height?.toDouble() ?? 842.0;
+
+      final sW = placement.relativeStampWidth * width;
+      final sH = placement.relativeStampHeight * height;
+      final sX = placement.stampX * width;
+      final sY = placement.stampY * height;
+
+      final sgW = placement.relativeSignWidth * width;
+      final sgH = placement.relativeSignHeight * height;
+      final sgX = placement.signX * width;
+      final sgY = placement.signY * height;
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(width, height),
+          margin: pw.EdgeInsets.zero,
+          build: (pw.Context context) {
+            return pw.Stack(
+              children: [
+                pw.Image(bgImage, fit: pw.BoxFit.fill),
+                if (placement.showStamp)
+                  pw.Positioned(
+                    left: sX,
+                    top: sY,
+                    child: stampBytes != null
+                        ? pw.Image(pw.MemoryImage(stampBytes),
+                            width: sW, height: sH, fit: pw.BoxFit.contain)
+                        : (activeStampSvg != null
+                            ? pw.SvgImage(
+                                svg: activeStampSvg,
+                                width: sW,
+                                height: sH,
+                                fit: pw.BoxFit.contain,
+                              )
+                            : pw.SizedBox()),
+                  ),
+                if (placement.showSign)
+                  pw.Positioned(
+                    left: sgX,
+                    top: sgY,
+                    child: signBytes != null
+                        ? pw.Image(pw.MemoryImage(signBytes),
+                            width: sgW, height: sgH, fit: pw.BoxFit.contain)
+                        : (activeSignSvg != null
+                            ? pw.SvgImage(
+                                svg: activeSignSvg,
+                                width: sgW,
+                                height: sgH,
+                                fit: pw.BoxFit.contain,
+                              )
+                            : pw.SizedBox()),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    return pdf.save();
   }
 }

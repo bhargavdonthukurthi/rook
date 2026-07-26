@@ -5,8 +5,6 @@ import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../models/models.dart';
 import '../services/database.dart';
-import '../services/session.dart';
-import '../services/turso_client.dart';
 import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -23,6 +21,7 @@ const _invoiceStatuses = [
   DocumentStatus.overdue,
   DocumentStatus.partiallyPaid,
   DocumentStatus.paid,
+  DocumentStatus.paidRetention,
 ];
 
 class InvoiceDetailScreen extends StatefulWidget {
@@ -66,11 +65,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   Future<void> _reloadDoc() async {
     if (_doc.id == null) return;
     try {
-      final orgId = Session.requireOrgId();
-      final rows = await TursoClient.query('SELECT * FROM documents WHERE org_id = ? AND id = ?', [orgId, _doc.id]);
-      if (rows.isNotEmpty && mounted) {
+      final fresh = await Database.getDocument(_doc.id!);
+      if (fresh != null && mounted) {
         setState(() {
-          _doc = Document.fromRow(rows.first);
+          _doc = fresh;
           _didChange = true;
         });
       }
@@ -147,7 +145,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   }
 
   Future<void> _showRecordPaymentDialog() async {
-    final amountController = TextEditingController(text: _doc.balanceDue.toStringAsFixed(2));
+    final totalPaid = _payments.fold<double>(0.0, (sum, p) => sum + p.amount);
+    final remainingCashExpected = (_doc.total - _doc.retentionAmount - totalPaid).clamp(0.0, _doc.total);
+    final defaultAmount = remainingCashExpected > 0 ? remainingCashExpected : (_doc.total - totalPaid);
+    final amountController = TextEditingController(text: defaultAmount.toStringAsFixed(2));
     final notesController = TextEditingController();
     DateTime selectedDate = DateTime.now();
     String selectedMethod = 'Bank Transfer';
@@ -223,8 +224,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                       showSnack(context, 'Please enter a valid payment amount');
                       return;
                     }
-                    if (amt > _doc.balanceDue + 0.01) {
-                      showSnack(context, 'Payment amount cannot exceed the balance due');
+                    final totalPaid = _payments.fold<double>(0.0, (sum, p) => sum + p.amount);
+                    final maxPayable = _doc.total - totalPaid;
+                    if (amt > maxPayable + 0.01) {
+                      showSnack(context, 'Payment amount cannot exceed the remaining invoice total');
                       return;
                     }
 
@@ -359,7 +362,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
             ),
           if (_doc.status == DocumentStatus.approved ||
               _doc.status == DocumentStatus.partiallyPaid ||
-              _doc.status == DocumentStatus.overdue) ...[
+              _doc.status == DocumentStatus.overdue ||
+              _doc.status == DocumentStatus.paidRetention) ...[
             const SizedBox(width: 8),
             ElevatedButton.icon(
               onPressed: _showRecordPaymentDialog,

@@ -207,6 +207,7 @@ class Organization {
   String slug;
   String name, tagline, industry, address, phone, email, website;
   String taxId, registrationNumber, foundedYear, companySize, logoUrl;
+  String stampUrl, signatureUrl;
   String bankDetails;
   String currency;
   Organization({
@@ -214,7 +215,8 @@ class Organization {
     this.name = '', this.tagline = '', this.industry = '', this.address = '',
     this.phone = '', this.email = '', this.website = '', this.taxId = '',
     this.registrationNumber = '', this.foundedYear = '', this.companySize = '',
-    this.logoUrl = '', this.bankDetails = '', this.currency = '₹',
+    this.logoUrl = '', this.stampUrl = '', this.signatureUrl = '',
+    this.bankDetails = '', this.currency = '₹',
   });
 
   factory Organization.fromRow(Map<String, dynamic> r) => Organization(
@@ -232,6 +234,8 @@ class Organization {
         foundedYear: (r['founded_year'] ?? '') as String,
         companySize: (r['company_size'] ?? '') as String,
         logoUrl: (r['logo_url'] ?? '') as String,
+        stampUrl: (r['stamp_url'] ?? '') as String,
+        signatureUrl: (r['signature_url'] ?? '') as String,
         bankDetails: (r['bank_details'] ?? '') as String,
         currency: (r['currency'] ?? '₹') as String,
       );
@@ -242,9 +246,44 @@ class Organization {
         name: name, tagline: tagline, industry: industry, address: address,
         phone: phone, email: email, website: website, taxId: taxId,
         registrationNumber: registrationNumber, foundedYear: foundedYear,
-        companySize: companySize, logoUrl: logoUrl, bankDetails: bankDetails,
-        currency: currency,
+        companySize: companySize, logoUrl: logoUrl,
+        stampUrl: stampUrl, signatureUrl: signatureUrl,
+        bankDetails: bankDetails, currency: currency,
       );
+}
+
+class StampPlacement {
+  int pageIndex;
+  double stampX; // relative [0..1]
+  double stampY; // relative [0..1]
+  double stampSize; // size in px on screen preview
+  bool showStamp;
+  double signX; // relative [0..1]
+  double signY; // relative [0..1]
+  double signSize; // size in px on screen preview
+  bool showSign;
+  double canvasWidth; // width of screen preview canvas in px
+  double canvasHeight; // height of screen preview canvas in px
+
+  StampPlacement({
+    this.pageIndex = 0,
+    this.stampX = 0.55,
+    this.stampY = 0.65,
+    this.stampSize = 95,
+    this.showStamp = true,
+    this.signX = 0.15,
+    this.signY = 0.68,
+    this.signSize = 95,
+    this.showSign = true,
+    this.canvasWidth = 500,
+    this.canvasHeight = 700,
+  });
+
+  double get relativeStampWidth => canvasWidth > 0 ? (stampSize / canvasWidth).clamp(0.02, 0.80) : 0.18;
+  double get relativeStampHeight => canvasHeight > 0 ? (stampSize / canvasHeight).clamp(0.02, 0.80) : 0.18;
+
+  double get relativeSignWidth => canvasWidth > 0 ? (signSize / canvasWidth).clamp(0.02, 0.80) : 0.18;
+  double get relativeSignHeight => canvasHeight > 0 ? (signSize / canvasHeight).clamp(0.02, 0.80) : 0.18;
 }
 
 /// Authenticated user (held in Session.user).
@@ -308,7 +347,8 @@ enum DocumentStatus {
   overdue,
   partiallyPaid,
   approved,
-  paid;
+  paid,
+  paidRetention;
 
   String get dbValue => switch (this) {
         DocumentStatus.draft => 'draft',
@@ -318,6 +358,7 @@ enum DocumentStatus {
         DocumentStatus.partiallyPaid => 'partially_paid',
         DocumentStatus.approved => 'approved',
         DocumentStatus.paid => 'paid',
+        DocumentStatus.paidRetention => 'paid_retention',
       };
 
   String get label => switch (this) {
@@ -328,6 +369,7 @@ enum DocumentStatus {
         DocumentStatus.partiallyPaid => 'PARTIALLY PAID',
         DocumentStatus.approved => 'APPROVED',
         DocumentStatus.paid => 'PAID',
+        DocumentStatus.paidRetention => 'PAID (RETENTION HELD)',
       };
 
   static DocumentStatus fromDb(String? v) => switch (v) {
@@ -337,6 +379,7 @@ enum DocumentStatus {
         'partially_paid' => DocumentStatus.partiallyPaid,
         'approved' => DocumentStatus.approved,
         'paid' => DocumentStatus.paid,
+        'paid_retention' => DocumentStatus.paidRetention,
         _ => DocumentStatus.draft,
       };
 }

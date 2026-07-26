@@ -4,7 +4,6 @@ import 'package:printing/printing.dart';
 import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
-import '../services/oci_storage.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
@@ -39,6 +38,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   List<Client> _clients = [];
   Client? _selectedClient;
   List<Project> _projects = [];
+  Organization? _org;
 
   @override
   void initState() {
@@ -81,13 +81,14 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   Future<void> _loadOrg() async {
     try {
       final org = await Database.getOrganization();
-      if (org != null && org.bankDetails.isNotEmpty) {
-        final defaultBankDetails = "Account Name: NIKITH NOVA TECHNICAL SERVICES LLC\nAccount No: 144622145200011\nIBAN: AE62 0030 0144 6221 4920 001\nBank Name: Abu Dhabi Commercial Bank (ADCB)\nSWIFT CODE: ADCBAEAA";
-        if (_inv.bankDetails == defaultBankDetails || _inv.bankDetails.isEmpty) {
-          setState(() {
+      if (org != null) {
+        setState(() {
+          _org = org;
+          final defaultBankDetails = "Account Name: NIKITH NOVA TECHNICAL SERVICES LLC\nAccount No: 144622145200011\nIBAN: AE62 0030 0144 6221 4920 001\nBank Name: Abu Dhabi Commercial Bank (ADCB)\nSWIFT CODE: ADCBAEAA";
+          if (_inv.bankDetails == defaultBankDetails || _inv.bankDetails.isEmpty) {
             _inv.bankDetails = org.bankDetails;
-          });
-        }
+          }
+        });
       }
     } catch (_) {}
   }
@@ -108,7 +109,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       if (!mounted) return;
       setState(() {
         _clients = list;
-        if (_existingId != null && widget.doc?.clientId != null) {
+        if (widget.doc?.clientId != null) {
           final match = _clients.where((c) => c.id == widget.doc!.clientId);
           if (match.isNotEmpty) {
             _selectedClient = match.first;
@@ -214,19 +215,11 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       final org = await Database.getOrganization() ?? Organization();
       final bytes = await PdfService.invoice(org, _inv);
 
-      // 3. Upload to OCI
-      final key = OciStorage.keyFor(
-        orgId: Session.requireOrgId(),
-        kind: 'invoice',
-        reference: _number.text.trim(),
+      // 3. Store the rendered PDF through the authenticated backend.
+      final uploaded = await Database.uploadDocumentPdf(
+        _existingId!, bytes, '${_inv.invoiceNumber}.pdf',
       );
-      await OciStorage.upload(key: key, bytes: bytes);
-      _storageKey = key;
-
-      // 4. Update storage_key in DB
-      doc.storageKey = key;
-      doc.id = _existingId;
-      await Database.updateDocument(doc);
+      _storageKey = uploaded.storageKey;
 
       // 5. Open locally
       final path =
@@ -331,7 +324,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  'Total: \$${_inv.total.toStringAsFixed(2)}',
+                  'Total: ${_org?.currency ?? '₹'}${_inv.total.toStringAsFixed(2)}',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     color: AppTheme.text,
@@ -340,7 +333,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                 ),
                 if (_inv.retentionPercent > 0)
                   Text(
-                    'Net Due: \$${(_inv.total - _inv.retentionAmount).toStringAsFixed(2)}',
+                    'Net Due: ${_org?.currency ?? '₹'}${(_inv.total - _inv.retentionAmount).toStringAsFixed(2)}',
                     style: const TextStyle(
                       color: Colors.green,
                       fontSize: 10,
@@ -410,6 +403,11 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                                 value: p.id,
                                 child: Text(p.name),
                               )),
+                          if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
+                            DropdownMenuItem<int?>(
+                              value: _inv.projectId,
+                              child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project Profile (Loading...)'),
+                            ),
                         ],
                         onChanged: (pId) {
                           setState(() {
@@ -472,6 +470,11 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                                 value: c,
                                 child: Text('${c.name} (${c.contactName})'),
                               )),
+                          if (_selectedClient != null && !_clients.any((c) => c.id == _selectedClient!.id))
+                            DropdownMenuItem<Client?>(
+                              value: _selectedClient,
+                              child: Text('${_selectedClient!.name} (Loading...)'),
+                            ),
                         ],
                         onChanged: (c) {
                           setState(() {
@@ -604,12 +607,17 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                           border: OutlineInputBorder(),
                           contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         ),
-                        items: const [
-                          DropdownMenuItem(value: 0.0, child: Text('No Retention (0%)')),
-                          DropdownMenuItem(value: 5.0, child: Text('5% Retention')),
-                          DropdownMenuItem(value: 10.0, child: Text('10% Retention')),
-                          DropdownMenuItem(value: 15.0, child: Text('15% Retention')),
-                        ],
+                        items: () {
+                          final List<double> opts = [0.0, 5.0, 10.0, 15.0];
+                          if (!opts.contains(_inv.retentionPercent)) {
+                            opts.add(_inv.retentionPercent);
+                          }
+                          opts.sort();
+                          return opts.map((val) => DropdownMenuItem(
+                            value: val,
+                            child: Text(val == 0.0 ? 'No Retention (0%)' : '${val.toStringAsFixed(2)}% Retention'),
+                          )).toList();
+                        }(),
                         onChanged: (val) {
                           if (val != null) {
                             setState(() {
@@ -673,6 +681,7 @@ const _invoiceStatuses = [
   DocumentStatus.overdue,
   DocumentStatus.partiallyPaid,
   DocumentStatus.paid,
+  DocumentStatus.paidRetention,
 ];
 
 class _StatusDropdown extends StatelessWidget {
@@ -688,6 +697,7 @@ class _StatusDropdown extends StatelessWidget {
         DocumentStatus.partiallyPaid => const Color(0xFFFFF7ED),
         DocumentStatus.approved => const Color(0xFFECFDF5),
         DocumentStatus.paid => const Color(0xFFECFDF5),
+        DocumentStatus.paidRetention => const Color(0xFFF5F3FF),
       };
 
   Color get _fg => switch (value) {
@@ -698,6 +708,7 @@ class _StatusDropdown extends StatelessWidget {
         DocumentStatus.partiallyPaid => const Color(0xFFEA580C),
         DocumentStatus.approved => const Color(0xFF16A34A),
         DocumentStatus.paid => const Color(0xFF16A34A),
+        DocumentStatus.paidRetention => const Color(0xFF7C3AED),
       };
 
   @override

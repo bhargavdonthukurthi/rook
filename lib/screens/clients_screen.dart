@@ -433,7 +433,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
     double totalContracted = _projects.fold(0.0, (sum, p) => sum + p.contractValue);
     double totalBilled = _invoices.fold(0.0, (sum, inv) => sum + inv.total);
     double totalRetentionHeld = _invoices
-        .where((inv) => inv.retentionStatus == 'held')
+        .where((inv) => inv.status == DocumentStatus.paidRetention && inv.retentionStatus == 'held')
         .fold(0.0, (sum, inv) => sum + inv.retentionAmount);
     double totalOutstanding = _invoices.fold(0.0, (sum, inv) => sum + inv.balanceDue);
 

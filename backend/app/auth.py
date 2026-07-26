@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import bcrypt
+import jwt
+from fastapi import HTTPException, status
+
+from .settings import Settings
+from .turso import TursoPipelineClient
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def iso(value: datetime) -> str:
+    return value.isoformat()
+
+
+def hash_refresh_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def make_access_token(settings: Settings, user_id: int) -> str:
+    now = utcnow()
+    return jwt.encode({"sub": str(user_id), "type": "access", "iat": now, "exp": now + timedelta(minutes=settings.access_token_minutes)}, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+async def issue_tokens(settings: Settings, db: TursoPipelineClient, user_id: int) -> dict[str, str | int]:
+    refresh = secrets.token_urlsafe(48)
+    session_id = secrets.token_urlsafe(18)
+    expires = utcnow() + timedelta(days=settings.refresh_token_days)
+    await db.execute(
+        "INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+        [session_id, user_id, hash_refresh_token(refresh), iso(expires)],
+    )
+    return {"access_token": make_access_token(settings, user_id), "refresh_token": refresh, "token_type": "bearer", "expires_in": settings.access_token_minutes * 60, "session_id": session_id}
+
+
+async def authenticate_password(db: TursoPipelineClient, username: str, password: str) -> dict[str, Any] | None:
+    user = await db.one("SELECT * FROM users WHERE username = ? COLLATE NOCASE LIMIT 1", [username.strip()])
+    if not user or user.get("status") != "active" or not user.get("password_hash"):
+        return None
+    try:
+        valid = bcrypt.checkpw(password.encode("utf-8"), str(user["password_hash"]).encode("utf-8"))
+    except ValueError:
+        valid = False
+    if not valid:
+        return None
+    await db.execute("UPDATE users SET last_login_at = datetime('now') WHERE id = ?", [user["id"]])
+    return user
+
+
+def decode_access_token(settings: Settings, token: str) -> int:
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+        if payload.get("type") != "access":
+            raise jwt.InvalidTokenError("Not an access token")
+        return int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token") from exc
+
+
+async def rotate_refresh_token(settings: Settings, db: TursoPipelineClient, session_id: str, refresh_token: str) -> dict[str, str | int]:
+    session = await db.one("SELECT * FROM auth_sessions WHERE id = ?", [session_id])
+    if not session or session.get("revoked_at") or session.get("token_hash") != hash_refresh_token(refresh_token):
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+    expiry = datetime.fromisoformat(str(session["expires_at"]).replace("Z", "+00:00"))
+    if expiry <= utcnow():
+        await db.execute("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?", [session_id])
+        raise HTTPException(status_code=401, detail="Refresh token expired")
+    await db.execute("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?", [session_id])
+    return await issue_tokens(settings, db, int(session["user_id"]))

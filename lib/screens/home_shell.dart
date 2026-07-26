@@ -3,11 +3,12 @@ import '../main.dart' show auth;
 import '../theme/app_theme.dart';
 import 'clients_screen.dart';
 import 'dashboard_screen.dart';
+import 'doc_stamper_screen.dart';
 import 'employees_screen.dart';
 import 'invoice_list_screen.dart';
 import 'letters_screen.dart';
 import 'quote_list_screen.dart';
-import 'offer_letter_screen.dart';
+import 'payments_screen.dart';
 import 'projects_screen.dart';
 
 class HomeShellController extends InheritedWidget {
@@ -50,9 +51,10 @@ class _HomeShellState extends State<HomeShell> {
     const _NavItem('Clients', Icons.handshake_outlined, ClientsScreen()),
     const _NavItem('Quotes', Icons.request_quote_outlined, QuoteListScreen()),
     const _NavItem('Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
+    const _NavItem('Payments', Icons.payments_outlined, PaymentsScreen()),
     const _NavItem('Employees', Icons.people_alt_outlined, EmployeesScreen()),
-    const _NavItem('Offer Letter', Icons.mail_outline, OfferLetterScreen()),
     const _NavItem('Letters', Icons.description_outlined, LettersScreen()),
+    const _NavItem('Doc Stamper', Icons.approval_outlined, DocStamperScreen()),
   ];
 
   @override

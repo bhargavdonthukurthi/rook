@@ -407,6 +407,7 @@ class StatusBadge extends StatelessWidget {
         DocumentStatus.partiallyPaid => const Color(0xFFEA580C),
         DocumentStatus.approved => const Color(0xFF16A34A),
         DocumentStatus.paid => const Color(0xFF16A34A),
+        DocumentStatus.paidRetention => const Color(0xFF8B5CF6),
       };
 
     @override

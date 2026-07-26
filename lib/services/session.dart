@@ -7,6 +7,9 @@ class Session {
   static int? orgId;
   static String? role; // 'owner' | 'admin' | 'member' | 'viewer'
   static List<OrgRef> orgs = const [];
+  static String? accessToken;
+  static String? refreshToken;
+  static String? refreshSessionId;
 
   static bool get isSignedIn => user != null;
   static bool get hasOrg => orgId != null;
@@ -37,5 +40,8 @@ class Session {
     orgId = null;
     role = null;
     orgs = const [];
+    accessToken = null;
+    refreshToken = null;
+    refreshSessionId = null;
   }
 }

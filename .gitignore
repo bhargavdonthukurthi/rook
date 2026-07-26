@@ -1,0 +1,47 @@
+# Flutter / Dart tooling & dependencies
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+
+# Platform specific generated & ephemeral files
+/android/local.properties
+/android/.gradle/
+/ios/Pods/
+/ios/.symlinks/
+/ios/Flutter/Flutter.framework
+/ios/Flutter/Flutter.podspec
+/linux/flutter/ephemeral/
+/macos/Flutter/ephemeral/
+/windows/flutter/ephemeral/
+
+# Backend (Python / FastAPI)
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+backend/.env
+backend/.env.*
+backend/.venv/
+backend/.venv*/
+backend/**/__pycache__/
+backend/.pytest_cache/
+
+# IDE & Editor files
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+*.swp
+
+# OS & Environment temp files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.agents/
+

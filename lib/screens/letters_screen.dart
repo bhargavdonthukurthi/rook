@@ -3,11 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
-import '../services/oci_storage.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
-import '../services/turso_client.dart';
 import '../widgets/common.dart';
 
 class LettersScreen extends StatefulWidget {
@@ -178,7 +176,7 @@ class _LettersScreenState extends State<LettersScreen> {
                                   tooltip: 'Download / View PDF',
                                   onPressed: () async {
                                     try {
-                                      final bytes = await OciStorage.download(item.storageKey!);
+                                      final bytes = await Database.downloadLetterPdf(item.id!);
                                       final path = await PdfSaver.saveAndOpen(
                                           bytes, '${item.letterType}_${item.id}.pdf');
                                       if (context.mounted) {
@@ -407,13 +405,10 @@ class _LettersScreenState extends State<LettersScreen> {
       final org = _org ?? Organization(name: _company.text);
       final bytes = await PdfService.letter(org, _type, data);
       
-      // 2. Upload to OCI Storage
+      // 2. Archive the rendered PDF through the authenticated API.
       final safe = _employee.text.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final ociKey = '${Session.requireOrgId()}/letters/${_type.name}_${safe}_$timestamp.pdf';
-      await OciStorage.upload(key: ociKey, bytes: bytes);
 
-      // 3. Save LetterRecord to Database
+      // 3. Save LetterRecord and optional employee attachment atomically.
       final letter = LetterRecord(
         orgId: Session.requireOrgId(),
         employeeId: _selectedEmployee?.id,
@@ -425,19 +420,12 @@ class _LettersScreenState extends State<LettersScreen> {
         signatoryTitle: 'Human Resources',
         details: _details.text,
         metaJson: jsonEncode(data),
-        storageKey: ociKey,
       );
-      await Database.createLetter(letter);
+      await Database.uploadLetter(
+        letter: letter, pdfBytes: bytes, filename: '${_type.name}_$safe.pdf',
+      );
 
-      // 4. Also add it as attachment to employee if selected
-      if (_selectedEmployee != null && _selectedEmployee!.id != null) {
-        await TursoClient.execute('''
-          INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes)
-          VALUES (?, 'employee', ?, ?, 'application/pdf', ?, ?)
-        ''', [Session.requireOrgId(), _selectedEmployee!.id, '${_type.name}_$safe.pdf', bytes.length, bytes]);
-      }
-
-      // 5. Save and open locally
+      // 4. Save and open locally
       final path = await PdfSaver.saveAndOpen(bytes, '${_type.name}_$safe.pdf');
       if (!mounted) return;
       showSnack(context, 'Letter generated, saved in history & saved to $path');

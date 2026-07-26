@@ -6,6 +6,7 @@ import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import 'invoice_form_screen.dart';
+import 'invoice_detail_screen.dart';
 
 class ProjectsScreen extends StatefulWidget {
   const ProjectsScreen({super.key});
@@ -291,6 +292,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       setState(() {});
                     },
                     onInvoice: () => _generateMilestoneInvoice(m),
+                    onViewInvoice: () => setState(() {}),
                     onDelete: () async {
                       await Database.deleteMilestone(m.id!);
                       setState(() {});
@@ -383,7 +385,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       future: Database.listDocuments('invoice'),
       builder: (context, snap) {
         final all = snap.data ?? [];
-        final list = all.where((d) => d.projectId == pId && d.retentionPercent > 0).toList();
+        final list = all.where((d) => d.projectId == pId && d.retentionPercent > 0 && (d.status == DocumentStatus.paidRetention || d.status == DocumentStatus.paid)).toList();
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -854,6 +856,7 @@ class _MilestoneTile extends StatelessWidget {
   final ProjectMilestone milestone;
   final ValueChanged<String> onStatusChange;
   final VoidCallback onInvoice;
+  final VoidCallback onViewInvoice;
   final VoidCallback onDelete;
   final String currencySymbol;
 
@@ -861,6 +864,7 @@ class _MilestoneTile extends StatelessWidget {
     required this.milestone,
     required this.onStatusChange,
     required this.onInvoice,
+    required this.onViewInvoice,
     required this.onDelete,
     required this.currencySymbol,
   });
@@ -895,22 +899,46 @@ class _MilestoneTile extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: milestone.status == 'Invoiced'
-                            ? const Color(0xFFF3F4F6)
-                            : (milestone.status == 'Approved' ? const Color(0xFFD1FAE5) : const Color(0xFFDBEAFE)),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        milestone.status,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                    InkWell(
+                      onTap: milestone.status == 'Invoiced' && milestone.invoiceId != null
+                          ? () async {
+                              final doc = await Database.getDocument(milestone.invoiceId!);
+                              if (doc != null && context.mounted) {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(builder: (_) => InvoiceDetailScreen(doc: doc)),
+                                );
+                                onViewInvoice();
+                              }
+                            }
+                          : null,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
                           color: milestone.status == 'Invoiced'
-                              ? AppTheme.muted
-                              : (milestone.status == 'Approved' ? const Color(0xFF065F46) : const Color(0xFF1E40AF)),
+                              ? const Color(0xFFF3F4F6)
+                              : (milestone.status == 'Approved' ? const Color(0xFFD1FAE5) : const Color(0xFFDBEAFE)),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              milestone.status,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: milestone.status == 'Invoiced'
+                                    ? AppTheme.muted
+                                    : (milestone.status == 'Approved' ? const Color(0xFF065F46) : const Color(0xFF1E40AF)),
+                              ),
+                            ),
+                            if (milestone.status == 'Invoiced' && milestone.invoiceId != null) ...[
+                              const SizedBox(width: 4),
+                              Icon(Icons.open_in_new, size: 10, color: AppTheme.muted),
+                            ],
+                          ],
                         ),
                       ),
                     ),

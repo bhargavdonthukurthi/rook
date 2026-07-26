@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -6,10 +7,9 @@ import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
 import '../services/pdf_saver.dart';
-import '../services/session.dart';
-import '../services/turso_client.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../services/session.dart';
 
 class EmployeesScreen extends StatefulWidget {
   const EmployeesScreen({super.key});
@@ -740,14 +740,7 @@ class AttachmentStore {
   static const int maxFileBytes = 5 * 1024 * 1024;
 
   static Future<List<Attachment>> list(String ownerType, int ownerId) async {
-    final orgId = Session.requireOrgId();
-    final rows = await TursoClient.query('''
-      SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at
-        FROM attachments
-       WHERE org_id = ? AND owner_type = ? AND owner_id = ?
-       ORDER BY created_at DESC, id DESC
-    ''', [orgId, ownerType, ownerId]);
-    return rows.map(Attachment.fromRow).toList();
+    return Database.listAttachments(ownerType, ownerId);
   }
 
   static Future<Attachment> add({
@@ -757,34 +750,18 @@ class AttachmentStore {
     required String mimeType,
     required Uint8List bytes,
   }) async {
-    final orgId = Session.requireOrgId();
-    final (_, id) = await TursoClient.execute('''
-      INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    ''', [orgId, ownerType, ownerId, filename, mimeType, bytes.length, bytes]);
-    return Attachment(
-      id: id, ownerType: ownerType, ownerId: ownerId,
-      filename: filename, mimeType: mimeType, sizeBytes: bytes.length,
+    return Database.addAttachment(
+      ownerType: ownerType,
+      ownerId: ownerId,
+      filename: filename,
+      mimeType: mimeType,
+      bytes: bytes,
     );
   }
 
-  static Future<Uint8List> getBytes(int id) async {
-    final orgId = Session.requireOrgId();
-    final rows = await TursoClient.query(
-        'SELECT bytes FROM attachments WHERE org_id = ? AND id = ?',
-        [orgId, id]);
-    if (rows.isEmpty) throw Exception('Attachment not found');
-    final bytes = rows.first['bytes'];
-    if (bytes is Uint8List) return bytes;
-    if (bytes is List<int>) return Uint8List.fromList(bytes);
-    return Uint8List(0);
-  }
+  static Future<Uint8List> getBytes(int id) => Database.getAttachmentBytes(id);
 
-  static Future<void> delete(int id) async {
-    final orgId = Session.requireOrgId();
-    await TursoClient.execute(
-        'DELETE FROM attachments WHERE org_id = ? AND id = ?', [orgId, id]);
-  }
+  static Future<void> delete(int id) => Database.deleteAttachment(id);
 
   static String guessMime(String? ext) {
     switch (ext?.toLowerCase()) {
@@ -837,9 +814,16 @@ class _AttachmentsListState extends State<_AttachmentsList> {
     );
     if (result == null || result.files.isEmpty) return;
     final file = result.files.first;
-    final bytes = file.bytes;
+    Uint8List? bytes = file.bytes;
+    if (bytes == null && file.path != null) {
+      try {
+        bytes = File(file.path!).readAsBytesSync();
+      } catch (e) {
+        debugPrint('[Attachment] Failed to read bytes from path: $e');
+      }
+    }
     if (bytes == null) {
-      if (mounted) showSnack(context, 'Could not read file');
+      if (mounted) showSnack(context, 'Could not read file data');
       return;
     }
     if (bytes.length > AttachmentStore.maxFileBytes) {

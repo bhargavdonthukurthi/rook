@@ -2,11 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/database.dart';
-import '../services/oci_storage.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
-import '../services/turso_client.dart';
 import '../widgets/common.dart';
 
 class OfferLetterScreen extends StatefulWidget {
@@ -259,13 +257,10 @@ class _OfferLetterScreenState extends State<OfferLetterScreen> {
           Organization(name: _o.companyName, address: _o.companyAddress);
       final bytes = await PdfService.offerLetter(org, _o);
       
-      // 2. Upload to OCI Storage
+      // 2. Archive through FastAPI; OCI credentials remain server-side.
       final safe = _o.candidateName.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final ociKey = '${Session.requireOrgId()}/letters/offer_${safe}_$timestamp.pdf';
-      await OciStorage.upload(key: ociKey, bytes: bytes);
-      
-      // 3. Save LetterRecord to Database
+
+      // 3. Save the letter and optional employee attachment in the API.
       final letter = LetterRecord(
         orgId: Session.requireOrgId(),
         employeeId: _selectedEmployee?.id,
@@ -284,19 +279,10 @@ class _OfferLetterScreenState extends State<OfferLetterScreen> {
           'startDate': _o.startDate.toIso8601String(),
           'salary': _o.salary,
         }),
-        storageKey: ociKey,
       );
-      await Database.createLetter(letter);
+      await Database.uploadLetter(letter: letter, pdfBytes: bytes, filename: 'offer_$safe.pdf');
 
-      // 4. Also add it as attachment to employee if selected
-      if (_selectedEmployee != null && _selectedEmployee!.id != null) {
-        await TursoClient.execute('''
-          INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes)
-          VALUES (?, 'employee', ?, ?, 'application/pdf', ?, ?)
-        ''', [Session.requireOrgId(), _selectedEmployee!.id, 'offer_$safe.pdf', bytes.length, bytes]);
-      }
-
-      // 5. Save and open locally
+      // 4. Save and open locally
       final path = await PdfSaver.saveAndOpen(bytes, 'offer_$safe.pdf');
       if (!mounted) return;
       showSnack(context, 'Offer letter generated, saved in history & saved to $path');

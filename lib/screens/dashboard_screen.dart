@@ -74,7 +74,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         totalInvoiced = finalizedInvoices.fold<double>(0.0, (sum, d) => sum + d.total);
         totalOutstanding = finalizedInvoices.fold<double>(0.0, (sum, d) => sum + d.balanceDue);
         totalRetentionLocked = finalizedInvoices
-            .where((d) => d.retentionStatus == 'held')
+            .where((d) => d.status == DocumentStatus.paidRetention && d.retentionStatus == 'held')
             .fold<double>(0.0, (sum, d) => sum + d.retentionAmount);
       }
 
@@ -1500,27 +1500,27 @@ class _QuickActionsPanel extends StatelessWidget {
             icon: Icons.person_add_alt_1_outlined,
             iconColor: const Color(0xFF4F46E5),
             bgColor: const Color(0xFFEEF2FF),
-            targetTab: 5,
-          ),
-          const SizedBox(height: 12),
-          _actionTile(
-            context,
-            label: 'Create Offer Letter',
-            desc: 'Draft and email formal job offers',
-            icon: Icons.mail_outline,
-            iconColor: const Color(0xFF059669),
-            bgColor: const Color(0xFFECFDF5),
             targetTab: 6,
           ),
           const SizedBox(height: 12),
           _actionTile(
             context,
             label: 'Generate Letters',
-            desc: 'Create HR/warning/warning/promo letters',
+            desc: 'Create HR/warning/promo letters',
             icon: Icons.description_outlined,
             iconColor: const Color(0xFF2563EB),
             bgColor: const Color(0xFFEFF6FF),
             targetTab: 7,
+          ),
+          const SizedBox(height: 12),
+          _actionTile(
+            context,
+            label: 'Stamp & Sign Doc',
+            desc: 'Upload document and drag-and-drop stamp/sign',
+            icon: Icons.approval_outlined,
+            iconColor: const Color(0xFF059669),
+            bgColor: const Color(0xFFECFDF5),
+            targetTab: 8,
           ),
         ],
       ),
