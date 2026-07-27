@@ -70,21 +70,14 @@ jobs:
           # Create target app directory on VM
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build"
 
-          # Sync backend source code
-          rsync -avz -e "ssh -p $SSH_PORT" --delete \
-            --exclude='.env' \
-            --exclude='__pycache__' \
-            --exclude='.pytest_cache' \
-            --exclude='.venv' \
-            backend/ $SSH_USER@$SSH_HOST:~/rook/backend/
+          # Transfer backend source code using tar over SSH
+          tar -czf - --exclude='.env' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
 
-          # Sync Flutter Web build artifact
-          rsync -avz -e "ssh -p $SSH_PORT" --delete \
-            build/web/ $SSH_USER@$SSH_HOST:~/rook/web_build/
+          # Transfer Flutter Web build artifact using tar over SSH
+          tar -czf - -C build/web . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/web_build"
 
-          # Sync root docker-compose.yml and nginx.conf
-          rsync -avz -e "ssh -p $SSH_PORT" \
-            docker-compose.yml nginx.conf $SSH_USER@$SSH_HOST:~/rook/
+          # Transfer root docker-compose.yml and nginx.conf using scp
+          scp -P $SSH_PORT docker-compose.yml nginx.conf $SSH_USER@$SSH_HOST:~/rook/
 
           # Safely write multiline backend environment secrets (handles multiple lines, quotes & $ symbols)
           B64_ENV=$(echo "$BACKEND_ENV" | base64 -w 0)
