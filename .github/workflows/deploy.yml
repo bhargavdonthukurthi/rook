@@ -83,5 +83,8 @@ jobs:
           B64_ENV=$(echo "$BACKEND_ENV" | base64 -w 0)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env"
 
+          # Verify Docker is available and user has permissions
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "which docker && docker --version && docker compose version"
+
           # Run Docker Compose natively on the Oracle Ampere ARM64 VM
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose up -d --build"
