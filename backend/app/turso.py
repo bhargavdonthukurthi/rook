@@ -4,6 +4,7 @@ import base64
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+from fastapi import HTTPException, status
 import httpx
 
 from .settings import Settings
@@ -30,7 +31,7 @@ class TursoPipelineClient:
         raw_url = settings.turso_url.strip()
         if raw_url.startswith("libsql://"):
             raw_url = "https://" + raw_url.removeprefix("libsql://")
-        self.endpoint = raw_url.rstrip("/") + "/v2/pipeline"
+        self.endpoint = (raw_url.rstrip("/") + "/v2/pipeline") if raw_url else ""
         self.token = settings.turso_auth_token
         self._client = client or httpx.AsyncClient(timeout=30.0)
         self._owns_client = client is None
@@ -45,10 +46,10 @@ class TursoPipelineClient:
 
     async def query(self, sql: str, args: Iterable[Any] = ()) -> list[dict[str, Any]]:
         result = await self._request(sql, list(args))
-        columns = [column["name"] for column in result.get("cols", [])]
+        columns = [column["name"] for column in (result.get("cols") or [])]
         return [
             {columns[index]: self._decode_value(value) for index, value in enumerate(row)}
-            for row in result.get("rows", [])
+            for row in (result.get("rows") or [])
         ]
 
     async def one(self, sql: str, args: Iterable[Any] = ()) -> dict[str, Any] | None:
@@ -75,12 +76,19 @@ class TursoPipelineClient:
         results = await self._post([
             {"type": "execute", "stmt": {"sql": sql, "args": [self._encode_arg(arg) for arg in args]}}
         ])
+        if not results:
+            return {}
         response = results[0].get("response", {})
-        return response.get("result", {})
+        if not isinstance(response, dict):
+            return {}
+        return response.get("result") or {}
 
     async def _post(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not self.configured:
-            raise TursoError("Turso is not configured")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Turso database is not configured. Please set TURSO_URL and TURSO_AUTH_TOKEN in environment or backend/.env",
+            )
         response = await self._client.post(
             self.endpoint,
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
@@ -94,6 +102,7 @@ class TursoPipelineClient:
             if result.get("type") == "error":
                 raise TursoError(str(result.get("error")))
         return results[:-1] if results and results[-1].get("type") == "ok" else results
+
 
     @staticmethod
     def _encode_arg(value: Any) -> dict[str, Any]:

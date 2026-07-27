@@ -1,6 +1,10 @@
 import 'package:flutter/foundation.dart';
 
 class Config {
+  static const String tursoUrl = 'libsql://business-saas-test-bhargavdonthukurthi.aws-ap-south-1.turso.io';
+  static const String tursoToken =
+      'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3ODUwODQ2NjMsImlkIjoiMDE5ZTkxZjUtYjUwMS03NzE5LTgzMDMtYTc3ZjliMWNkMTdkIiwia2lkIjoibUpKZjA4WkRXOEx4YU4tQzBBZl91NTNUM2hvc0FCOUtWVlFPSUJUZ3FfUSIsInJpZCI6IjYxYzc3ZjliLTE4ZTEtNGY1Zi1iYjc5LTM2OWU4NjlkODk0YyJ9.LaduKkNXOEgDidAF3yfiBcg40nTgcBFOGR0bHBVUfjL8uUk3ul11tiMZ1RPYKKD2mzJGDEBDZFna9aLV0yvhDA';
+
   /// The only service endpoint the client needs. Set with
   /// `--dart-define=ROOK_API_URL=https://api.example.com` for each build.
   static String get apiBaseUrl {

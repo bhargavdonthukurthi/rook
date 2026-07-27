@@ -118,9 +118,10 @@ async def migrate(db: TursoPipelineClient) -> None:
         except Exception:
             pass
         await db.execute("INSERT INTO schema_migrations (version) VALUES (3)")
-    if 3 not in versions:
+    if 4 not in versions:
         await db.execute('''CREATE TABLE IF NOT EXISTS oauth_codes (
             id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL,
             expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )''')
-        await db.execute("INSERT INTO schema_migrations (version) VALUES (3)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (4)")
+

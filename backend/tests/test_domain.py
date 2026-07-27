@@ -23,3 +23,21 @@ def test_custom_table_subtotal_uses_configured_amount_column() -> None:
     encoded, subtotal = document_item_json(payload)
     assert subtotal == 125
     assert json.loads(encoded)["isCustomTable"] is True
+
+
+import pytest
+from fastapi import HTTPException
+from app.settings import Settings
+from app.turso import TursoPipelineClient
+
+
+@pytest.mark.asyncio
+async def test_turso_client_raises_503_when_unconfigured() -> None:
+    settings = Settings(turso_url="", turso_auth_token="")
+    client = TursoPipelineClient(settings)
+    assert not client.configured
+    with pytest.raises(HTTPException) as exc_info:
+        await client.query("SELECT 1")
+    assert exc_info.value.status_code == 503
+    await client.close()
+
