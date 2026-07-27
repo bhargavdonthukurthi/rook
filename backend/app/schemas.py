@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class APIModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LoginRequest(APIModel):
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class RefreshRequest(APIModel):
+    session_id: str
+    refresh_token: str
+
+
+class LogoutRequest(APIModel):
+    session_id: str
+
+
+class OAuthCodeExchange(APIModel):
+    code: str
+
+
+class OrganizationPayload(APIModel):
+    name: str = Field(min_length=1, max_length=255)
+    tagline: str = ""
+    industry: str = ""
+    address: str = ""
+    phone: str = ""
+    email: str = ""
+    website: str = ""
+    tax_id: str = ""
+    registration_number: str = ""
+    founded_year: str = ""
+    company_size: str = ""
+    logo_url: str = ""
+    stamp_url: str = ""
+    signature_url: str = ""
+    bank_details: str = ""
+    currency: str = "₹"
+
+
+class EmployeePayload(APIModel):
+    name: str = Field(min_length=1)
+    email: str = ""
+    phone: str = ""
+    role: str = ""
+    department: str = ""
+    salary: float = 0
+    joining_date: str
+    status: str = "Active"
+    nationality: str = ""
+    national_id: str = ""
+    passport_number: str = ""
+    date_of_birth: str | None = None
+    passport_expiry: str | None = None
+
+
+class ClientPayload(APIModel):
+    name: str = Field(min_length=1)
+    contact_name: str = ""
+    email: str = ""
+    phone: str = ""
+    address: str = ""
+    industry: str = ""
+    website: str = ""
+    notes: str = ""
+    status: str = "Active"
+
+
+class ProjectPayload(APIModel):
+    client_id: int | None = None
+    name: str = Field(min_length=1)
+    tagline: str = ""
+    contract_value: float = 0
+    status: str = "Active"
+    start_date: str
+    end_date: str | None = None
+
+
+class MilestonePayload(APIModel):
+    title: str = ""
+    billing_percentage: float = 0
+    amount: float = 0
+    status: str = "Pending"
+    invoice_id: int | None = None
+
+
+class ExpensePayload(APIModel):
+    type: str = "Labor"
+    description: str = ""
+    amount: float = 0
+    date_logged: str
+
+
+class LineItemPayload(APIModel):
+    description: str = ""
+    quantity: float = 1
+    unit_price: float = 0
+    type: Literal["standard", "flatFee", "descriptionOnly"] = "standard"
+
+
+class CustomTablePayload(APIModel):
+    headers: list[str] = Field(min_length=1)
+    rows: list[list[str]]
+    amount_column_index: int | None = None
+
+
+class DocumentPayload(APIModel):
+    client_id: int | None = None
+    project_id: int | None = None
+    kind: Literal["quote", "invoice"]
+    reference: str = ""
+    recipient: str = ""
+    client_email: str = ""
+    client_address: str = ""
+    status: str = "draft"
+    issue_date: str
+    due_date: str | None = None
+    notes: str = ""
+    tax_percent: float = Field(default=0, ge=0)
+    items: list[LineItemPayload] = Field(default_factory=list)
+    custom_table: CustomTablePayload | None = None
+    project: str = ""
+    payment_terms: str = ""
+    bank_details: str = ""
+    pdf_layout: str = "letterhead"
+    retention_percent: float = Field(default=0, ge=0, le=100)
+    retention_release_date: str | None = None
+    retention_status: str = "held"
+
+
+class PaymentPayload(APIModel):
+    amount: float = Field(gt=0)
+    payment_date: str
+    method: str = "Bank Transfer"
+    notes: str = ""
+
+
+class LetterPayload(APIModel):
+    employee_id: int | None = None
+    candidate_name: str = ""
+    letter_type: str = Field(min_length=1)
+    issue_date: str
+    subject: str = ""
+    signatory_name: str = ""
+    signatory_title: str = ""
+    details: str = ""
+    meta_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class MemberInvitePayload(APIModel):
+    username: str = Field(min_length=1)
+    email: str
+    display_name: str
+    password: str = Field(min_length=8)
+    role: Literal["admin", "member", "viewer"]
+
+
+class StatusPayload(APIModel):
+    status: Literal["draft", "open", "pending_approval", "overdue", "partially_paid", "approved", "paid", "paid_retention"]

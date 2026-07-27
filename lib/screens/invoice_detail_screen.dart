@@ -1,0 +1,878 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:printing/printing.dart';
+import '../models/models.dart';
+import '../services/database.dart';
+import '../services/pdf_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/common.dart';
+import 'invoice_form_screen.dart';
+import 'invoice_list_screen.dart' show StatusBadge;
+
+/// Statuses where the invoice content can still be edited.
+const _editableStatuses = {DocumentStatus.draft, DocumentStatus.open};
+
+const _invoiceStatuses = [
+  DocumentStatus.draft,
+  DocumentStatus.pendingApproval,
+  DocumentStatus.approved,
+  DocumentStatus.overdue,
+  DocumentStatus.partiallyPaid,
+  DocumentStatus.paid,
+  DocumentStatus.paidRetention,
+];
+
+class InvoiceDetailScreen extends StatefulWidget {
+  final Document doc;
+  const InvoiceDetailScreen({super.key, required this.doc});
+
+  @override
+  State<InvoiceDetailScreen> createState() => _InvoiceDetailScreenState();
+}
+
+class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
+  late Document _doc;
+  bool _didChange = false;
+  bool _statusBusy = false;
+  List<InvoicePayment> _payments = [];
+
+  bool get _canEdit => _editableStatuses.contains(_doc.status);
+
+  Organization? _org;
+
+  @override
+  void initState() {
+    super.initState();
+    _doc = widget.doc;
+    _loadOrg();
+    _loadPayments();
+  }
+
+  Future<void> _loadPayments() async {
+    if (_doc.id == null) return;
+    try {
+      final payments = await Database.getPaymentsForInvoice(_doc.id!);
+      if (mounted) {
+        setState(() {
+          _payments = payments;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _reloadDoc() async {
+    if (_doc.id == null) return;
+    try {
+      final fresh = await Database.getDocument(_doc.id!);
+      if (fresh != null && mounted) {
+        setState(() {
+          _doc = fresh;
+          _didChange = true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadOrg() async {
+    try {
+      final org = await Database.getOrganization();
+      if (mounted) {
+        setState(() => _org = org);
+      }
+    } catch (_) {}
+  }
+
+  Future<Uint8List> _buildPdf(PdfPageFormat format) async {
+    final org = await Database.getOrganization() ?? Organization();
+    return PdfService.invoice(org, _doc.toInvoice());
+  }
+
+  Future<void> _openEdit() async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InvoiceFormScreen(doc: _doc),
+        fullscreenDialog: true,
+      ),
+    );
+    if (changed == true) {
+      // Reload the latest version from DB
+      final fresh = await Database.getDocument(_doc.id!);
+      if (!mounted) return;
+      setState(() {
+        if (fresh != null) _doc = fresh;
+        _didChange = true;
+      });
+    }
+  }
+
+  Future<void> _changeStatus(DocumentStatus s) async {
+    setState(() => _statusBusy = true);
+    try {
+      await Database.updateDocumentStatus(_doc.id!, s);
+      setState(() {
+        _doc = Document(
+          id: _doc.id,
+          orgId: _doc.orgId,
+          kind: _doc.kind,
+          reference: _doc.reference,
+          clientName: _doc.clientName,
+          clientEmail: _doc.clientEmail,
+          clientAddress: _doc.clientAddress,
+          status: s,
+          issueDate: _doc.issueDate,
+          dueDate: _doc.dueDate,
+          notes: _doc.notes,
+          taxPercent: _doc.taxPercent,
+          items: _doc.items,
+          total: _doc.total,
+          balanceDue: _doc.balanceDue,
+          storageKey: _doc.storageKey,
+          createdByUserId: _doc.createdByUserId,
+          createdAt: _doc.createdAt,
+          updatedAt: DateTime.now(),
+        );
+        _didChange = true;
+      });
+      if (mounted) showSnack(context, 'Status → ${s.label}');
+    } catch (e) {
+      if (mounted) showSnack(context, 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _statusBusy = false);
+    }
+  }
+
+  Future<void> _showRecordPaymentDialog() async {
+    final totalPaid = _payments.fold<double>(0.0, (sum, p) => sum + p.amount);
+    final remainingCashExpected = (_doc.total - _doc.retentionAmount - totalPaid).clamp(0.0, _doc.total);
+    final defaultAmount = remainingCashExpected > 0 ? remainingCashExpected : (_doc.total - totalPaid);
+    final amountController = TextEditingController(text: defaultAmount.toStringAsFixed(2));
+    final notesController = TextEditingController();
+    DateTime selectedDate = DateTime.now();
+    String selectedMethod = 'Bank Transfer';
+
+    final methods = ['Bank Transfer', 'Cash', 'Check', 'Card', 'Other'];
+
+    await showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Record Payment'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: amountController,
+                    decoration: const InputDecoration(
+                      labelText: 'Amount Paid',
+                      hintText: 'Enter amount',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedMethod,
+                    decoration: const InputDecoration(labelText: 'Payment Method'),
+                    items: methods.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDialogState(() => selectedMethod = v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2030),
+                      );
+                      if (picked != null) {
+                        setDialogState(() => selectedDate = picked);
+                      }
+                    },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(labelText: 'Payment Date'),
+                      child: Text(DateFormat('yyyy-MM-dd').format(selectedDate)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesController,
+                    decoration: const InputDecoration(
+                      labelText: 'Notes / Reference',
+                      hintText: 'e.g. Check number or Bank TXID',
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    final amt = double.tryParse(amountController.text.trim());
+                    if (amt == null || amt <= 0) {
+                      showSnack(context, 'Please enter a valid payment amount');
+                      return;
+                    }
+                    final totalPaid = _payments.fold<double>(0.0, (sum, p) => sum + p.amount);
+                    final maxPayable = _doc.total - totalPaid;
+                    if (amt > maxPayable + 0.01) {
+                      showSnack(context, 'Payment amount cannot exceed the remaining invoice total');
+                      return;
+                    }
+
+                    try {
+                      await Database.recordPayment(
+                        invoiceId: _doc.id!,
+                        amount: amt,
+                        date: selectedDate,
+                        method: selectedMethod,
+                        notes: notesController.text.trim(),
+                      );
+                      await _reloadDoc();
+                      await _loadPayments();
+                      if (context.mounted) {
+                        Navigator.pop(context);
+                        showSnack(context, 'Payment recorded successfully');
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        showSnack(context, 'Error recording payment: $e');
+                      }
+                    }
+                  },
+                  child: const Text('Record'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _deletePayment(int paymentId) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Payment'),
+        content: const Text('Are you sure you want to delete this payment log? This will update the invoice balance due.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    try {
+      await Database.deletePayment(paymentId);
+      await _reloadDoc();
+      await _loadPayments();
+      if (mounted) {
+        showSnack(context, 'Payment deleted successfully');
+      }
+    } catch (e) {
+      if (mounted) {
+        showSnack(context, 'Error deleting payment: $e');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dateFmt = DateFormat('MMM d, yyyy');
+    final numFmt = NumberFormat.currency(symbol: _org?.currency ?? '₹', decimalDigits: 2);
+    final valFmt = NumberFormat.currency(symbol: '', decimalDigits: 2);
+
+    return Scaffold(
+      backgroundColor: AppTheme.bg,
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        titleSpacing: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, size: 20),
+          onPressed: () => Navigator.pop(context, _didChange),
+        ),
+        title: Row(children: [
+          Text(
+            _doc.reference,
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.text),
+          ),
+          const SizedBox(width: 12),
+          StatusBadge(status: _doc.status),
+        ]),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1),
+        ),
+        actions: [
+          // Status changer — always available
+          _statusBusy
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2)),
+                )
+              : _StatusMenu(
+                  current: _doc.status,
+                  onChanged: _changeStatus,
+                ),
+          const SizedBox(width: 8),
+          // Edit only for draft / open
+          if (_canEdit)
+            ElevatedButton.icon(
+              onPressed: _openEdit,
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('Edit'),
+            )
+          else
+            Tooltip(
+              message:
+                  'This invoice is ${_doc.status.label} and cannot be edited.',
+              child: OutlinedButton.icon(
+                onPressed: null,
+                icon: const Icon(Icons.lock_outline, size: 16),
+                label: const Text('Edit'),
+              ),
+            ),
+          if (_doc.status == DocumentStatus.approved ||
+              _doc.status == DocumentStatus.partiallyPaid ||
+              _doc.status == DocumentStatus.overdue ||
+              _doc.status == DocumentStatus.paidRetention) ...[
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _showRecordPaymentDialog,
+              icon: const Icon(Icons.payments_outlined, size: 16),
+              label: const Text('Record Payment'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+          const SizedBox(width: 16),
+        ],
+      ),
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Left panel: invoice meta + line items ──────────────────
+          SizedBox(
+            width: 500,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Status lock banner for non-editable statuses
+                  if (!_canEdit)
+                    _LockBanner(status: _doc.status),
+
+                  // Client info
+                  SectionCard(
+                    title: 'Invoice details',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _Field('Invoice #', _doc.reference),
+                        _Field('Issue date', dateFmt.format(_doc.issueDate)),
+                        if (_doc.dueDate != null)
+                          _Field('Due date', dateFmt.format(_doc.dueDate!),
+                              valueColor: _isOverdue ? const Color(0xFFDC2626) : null),
+                        _Field('Client', _doc.clientName),
+                        if (_doc.clientEmail.isNotEmpty)
+                          _Field('Email', _doc.clientEmail),
+                        if (_doc.clientAddress.isNotEmpty)
+                          _Field('Address', _doc.clientAddress),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Line items
+                  SectionCard(
+                    title: 'Line items',
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        if (_doc.isCustomTable && _doc.customTable != null) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            color: AppTheme.subtle,
+                            child: Row(
+                              children: [
+                                for (int i = 0; i < _doc.customTable!.headers.length; i++)
+                                  Expanded(
+                                    flex: i == 0 ? 4 : 2,
+                                    child: _TH(_doc.customTable!.headers[i].toUpperCase()),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          for (int rowIdx = 0; rowIdx < _doc.customTable!.rows.length; rowIdx++)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: Builder(
+                                builder: (context) {
+                                  final row = _doc.customTable!.rows[rowIdx];
+                                  final List<({String text, int columnIndex, int colSpan})> mergedCells = [];
+                                  int i = 0;
+                                  while (i < row.length) {
+                                    final text = row[i];
+                                    int span = 1;
+                                    int start = i;
+                                    while (i + 1 < row.length && row[i + 1] == '<<') {
+                                      span++;
+                                      i++;
+                                    }
+                                    mergedCells.add((text: text, columnIndex: start, colSpan: span));
+                                    i++;
+                                  }
+
+                                  int getFlexForSpan(int startIndex, int colSpan) {
+                                    int totalFlex = 0;
+                                    for (int i = startIndex; i < startIndex + colSpan; i++) {
+                                      totalFlex += (i == 0 ? 4 : 2);
+                                    }
+                                    return totalFlex;
+                                  }
+
+                                  bool isCellMergedAbove(int rIdx, int cIdx) {
+                                    if (rIdx <= 0 || rIdx >= _doc.customTable!.rows.length) return false;
+                                    final prevRow = _doc.customTable!.rows[rIdx - 1];
+                                    final currentRow = _doc.customTable!.rows[rIdx];
+                                    return cIdx < prevRow.length && cIdx < currentRow.length && currentRow[cIdx] == '^^';
+                                  }
+
+                                  return IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (final cell in mergedCells)
+                                          Expanded(
+                                            flex: getFlexForSpan(cell.columnIndex, cell.colSpan),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                              decoration: BoxDecoration(
+                                                border: Border(
+                                                  top: isCellMergedAbove(rowIdx, cell.columnIndex)
+                                                      ? BorderSide.none
+                                                      : BorderSide(color: AppTheme.border),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                cell.text == '^^' ? '' : cell.text,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: cell.columnIndex == _doc.customTable!.amountColumnIndex
+                                                      ? FontWeight.w600
+                                                      : FontWeight.normal,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                        ] else ...[
+                          // Header
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            color: AppTheme.subtle,
+                            child: const Row(children: [
+                              Expanded(flex: 4, child: _TH('DESCRIPTION')),
+                              Expanded(flex: 1, child: _TH('QTY')),
+                              Expanded(flex: 2, child: _TH('RATE')),
+                              Expanded(flex: 2, child: _TH('AMOUNT')),
+                            ]),
+                          ),
+                          for (final item in _doc.items)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                    top: BorderSide(color: AppTheme.border)),
+                              ),
+                              child: Row(children: [
+                                Expanded(
+                                    flex: 4,
+                                    child: Text(item.description,
+                                        style: const TextStyle(fontSize: 13))),
+                                Expanded(
+                                    flex: 1,
+                                    child: Text(
+                                        item.type == LineItemType.standard
+                                            ? item.quantity.toStringAsFixed(
+                                                item.quantity % 1 == 0 ? 0 : 2)
+                                            : '',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: AppTheme.muted))),
+                                Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                        item.type == LineItemType.standard
+                                            ? valFmt.format(item.unitPrice)
+                                            : '',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: AppTheme.muted))),
+                                Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                        item.type == LineItemType.descriptionOnly
+                                            ? ''
+                                            : valFmt.format(item.total),
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600))),
+                              ]),
+                            ),
+                        ],
+                        // Totals
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppTheme.subtle,
+                            border: Border(
+                                top: BorderSide(color: AppTheme.border)),
+                          ),
+                          child: Column(children: [
+                            _TotalRow('Subtotal',
+                                numFmt.format(_doc.subtotal)),
+                            if (_doc.taxPercent > 0)
+                              _TotalRow(
+                                  'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
+                                  numFmt.format(_doc.tax)),
+                            const SizedBox(height: 6),
+                            _TotalRow('Total', numFmt.format(_doc.total),
+                                bold: true),
+                            _TotalRow('Balance due',
+                                numFmt.format(_doc.balanceDue),
+                                bold: true,
+                                color: _doc.balanceDue > 0
+                                    ? const Color(0xFFDC2626)
+                                    : const Color(0xFF16A34A)),
+                          ]),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_doc.notes.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SectionCard(
+                      title: 'Notes',
+                      child: Text(_doc.notes,
+                          style: TextStyle(
+                              fontSize: 13, color: AppTheme.muted)),
+                    ),
+                  ],
+                  if (_payments.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SectionCard(
+                      title: 'Payment History',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final p in _payments) ...[
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '${p.method} - ${numFmt.format(p.amount)}',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                                    onPressed: () => _deletePayment(p.id!),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                  ),
+                                ],
+                              ),
+                              subtitle: Text(
+                                '${dateFmt.format(p.paymentDate)}${p.notes.isNotEmpty ? ' • ${p.notes}' : ''}',
+                                style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                              ),
+                            ),
+                            if (p != _payments.last) Divider(height: 1, color: AppTheme.border),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_doc.storageKey != null) ...[
+                    const SizedBox(height: 12),
+                    _OciChip(storageKey: _doc.storageKey!),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          // ── Right panel: live PDF preview ──────────────────────────
+          Expanded(
+            child: Container(
+              margin: const EdgeInsets.all(20),
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: PdfPreview(
+                key: ValueKey('${_doc.id}-${_doc.status.dbValue}'),
+                build: _buildPdf,
+                scrollViewDecoration: BoxDecoration(
+                  color: themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+                ),
+                pdfPreviewPageDecoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                useActions: false,
+                allowPrinting: true,
+                allowSharing: true,
+                canChangePageFormat: false,
+                canChangeOrientation: false,
+                pdfFileName: '${_doc.reference}.pdf',
+                loadingWidget: const Center(
+                    child: CircularProgressIndicator()),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool get _isOverdue {
+    if (_doc.dueDate == null) return false;
+    return _doc.dueDate!.isBefore(DateTime.now()) &&
+        _doc.status != DocumentStatus.paid;
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+//  Status change menu
+// ─────────────────────────────────────────────────────────
+
+class _StatusMenu extends StatelessWidget {
+  final DocumentStatus current;
+  final ValueChanged<DocumentStatus> onChanged;
+  const _StatusMenu({required this.current, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<DocumentStatus>(
+      tooltip: 'Change status',
+      initialValue: current,
+      itemBuilder: (_) => _invoiceStatuses
+          .where((s) => s != current)
+          .map((s) => PopupMenuItem(
+                value: s,
+                child: StatusBadge(status: s),
+              ))
+          .toList(),
+      onSelected: onChanged,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          border: Border.all(color: AppTheme.border),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('Change status',
+              style: TextStyle(fontSize: 13, color: AppTheme.muted)),
+          const SizedBox(width: 4),
+          Icon(Icons.expand_more, size: 16, color: AppTheme.muted),
+        ]),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+//  Lock banner
+// ─────────────────────────────────────────────────────────
+
+class _LockBanner extends StatelessWidget {
+  final DocumentStatus status;
+  const _LockBanner({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFFED7AA)),
+      ),
+      child: Row(children: [
+        const Icon(Icons.lock_outline, size: 16, color: Color(0xFFEA580C)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'This invoice is ${status.label} and cannot be edited. '
+            'Change the status to Draft or Open to enable editing.',
+            style: const TextStyle(
+                fontSize: 12, color: Color(0xFF9A3412)),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+//  Small helpers
+// ─────────────────────────────────────────────────────────
+
+class _Field extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? valueColor;
+  const _Field(this.label, this.value, {this.valueColor});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 90,
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppTheme.muted,
+                    fontWeight: FontWeight.w500)),
+          ),
+          Expanded(
+            child: Text(value,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: valueColor ?? AppTheme.text)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TH extends StatelessWidget {
+  final String t;
+  const _TH(this.t);
+  @override
+  Widget build(BuildContext context) => Text(t,
+      style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: AppTheme.muted,
+          letterSpacing: 0.5));
+}
+
+class _TotalRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool bold;
+  final Color? color;
+  const _TotalRow(this.label, this.value,
+      {this.bold = false, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label,
+              style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppTheme.muted,
+                  fontWeight:
+                      bold ? FontWeight.w600 : FontWeight.w400)),
+          Text(value,
+              style: TextStyle(
+                  fontSize: bold ? 14 : 12.5,
+                  fontWeight:
+                      bold ? FontWeight.w700 : FontWeight.w500,
+                  color: color ?? AppTheme.text)),
+        ],
+      ),
+    );
+  }
+}
+
+class _OciChip extends StatelessWidget {
+  final String storageKey;
+  const _OciChip({required this.storageKey});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+      ),
+      child: Row(children: [
+        const Icon(Icons.cloud_done_outlined,
+            size: 16, color: Color(0xFF16A34A)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            'Stored in OCI: $storageKey',
+            style: const TextStyle(
+                fontSize: 11, color: Color(0xFF166534)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ]),
+    );
+  }
+}

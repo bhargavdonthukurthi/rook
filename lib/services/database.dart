@@ -1,0 +1,323 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import '../models/models.dart';
+import 'api_client.dart';
+import 'session.dart';
+
+/// Screen-facing repository backed exclusively by the Rook API.
+///
+/// Its legacy method names keep existing widgets focused on UI while the
+/// server now owns authorization, tenant scoping, calculations, and storage.
+class Database {
+  static int _orgId() => Session.requireOrgId();
+  static String _orgPath() => '/organizations/${_orgId()}';
+
+  static List<Map<String, dynamic>> _rows(dynamic value) =>
+      (value as List<dynamic>).map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  static Map<String, dynamic> _row(dynamic value) => Map<String, dynamic>.from(value as Map);
+
+  static Map<String, dynamic> _organizationPayload(Organization value) => {
+        'name': value.name,
+        'tagline': value.tagline,
+        'industry': value.industry,
+        'address': value.address,
+        'phone': value.phone,
+        'email': value.email,
+        'website': value.website,
+        'tax_id': value.taxId,
+        'registration_number': value.registrationNumber,
+        'founded_year': value.foundedYear,
+        'company_size': value.companySize,
+        'logo_url': value.logoUrl,
+        'stamp_url': value.stampUrl,
+        'signature_url': value.signatureUrl,
+        'bank_details': value.bankDetails,
+        'currency': value.currency,
+      };
+
+  static Map<String, dynamic> _employeePayload(Employee value) => {
+        'name': value.name,
+        'email': value.email,
+        'phone': value.phone,
+        'role': value.role,
+        'department': value.department,
+        'salary': value.salary,
+        'joining_date': value.joiningDate.toIso8601String(),
+        'status': value.status,
+        'nationality': value.nationality,
+        'national_id': value.nationalId,
+        'passport_number': value.passportNumber,
+        'date_of_birth': value.dateOfBirth?.toIso8601String(),
+        'passport_expiry': value.passportExpiry?.toIso8601String(),
+      };
+
+  static Map<String, dynamic> _clientPayload(Client value) => {
+        'name': value.name,
+        'contact_name': value.contactName,
+        'email': value.email,
+        'phone': value.phone,
+        'address': value.address,
+        'industry': value.industry,
+        'website': value.website,
+        'notes': value.notes,
+        'status': value.status,
+      };
+
+  static Map<String, dynamic> _projectPayload(Project value) => {
+        'client_id': value.clientId,
+        'name': value.name,
+        'tagline': value.tagline,
+        'contract_value': value.contractValue,
+        'status': value.status,
+        'start_date': value.startDate.toIso8601String(),
+        'end_date': value.endDate?.toIso8601String(),
+      };
+
+  static Map<String, dynamic> _milestonePayload(ProjectMilestone value) => {
+        'title': value.title,
+        'billing_percentage': value.billingPercentage,
+        'amount': value.amount,
+        'status': value.status,
+        'invoice_id': value.invoiceId,
+      };
+
+  static Map<String, dynamic> _expensePayload(ProjectExpense value) => {
+        'type': value.type,
+        'description': value.description,
+        'amount': value.amount,
+        'date_logged': value.dateLogged.toIso8601String(),
+      };
+
+  static Map<String, dynamic> _documentPayload(Document value) {
+    final items = value.items
+        .map((item) => {
+              'description': item.description,
+              'quantity': item.quantity,
+              'unit_price': item.unitPrice,
+              'type': item.type.dbValue,
+            })
+        .toList();
+    final table = value.isCustomTable && value.customTable != null
+        ? {
+            'headers': value.customTable!.headers,
+            'rows': value.customTable!.rows,
+            'amount_column_index': value.customTable!.amountColumnIndex,
+          }
+        : null;
+    return {
+      'client_id': value.clientId,
+      'project_id': value.projectId,
+      'kind': value.kind,
+      'reference': value.reference,
+      'recipient': value.clientName,
+      'client_email': value.clientEmail,
+      'client_address': value.clientAddress,
+      'status': value.status.dbValue,
+      'issue_date': value.issueDate.toIso8601String(),
+      'due_date': value.dueDate?.toIso8601String(),
+      'notes': value.notes,
+      'tax_percent': value.taxPercent,
+      'items': items,
+      'custom_table': table,
+      'project': value.project,
+      'payment_terms': value.paymentTerms,
+      'bank_details': value.bankDetails,
+      'pdf_layout': value.pdfLayout,
+      'retention_percent': value.retentionPercent,
+      'retention_release_date': value.retentionReleaseDate?.toIso8601String(),
+      'retention_status': value.retentionStatus,
+    };
+  }
+
+  // -------------------- Organizations -------------------------------------
+
+  static Future<Organization> createOrg({required int ownerUserId, required Organization o}) async {
+    final saved = _row(await ApiClient.post('/organizations', body: _organizationPayload(o)));
+    return Organization.fromRow(saved);
+  }
+
+  static Future<Organization?> getOrganization() async {
+    if (Session.orgId == null) return null;
+    return Organization.fromRow(_row(await ApiClient.get(_orgPath())));
+  }
+
+  static Future<Organization> saveOrganization(Organization value) async =>
+      Organization.fromRow(_row(await ApiClient.put(_orgPath(), body: _organizationPayload(value))));
+
+  static Future<List<OrgRef>> listOrgsForUser(int _) async =>
+      _rows(await ApiClient.get('/organizations')).map(OrgRef.fromRow).toList();
+
+  // -------------------- Employees and attachments -------------------------
+
+  static Future<List<Employee>> listEmployees() async =>
+      _rows(await ApiClient.get('${_orgPath()}/employees')).map(Employee.fromRow).toList();
+
+  static Future<Employee> createEmployee(Employee value) async =>
+      Employee.fromRow(_row(await ApiClient.post('${_orgPath()}/employees', body: _employeePayload(value))));
+
+  static Future<Employee> updateEmployee(Employee value) async =>
+      Employee.fromRow(_row(await ApiClient.put('${_orgPath()}/employees/${value.id}', body: _employeePayload(value))));
+
+  static Future<void> deleteEmployee(int id) => ApiClient.delete('${_orgPath()}/employees/$id');
+
+  static Future<List<Attachment>> listAttachments(String ownerType, int ownerId) async {
+    if (ownerType != 'employee') throw UnsupportedError('Only employee attachments are supported');
+    return _rows(await ApiClient.get('${_orgPath()}/employees/$ownerId/attachments')).map(Attachment.fromRow).toList();
+  }
+
+  static Future<Attachment> addAttachment({
+    required String ownerType,
+    required int ownerId,
+    required String filename,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    if (ownerType != 'employee') throw UnsupportedError('Only employee attachments are supported');
+    return Attachment.fromRow(_row(await ApiClient.upload('${_orgPath()}/employees/$ownerId/attachments',
+        bytes: Uint8List.fromList(bytes), filename: filename, contentType: mimeType)));
+  }
+
+  static Future<Uint8List> getAttachmentBytes(int id) => ApiClient.download('${_orgPath()}/attachments/$id/content');
+  static Future<void> deleteAttachment(int id) => ApiClient.delete('${_orgPath()}/attachments/$id');
+
+  // -------------------- Clients -------------------------------------------
+
+  static Future<List<Client>> listClients() async =>
+      _rows(await ApiClient.get('${_orgPath()}/clients')).map(Client.fromRow).toList();
+  static Future<Client> createClient(Client value) async =>
+      Client.fromRow(_row(await ApiClient.post('${_orgPath()}/clients', body: _clientPayload(value))));
+  static Future<Client> updateClient(Client value) async =>
+      Client.fromRow(_row(await ApiClient.put('${_orgPath()}/clients/${value.id}', body: _clientPayload(value))));
+  static Future<void> deleteClient(int id) => ApiClient.delete('${_orgPath()}/clients/$id');
+
+  static Future<List<Document>> listDocumentsForClient(int clientId) async {
+    final query = {'kind': 'quote', 'client_id': '$clientId'};
+    final quotes = _rows(await ApiClient.get('${_orgPath()}/documents', query: query));
+    final invoices = _rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'invoice', 'client_id': '$clientId'}));
+    return [...quotes, ...invoices].map(Document.fromRow).toList();
+  }
+
+  // -------------------- Documents / invoices ------------------------------
+
+  static Future<DashboardStats> getStats() async {
+    if (Session.orgId == null) return const DashboardStats();
+    final response = _row(await ApiClient.get('${_orgPath()}/dashboard'));
+    final stats = _row(response['stats']);
+    return DashboardStats(employees: (stats['employees'] as num?)?.toInt() ?? 0,
+        quotes: (stats['quotes'] as num?)?.toInt() ?? 0, invoices: (stats['invoices'] as num?)?.toInt() ?? 0);
+  }
+
+  static Future<void> logDocument({required String kind, required String reference, required String recipient, required double total}) async {
+    final item = LineItem(description: 'Total', quantity: 1, unitPrice: total);
+    await createDocument(Document(orgId: _orgId(), kind: kind, reference: reference, clientName: recipient, items: [item]));
+  }
+
+  static Future<List<Document>> listDocuments(String kind) async =>
+      _rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': kind})).map(Document.fromRow).toList();
+  static Future<Document?> getDocument(int id) async {
+    try {
+      return Document.fromRow(_row(await ApiClient.get('${_orgPath()}/documents/$id')));
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+  static Future<Document> createDocument(Document value) async =>
+      Document.fromRow(_row(await ApiClient.post('${_orgPath()}/documents', body: _documentPayload(value))));
+  static Future<Document> updateDocument(Document value) async =>
+      Document.fromRow(_row(await ApiClient.put('${_orgPath()}/documents/${value.id}', body: _documentPayload(value))));
+  static Future<void> updateDocumentStatus(int id, DocumentStatus status) async =>
+      ApiClient.patch('${_orgPath()}/documents/$id/status', body: {'status': status.dbValue});
+  static Future<Document> uploadDocumentPdf(int id, List<int> bytes, String filename) async =>
+      Document.fromRow(_row(await ApiClient.upload('${_orgPath()}/documents/$id/pdf', bytes: Uint8List.fromList(bytes), filename: filename, contentType: 'application/pdf')));
+  static Future<Uint8List> downloadDocumentPdf(int id) => ApiClient.download('${_orgPath()}/documents/$id/pdf');
+
+  static InvoiceSummary computeInvoiceSummary(List<Document> invoices) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final in30 = today.add(const Duration(days: 30));
+    double outstanding = 0, dueToday = 0, due30 = 0, overdue = 0, totalDays = 0;
+    var paidCount = 0;
+    for (final invoice in invoices) {
+      if (invoice.status != DocumentStatus.paid && invoice.status != DocumentStatus.draft) {
+        outstanding += invoice.balanceDue;
+        final due = invoice.dueDate;
+        if (due != null) {
+          final date = DateTime(due.year, due.month, due.day);
+          if (date.isBefore(today)) overdue += invoice.balanceDue;
+          else if (date.isAtSameMomentAs(today)) dueToday += invoice.balanceDue;
+          else if (!date.isAfter(in30)) due30 += invoice.balanceDue;
+        }
+      }
+      if (invoice.status == DocumentStatus.paid) {
+        final days = invoice.updatedAt.difference(invoice.issueDate).inDays;
+        if (days >= 0) { totalDays += days; paidCount++; }
+      }
+    }
+    return InvoiceSummary(totalOutstanding: outstanding, dueToday: dueToday, dueWithin30Days: due30,
+        overdue: overdue, avgDaysToPay: paidCount == 0 ? 0 : totalDays / paidCount);
+  }
+
+  static Future<void> recordPayment({required int invoiceId, required double amount, required DateTime date, required String method, required String notes}) async {
+    await ApiClient.post('${_orgPath()}/invoices/$invoiceId/payments', body: {
+      'amount': amount, 'payment_date': date.toIso8601String(), 'method': method, 'notes': notes,
+    });
+  }
+  static Future<List<InvoicePayment>> getPaymentsForInvoice(int invoiceId) async =>
+      _rows(await ApiClient.get('${_orgPath()}/invoices/$invoiceId/payments')).map(InvoicePayment.fromRow).toList();
+  static Future<void> deletePayment(int paymentId) => ApiClient.delete('${_orgPath()}/payments/$paymentId');
+  static Future<List<Map<String, dynamic>>> getAllPayments() async => _rows(await ApiClient.get('${_orgPath()}/payments'));
+
+  // -------------------- Members / letters ---------------------------------
+
+  static Future<List<Map<String, dynamic>>> listMembers(int orgId) async => _rows(await ApiClient.get('/organizations/$orgId/members'));
+  static Future<int> inviteUser({required int orgId, required String username, required String email, required String displayName, required String password, required String role, required int invitedBy}) async {
+    final row = _row(await ApiClient.post('/organizations/$orgId/members', body: {
+      'username': username, 'email': email, 'display_name': displayName, 'password': password, 'role': role,
+    }));
+    return (row['id'] as num).toInt();
+  }
+  static Future<List<LetterRecord>> listLetters() async => _rows(await ApiClient.get('${_orgPath()}/letters')).map(LetterRecord.fromRow).toList();
+  static Future<void> deleteLetter(int id) => ApiClient.delete('${_orgPath()}/letters/$id');
+  static Future<Uint8List> downloadLetterPdf(int id) => ApiClient.download('${_orgPath()}/letters/$id/pdf');
+  static Future<LetterRecord> uploadLetter({required LetterRecord letter, required List<int> pdfBytes, required String filename}) async {
+    final metadata = jsonEncode({
+      'employee_id': letter.employeeId, 'candidate_name': letter.candidateName, 'letter_type': letter.letterType,
+      'issue_date': letter.issueDate.toIso8601String(), 'subject': letter.subject, 'signatory_name': letter.signatoryName,
+      'signatory_title': letter.signatoryTitle, 'details': letter.details, 'meta_json': letter.metaMap,
+    });
+    return LetterRecord.fromRow(_row(await ApiClient.upload('${_orgPath()}/letters', bytes: Uint8List.fromList(pdfBytes),
+        filename: filename, contentType: 'application/pdf', fields: {'metadata': metadata})));
+  }
+
+  // -------------------- Projects ------------------------------------------
+
+  static Future<Project> saveProject(Project value) async => Project.fromRow(value.id == null
+      ? _row(await ApiClient.post('${_orgPath()}/projects', body: _projectPayload(value)))
+      : _row(await ApiClient.put('${_orgPath()}/projects/${value.id}', body: _projectPayload(value))));
+  static Future<List<Project>> listProjects() async => _rows(await ApiClient.get('${_orgPath()}/projects')).map(Project.fromRow).toList();
+  static Future<List<Project>> listProjectsForClient(int clientId) async => _rows(await ApiClient.get('${_orgPath()}/projects', query: {'client_id': '$clientId'})).map(Project.fromRow).toList();
+  static Future<Project?> getProject(int id) async {
+    try { return Project.fromRow(_row(await ApiClient.get('${_orgPath()}/projects/$id'))); }
+    on ApiException catch (e) { if (e.statusCode == 404) return null; rethrow; }
+  }
+  static Future<void> deleteProject(int id) => ApiClient.delete('${_orgPath()}/projects/$id');
+  static Future<ProjectMilestone> saveMilestone(ProjectMilestone value) async => ProjectMilestone.fromRow(value.id == null
+      ? _row(await ApiClient.post('${_orgPath()}/projects/${value.projectId}/milestones', body: _milestonePayload(value)))
+      : _row(await ApiClient.put('${_orgPath()}/projects/${value.projectId}/milestones/${value.id}', body: _milestonePayload(value))));
+  static Future<List<ProjectMilestone>> listMilestones(int projectId) async => _rows(await ApiClient.get('${_orgPath()}/projects/$projectId/milestones')).map(ProjectMilestone.fromRow).toList();
+  static Future<void> deleteMilestone(int id) => ApiClient.delete('${_orgPath()}/milestones/$id');
+  static Future<ProjectExpense> saveExpense(ProjectExpense value) async => ProjectExpense.fromRow(value.id == null
+      ? _row(await ApiClient.post('${_orgPath()}/projects/${value.projectId}/expenses', body: _expensePayload(value)))
+      : _row(await ApiClient.put('${_orgPath()}/projects/${value.projectId}/expenses/${value.id}', body: _expensePayload(value))));
+  static Future<List<ProjectExpense>> listExpenses(int projectId) async => _rows(await ApiClient.get('${_orgPath()}/projects/$projectId/expenses')).map(ProjectExpense.fromRow).toList();
+  static Future<void> deleteExpense(int id) => ApiClient.delete('${_orgPath()}/expenses/$id');
+  static Future<Map<String, double>> getProjectProfitability(int projectId) async {
+    final row = _row(await ApiClient.get('${_orgPath()}/projects/$projectId/profitability'));
+    return row.map((key, value) => MapEntry(key, (value as num).toDouble()));
+  }
+  static Future<List<Document>> getUpcomingRetentions() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['upcoming_retentions']).map(Document.fromRow).toList();
+  static Future<List<Map<String, dynamic>>> getProjectsProfitabilitySummary() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['projects_profitability']);
+  static Future<double> getTotalExpenses() async => ((_row(await ApiClient.get('${_orgPath()}/dashboard'))['total_expenses'] as num?) ?? 0).toDouble();
+}

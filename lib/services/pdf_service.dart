@@ -1,0 +1,1544 @@
+import 'dart:typed_data';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import '../models/models.dart';
+
+class PdfService {
+  static Future<Uint8List> quote(Organization org, Quote q,
+      {String reference = ''}) {
+    final ref = reference.isNotEmpty
+        ? reference
+        : 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    return _businessDoc(
+      org: org, title: 'QUOTATION', reference: ref, issueDate: DateTime.now(),
+      recipientTitle: 'Client',
+      recipientName: q.clientName, recipientEmail: q.clientEmail,
+      recipientAddress: q.clientAddress,
+      items: q.items, subtotal: q.subtotal, tax: q.tax,
+      taxPercent: q.taxPercent, total: q.total, notes: q.notes,
+      project: q.project, paymentTerms: q.paymentTerms,
+      bankDetails: q.bankDetails, pdfLayout: q.pdfLayout,
+      isInvoice: false,
+      isCustomTable: q.isCustomTable,
+      customTable: q.customTable,
+    );
+  }
+
+  static Future<Uint8List> invoice(Organization org, Invoice inv) {
+    return _businessDoc(
+      org: org, title: 'INVOICE', reference: inv.invoiceNumber,
+      issueDate: inv.issueDate, dueDate: inv.dueDate,
+      recipientTitle: 'To',
+      recipientName: inv.clientName, recipientEmail: inv.clientEmail,
+      recipientAddress: inv.clientAddress,
+      items: inv.items, subtotal: inv.subtotal, tax: inv.tax,
+      taxPercent: inv.taxPercent, total: inv.total, notes: inv.notes,
+      project: inv.project, paymentTerms: inv.paymentTerms,
+      bankDetails: inv.bankDetails, pdfLayout: inv.pdfLayout,
+      isInvoice: true,
+      isCustomTable: inv.isCustomTable,
+      customTable: inv.customTable,
+      retentionPercent: inv.retentionPercent,
+      retentionAmount: inv.retentionAmount,
+      retentionReleaseDate: inv.retentionReleaseDate,
+    );
+  }
+
+  static Future<Uint8List> offerLetter(Organization org, OfferLetter o) {
+    final money = NumberFormat.currency(symbol: org.currency);
+    final df = DateFormat.yMMMd();
+    return _letterDoc(
+      org: org,
+      issueDate: DateTime.now(),
+      recipientName: o.candidateName,
+      recipientAddress: o.candidateAddress,
+      subject: 'Offer of Employment',
+      greeting: 'Dear ${o.candidateName.isEmpty ? "Candidate" : o.candidateName.split(' ').first},',
+      paragraphs: [
+        'We are pleased to offer you the position of ${o.position}'
+            '${o.department.isNotEmpty ? " in our ${o.department} department" : ""}'
+            ' at ${org.name.isEmpty ? o.companyName : org.name}, effective ${df.format(o.startDate)}.',
+        if (o.reportingTo.isNotEmpty)
+          'You will report directly to ${o.reportingTo}.',
+        'Your annual salary will be ${money.format(o.salary)}, payable as per the company\'s standard payroll schedule. '
+            'This offer is contingent on the successful completion of background checks and acceptance of the terms outlined in our employment agreement.',
+        'We are excited about the value you will bring to our team and look forward to a long and successful association. '
+            'Please sign and return a copy of this letter to confirm your acceptance.',
+      ],
+      signatoryName: o.hrName,
+      signatoryTitle: 'Human Resources',
+    );
+  }
+
+  static Future<Uint8List> letter(
+      Organization org, LetterType type, Map<String, dynamic> data) {
+    return _letterDoc(
+      org: org,
+      issueDate: _parseDate(data['issue_date']) ?? DateTime.now(),
+      recipientName: (data['employee_name'] as String?) ?? '',
+      recipientAddress: '',
+      subject: subjectFor(type),
+      greeting: 'Dear ${_firstName((data['employee_name'] as String?) ?? 'Sir/Madam')},',
+      paragraphs: _letterBody(type, org, data),
+      signatoryName: (data['hr_name'] as String?) ?? '',
+      signatoryTitle: 'Human Resources',
+    );
+  }
+
+  static Future<Uint8List> clientStatement({
+    required Organization org,
+    required Client client,
+    required List<Project> projects,
+    required List<Document> invoices,
+  }) async {
+    final pdfDoc = pw.Document();
+    
+    // Format helpers
+    final df = DateFormat('MMM d, yyyy');
+    final money = NumberFormat.currency(symbol: org.currency.isEmpty ? '' : '${org.currency} ', decimalDigits: 2);
+    final font = pw.Font.helvetica();
+    final fontBold = pw.Font.helveticaBold();
+
+    // Calculate totals
+    double totalContract = 0;
+    double totalBilled = 0;
+    double totalRetentionHeld = 0;
+    double totalOutstanding = 0;
+
+    final projectStats = <int, Map<String, double>>{};
+    for (final p in projects) {
+      if (p.id == null) continue;
+      projectStats[p.id!] = {
+        'contract': p.contractValue,
+        'billed': 0,
+        'held': 0,
+        'released': 0,
+        'outstanding': 0,
+      };
+      totalContract += p.contractValue;
+    }
+
+    for (final inv in invoices) {
+      if (inv.kind != 'invoice') continue;
+      final pId = inv.projectId;
+      
+      // Update client-wide aggregates
+      totalBilled += inv.total;
+      totalRetentionHeld += (inv.status == DocumentStatus.paidRetention && inv.retentionStatus == 'held') ? inv.retentionAmount : 0;
+      totalOutstanding += inv.balanceDue;
+
+      // Update project-specific counts
+      if (pId != null && projectStats.containsKey(pId)) {
+        final stats = projectStats[pId]!;
+        stats['billed'] = stats['billed']! + inv.total;
+        stats['held'] = stats['held']! + ((inv.status == DocumentStatus.paidRetention && inv.retentionStatus == 'held') ? inv.retentionAmount : 0);
+        stats['released'] = stats['released']! + (inv.retentionStatus == 'released' ? inv.retentionAmount : 0);
+        stats['outstanding'] = stats['outstanding']! + inv.balanceDue;
+      }
+    }
+
+    pdfDoc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(40),
+      footer: (context) => pw.Container(
+        alignment: pw.Alignment.centerRight,
+        margin: const pw.EdgeInsets.only(top: 20),
+        child: pw.Text(
+          'Page ${context.pageNumber} of ${context.pagesCount}',
+          style: pw.TextStyle(font: font, fontSize: 9, color: PdfColors.grey),
+        ),
+      ),
+      build: (context) => [
+        // ── Title & Header ──────────────────────────
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(org.name.isNotEmpty ? org.name.toUpperCase() : 'SUBCONTRACTOR',
+                    style: pw.TextStyle(font: fontBold, fontSize: 16, color: PdfColors.blue900)),
+                pw.SizedBox(height: 4),
+                pw.Text(org.email, style: pw.TextStyle(font: font, fontSize: 9)),
+                pw.Text(org.phone, style: pw.TextStyle(font: font, fontSize: 9)),
+              ],
+            ),
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Text('STATEMENT OF ACCOUNT',
+                    style: pw.TextStyle(font: fontBold, fontSize: 16, color: PdfColors.grey800)),
+                pw.SizedBox(height: 4),
+                pw.Text('Date: ${df.format(DateTime.now())}',
+                    style: pw.TextStyle(font: font, fontSize: 9)),
+              ],
+            ),
+          ],
+        ),
+        pw.SizedBox(height: 20),
+        pw.Divider(thickness: 1, color: PdfColors.grey300),
+        pw.SizedBox(height: 10),
+
+        // ── Client details ──
+        pw.Text('CLIENT / CONTRACTOR:',
+            style: pw.TextStyle(font: fontBold, fontSize: 10, color: PdfColors.grey700)),
+        pw.SizedBox(height: 4),
+        pw.Text(client.name, style: pw.TextStyle(font: fontBold, fontSize: 13)),
+        if (client.email.isNotEmpty) pw.Text(client.email, style: pw.TextStyle(font: font, fontSize: 9)),
+        if (client.phone.isNotEmpty) pw.Text(client.phone, style: pw.TextStyle(font: font, fontSize: 9)),
+        if (client.address.isNotEmpty) pw.Text(client.address, style: pw.TextStyle(font: font, fontSize: 9)),
+        pw.SizedBox(height: 24),
+
+        // ── Summary Metrics Grid ──
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          children: [
+            _metricBox('Total Contracted', money.format(totalContract), font, fontBold, PdfColors.blue100, PdfColors.blue900),
+            _metricBox('Total Gross Billed', money.format(totalBilled), font, fontBold, PdfColors.grey100, PdfColors.grey900),
+            _metricBox('Retention Held', money.format(totalRetentionHeld), font, fontBold, PdfColors.amber100, PdfColors.amber900),
+            _metricBox('Net Outstanding', money.format(totalOutstanding), font, fontBold, PdfColors.red100, PdfColors.red900),
+          ],
+        ),
+        pw.SizedBox(height: 30),
+
+        // ── Section: Projects Summary ──
+        pw.Text('PROJECTS SUMMARY',
+            style: pw.TextStyle(font: fontBold, fontSize: 11, color: PdfColors.blue900)),
+        pw.SizedBox(height: 8),
+        pw.TableHelper.fromTextArray(
+          headers: ['PROJECT NAME', 'CONTRACT VALUE', 'GROSS BILLED', 'RETENTION HELD', 'OUTSTANDING'],
+          data: [
+            for (final p in projects)
+              [
+                p.name,
+                money.format(p.contractValue),
+                money.format(projectStats[p.id!]!['billed']!),
+                money.format(projectStats[p.id!]!['held']!),
+                money.format(projectStats[p.id!]!['outstanding']!),
+              ],
+            // Total Row
+            [
+              'TOTAL',
+              money.format(totalContract),
+              money.format(totalBilled),
+              money.format(totalRetentionHeld),
+              money.format(totalOutstanding),
+            ]
+          ],
+          headerStyle: pw.TextStyle(font: fontBold, fontSize: 8.5, color: PdfColors.white),
+          headerDecoration: const pw.BoxDecoration(color: PdfColors.blue900),
+          cellStyle: pw.TextStyle(font: font, fontSize: 8.5),
+          cellAlignment: pw.Alignment.centerLeft,
+          cellAlignments: {
+            1: pw.Alignment.centerRight,
+            2: pw.Alignment.centerRight,
+            3: pw.Alignment.centerRight,
+            4: pw.Alignment.centerRight,
+          },
+          rowDecoration: const pw.BoxDecoration(
+            border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5)),
+          ),
+        ),
+        pw.SizedBox(height: 30),
+
+        // ── Section: Document History & Retention ──
+        pw.Text('DETAILED INVOICING & RETENTION HISTORY',
+            style: pw.TextStyle(font: fontBold, fontSize: 11, color: PdfColors.blue900)),
+        pw.SizedBox(height: 8),
+        pw.TableHelper.fromTextArray(
+          headers: ['REF #', 'DATE', 'PROJECT', 'GROSS AMOUNT', 'RETENTION HELD', 'PAID STATUS', 'RETENTION STATUS'],
+          data: [
+            for (final inv in invoices)
+              if (inv.kind == 'invoice')
+                [
+                  inv.reference,
+                  df.format(inv.issueDate),
+                  inv.project.isNotEmpty ? inv.project : '—',
+                  money.format(inv.total),
+                  money.format(inv.retentionAmount),
+                  inv.status.label,
+                  inv.retentionAmount > 0 ? inv.retentionStatus.toUpperCase() : 'N/A',
+                ],
+          ],
+          headerStyle: pw.TextStyle(font: fontBold, fontSize: 8.5, color: PdfColors.white),
+          headerDecoration: const pw.BoxDecoration(color: PdfColors.grey800),
+          cellStyle: pw.TextStyle(font: font, fontSize: 8.5),
+          cellAlignment: pw.Alignment.centerLeft,
+          cellAlignments: {
+            3: pw.Alignment.centerRight,
+            4: pw.Alignment.centerRight,
+          },
+          rowDecoration: const pw.BoxDecoration(
+            border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5)),
+          ),
+        ),
+      ],
+    ));
+
+    return pdfDoc.save();
+  }
+
+  static pw.Widget _metricBox(String label, String value, pw.Font font, pw.Font fontBold, PdfColor bg, PdfColor text) {
+    return pw.Container(
+      width: 120,
+      padding: const pw.EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+      decoration: pw.BoxDecoration(
+        color: bg,
+        borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(label.toUpperCase(), style: pw.TextStyle(font: font, fontSize: 7.5, color: text)),
+          pw.SizedBox(height: 4),
+          pw.Text(value, style: pw.TextStyle(font: fontBold, fontSize: 11.5, color: text)),
+        ],
+      ),
+    );
+  }
+
+  static Future<Uint8List> _businessDoc({
+    required Organization org,
+    required String title,
+    required String reference,
+    required DateTime issueDate,
+    DateTime? dueDate,
+    required String recipientTitle,
+    required String recipientName,
+    required String recipientEmail,
+    required String recipientAddress,
+    required List<LineItem> items,
+    required double subtotal,
+    required double tax,
+    required double taxPercent,
+    required double total,
+    required String notes,
+    required String project,
+    required String paymentTerms,
+    required String bankDetails,
+    required String pdfLayout,
+    required bool isInvoice,
+    bool isCustomTable = false,
+    CustomTable? customTable,
+    double retentionPercent = 0,
+    double retentionAmount = 0,
+    DateTime? retentionReleaseDate,
+  }) async {
+    final doc = pw.Document();
+    
+    // Format helpers
+    final df = DateFormat('MMMM d, yyyy');
+    final money = NumberFormat.currency(symbol: org.currency.isEmpty ? '' : '${org.currency} ', decimalDigits: isInvoice ? 0 : 2);
+
+    // Font Styles
+    // Invoices use Times-Roman (Serif), Quotes use Helvetica
+    final font = isInvoice ? pw.Font.times() : pw.Font.helvetica();
+    final fontBold = isInvoice ? pw.Font.timesBold() : pw.Font.helveticaBold();
+    
+    // Load dynamic assets
+    pw.MemoryImage? logoImage;
+    pw.MemoryImage? letterheadImage;
+    String? stampSvg;
+    pw.Font? arabicFont;
+
+    try {
+      final logoBytes = await rootBundle.load('assets/logo.png');
+      logoImage = pw.MemoryImage(logoBytes.buffer.asUint8List());
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PDF] Error loading logo.png: $e');
+    }
+
+    try {
+      final lhBytes = await rootBundle.load('assets/letterhead.jpeg');
+      letterheadImage = pw.MemoryImage(lhBytes.buffer.asUint8List());
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PDF] Error loading letterhead.jpeg: $e');
+    }
+
+    try {
+      stampSvg = await rootBundle.loadString('assets/nnt-stamp.svg');
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PDF] Error loading nnt-stamp.svg: $e');
+    }
+
+    try {
+      final arabicBytes = await rootBundle.load('assets/NotoNaskhArabic-Regular.ttf');
+      arabicFont = pw.Font.ttf(arabicBytes);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PDF] Error loading NotoNaskhArabic font: $e');
+    }
+
+    doc.addPage(pw.MultiPage(
+      footer: (c) => _pageFooter(c),
+      pageTheme: pw.PageTheme(
+        pageFormat: PdfPageFormat.a4,
+        margin: pw.EdgeInsets.fromLTRB(30, pdfLayout == 'letterhead' ? 105 : 120, 30, 60),
+        buildBackground: (c) {
+          if (pdfLayout == 'letterhead' && letterheadImage != null) {
+            return pw.FullPage(
+              ignoreMargins: true,
+              child: pw.Image(letterheadImage, fit: pw.BoxFit.fill),
+            );
+          } else if (pdfLayout == 'dynamic') {
+            // Draw dynamic NNT header and footer
+            return pw.Stack(
+              children: [
+                // Header
+                pw.Positioned(
+                  top: 20,
+                  left: 20,
+                  right: 20,
+                  child: pw.Column(
+                    children: [
+                      pw.Row(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          if (logoImage != null)
+                            pw.Image(logoImage, width: 95, height: 70, fit: pw.BoxFit.contain)
+                          else
+                            pw.SizedBox(width: 95, height: 70),
+                          pw.SizedBox(width: 14),
+                          pw.Expanded(
+                            child: pw.Column(
+                              crossAxisAlignment: pw.CrossAxisAlignment.start,
+                              children: [
+                                // Arabic company name
+                                if (arabicFont != null)
+                                  pw.Text(
+                                    'نيكيث نوفا للخدمات الفنية ذ.م.م',
+                                    textDirection: pw.TextDirection.rtl,
+                                    style: pw.TextStyle(
+                                      font: arabicFont,
+                                      fontSize: 22,
+                                      color: PdfColor.fromInt(0xFF0F3284), // blue
+                                    ),
+                                  )
+                                else
+                                  pw.Text(
+                                    'نيكيث نوفا للخدمات الفنية ذ.م.م',
+                                    style: const pw.TextStyle(fontSize: 16),
+                                  ),
+                                pw.SizedBox(height: 6),
+                                // English Company Name
+                                pw.Text(
+                                  'NIKITH NOVA TECHNICAL SERVICES L.L.C.',
+                                  style: pw.TextStyle(
+                                    font: pw.Font.helveticaBold(),
+                                    fontSize: 14,
+                                    color: PdfColor.fromInt(0xFFA11933), // red
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      pw.SizedBox(height: 8),
+                      // Red line
+                      pw.Container(
+                        height: 1.5,
+                        color: PdfColor.fromInt(0xFFA11933),
+                      ),
+                    ],
+                  ),
+                ),
+                // Footer
+                pw.Positioned(
+                  bottom: 25,
+                  left: 20,
+                  right: 20,
+                  child: pw.Column(
+                    children: [
+                      // Blue line
+                      pw.Container(
+                        height: 1.5,
+                        color: PdfColor.fromInt(0xFF0F3284),
+                      ),
+                      pw.SizedBox(height: 10),
+                      // Contact text
+                      pw.Text(
+                        'Phone : 0524545456, 0507995449   •   Email: info@nikithtechservice.com   •   Dubai - U.A.E',
+                        style: pw.TextStyle(
+                          font: pw.Font.times(),
+                          fontSize: 10,
+                          color: PdfColors.black,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          }
+          return pw.SizedBox();
+        },
+      ),
+      build: (c) => [
+        // --- Ref, Title, Date Header ---
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              'Ref: $reference',
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+            pw.Column(
+              children: [
+                pw.Text(
+                  title,
+                  style: pw.TextStyle(font: fontBold, fontSize: 15),
+                ),
+                pw.Container(
+                  height: 1,
+                  width: 60,
+                  color: PdfColors.black,
+                ),
+              ],
+            ),
+            pw.Text(
+              'Date: ${df.format(issueDate)}',
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+          ],
+        ),
+        pw.SizedBox(height: 15),
+
+        // --- Client details block ---
+        pw.Text(
+          '$recipientTitle:',
+          style: pw.TextStyle(font: font, fontSize: 11),
+        ),
+        pw.SizedBox(height: 5),
+        pw.Text(
+          recipientName,
+          style: pw.TextStyle(font: fontBold, fontSize: 11),
+        ),
+        if (recipientAddress.isNotEmpty)
+          pw.Text(
+            recipientAddress.replaceAll('\n', ', '),
+            style: pw.TextStyle(font: font, fontSize: 11),
+          ),
+        pw.SizedBox(height: 15),
+
+        // --- Project ---
+        if (project.isNotEmpty) ...[
+          pw.Text(
+            'Project : $project',
+            style: pw.TextStyle(font: fontBold, fontSize: 11),
+          ),
+          pw.SizedBox(height: 15),
+        ],
+
+        // --- Items Table ---
+        _buildItemsTable(
+          isCustomTable: isCustomTable,
+          items: items,
+          customTable: customTable,
+          money: money,
+          font: font,
+          fontBold: fontBold,
+          isInvoice: isInvoice,
+          taxPercent: taxPercent,
+          tax: tax,
+          total: total,
+          retentionPercent: retentionPercent,
+          retentionAmount: retentionAmount,
+          retentionReleaseDate: retentionReleaseDate,
+        ),
+        pw.SizedBox(height: 15),
+
+        // --- Notes (Quotation) or Payment Terms / Bank Details (Invoice) ---
+        if (isInvoice) ...[
+          if (paymentTerms.isNotEmpty) ...[
+            pw.Text(
+              'Payment Terms :',
+              style: pw.TextStyle(font: fontBold, fontSize: 11),
+            ),
+            pw.SizedBox(height: 5),
+            pw.Text(
+              paymentTerms,
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+            pw.SizedBox(height: 15),
+          ],
+          if (bankDetails.isNotEmpty) ...[
+            pw.Text(
+              'Direct Transfer of funds can also be made to our account which is furnished below.',
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+            pw.SizedBox(height: 5),
+            _buildBankTable(bankDetails, font),
+            pw.SizedBox(height: 25),
+          ],
+          
+          // Signatures for Invoice
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text('Signature : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
+              if (stampSvg != null)
+                pw.SvgImage(svg: stampSvg, width: 65, height: 65)
+              else
+                pw.SizedBox(width: 65, height: 65),
+              pw.Text('Received by : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
+            ],
+          ),
+        ] else ...[
+          // For Quote
+          if (notes.isNotEmpty) ...[
+            pw.Text(
+              'Notes:',
+              style: pw.TextStyle(font: fontBold, fontSize: 11),
+            ),
+            pw.SizedBox(height: 5),
+            pw.Text(
+              notes,
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+            pw.SizedBox(height: 25),
+          ],
+          pw.Align(
+            alignment: pw.Alignment.centerLeft,
+            child: pw.Text('Authorized Signature', style: pw.TextStyle(font: font, fontSize: 11)),
+          ),
+        ],
+      ],
+    ));
+
+    return doc.save();
+  }
+
+  static Future<Uint8List> _letterDoc({
+    required Organization org,
+    required DateTime issueDate,
+    required String recipientName,
+    required String recipientAddress,
+    required String subject,
+    required String greeting,
+    required List<String> paragraphs,
+    required String signatoryName,
+    required String signatoryTitle,
+  }) async {
+    final doc = pw.Document();
+    final df = DateFormat.yMMMd();
+
+    doc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.fromLTRB(50, 50, 50, 50),
+      footer: (c) => _pageFooter(c),
+      build: (c) => [
+        _orgBlock(org, PdfColors.black, PdfColors.grey700),
+        pw.SizedBox(height: 6),
+        pw.Container(height: 2, color: PdfColors.black),
+        pw.SizedBox(height: 30),
+        pw.Text(df.format(issueDate), style: const pw.TextStyle(fontSize: 11)),
+        pw.SizedBox(height: 20),
+        if (recipientName.isNotEmpty)
+          pw.Text(recipientName, style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+        if (recipientAddress.isNotEmpty) ...[
+          pw.SizedBox(height: 2),
+          pw.Text(recipientAddress, style: const pw.TextStyle(fontSize: 11)),
+        ],
+        pw.SizedBox(height: 24),
+        pw.Text('Subject: $subject',
+            style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12)),
+        pw.SizedBox(height: 20),
+        pw.Text(greeting, style: const pw.TextStyle(fontSize: 12)),
+        pw.SizedBox(height: 14),
+        for (final p in paragraphs) ...[
+          pw.Paragraph(
+            text: p,
+            style: const pw.TextStyle(fontSize: 11.5, lineSpacing: 3),
+          ),
+          pw.SizedBox(height: 4),
+        ],
+        pw.SizedBox(height: 28),
+        pw.Text('Sincerely,', style: const pw.TextStyle(fontSize: 11.5)),
+        pw.SizedBox(height: 40),
+        if (signatoryName.isNotEmpty)
+          pw.Text(signatoryName, style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+        if (signatoryTitle.isNotEmpty)
+          pw.Text(signatoryTitle, style: pw.TextStyle(color: PdfColors.grey700, fontSize: 11)),
+        if (org.name.isNotEmpty)
+          pw.Text(org.name, style: const pw.TextStyle(color: PdfColors.grey700, fontSize: 11)),
+      ],
+    ));
+
+    return doc.save();
+  }
+
+  static String subjectFor(LetterType t) => switch (t) {
+        LetterType.experience => 'Experience Letter',
+        LetterType.relieving => 'Relieving Letter',
+        LetterType.recommendation => 'Letter of Recommendation',
+        LetterType.warning => 'Formal Warning',
+        LetterType.termination => 'Termination of Employment',
+        LetterType.appreciation => 'Letter of Appreciation',
+        LetterType.promotion => 'Promotion & Role Change',
+        LetterType.salaryRevision => 'Salary Revision',
+      };
+
+  static List<String> _letterBody(
+      LetterType t, Organization org, Map<String, dynamic> d) {
+    final df = DateFormat.yMMMd();
+    final money = NumberFormat.currency(symbol: org.currency);
+    final name = (d['employee_name'] as String?) ?? 'the employee';
+    final position = (d['position'] as String?) ?? '';
+    final company = org.name.isEmpty ? (d['company_name'] as String? ?? 'the Company') : org.name;
+    final joining = _parseDate(d['joining_date']);
+    final last = _parseDate(d['last_working_day']);
+    final details = (d['details'] as String?)?.trim() ?? '';
+
+    switch (t) {
+      case LetterType.experience:
+        return [
+          'This is to certify that $name was employed with $company as $position'
+              '${joining != null ? " from ${df.format(joining)}" : ""}'
+              '${last != null ? " to ${df.format(last)}" : ""}.',
+          'During their tenure, we found $name to be sincere, hardworking, and professional in their approach. '
+              'They contributed meaningfully to the team and consistently met the expectations of their role.',
+          if (details.isNotEmpty) details,
+          'We wish $name success in all future endeavors.',
+        ];
+      case LetterType.relieving:
+        return [
+          'This letter confirms that $name, who was serving as $position at $company, '
+              'has been relieved from their duties'
+              '${last != null ? " effective ${df.format(last)}" : ""}.',
+          'All formalities associated with the separation, including handover of assets and knowledge transfer, have been completed.',
+          if (details.isNotEmpty) details,
+          'We thank $name for their contributions and wish them the very best for the future.',
+        ];
+      case LetterType.recommendation:
+        return [
+          'I am pleased to recommend $name, who has worked with us at $company as $position.',
+          details.isNotEmpty
+              ? details
+              : 'During their time with us, $name demonstrated strong professional skills, a collaborative attitude, '
+                  'and consistent delivery on responsibilities. They would be a valuable addition to any team.',
+          'I recommend $name without reservation. Please feel free to contact me should you require any further information.',
+        ];
+      case LetterType.warning:
+        return [
+          'This letter serves as a formal warning regarding your recent conduct / performance at $company.',
+          details.isNotEmpty
+              ? 'Specifically: $details'
+              : 'The matter has been discussed with you and documented for record.',
+          'You are expected to correct the concerns noted above with immediate effect. Failure to do so may result in further disciplinary action, '
+              'up to and including termination of employment.',
+          'We trust that you will treat this matter with the seriousness it deserves.',
+        ];
+      case LetterType.termination:
+        return [
+          'This letter is to inform you that your employment with $company as $position is being terminated'
+              '${last != null ? ", effective ${df.format(last)}" : ""}.',
+          details.isNotEmpty
+              ? 'Reason: $details'
+              : 'The decision has been made after careful consideration and discussion.',
+          'You are requested to complete all handover formalities and return company property by the effective date. '
+              'Final settlement will be processed per company policy.',
+          'We thank you for your service and wish you the best in your future endeavors.',
+        ];
+      case LetterType.appreciation:
+        return [
+          'On behalf of $company, I would like to extend our sincere appreciation for your outstanding contribution as $position.',
+          details.isNotEmpty
+              ? details
+              : 'Your dedication, initiative, and consistent quality of work have not gone unnoticed — you set a high bar for the team.',
+          'Thank you for your hard work and commitment. We look forward to your continued success at $company.',
+        ];
+      case LetterType.promotion:
+        final newRole = (d['new_role'] as String?) ?? position;
+        return [
+          'We are delighted to inform you of your promotion from $position to $newRole at $company'
+              '${last != null ? ", effective ${df.format(last)}" : ""}.',
+          'This promotion is a recognition of your performance, leadership, and the impact you have had on the organization. '
+              'We are confident you will continue to excel in your new role.',
+          if (details.isNotEmpty) details,
+          'All other terms of your employment remain unchanged unless communicated separately. Congratulations once again!',
+        ];
+      case LetterType.salaryRevision:
+        final newSalary = (d['new_salary'] as num?)?.toDouble() ?? 0;
+        return [
+          'We are pleased to inform you that your annual compensation has been revised in recognition of your performance and contribution to $company.',
+          'Your new annual salary is ${money.format(newSalary)}'
+              '${last != null ? ", effective ${df.format(last)}" : ""}.',
+          if (details.isNotEmpty) details,
+          'All other terms of your employment remain unchanged. Thank you for your continued dedication.',
+        ];
+    }
+  }
+
+  static pw.Widget _orgBlock(Organization org, PdfColor primary, PdfColor secondary) {
+    final hasLogo = org.name.trim().isNotEmpty;
+    final initials = hasLogo ? _initials(org.name) : '?';
+    return pw.Row(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Container(
+          width: 48,
+          height: 48,
+          decoration: pw.BoxDecoration(
+            color: primary,
+            borderRadius: pw.BorderRadius.circular(8),
+          ),
+          child: pw.Center(
+            child: pw.Text(
+              initials,
+              style: pw.TextStyle(color: PdfColors.white, fontSize: 16, fontWeight: pw.FontWeight.bold),
+            ),
+          ),
+        ),
+        pw.SizedBox(width: 14),
+        pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              org.name.isEmpty ? 'Your Company' : org.name,
+              style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold, color: primary),
+            ),
+            if (org.tagline.isNotEmpty)
+              pw.Text(org.tagline, style: pw.TextStyle(fontSize: 10, color: secondary)),
+            if (org.address.isNotEmpty)
+              pw.Text(org.address, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
+            pw.Row(
+              children: [
+                if (org.phone.isNotEmpty)
+                  pw.Text(org.phone, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
+                if (org.phone.isNotEmpty && org.email.isNotEmpty)
+                  pw.Text(' · ', style: const pw.TextStyle(color: PdfColors.grey400)),
+                if (org.email.isNotEmpty)
+                  pw.Text(org.email, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
+              ],
+            ),
+            if (org.website.isNotEmpty)
+              pw.Text(org.website, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
+          ],
+        ),
+      ],
+    );
+  }
+
+
+
+  static pw.Widget _pageFooter(pw.Context c) {
+    return pw.Container(
+      alignment: pw.Alignment.centerRight,
+      margin: const pw.EdgeInsets.only(top: 12),
+      child: pw.Text(
+        'Page ${c.pageNumber} of ${c.pagesCount}',
+        style: const pw.TextStyle(color: PdfColors.grey500, fontSize: 9),
+      ),
+    );
+  }
+
+  static String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts.first.isEmpty) return '?';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
+  }
+
+  static String _firstName(String full) {
+    final parts = full.trim().split(RegExp(r'\s+'));
+    return parts.isEmpty ? full : parts.first;
+  }
+
+  static DateTime? _parseDate(Object? v) {
+    if (v == null) return null;
+    if (v is DateTime) return v;
+    return DateTime.tryParse(v.toString());
+  }
+
+  static List<pw.TableRow> _buildSummaryRows({
+    required double subtotal,
+    required double taxPercent,
+    required double tax,
+    required double total,
+    required double retentionPercent,
+    required double retentionAmount,
+    required DateTime? retentionReleaseDate,
+    required NumberFormat money,
+    required pw.Font fontBold,
+    required int colCount,
+    required bool isInvoice,
+    pw.Border? Function(int colIdx)? cellBorderBuilder,
+  }) {
+    final rows = <pw.TableRow>[];
+
+    pw.TableRow makeRow(String label, double val, {bool isNegative = false, String extraText = ''}) {
+      final cells = <pw.Widget>[];
+      for (int i = 0; i < colCount; i++) {
+        final border = cellBorderBuilder?.call(i);
+        if (i == colCount - 2) {
+          cells.add(
+            pw.Container(
+              padding: const pw.EdgeInsets.all(6),
+              alignment: pw.Alignment.centerRight,
+              decoration: border != null ? pw.BoxDecoration(border: border) : null,
+              child: pw.Text(label + extraText, style: pw.TextStyle(font: fontBold, fontSize: 10)),
+            ),
+          );
+        } else if (i == colCount - 1) {
+          final prefix = isNegative ? '-' : '';
+          cells.add(
+            pw.Container(
+              padding: const pw.EdgeInsets.all(6),
+              alignment: pw.Alignment.centerRight,
+              decoration: border != null ? pw.BoxDecoration(border: border) : null,
+              child: pw.Text('$prefix${money.format(val)}', style: pw.TextStyle(font: fontBold, fontSize: 10)),
+            ),
+          );
+        } else {
+          cells.add(
+            pw.Container(
+              decoration: border != null ? pw.BoxDecoration(border: border) : null,
+              child: pw.SizedBox(),
+            ),
+          );
+        }
+      }
+      return pw.TableRow(
+        decoration: const pw.BoxDecoration(color: PdfColors.white),
+        children: cells,
+      );
+    }
+
+    // Subtotal
+    rows.add(makeRow('Subtotal', subtotal));
+
+    // Tax
+    if (taxPercent > 0) {
+      rows.add(makeRow('Tax (${taxPercent.toStringAsFixed(0)}%)', tax));
+    }
+
+    final double grossTotal = subtotal + tax;
+
+    // Retention
+    if (retentionPercent > 0 && !isInvoice) {
+      rows.add(makeRow('Gross Total', grossTotal));
+      final releaseStr = retentionReleaseDate != null
+          ? ' (Release: ${DateFormat('MMM d, yyyy').format(retentionReleaseDate)})'
+          : '';
+      rows.add(makeRow('Retention (${retentionPercent.toStringAsFixed(0)}%)', retentionAmount, isNegative: true, extraText: releaseStr));
+    }
+
+    // Final Total
+    final double dueNow = (retentionPercent > 0 && !isInvoice) ? (grossTotal - retentionAmount) : grossTotal;
+    final String finalLabel = (retentionPercent > 0 && !isInvoice) ? 'Balance Due Now' : 'Total';
+    rows.add(makeRow(finalLabel, dueNow));
+
+    return rows;
+  }
+
+  static pw.Widget _buildItemsTable({
+    required bool isCustomTable,
+    required List<LineItem> items,
+    required CustomTable? customTable,
+    required NumberFormat money,
+    required pw.Font font,
+    required pw.Font fontBold,
+    required bool isInvoice,
+    double taxPercent = 0,
+    double tax = 0,
+    double total = 0,
+    double retentionPercent = 0,
+    double retentionAmount = 0,
+    DateTime? retentionReleaseDate,
+  }) {
+    final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
+    if (isCustomTable && customTable != null) {
+      final double subtotal = customTable.subtotal;
+      final int colCount = customTable.headers.length;
+      
+      bool isCellMergedBelow(int rIdx, int cIdx) {
+        if (rIdx < 0 || rIdx + 1 >= customTable.rows.length) return false;
+        final nextRow = customTable.rows[rIdx + 1];
+        return cIdx < nextRow.length && nextRow[cIdx] == '^^';
+      }
+
+      bool isCellMergedAbove(int rIdx, int cIdx) {
+        if (rIdx < 0 || rIdx >= customTable.rows.length) return false;
+        final currentRow = customTable.rows[rIdx];
+        return cIdx < currentRow.length && currentRow[cIdx] == '^^';
+      }
+
+      bool isCellMergedRight(int rIdx, int cIdx) {
+        if (rIdx < 0 || rIdx >= customTable.rows.length) return false;
+        final currentRow = customTable.rows[rIdx];
+        return cIdx + 1 < currentRow.length && currentRow[cIdx + 1] == '<<';
+      }
+
+      pw.Border buildCellBorder(int rIdx, int cIdx) {
+        final pw.BorderSide borderSide = pw.BorderSide(color: isInvoice ? PdfColors.black : PdfColors.grey, width: 0.8);
+        return pw.Border(
+          left: cIdx == 0 ? borderSide : pw.BorderSide.none,
+          right: isCellMergedRight(rIdx, cIdx) ? pw.BorderSide.none : borderSide,
+          top: isCellMergedAbove(rIdx, cIdx) ? pw.BorderSide.none : borderSide,
+          bottom: isCellMergedBelow(rIdx, cIdx) ? pw.BorderSide.none : borderSide,
+        );
+      }
+
+      final Map<int, pw.TableColumnWidth> columnWidths = {};
+      if (colCount > 0) {
+        const double totalWidth = 535.0; // A4 width is 595. Margins are 30 left/right -> 535 printable width
+        final widths = List<double>.filled(colCount, 0.0);
+        final assigned = List<bool>.filled(colCount, false);
+        
+        int descriptionColIdx = -1;
+        for (int i = 0; i < colCount; i++) {
+          final header = customTable.headers[i].trim().toLowerCase();
+          if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
+            widths[i] = 30.0;
+            assigned[i] = true;
+          } else if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {
+            widths[i] = 55.0;
+            assigned[i] = true;
+          } else if (header == 'unit price' || header == 'unit rate' || header == 'rate' || header == 'price' || header == 'rate per unit price') {
+            widths[i] = 65.0;
+            assigned[i] = true;
+          } else if (header.contains('%') || header == 'percent' || header == 'percentage') {
+            widths[i] = 60.0;
+            assigned[i] = true;
+          } else if (header == 'total' || header == 'amount' || header == 'total aed' || header == 'amount aed' || header == 'total.aed') {
+            widths[i] = 80.0;
+            assigned[i] = true;
+          } else if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
+            descriptionColIdx = i;
+          }
+        }
+        
+        if (descriptionColIdx == -1) {
+          int maxLenIdx = -1;
+          int maxLen = -1;
+          for (int i = 0; i < colCount; i++) {
+            if (assigned[i]) continue;
+            int colLen = 0;
+            for (final row in customTable.rows) {
+              if (i < row.length) {
+                colLen += row[i].length;
+              }
+            }
+            if (colLen > maxLen) {
+              maxLen = colLen;
+              maxLenIdx = i;
+            }
+          }
+          if (maxLenIdx != -1) {
+            descriptionColIdx = maxLenIdx;
+          } else {
+            descriptionColIdx = colCount > 1 ? 1 : 0;
+          }
+        }
+
+        double sumAssignedWidths = 0;
+        int unassignedCount = 0;
+        for (int i = 0; i < colCount; i++) {
+          if (i == descriptionColIdx) continue;
+          if (assigned[i]) {
+            sumAssignedWidths += widths[i];
+          } else {
+            unassignedCount++;
+          }
+        }
+
+        double unassignedWidth = 65.0;
+        if (unassignedCount > 0) {
+          if (sumAssignedWidths + (unassignedCount * 65.0) > totalWidth - 100.0) {
+            unassignedWidth = (totalWidth - sumAssignedWidths - 100.0) / unassignedCount;
+            if (unassignedWidth < 40.0) unassignedWidth = 40.0;
+          }
+        }
+
+        for (int i = 0; i < colCount; i++) {
+          if (i == descriptionColIdx) continue;
+          if (!assigned[i]) {
+            widths[i] = unassignedWidth;
+            sumAssignedWidths += unassignedWidth;
+          }
+        }
+
+        double descWidth = totalWidth - sumAssignedWidths;
+        if (descWidth < 100.0) {
+          descWidth = 100.0;
+        }
+        widths[descriptionColIdx] = descWidth;
+
+        for (int i = 0; i < colCount; i++) {
+          columnWidths[i] = pw.FixedColumnWidth(widths[i]);
+        }
+      }
+
+      final summaryRows = _buildSummaryRows(
+        subtotal: subtotal,
+        taxPercent: taxPercent,
+        tax: tax,
+        total: total,
+        retentionPercent: retentionPercent,
+        retentionAmount: retentionAmount,
+        retentionReleaseDate: retentionReleaseDate,
+        money: money,
+        fontBold: fontBold,
+        colCount: colCount,
+        isInvoice: isInvoice,
+        cellBorderBuilder: (cIdx) => buildCellBorder(customTable.rows.length, cIdx),
+      );
+
+      pw.Alignment getAlignment(int colIdx) {
+        if (colIdx == customTable.amountColumnIndex) {
+          return pw.Alignment.centerRight;
+        }
+        final header = customTable.headers[colIdx].trim().toLowerCase();
+        if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
+          return pw.Alignment.centerLeft;
+        }
+        if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
+          return pw.Alignment.center;
+        }
+        if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {
+          return pw.Alignment.center;
+        }
+        if (header.contains('%') || header == 'percent' || header == 'percentage') {
+          return pw.Alignment.center;
+        }
+        if (header == 'unit price' || header == 'unit rate' || header == 'rate' || header == 'price') {
+          return pw.Alignment.center;
+        }
+        return colIdx == 0 ? pw.Alignment.centerLeft : pw.Alignment.center;
+      }
+
+      return pw.Table(
+        columnWidths: columnWidths,
+        defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
+        children: [
+          // Header Row
+          pw.TableRow(
+            decoration: isInvoice ? null : const pw.BoxDecoration(color: PdfColors.black),
+            children: [
+              for (int i = 0; i < colCount; i++)
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  decoration: pw.BoxDecoration(
+                    border: buildCellBorder(-1, i),
+                  ),
+                  child: pw.Text(
+                    customTable.headers[i],
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(
+                      font: fontBold,
+                      fontSize: 10,
+                      color: isInvoice ? PdfColors.black : PdfColors.white,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          // Data Rows
+          for (int rowIdx = 0; rowIdx < customTable.rows.length; rowIdx++)
+            pw.TableRow(
+              children: [
+                for (int colIdx = 0; colIdx < colCount; colIdx++)
+                  pw.Container(
+                    padding: const pw.EdgeInsets.all(6),
+                    alignment: getAlignment(colIdx),
+                    decoration: pw.BoxDecoration(
+                      border: buildCellBorder(rowIdx, colIdx),
+                    ),
+                    child: pw.Text(
+                      colIdx < customTable.rows[rowIdx].length
+                          ? (customTable.rows[rowIdx][colIdx] == '<<' || customTable.rows[rowIdx][colIdx] == '^^'
+                              ? ''
+                              : customTable.rows[rowIdx][colIdx])
+                          : '',
+                      style: pw.TextStyle(font: font, fontSize: 10),
+                    ),
+                  ),
+              ],
+            ),
+          ...summaryRows,
+        ],
+      );
+    }
+
+    final double subtotal = items.fold(0, (s, i) => s + i.total);
+    final summaryRows = _buildSummaryRows(
+      subtotal: subtotal,
+      taxPercent: taxPercent,
+      tax: tax,
+      total: total,
+      retentionPercent: retentionPercent,
+      retentionAmount: retentionAmount,
+      retentionReleaseDate: retentionReleaseDate,
+      money: money,
+      fontBold: fontBold,
+      colCount: 5,
+      isInvoice: isInvoice,
+      cellBorderBuilder: null,
+    );
+
+    if (isInvoice) {
+      return pw.Table(
+        columnWidths: const {
+          0: pw.FixedColumnWidth(40),
+          1: pw.FixedColumnWidth(270),
+          2: pw.FixedColumnWidth(60),
+          3: pw.FixedColumnWidth(80),
+          4: pw.FixedColumnWidth(80),
+        },
+        border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
+        children: [
+          pw.TableRow(
+            children: [
+              for (final headerText in ['S.No', 'Scope of Job', 'Quantity', 'Rate per\nunit price', 'Total'])
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text(
+                    headerText,
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(font: fontBold, fontSize: 10),
+                  ),
+                ),
+            ],
+          ),
+          for (int idx = 0; idx < items.length; idx++)
+            pw.TableRow(
+              children: [
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text('${idx + 1}', style: pw.TextStyle(font: font, fontSize: 10)),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.centerLeft,
+                  child: pw.Text(items[idx].description, style: pw.TextStyle(font: font, fontSize: 10)),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text(
+                    items[idx].type == LineItemType.standard
+                        ? items[idx].quantity.toStringAsFixed(items[idx].quantity % 1 == 0 ? 0 : 2)
+                        : '',
+                    style: pw.TextStyle(font: font, fontSize: 10),
+                  ),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.centerRight,
+                  child: pw.Text(
+                    items[idx].type == LineItemType.standard
+                        ? moneyNoSymbol.format(items[idx].unitPrice)
+                        : '',
+                    style: pw.TextStyle(font: font, fontSize: 10),
+                  ),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.centerRight,
+                  child: pw.Text(
+                    items[idx].type == LineItemType.descriptionOnly
+                        ? ''
+                        : moneyNoSymbol.format(items[idx].total),
+                    style: pw.TextStyle(font: font, fontSize: 10),
+                  ),
+                ),
+              ],
+            ),
+          ...summaryRows,
+        ],
+      );
+    } else {
+      return pw.Table(
+        columnWidths: const {
+          0: pw.FixedColumnWidth(35),
+          1: pw.FixedColumnWidth(260),
+          2: pw.FixedColumnWidth(55),
+          3: pw.FixedColumnWidth(70),
+          4: pw.FixedColumnWidth(80),
+        },
+        border: pw.TableBorder.all(color: PdfColors.grey, width: 0.8),
+        children: [
+          pw.TableRow(
+            decoration: const pw.BoxDecoration(color: PdfColors.black),
+            children: [
+              for (final headerText in ['#', 'Description', 'Qty', 'Rate', 'Amount'])
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text(
+                    headerText,
+                    style: pw.TextStyle(font: fontBold, fontSize: 10, color: PdfColors.white),
+                  ),
+                ),
+            ],
+          ),
+          for (int idx = 0; idx < items.length; idx++)
+            pw.TableRow(
+              children: [
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text('${idx + 1}', style: pw.TextStyle(font: font, fontSize: 10)),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.centerLeft,
+                  child: pw.Text(items[idx].description, style: pw.TextStyle(font: font, fontSize: 10)),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text(
+                    items[idx].type == LineItemType.standard
+                        ? items[idx].quantity.toStringAsFixed(items[idx].quantity % 1 == 0 ? 0 : 2)
+                        : '',
+                    style: pw.TextStyle(font: font, fontSize: 10),
+                  ),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.centerRight,
+                  child: pw.Text(
+                    items[idx].type == LineItemType.standard
+                        ? moneyNoSymbol.format(items[idx].unitPrice)
+                        : '',
+                    style: pw.TextStyle(font: font, fontSize: 10),
+                  ),
+                ),
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  alignment: pw.Alignment.centerRight,
+                  child: pw.Text(
+                    items[idx].type == LineItemType.descriptionOnly
+                        ? ''
+                        : moneyNoSymbol.format(items[idx].total),
+                    style: pw.TextStyle(font: font, fontSize: 10),
+                  ),
+                ),
+              ],
+            ),
+          ...summaryRows,
+        ],
+      );
+    }
+  }
+
+  static pw.Widget _buildBankTable(String bankDetailsString, pw.Font font) {
+    final lines = bankDetailsString.split('\n');
+    final rows = <pw.TableRow>[];
+    for (final line in lines) {
+      final parts = line.split(':');
+      if (parts.length >= 2) {
+        final label = parts[0].trim();
+        final val = parts.sublist(1).join(':').trim();
+        rows.add(
+          pw.TableRow(
+            children: [
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(vertical: 2),
+                child: pw.Text(label, style: pw.TextStyle(font: font, fontSize: 10)),
+              ),
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(vertical: 2),
+                child: pw.Text(':', style: pw.TextStyle(font: font, fontSize: 10)),
+              ),
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(vertical: 2),
+                child: pw.Text(val, style: pw.TextStyle(font: font, fontSize: 10)),
+              ),
+            ],
+          ),
+        );
+      } else if (line.trim().isNotEmpty) {
+        rows.add(
+          pw.TableRow(
+            children: [
+              pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(vertical: 2),
+                child: pw.Text(line, style: pw.TextStyle(font: font, fontSize: 10)),
+              ),
+              pw.SizedBox(),
+              pw.SizedBox(),
+            ],
+          ),
+        );
+      }
+    }
+    return pw.Table(
+      columnWidths: const {
+        0: pw.FixedColumnWidth(100),
+        1: pw.FixedColumnWidth(15),
+        2: pw.FixedColumnWidth(380),
+      },
+      children: rows,
+    );
+  }
+
+  static Future<Uint8List> stampPdfDocument({
+    required Uint8List docBytes,
+    required bool isPdf,
+    required StampPlacement placement,
+    Uint8List? stampBytes,
+    String? stampSvg,
+    Uint8List? signBytes,
+    String? signSvg,
+  }) async {
+    final pdf = pw.Document();
+
+    String? defaultStampSvg;
+    String? defaultSignSvg;
+    try {
+      if (stampBytes == null && stampSvg == null) {
+        defaultStampSvg = await rootBundle.loadString('assets/nnt-stamp.svg');
+      }
+      if (signBytes == null && signSvg == null) {
+        defaultSignSvg = await rootBundle.loadString('assets/sign.svg');
+      }
+    } catch (_) {}
+
+    final activeStampSvg = stampSvg ?? defaultStampSvg;
+    final activeSignSvg = signSvg ?? defaultSignSvg;
+
+    if (isPdf) {
+      final pages = await Printing.raster(docBytes, dpi: 150).toList();
+      for (int i = 0; i < pages.length; i++) {
+        final page = pages[i];
+        final pngBytes = await page.toPng();
+        final bgImage = pw.MemoryImage(pngBytes);
+        final isTargetPage = (i == placement.pageIndex);
+        final pageWidth = page.width.toDouble();
+        final pageHeight = page.height.toDouble();
+
+        final sW = placement.relativeStampWidth * pageWidth;
+        final sH = placement.relativeStampHeight * pageHeight;
+        final sX = placement.stampX * pageWidth;
+        final sY = placement.stampY * pageHeight;
+
+        final sgW = placement.relativeSignWidth * pageWidth;
+        final sgH = placement.relativeSignHeight * pageHeight;
+        final sgX = placement.signX * pageWidth;
+        final sgY = placement.signY * pageHeight;
+
+        pdf.addPage(
+          pw.Page(
+            pageFormat: PdfPageFormat(pageWidth, pageHeight),
+            margin: pw.EdgeInsets.zero,
+            build: (pw.Context context) {
+              return pw.Stack(
+                children: [
+                  pw.Image(bgImage, fit: pw.BoxFit.fill),
+                  if (isTargetPage && placement.showStamp)
+                    pw.Positioned(
+                      left: sX,
+                      top: sY,
+                      child: stampBytes != null
+                          ? pw.Image(pw.MemoryImage(stampBytes),
+                              width: sW, height: sH, fit: pw.BoxFit.contain)
+                          : (activeStampSvg != null
+                              ? pw.SvgImage(
+                                  svg: activeStampSvg,
+                                  width: sW,
+                                  height: sH,
+                                  fit: pw.BoxFit.contain,
+                                )
+                              : pw.SizedBox()),
+                    ),
+                  if (isTargetPage && placement.showSign)
+                    pw.Positioned(
+                      left: sgX,
+                      top: sgY,
+                      child: signBytes != null
+                          ? pw.Image(pw.MemoryImage(signBytes),
+                              width: sgW, height: sgH, fit: pw.BoxFit.contain)
+                          : (activeSignSvg != null
+                              ? pw.SvgImage(
+                                  svg: activeSignSvg,
+                                  width: sgW,
+                                  height: sgH,
+                                  fit: pw.BoxFit.contain,
+                                )
+                              : pw.SizedBox()),
+                    ),
+                ],
+              );
+            },
+          ),
+        );
+      }
+    } else {
+      final bgImage = pw.MemoryImage(docBytes);
+      final width = bgImage.width?.toDouble() ?? 595.0;
+      final height = bgImage.height?.toDouble() ?? 842.0;
+
+      final sW = placement.relativeStampWidth * width;
+      final sH = placement.relativeStampHeight * height;
+      final sX = placement.stampX * width;
+      final sY = placement.stampY * height;
+
+      final sgW = placement.relativeSignWidth * width;
+      final sgH = placement.relativeSignHeight * height;
+      final sgX = placement.signX * width;
+      final sgY = placement.signY * height;
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat(width, height),
+          margin: pw.EdgeInsets.zero,
+          build: (pw.Context context) {
+            return pw.Stack(
+              children: [
+                pw.Image(bgImage, fit: pw.BoxFit.fill),
+                if (placement.showStamp)
+                  pw.Positioned(
+                    left: sX,
+                    top: sY,
+                    child: stampBytes != null
+                        ? pw.Image(pw.MemoryImage(stampBytes),
+                            width: sW, height: sH, fit: pw.BoxFit.contain)
+                        : (activeStampSvg != null
+                            ? pw.SvgImage(
+                                svg: activeStampSvg,
+                                width: sW,
+                                height: sH,
+                                fit: pw.BoxFit.contain,
+                              )
+                            : pw.SizedBox()),
+                  ),
+                if (placement.showSign)
+                  pw.Positioned(
+                    left: sgX,
+                    top: sgY,
+                    child: signBytes != null
+                        ? pw.Image(pw.MemoryImage(signBytes),
+                            width: sgW, height: sgH, fit: pw.BoxFit.contain)
+                        : (activeSignSvg != null
+                            ? pw.SvgImage(
+                                svg: activeSignSvg,
+                                width: sgW,
+                                height: sgH,
+                                fit: pw.BoxFit.contain,
+                              )
+                            : pw.SizedBox()),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    return pdf.save();
+  }
+}
