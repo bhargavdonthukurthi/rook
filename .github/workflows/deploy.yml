@@ -1,0 +1,94 @@
+name: Deploy Python & Flutter to Oracle VM (Docker)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-flutter:
+    name: Build Flutter Web
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Flutter Web
+        run: |
+          flutter build web --release \
+            --dart-define=ROOK_API_URL=${{ secrets.API_BASE_URL }}
+
+      - name: Upload Web Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-web-build
+          path: build/web
+
+  deploy:
+    name: Deploy Docker Containers to Oracle VM
+    needs: build-flutter
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Web Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flutter-web-build
+          path: build/web
+
+      - name: Set up SSH Key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Add SSH Host Keys to known_hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p ${{ secrets.SSH_PORT || 22 }} -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Deploy to Oracle VM via Docker Compose
+        env:
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+        run: |
+          # Create target app directory on VM
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p /opt/rook/backend /opt/rook/web_build"
+
+          # Sync backend source code
+          rsync -avz -e "ssh -p $SSH_PORT" --delete \
+            --exclude='.env' \
+            --exclude='__pycache__' \
+            --exclude='.pytest_cache' \
+            --exclude='.venv' \
+            backend/ $SSH_USER@$SSH_HOST:/opt/rook/backend/
+
+          # Sync Flutter Web build artifact
+          rsync -avz -e "ssh -p $SSH_PORT" --delete \
+            build/web/ $SSH_USER@$SSH_HOST:/opt/rook/web_build/
+
+          # Sync root docker-compose.yml and nginx.conf
+          rsync -avz -e "ssh -p $SSH_PORT" \
+            docker-compose.yml nginx.conf $SSH_USER@$SSH_HOST:/opt/rook/
+
+          # Safely write multiline backend environment secrets (handles multiple lines, quotes & $ symbols)
+          B64_ENV=$(echo "$BACKEND_ENV" | base64 -w 0)
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > /opt/rook/backend/.env"
+
+          # Run Docker Compose natively on the Oracle Ampere ARM64 VM
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd /opt/rook && docker compose up -d --build"
