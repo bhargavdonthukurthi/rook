@@ -53,6 +53,31 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  Future<String?> requestOtp(String email) async {
+    try {
+      await ApiClient.post('/auth/otp/request', body: {
+        'email': email.trim(),
+      });
+      return null;
+    } catch (e) {
+      return 'Sending OTP failed: $e';
+    }
+  }
+
+  Future<String?> verifyOtp(String email, String otp) async {
+    try {
+      final response = await ApiClient.post('/auth/otp/verify', body: {
+        'email': email.trim(),
+        'otp': otp.trim(),
+      }) as Map<String, dynamic>;
+      await _applyLogin(response);
+      return null;
+    } catch (e) {
+      return 'OTP verification failed: $e';
+    }
+  }
+
+
   /// Exchange the short-lived code returned by backend-managed Zoho OAuth.
   Future<String?> signInWithZohoCode(String code) async {
     try {
