@@ -1,5 +1,18 @@
 import 'dart:convert';
 
+int? parseIntOrNull(dynamic value) {
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    return int.tryParse(trimmed);
+  }
+  return null;
+}
+
+
 enum LineItemType {
   standard,
   flatFee,
@@ -147,7 +160,8 @@ class Employee {
   }) : joiningDate = joiningDate ?? DateTime.now();
 
   factory Employee.fromRow(Map<String, dynamic> r) => Employee(
-        id: r['id'] as int?,
+        id: parseIntOrNull(r['id']),
+
         name: (r['name'] ?? '') as String,
         email: (r['email'] ?? '') as String,
         phone: (r['phone'] ?? '') as String,
@@ -240,7 +254,8 @@ class Organization {
   });
 
   factory Organization.fromRow(Map<String, dynamic> r) => Organization(
-        id: r['id'] as int?,
+        id: parseIntOrNull(r['id']),
+
         slug: (r['slug'] ?? '') as String,
         name: (r['name'] ?? '') as String,
         tagline: (r['tagline'] ?? '') as String,
@@ -344,7 +359,8 @@ class OrgRef {
   });
 
   factory OrgRef.fromRow(Map<String, dynamic> r) => OrgRef(
-        id: (r['id'] as int?) ?? 0,
+        id: parseIntOrNull(r['id']) ?? 0,
+
         slug: (r['slug'] ?? '') as String,
         name: (r['name'] ?? '') as String,
         role: (r['role'] ?? 'viewer') as String,
@@ -513,7 +529,7 @@ class Document {
         final headers = List<String>.from(decoded['headers'] as List? ?? []);
         final rowsRaw = decoded['rows'] as List? ?? [];
         final rows = rowsRaw.map((r) => List<String>.from(r as List? ?? [])).toList();
-        final amountColumnIndex = decoded['amountColumnIndex'] as int?;
+        final amountColumnIndex = parseIntOrNull(decoded['amountColumnIndex']);
         final table = CustomTable(
           headers: headers,
           rows: rows,
@@ -539,10 +555,10 @@ class Document {
     final (items, isCustomTable, customTable) =
         Document._parseItemsOrTable(r['items_json'] as String?);
     return Document(
-      id: r['id'] as int?,
-      orgId: (r['org_id'] as int?) ?? 0,
-      clientId: r['client_id'] as int?,
-      projectId: r['project_id'] as int?,
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']) ?? 0,
+      clientId: parseIntOrNull(r['client_id']),
+      projectId: parseIntOrNull(r['project_id']),
       kind: (r['kind'] ?? 'invoice') as String,
       reference: (r['reference'] ?? '') as String,
       clientName: (r['recipient'] ?? '') as String,
@@ -560,7 +576,8 @@ class Document {
       total: (r['total'] as num?)?.toDouble() ?? 0,
       balanceDue: (r['balance_due'] as num?)?.toDouble() ?? 0,
       storageKey: r['storage_key'] as String?,
-      createdByUserId: r['created_by_user_id'] as int?,
+      createdByUserId: parseIntOrNull(r['created_by_user_id']),
+
       createdAt:
           DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
       updatedAt:
@@ -660,9 +677,10 @@ class InvoicePayment {
   });
 
   factory InvoicePayment.fromRow(Map<String, dynamic> r) => InvoicePayment(
-        id: r['id'] as int?,
-        orgId: r['org_id'] as int,
-        invoiceId: r['invoice_id'] as int,
+        id: parseIntOrNull(r['id']),
+        orgId: parseIntOrNull(r['org_id']) ?? 0,
+        invoiceId: parseIntOrNull(r['invoice_id']) ?? 0,
+
         amount: (r['amount'] as num).toDouble(),
         paymentDate: DateTime.parse(r['payment_date'] as String),
         method: (r['method'] ?? 'Bank Transfer') as String,
@@ -705,7 +723,8 @@ class Client {
         updatedAt = updatedAt ?? DateTime.now();
 
   factory Client.fromRow(Map<String, dynamic> r) => Client(
-        id: r['id'] as int?,
+        id: parseIntOrNull(r['id']),
+
         name: (r['name'] ?? '') as String,
         contactName: (r['contact_name'] ?? '') as String,
         email: (r['email'] ?? '') as String,
@@ -742,12 +761,13 @@ class Attachment {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory Attachment.fromRow(Map<String, dynamic> r) => Attachment(
-        id: r['id'] as int?,
+        id: parseIntOrNull(r['id']),
         ownerType: (r['owner_type'] ?? '') as String,
-        ownerId: (r['owner_id'] as int?) ?? 0,
+        ownerId: parseIntOrNull(r['owner_id']) ?? 0,
         filename: (r['filename'] ?? '') as String,
         mimeType: (r['mime_type'] ?? '') as String,
-        sizeBytes: (r['size_bytes'] as int?) ?? 0,
+        sizeBytes: parseIntOrNull(r['size_bytes']) ?? 0,
+
         createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
       );
 
@@ -799,9 +819,9 @@ class LetterRecord {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory LetterRecord.fromRow(Map<String, dynamic> r) => LetterRecord(
-        id: r['id'] as int?,
-        orgId: (r['org_id'] as int?) ?? 0,
-        employeeId: r['employee_id'] as int?,
+        id: parseIntOrNull(r['id']),
+        orgId: parseIntOrNull(r['org_id']) ?? 0,
+        employeeId: parseIntOrNull(r['employee_id']),
         candidateName: (r['candidate_name'] ?? '') as String,
         letterType: (r['letter_type'] ?? '') as String,
         issueDate: DateTime.tryParse(r['issue_date']?.toString() ?? '') ?? DateTime.now(),
@@ -811,7 +831,8 @@ class LetterRecord {
         details: (r['details'] ?? '') as String,
         metaJson: (r['meta_json'] ?? '{}') as String,
         storageKey: r['storage_key'] as String?,
-        createdByUserId: r['created_by_user_id'] as int?,
+        createdByUserId: parseIntOrNull(r['created_by_user_id']),
+
         createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
       );
 
@@ -854,9 +875,10 @@ class Project {
         updatedAt = updatedAt ?? DateTime.now();
 
   factory Project.fromRow(Map<String, dynamic> r) => Project(
-        id: r['id'] as int?,
-        orgId: (r['org_id'] as int?) ?? 0,
-        clientId: r['client_id'] as int?,
+        id: parseIntOrNull(r['id']),
+        orgId: parseIntOrNull(r['org_id']) ?? 0,
+        clientId: parseIntOrNull(r['client_id']),
+
         name: (r['name'] ?? '') as String,
         tagline: (r['tagline'] ?? '') as String,
         contractValue: (r['contract_value'] as num?)?.toDouble() ?? 0,
@@ -890,13 +912,14 @@ class ProjectMilestone {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory ProjectMilestone.fromRow(Map<String, dynamic> r) => ProjectMilestone(
-        id: r['id'] as int?,
-        projectId: (r['project_id'] as int?) ?? 0,
+        id: parseIntOrNull(r['id']),
+        projectId: parseIntOrNull(r['project_id']) ?? 0,
         title: (r['title'] ?? '') as String,
         billingPercentage: (r['billing_percentage'] as num?)?.toDouble() ?? 0,
         amount: (r['amount'] as num?)?.toDouble() ?? 0,
         status: (r['status'] ?? 'Pending') as String,
-        invoiceId: r['invoice_id'] as int?,
+        invoiceId: parseIntOrNull(r['invoice_id']),
+
         createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
       );
 }
@@ -919,8 +942,9 @@ class ProjectExpense {
   }) : dateLogged = dateLogged ?? DateTime.now();
 
   factory ProjectExpense.fromRow(Map<String, dynamic> r) => ProjectExpense(
-        id: r['id'] as int?,
-        projectId: (r['project_id'] as int?) ?? 0,
+        id: parseIntOrNull(r['id']),
+        projectId: parseIntOrNull(r['project_id']) ?? 0,
+
         type: (r['type'] ?? 'Labor') as String,
         description: (r['description'] ?? '') as String,
         amount: (r['amount'] as num?)?.toDouble() ?? 0,
