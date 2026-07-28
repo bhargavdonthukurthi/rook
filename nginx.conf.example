@@ -1,9 +1,43 @@
 # Sample Nginx Configuration for Rook (Flutter Web + FastAPI Backend)
-# Place this at /etc/nginx/sites-available/rook on your Oracle VM and symlink to /etc/nginx/sites-enabled/
+# Place this file at /etc/nginx/sites-available/rook on your host VM (e.g. Oracle VM / EC2)
+# and symlink to /etc/nginx/sites-enabled/:
+#   sudo ln -s /etc/nginx/sites-available/rook /etc/nginx/sites-enabled/
+#
+# To obtain free Let's Encrypt TLS certificates:
+#   sudo apt install certbot python3-certbot-nginx
+#   sudo certbot --nginx -d app.example.com
 
+# HTTP Server - Redirect to HTTPS
 server {
     listen 80;
-    server_name _; # Or replace with your domain name (e.g. app.example.com)
+    server_name app.example.com; # Replace with your domain name or IP
+
+    # Allow ACME challenge for Certbot certificate renewal
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTPS Server
+server {
+    listen 443 ssl http2;
+    server_name app.example.com; # Replace with your domain name or IP
+
+    # SSL Certificates (managed by Certbot or custom certs)
+    ssl_certificate /etc/letsencrypt/live/app.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/app.example.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    # Security Headers
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy "no-referrer-when-downgrade" always;
 
     # Flutter Web Static Files Root
     root /var/www/rook;
@@ -27,7 +61,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto https;
         proxy_cache_bypass $http_upgrade;
     }
 
@@ -37,6 +71,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto https;
     }
 }
+

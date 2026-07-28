@@ -24,6 +24,12 @@ class _LettersScreenState extends State<LettersScreen> {
   final _details = TextEditingController();
   final _newSalary = TextEditingController();
   final _newRole = TextEditingController();
+  final _clientName = TextEditingController();
+  final _project = TextEditingController();
+  final _poBox = TextEditingController();
+  final _attn = TextEditingController();
+  final Set<int> _selectedWorkerIds = {};
+
   DateTime _joiningDate = DateTime.now().subtract(const Duration(days: 365));
   DateTime _lastDay = DateTime.now();
   DateTime _issueDate = DateTime.now();
@@ -45,7 +51,11 @@ class _LettersScreenState extends State<LettersScreen> {
     try {
       final list = await Database.listEmployees();
       if (!mounted) return;
-      setState(() => _employees = list);
+      setState(() {
+        _employees = list;
+        // Auto-select all employees with valid IDs by default for convenience
+        _selectedWorkerIds.addAll(list.where((e) => e.id != null).map((e) => e.id!));
+      });
     } catch (_) {}
   }
 
@@ -70,7 +80,11 @@ class _LettersScreenState extends State<LettersScreen> {
       _hr,
       _details,
       _newSalary,
-      _newRole
+      _newRole,
+      _clientName,
+      _project,
+      _poBox,
+      _attn,
     ]) {
       c.dispose();
     }
@@ -228,133 +242,244 @@ class _LettersScreenState extends State<LettersScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          SectionCard(
-            title: 'Recipient',
-            child: Column(
-              children: [
-                DropdownButtonFormField<Employee?>(
-                  initialValue: _selectedEmployee,
-                  decoration: const InputDecoration(
-                    labelText: 'Select existing employee profile (optional)',
-                    isDense: true,
+          if (_type == LetterType.undertaking) ...[
+            const SizedBox(height: 16),
+            SectionCard(
+              title: 'Undertaking Details',
+              child: Column(
+                children: [
+                  TField(
+                    label: 'Client / Contractor Name (To M/S)',
+                    controller: _clientName,
                   ),
-                  items: [
-                    const DropdownMenuItem<Employee?>(
-                      value: null,
-                      child: Text('Custom recipient / Enter details manually'),
-                    ),
-                    ..._employees.map((e) => DropdownMenuItem<Employee?>(
-                          value: e,
-                          child: Text('${e.name} (${e.role})'),
-                        )),
-                  ],
-                  onChanged: (e) {
-                    setState(() {
-                      _selectedEmployee = e;
-                      if (e != null) {
-                        _employee.text = e.name;
-                        _position.text = e.role;
-                        _joiningDate = e.joiningDate;
-                      }
-                    });
-                  },
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TField(
-                          label: 'Employee name',
-                          controller: _employee,
-                          onChanged: (v) {
-                            if (_selectedEmployee != null && _selectedEmployee!.name != v) {
-                              setState(() => _selectedEmployee = null);
-                            }
-                          }),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TField(
-                          label: 'Position',
-                          controller: _position,
-                          onChanged: (v) {
-                            if (_selectedEmployee != null && _selectedEmployee!.role != v) {
-                              setState(() => _selectedEmployee = null);
-                            }
-                          }),
-                    ),
-                  ],
-                ),
-                if (_showEmploymentDates) ...[
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
-                        child: DateField(
-                          label: 'Joining date',
-                          value: _joiningDate,
-                          onChanged: (d) =>
-                              setState(() => _joiningDate = d),
+                        child: TField(
+                          label: 'Project Name',
+                          controller: _project,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TField(
+                          label: 'P.O. Box No',
+                          controller: _poBox,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TField(
+                          label: 'Attention (e.g. Safety Manager)',
+                          controller: _attn,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: DateField(
-                          label: 'Last working day',
-                          value: _lastDay,
-                          onChanged: (d) => setState(() => _lastDay = d),
+                          label: 'Letter Date',
+                          value: _issueDate,
+                          onChanged: (d) => setState(() => _issueDate = d),
                         ),
                       ),
                     ],
                   ),
                 ],
-                if (_showNewRole) ...[
-                  const SizedBox(height: 12),
-                  TField(label: 'New role / title', controller: _newRole),
-                ],
-                if (_showSalary) ...[
-                  const SizedBox(height: 12),
-                  TField(
-                      label: 'New annual salary',
-                      controller: _newSalary,
-                      keyboard: TextInputType.number),
-                ],
-              ],
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          SectionCard(
-            title: 'Details',
-            child: Column(
-              children: [
-                TField(
-                    label: _detailsLabel,
-                    controller: _details,
-                    lines: 4),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DateField(
-                        label: 'Issue date',
-                        value: _issueDate,
-                        onChanged: (d) =>
-                            setState(() => _issueDate = d),
+            const SizedBox(height: 16),
+            SectionCard(
+              title: 'Select Workers (${_selectedWorkerIds.length} Selected)',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _selectedWorkerIds.addAll(_employees.where((e) => e.id != null).map((e) => e.id!));
+                          });
+                        },
+                        child: const Text('Select All'),
                       ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _selectedWorkerIds.clear();
+                          });
+                        },
+                        child: const Text('Clear All'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_employees.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(16.0),
+                      child: Text('No employees found. Please go to Employees tab to import or add workers.'),
+                    )
+                  else
+                    ..._employees.map((emp) {
+                      final isSelected = emp.id != null && _selectedWorkerIds.contains(emp.id);
+                      return CheckboxListTile(
+                        dense: true,
+                        value: isSelected,
+                        title: Text('${emp.name} (${emp.role})'),
+                        subtitle: Text(
+                          'EID/Passport: ${emp.passportNumber.isNotEmpty ? emp.passportNumber : emp.nationalId} • Nationality: ${emp.nationality}',
+                        ),
+                        onChanged: (val) {
+                          if (emp.id == null) return;
+                          setState(() {
+                            if (val == true) {
+                              _selectedWorkerIds.add(emp.id!);
+                            } else {
+                              _selectedWorkerIds.remove(emp.id!);
+                            }
+                          });
+                        },
+                      );
+                    }),
+                ],
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 16),
+            SectionCard(
+              title: 'Recipient',
+              child: Column(
+                children: [
+                  DropdownButtonFormField<Employee?>(
+                    initialValue: _selectedEmployee,
+                    decoration: const InputDecoration(
+                      labelText: 'Select existing employee profile (optional)',
+                      isDense: true,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TField(
-                          label: 'Company name', controller: _company),
+                    items: [
+                      const DropdownMenuItem<Employee?>(
+                        value: null,
+                        child: Text('Custom recipient / Enter details manually'),
+                      ),
+                      ..._employees.map((e) => DropdownMenuItem<Employee?>(
+                            value: e,
+                            child: Text('${e.name} (${e.role})'),
+                          )),
+                    ],
+                    onChanged: (e) {
+                      setState(() {
+                        _selectedEmployee = e;
+                        if (e != null) {
+                          _employee.text = e.name;
+                          _position.text = e.role;
+                          _joiningDate = e.joiningDate;
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TField(
+                            label: 'Employee name',
+                            controller: _employee,
+                            onChanged: (v) {
+                              if (_selectedEmployee != null && _selectedEmployee!.name != v) {
+                                setState(() => _selectedEmployee = null);
+                              }
+                            }),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TField(
+                            label: 'Position',
+                            controller: _position,
+                            onChanged: (v) {
+                              if (_selectedEmployee != null && _selectedEmployee!.role != v) {
+                                setState(() => _selectedEmployee = null);
+                              }
+                            }),
+                      ),
+                    ],
+                  ),
+                  if (_showEmploymentDates) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DateField(
+                            label: 'Joining date',
+                            value: _joiningDate,
+                            onChanged: (d) =>
+                                setState(() => _joiningDate = d),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DateField(
+                            label: 'Last working day',
+                            value: _lastDay,
+                            onChanged: (d) => setState(() => _lastDay = d),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                TField(
-                    label: 'HR / signatory name', controller: _hr),
-              ],
+                  if (_showNewRole) ...[
+                    const SizedBox(height: 12),
+                    TField(label: 'New role / title', controller: _newRole),
+                  ],
+                  if (_showSalary) ...[
+                    const SizedBox(height: 12),
+                    TField(
+                        label: 'New annual salary',
+                        controller: _newSalary,
+                        keyboard: TextInputType.number),
+                  ],
+                ],
+              ),
             ),
-          ),
+            const SizedBox(height: 16),
+            SectionCard(
+              title: 'Details',
+              child: Column(
+                children: [
+                  TField(
+                      label: _detailsLabel,
+                      controller: _details,
+                      lines: 4),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DateField(
+                          label: 'Issue date',
+                          value: _issueDate,
+                          onChanged: (d) =>
+                              setState(() => _issueDate = d),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TField(
+                            label: 'Company name', controller: _company),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TField(
+                      label: 'HR / signatory name', controller: _hr),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           Align(
             alignment: Alignment.centerRight,
@@ -380,6 +505,63 @@ class _LettersScreenState extends State<LettersScreen> {
   }
 
   Future<void> _generate() async {
+    if (_type == LetterType.undertaking) {
+      if (_clientName.text.trim().isEmpty) {
+        showSnack(context, 'Contractor / Client name (To M/S) is required');
+        return;
+      }
+      final selectedList = _employees.where((e) => e.id != null && _selectedWorkerIds.contains(e.id)).toList();
+      if (selectedList.isEmpty) {
+        showSnack(context, 'Please select at least one worker');
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        final org = _org ?? Organization(name: _company.text);
+        final undertaking = UndertakingLetter(
+          clientName: _clientName.text.trim(),
+          project: _project.text.trim(),
+          poBox: _poBox.text.trim(),
+          attn: _attn.text.trim(),
+          issueDate: _issueDate,
+          selectedEmployees: selectedList,
+          companyName: org.name,
+          hrName: _hr.text,
+        );
+
+        final bytes = await PdfService.undertakingLetter(org, undertaking);
+        final safe = _clientName.text.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
+        final letter = LetterRecord(
+          orgId: Session.requireOrgId(),
+          candidateName: _clientName.text,
+          letterType: _type.name,
+          issueDate: _issueDate,
+          subject: 'Undertaking Letter',
+          signatoryName: _hr.text,
+          signatoryTitle: 'Management',
+          details: 'Undertaking for ${selectedList.length} workers - Project: ${_project.text}',
+          metaJson: jsonEncode({
+            'client_name': _clientName.text,
+            'project': _project.text,
+            'po_box': _poBox.text,
+            'attn': _attn.text,
+            'worker_count': selectedList.length,
+          }),
+        );
+        await Database.uploadLetter(
+          letter: letter, pdfBytes: bytes, filename: 'undertaking_$safe.pdf',
+        );
+        final path = await PdfSaver.saveAndOpen(bytes, 'undertaking_$safe.pdf');
+        if (!mounted) return;
+        showSnack(context, 'Undertaking Letter generated & saved to $path');
+      } catch (e) {
+        if (!mounted) return;
+        showSnack(context, 'Error: $e');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     if (_employee.text.trim().isEmpty) {
       showSnack(context, 'Employee name is required');
       return;

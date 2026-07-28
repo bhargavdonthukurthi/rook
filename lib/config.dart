@@ -19,4 +19,10 @@ class Config {
     'ROOK_OAUTH_RETURN_URI',
     defaultValue: 'rook://auth/callback',
   );
+
+  /// Optional OCI Pre-Authenticated Request URL for object storage uploads.
+  static String get ociParUrl {
+    const fromEnv = String.fromEnvironment('ROOK_OCI_PAR_URL');
+    return fromEnv;
+  }
 }

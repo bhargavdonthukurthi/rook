@@ -15,7 +15,5 @@ records; later versions add backend-owned auth tables.
 
 ## Production cutover
 
-Deploy the API, set the Flutter `apiBaseUrl`, then rotate all credentials that
-were previously shipped in the mobile/web app. Configure only production web
-origins and OAuth return URLs in the environment. `/health` checks process
-liveness; `/ready` verifies Turso connectivity.
+Deploy the API behind an HTTPS reverse proxy (e.g. Nginx or Cloud Load Balancer), set the Flutter `apiBaseUrl` to use `https://`, then rotate all credentials that were previously shipped in the mobile/web app. The FastAPI service incorporates `ProxyHeadersMiddleware` to handle `X-Forwarded-Proto` and `X-Forwarded-For` headers sent by Nginx. Configure only production web origins and OAuth return URLs in the environment. `/health` checks process liveness; `/ready` verifies Turso connectivity.
+

@@ -15,6 +15,8 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
 
 from . import auth, domain
 from .migrations import migrate
@@ -56,7 +58,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 security = HTTPBearer(auto_error=False)
+
 
 
 def db_for(request: Request) -> TursoPipelineClient:
@@ -520,12 +524,14 @@ async def upload_document_pdf(org_id: int, document_id: int, request: Request, f
     data = await file.read()
     if not data:
         raise HTTPException(status_code=422, detail="PDF upload is empty")
-    key = object_key(org_id, str(document_row["kind"]), str(document_row.get("reference") or document_id))
-    await storage.upload(key, data, file.content_type or "application/pdf")
+    key = object_key(org_id, str(document_row["kind"]), str(document_row.get("reference") or document_id)) if storage.configured else None
+    if storage.configured and key:
+        await storage.upload(key, data, file.content_type or "application/pdf")
     try:
         await db.execute("UPDATE documents SET storage_key=?, updated_at=datetime('now') WHERE id=? AND org_id=?", [key, document_id, org_id])
     except Exception:
-        await storage.delete(key)
+        if key:
+            await storage.delete(key)
         raise
     return await domain.verify_child(db, org_id, "documents", document_id)
 
@@ -646,8 +652,9 @@ async def upload_letter(org_id: int, request: Request, metadata: str = Form(...)
     content = await file.read()
     if not content:
         raise HTTPException(status_code=422, detail="Letter PDF is empty")
-    key = object_key(org_id, "letters", f"{payload.letter_type}_{payload.candidate_name}")
-    await storage.upload(key, content, file.content_type or "application/pdf")
+    key = object_key(org_id, "letters", f"{payload.letter_type}_{payload.candidate_name}") if storage.configured else None
+    if storage.configured and key:
+        await storage.upload(key, content, file.content_type or "application/pdf")
     try:
         letter = await domain.create_letter(db, org_id, int(user["id"]), payload, key)
         if payload.employee_id is not None and len(content) <= settings_for(request).max_attachment_bytes:
@@ -655,7 +662,8 @@ async def upload_letter(org_id: int, request: Request, metadata: str = Form(...)
                              [org_id, payload.employee_id, f"{payload.letter_type}.pdf", file.content_type or "application/pdf", len(content), content])
         return letter
     except Exception:
-        await storage.delete(key)
+        if key:
+            await storage.delete(key)
         raise
 
 

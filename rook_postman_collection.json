@@ -1,0 +1,552 @@
+{
+	"info": {
+		"_postman_id": "rook-api-collection-v1",
+		"name": "Rook SaaS API Collection",
+		"description": "Complete Postman collection for Rook FastAPI backend, including sample employee creation requests for all 11 site workers.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://nikithtechservice.com",
+			"type": "string"
+		},
+		{
+			"key": "org_id",
+			"value": "1",
+			"type": "string"
+		},
+		{
+			"key": "token",
+			"value": "YOUR_BEARER_ACCESS_TOKEN",
+			"type": "string"
+		}
+	],
+	"auth": {
+		"type": "bearer",
+		"bearer": [
+			{
+				"key": "token",
+				"value": "{{token}}",
+				"type": "string"
+			}
+		]
+	},
+	"item": [
+		{
+			"name": "Authentication",
+			"item": [
+				{
+					"name": "1. Login",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin_password_here\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/login",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"login"
+							]
+						}
+					}
+				},
+				{
+					"name": "2. Get Current User (/me)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/me",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"me"
+							]
+						}
+					}
+				},
+				{
+					"name": "3. Refresh Token",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"session_id\": \"SESSION_ID_HERE\",\n  \"refresh_token\": \"REFRESH_TOKEN_HERE\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/refresh",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"refresh"
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "Employees (Batch 11 Workers)",
+			"item": [
+				{
+					"name": "List Employees",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 1. Rajesh Kadasu (Ele Forman)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"rajesh kadasu\",\n  \"role\": \"ele forman\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"P0708358\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 2. Uday Kiran V (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"uday kiran v\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"S9278684\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 3. Adi Naga Sai Babu (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Adi naga sai babu\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"AB174460\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 4. V.V.S. Murthy K (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"v.v.s. murthy K\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"X4490394\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 5. Mohan Venkata K (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"mohan venkata k\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"AB162673\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 6. Sai Durga K (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"sai durga K\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"AB160740\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 7. Jaya Krishna T (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Jaya krishna T\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"C9997880\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 8. Siva Ramesh R (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"Siva Ramesh R\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"T8558229\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 9. Srinivas Dora T (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"srinivas dora T\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"AB160739\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 10. Ranjith Kumar (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"ranjith kumar\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"PA2413505\",\n  \"nationality\": \"nepal\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				},
+				{
+					"name": "Create Employee - 11. Durga Prasd (Electrician)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"durga prasd\",\n  \"role\": \"electrician\",\n  \"department\": \"Electrical\",\n  \"passport_number\": \"AZ4434536\",\n  \"nationality\": \"india\",\n  \"joining_date\": \"2026-07-28\",\n  \"status\": \"Active\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}/employees",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}",
+								"employees"
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "Organizations",
+			"item": [
+				{
+					"name": "Get Organizations",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations"
+							]
+						}
+					}
+				},
+				{
+					"name": "Get Organization Details",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/organizations/{{org_id}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"organizations",
+								"{{org_id}}"
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "System & Health",
+			"item": [
+				{
+					"name": "Health Check",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/health",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"health"
+							]
+						}
+					}
+				},
+				{
+					"name": "Readiness Check (Turso DB)",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/ready",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"ready"
+							]
+						}
+					}
+				}
+			]
+		}
+	]
+}
