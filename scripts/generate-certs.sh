@@ -22,8 +22,9 @@ echo "Generating self-signed SSL certificate for local development..."
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
     -keyout "$KEY_FILE" \
     -out "$CRT_FILE" \
-    -subj "/CN=localhost/O=Rook/C=US" \
-    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+    -subj "/CN=nikithtechservice.com/O=Rook/C=US" \
+    -addext "subjectAltName=DNS:nikithtechservice.com,DNS:www.nikithtechservice.com,DNS:localhost,IP:127.0.0.1"
+
 
 chmod 600 "$KEY_FILE"
 chmod 644 "$CRT_FILE"
