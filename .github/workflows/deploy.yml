@@ -67,8 +67,8 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
           BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
         run: |
-          # Create target app directory on VM
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build"
+          # Create target app directories on VM
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build ~/rook/certs ~/rook/scripts"
 
           # Transfer backend source code using tar over SSH
           tar -czf - --exclude='.env' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
@@ -76,15 +76,19 @@ jobs:
           # Transfer Flutter Web build artifact using tar over SSH
           tar -czf - -C build/web . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/web_build"
 
+          # Transfer scripts directory
+          tar -czf - -C scripts . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/scripts"
+
           # Transfer root docker-compose.yml and nginx.conf using scp
           scp -P $SSH_PORT docker-compose.yml nginx.conf $SSH_USER@$SSH_HOST:~/rook/
 
-          # Safely write multiline backend environment secrets (handles multiple lines, quotes & $ symbols)
+          # Safely write multiline backend environment secrets
           B64_ENV=$(echo "$BACKEND_ENV" | base64 -w 0)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env"
 
-          # Verify Docker is available and user has permissions
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "which docker && docker --version && docker compose version"
+          # Ensure SSL certs exist on VM (generate self-signed certs if missing)
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && if [ ! -f certs/rook.crt ]; then bash scripts/generate-certs.sh; fi"
 
           # Run Docker Compose natively on the Oracle Ampere ARM64 VM
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose up -d --build"
+
