@@ -15,7 +15,7 @@ class ObjectStorage:
 
     @property
     def configured(self) -> bool:
-        return self.base_url != "/"
+        return bool(self.base_url.strip("/") and (self.base_url.startswith("http://") or self.base_url.startswith("https://")))
 
     async def close(self) -> None:
         if self._owns_client:
@@ -25,15 +25,21 @@ class ObjectStorage:
         return self.base_url + quote(key, safe="/")
 
     async def upload(self, key: str, content: bytes, content_type: str = "application/pdf") -> None:
+        if not self.configured:
+            return
         response = await self._client.put(self.url_for(key), content=content, headers={"Content-Type": content_type})
         response.raise_for_status()
 
     async def download(self, key: str) -> tuple[bytes, str]:
+        if not self.configured:
+            raise Exception("Object storage is not configured")
         response = await self._client.get(self.url_for(key))
         response.raise_for_status()
         return response.content, response.headers.get("content-type", "application/octet-stream")
 
     async def delete(self, key: str) -> None:
+        if not self.configured:
+            return
         response = await self._client.delete(self.url_for(key))
         if response.status_code not in (200, 204, 404):
             response.raise_for_status()

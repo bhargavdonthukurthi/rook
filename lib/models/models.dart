@@ -184,9 +184,28 @@ class OfferLetter {
   }) : startDate = startDate ?? DateTime.now().add(const Duration(days: 14));
 }
 
+class UndertakingLetter {
+  String clientName, project, poBox, attn;
+  DateTime issueDate;
+  List<Employee> selectedEmployees;
+  String companyName, hrName;
+
+  UndertakingLetter({
+    this.clientName = '',
+    this.project = '',
+    this.poBox = '',
+    this.attn = '',
+    DateTime? issueDate,
+    List<Employee>? selectedEmployees,
+    this.companyName = '',
+    this.hrName = '',
+  })  : issueDate = issueDate ?? DateTime.now(),
+        selectedEmployees = selectedEmployees ?? [];
+}
+
 enum LetterType {
   experience, relieving, recommendation, warning, termination,
-  appreciation, promotion, salaryRevision,
+  appreciation, promotion, salaryRevision, undertaking,
 }
 
 extension LetterTypeX on LetterType {
@@ -199,6 +218,7 @@ extension LetterTypeX on LetterType {
         LetterType.appreciation => 'Appreciation Letter',
         LetterType.promotion => 'Promotion Letter',
         LetterType.salaryRevision => 'Salary Revision Letter',
+        LetterType.undertaking => 'Undertaking Letter',
       };
 }
 

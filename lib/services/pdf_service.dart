@@ -676,6 +676,200 @@ class PdfService {
     return doc.save();
   }
 
+  static Future<Uint8List> undertakingLetter(
+      Organization org, UndertakingLetter letter) async {
+    final doc = pw.Document();
+    final df = DateFormat('dd/MM/yyyy');
+    final issueDateStr = df.format(letter.issueDate);
+
+    final fontNormal = pw.Font.helvetica();
+    final fontBold = pw.Font.helveticaBold();
+
+    doc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.fromLTRB(40, 30, 40, 40),
+      footer: (c) => pw.Column(
+        children: [
+          pw.Container(
+            height: 1.5,
+            color: PdfColor.fromInt(0xFF0F3284),
+          ),
+          pw.SizedBox(height: 6),
+          pw.Text(
+            'Phone: 0542545456, 0507985449, Email: info@nikithtechservice.com, Dubai - U.A.E',
+            style: pw.TextStyle(font: fontBold, fontSize: 10, color: PdfColors.black),
+            textAlign: pw.TextAlign.center,
+          ),
+        ],
+      ),
+      build: (c) => [
+        // Top Header matching NNT header design
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Row(
+              children: [
+                pw.Container(
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: const pw.BoxDecoration(
+                    color: PdfColor.fromInt(0xFF0F3284),
+                  ),
+                  child: pw.Text(
+                    'NNT',
+                    style: pw.TextStyle(
+                      font: fontBold,
+                      fontSize: 16,
+                      color: PdfColors.red600,
+                    ),
+                  ),
+                ),
+                pw.SizedBox(width: 10),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      'نـيـكـث نـوفـا لـلـخـدمـات الـفـنـيـة ذ.م.م',
+                      style: pw.TextStyle(font: fontBold, fontSize: 12, color: PdfColor.fromInt(0xFF0F3284)),
+                    ),
+                    pw.Text(
+                      'NIKITH NOVA TECHNICAL SERVICES L.L.C',
+                      style: pw.TextStyle(font: fontBold, fontSize: 14, color: PdfColors.red700),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+        pw.SizedBox(height: 4),
+        pw.Container(height: 2, color: PdfColor.fromInt(0xFF0F3284)),
+        pw.SizedBox(height: 15),
+
+        // Title and Date
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          children: [
+            pw.SizedBox(width: 100),
+            pw.Text(
+              'UNDERTAKING LETTER',
+              style: pw.TextStyle(font: fontBold, fontSize: 14),
+            ),
+            pw.Text(
+              'DATE: $issueDateStr',
+              style: pw.TextStyle(font: fontBold, fontSize: 10),
+            ),
+          ],
+        ),
+        pw.SizedBox(height: 15),
+
+        // Recipient details
+        pw.Text('To,', style: pw.TextStyle(font: fontNormal, fontSize: 11)),
+        pw.SizedBox(height: 4),
+        pw.Text(
+          'M/S: ${letter.clientName.toUpperCase()}',
+          style: pw.TextStyle(font: fontBold, fontSize: 11),
+        ),
+        if (letter.project.isNotEmpty) ...[
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'PROJECT: ${letter.project.toUpperCase()}',
+            style: pw.TextStyle(font: fontBold, fontSize: 11),
+          ),
+        ],
+        if (letter.poBox.isNotEmpty) ...[
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'PO.BOX.NO.${letter.poBox}',
+            style: pw.TextStyle(font: fontBold, fontSize: 11),
+          ),
+        ],
+        if (letter.attn.isNotEmpty) ...[
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'ATT: ${letter.attn.toUpperCase()}',
+            style: pw.TextStyle(font: fontBold, fontSize: 11),
+          ),
+        ],
+        pw.SizedBox(height: 8),
+        pw.Text(
+          'SUBJECT: UNDERTAKING LETTER',
+          style: pw.TextStyle(font: fontBold, fontSize: 11),
+        ),
+        pw.SizedBox(height: 12),
+
+        pw.Text('Dear sir,', style: pw.TextStyle(font: fontNormal, fontSize: 11)),
+        pw.SizedBox(height: 8),
+
+        pw.Text(
+          'We hereby confirm that below mentioned workers are under NNT services supervision with valid emirates ID / passport. We would like to mobilize them to work with your company as per the signed sub-contractor agreement for the above project. In case of any injury, safety violation, and untoward incidents due to work at site, we will take full responsibility for the necessary action and we confirm that ${letter.clientName.isEmpty ? "CARAWAN" : letter.clientName.split(" ").first} will not be responsible for all the liabilities and claims.',
+          style: pw.TextStyle(font: fontNormal, fontSize: 11, lineSpacing: 3),
+        ),
+        pw.SizedBox(height: 15),
+
+        // Worker Table
+        pw.Table(
+          border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
+          children: [
+            // Table Header
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+              children: [
+                _tableHeader('s.n', fontBold),
+                _tableHeader('name', fontBold),
+                _tableHeader('trade', fontBold),
+                _tableHeader('EID/passport no', fontBold),
+                _tableHeader('nationality', fontBold),
+              ],
+            ),
+            // Table Rows
+            for (int i = 0; i < letter.selectedEmployees.length; i++) ...[
+              pw.TableRow(
+                children: [
+                  _tableCell('${i + 1}', fontNormal, align: pw.TextAlign.center),
+                  _tableCell(letter.selectedEmployees[i].name.toLowerCase(), fontNormal),
+                  _tableCell(letter.selectedEmployees[i].role.toLowerCase(), fontNormal),
+                  _tableCell(
+                    letter.selectedEmployees[i].passportNumber.isNotEmpty
+                        ? letter.selectedEmployees[i].passportNumber
+                        : letter.selectedEmployees[i].nationalId,
+                    fontNormal,
+                    align: pw.TextAlign.center,
+                  ),
+                  _tableCell(letter.selectedEmployees[i].nationality.toLowerCase(), fontNormal, align: pw.TextAlign.center),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ],
+    ));
+
+    return doc.save();
+  }
+
+  static pw.Widget _tableHeader(String text, pw.Font font) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 6),
+      child: pw.Text(
+        text,
+        style: pw.TextStyle(font: font, fontSize: 10),
+        textAlign: pw.TextAlign.center,
+      ),
+    );
+  }
+
+  static pw.Widget _tableCell(String text, pw.Font font, {pw.TextAlign align = pw.TextAlign.left}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+      child: pw.Text(
+        text,
+        style: pw.TextStyle(font: font, fontSize: 10),
+        textAlign: align,
+      ),
+    );
+  }
+
   static String subjectFor(LetterType t) => switch (t) {
         LetterType.experience => 'Experience Letter',
         LetterType.relieving => 'Relieving Letter',
@@ -685,6 +879,7 @@ class PdfService {
         LetterType.appreciation => 'Letter of Appreciation',
         LetterType.promotion => 'Promotion & Role Change',
         LetterType.salaryRevision => 'Salary Revision',
+        LetterType.undertaking => 'Undertaking Letter',
       };
 
   static List<String> _letterBody(
@@ -699,6 +894,10 @@ class PdfService {
     final details = (d['details'] as String?)?.trim() ?? '';
 
     switch (t) {
+      case LetterType.undertaking:
+        return [
+          'Undertaking letter for site worker mobilization.',
+        ];
       case LetterType.experience:
         return [
           'This is to certify that $name was employed with $company as $position'
