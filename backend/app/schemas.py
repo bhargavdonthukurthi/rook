@@ -15,6 +15,16 @@ class LoginRequest(APIModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class OTPRequest(APIModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class OTPVerifyRequest(APIModel):
+    email: str = Field(min_length=3, max_length=254)
+    otp: str = Field(min_length=6, max_length=6)
+
+
+
 class RefreshRequest(APIModel):
     session_id: str
     refresh_token: str

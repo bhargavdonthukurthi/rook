@@ -124,4 +124,12 @@ async def migrate(db: TursoPipelineClient) -> None:
             expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )''')
         await db.execute("INSERT INTO schema_migrations (version) VALUES (4)")
+    if 5 not in versions:
+        await db.execute('''CREATE TABLE IF NOT EXISTS auth_otps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE, otp_code TEXT NOT NULL,
+            expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_auth_otps_email ON auth_otps(email)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (5)")
+
 

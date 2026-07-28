@@ -23,8 +23,9 @@ from .migrations import migrate
 from .schemas import (
     ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
     LoginRequest, LogoutRequest, MemberInvitePayload, MilestonePayload, OAuthCodeExchange,
-    OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, StatusPayload,
+    OTPRequest, OTPVerifyRequest, OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, StatusPayload,
 )
+
 from .settings import Settings, get_settings
 from .storage import ObjectStorage
 from .turso import TursoPipelineClient
@@ -113,6 +114,22 @@ async def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail="Invalid username or password")
     return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
             "organizations": await domain.organizations_for_user(db, user)}
+
+
+@app.post("/api/v1/auth/otp/request", tags=["auth"])
+async def request_otp(payload: OTPRequest, request: Request) -> dict[str, str]:
+    db, settings = db_for(request), settings_for(request)
+    await auth.request_otp_code(db, settings, payload.email)
+    return {"message": f"Verification code sent to {payload.email}"}
+
+
+@app.post("/api/v1/auth/otp/verify", tags=["auth"])
+async def verify_otp(payload: OTPVerifyRequest, request: Request) -> dict[str, Any]:
+    db, settings = db_for(request), settings_for(request)
+    user = await auth.verify_otp_code(db, settings, payload.email, payload.otp)
+    return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
+            "organizations": await domain.organizations_for_user(db, user)}
+
 
 
 @app.post("/api/v1/auth/refresh", tags=["auth"])

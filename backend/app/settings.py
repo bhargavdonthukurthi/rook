@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     zoho_redirect_uri: str = ""
     oauth_return_uris: str = ""
     max_attachment_bytes: int = 5 * 1024 * 1024
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+
 
     @property
     def cors_origin_list(self) -> list[str]:
