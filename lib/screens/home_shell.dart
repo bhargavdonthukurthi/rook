@@ -10,6 +10,7 @@ import 'letters_screen.dart';
 import 'quote_list_screen.dart';
 import 'payments_screen.dart';
 import 'projects_screen.dart';
+import 'team_screen.dart';
 
 class HomeShellController extends InheritedWidget {
   final int index;
@@ -53,9 +54,11 @@ class _HomeShellState extends State<HomeShell> {
     const _NavItem('Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
     const _NavItem('Payments', Icons.payments_outlined, PaymentsScreen()),
     const _NavItem('Employees', Icons.people_alt_outlined, EmployeesScreen()),
+    const _NavItem('Team & Accounts', Icons.manage_accounts_outlined, TeamScreen()),
     const _NavItem('Letters', Icons.description_outlined, LettersScreen()),
     const _NavItem('Doc Stamper', Icons.approval_outlined, DocStamperScreen()),
   ];
+
 
   @override
   Widget build(BuildContext context) {

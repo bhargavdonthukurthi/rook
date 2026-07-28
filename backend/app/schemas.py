@@ -174,5 +174,22 @@ class MemberInvitePayload(APIModel):
     role: Literal["admin", "member", "viewer"]
 
 
+class MemberPayload(APIModel):
+    display_name: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=3, max_length=254)
+    username: str = ""
+    password: str = ""
+    role: Literal["owner", "admin", "member", "viewer"] = "member"
+    create_hr_employee: bool = True
+    department: str = ""
+    employee_role: str = ""
+    salary: float = 0
+
+
+class UpdateMemberRolePayload(APIModel):
+    role: Literal["owner", "admin", "member", "viewer"]
+
+
 class StatusPayload(APIModel):
     status: Literal["draft", "open", "pending_approval", "overdue", "partially_paid", "approved", "paid", "paid_retention"]
+

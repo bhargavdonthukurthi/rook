@@ -22,9 +22,11 @@ from . import auth, domain
 from .migrations import migrate
 from .schemas import (
     ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
-    LoginRequest, LogoutRequest, MemberInvitePayload, MilestonePayload, OAuthCodeExchange,
+    LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, OAuthCodeExchange,
     OTPRequest, OTPVerifyRequest, OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, StatusPayload,
+    UpdateMemberRolePayload,
 )
+
 
 from .settings import Settings, get_settings
 from .storage import ObjectStorage
@@ -252,20 +254,69 @@ async def update_organization(org_id: int, payload: OrganizationPayload, request
 
 @app.get("/api/v1/organizations/{org_id}/members", tags=["organizations"])
 async def members(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
-    return await db_for(request).query('''SELECT u.id, u.username, u.display_name, u.email, m.role, m.joined_at
+    await domain.require_org(db_for(request), user, org_id, domain.READ_ROLES)
+    return await db_for(request).query('''SELECT u.id as user_id, u.username, u.display_name, u.email, m.role, m.joined_at
         FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? ORDER BY m.joined_at''', [org_id])
 
 
 @app.post("/api/v1/organizations/{org_id}/members", tags=["organizations"])
-async def invite_member(org_id: int, payload: MemberInvitePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def add_member(org_id: int, payload: MemberPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     db = db_for(request)
     await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    password_hash = bcrypt.hashpw(payload.password.encode(), bcrypt.gensalt()).decode()
-    result = await db.execute("INSERT INTO users (username, email, display_name, password_hash) VALUES (?, ?, ?, ?)",
-                              [payload.username, payload.email, payload.display_name, password_hash])
-    await db.execute("INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)", [org_id, result.last_insert_id, payload.role, user["id"]])
-    return {"id": result.last_insert_id, "username": payload.username, "email": payload.email, "display_name": payload.display_name, "role": payload.role}
+
+    clean_email = payload.email.strip().lower()
+    clean_name = payload.display_name.strip()
+    if not clean_name:
+        clean_name = clean_email.split("@")[0].capitalize()
+
+    username = payload.username.strip()
+    if not username:
+        name_part = clean_email.split("@")[0]
+        username = "".join(c for c in name_part if c.isalnum() or c in "_-") or "user"
+
+    existing_user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE LIMIT 1", [clean_email, username])
+    if existing_user:
+        user_id = int(existing_user["id"])
+    else:
+        raw_password = payload.password if payload.password else secrets.token_urlsafe(16)
+        password_hash = bcrypt.hashpw(raw_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        res = await db.execute(
+            "INSERT INTO users (username, email, display_name, password_hash, status) VALUES (?, ?, ?, ?, 'active')",
+            [username, clean_email, clean_name, password_hash],
+        )
+        user_id = res.last_insert_id
+
+    membership = await db.one("SELECT * FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
+    if membership:
+        await db.execute("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?", [payload.role, org_id, user_id])
+    else:
+        await db.execute("INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)", [org_id, user_id, payload.role, user["id"]])
+
+    if payload.create_hr_employee:
+        emp = await db.one("SELECT * FROM employees WHERE org_id = ? AND (email = ? COLLATE NOCASE OR name = ? COLLATE NOCASE) LIMIT 1", [org_id, clean_email, clean_name])
+        if not emp:
+            await db.execute(
+                "INSERT INTO employees (org_id, name, email, role, department, salary, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')",
+                [org_id, clean_name, clean_email, payload.employee_role or payload.role.capitalize(), payload.department, payload.salary],
+            )
+
+    return {"user_id": user_id, "username": username, "email": clean_email, "display_name": clean_name, "role": payload.role}
+
+
+@app.put("/api/v1/organizations/{org_id}/members/{user_id}/role", tags=["organizations"])
+async def update_member_role(org_id: int, user_id: int, payload: UpdateMemberRolePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    await db.execute("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?", [payload.role, org_id, user_id])
+    return {"status": "ok", "role": payload.role}
+
+
+@app.delete("/api/v1/organizations/{org_id}/members/{user_id}", status_code=204, tags=["organizations"])
+async def remove_member(org_id: int, user_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> None:
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    await db.execute("DELETE FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
+
 
 
 # ----- Employees, attachments, clients ------------------------------------

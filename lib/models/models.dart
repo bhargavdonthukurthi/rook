@@ -951,3 +951,31 @@ class ProjectExpense {
         dateLogged: DateTime.tryParse(r['date_logged']?.toString() ?? '') ?? DateTime.now(),
       );
 }
+
+class OrgMember {
+  final int userId;
+  final String username;
+  final String displayName;
+  final String email;
+  final String role;
+  final DateTime joinedAt;
+
+  const OrgMember({
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    required this.email,
+    required this.role,
+    required this.joinedAt,
+  });
+
+  factory OrgMember.fromRow(Map<String, dynamic> r) => OrgMember(
+        userId: parseIntOrNull(r['user_id']) ?? parseIntOrNull(r['id']) ?? 0,
+        username: (r['username'] ?? '') as String,
+        displayName: (r['display_name'] ?? '') as String,
+        email: (r['email'] ?? '') as String,
+        role: (r['role'] ?? 'member') as String,
+        joinedAt: DateTime.tryParse(r['joined_at']?.toString() ?? '') ?? DateTime.now(),
+      );
+}
+
