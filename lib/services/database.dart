@@ -271,8 +271,10 @@ class Database {
 
   // -------------------- Members / letters ---------------------------------
 
-  static Future<List<Map<String, dynamic>>> listMembers(int orgId) async => _rows(await ApiClient.get('/organizations/$orgId/members'));
+  static Future<List<OrgMember>> listMembers() async =>
+      _rows(await ApiClient.get('${_orgPath()}/members')).map(OrgMember.fromRow).toList();
   static Future<int> inviteUser({required int orgId, required String username, required String email, required String displayName, required String password, required String role, required int invitedBy}) async {
+
     final row = _row(await ApiClient.post('/organizations/$orgId/members', body: {
       'username': username, 'email': email, 'display_name': displayName, 'password': password, 'role': role,
     }));
@@ -317,7 +319,40 @@ class Database {
     final row = _row(await ApiClient.get('${_orgPath()}/projects/$projectId/profitability'));
     return row.map((key, value) => MapEntry(key, (value as num).toDouble()));
   }
-  static Future<List<Document>> getUpcomingRetentions() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['upcoming_retentions']).map(Document.fromRow).toList();
-  static Future<List<Map<String, dynamic>>> getProjectsProfitabilitySummary() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['projects_profitability']);
   static Future<double> getTotalExpenses() async => ((_row(await ApiClient.get('${_orgPath()}/dashboard'))['total_expenses'] as num?) ?? 0).toDouble();
+
+  // -------------------- Members / Team -------------------------------------
+
+  static Future<OrgMember> addMember({
+    required String displayName,
+    required String email,
+    String username = '',
+    String password = '',
+    String role = 'member',
+    bool createHrEmployee = true,
+    String department = '',
+    String employeeRole = '',
+    double salary = 0,
+  }) async {
+    final payload = {
+      'display_name': displayName,
+      'email': email,
+      'username': username,
+      'password': password,
+      'role': role,
+      'create_hr_employee': createHrEmployee,
+      'department': department,
+      'employee_role': employeeRole,
+      'salary': salary,
+    };
+    final res = _row(await ApiClient.post('${_orgPath()}/members', body: payload));
+    return OrgMember.fromRow(res);
+  }
+
+  static Future<void> updateMemberRole(int userId, String role) async =>
+      ApiClient.put('${_orgPath()}/members/$userId/role', body: {'role': role});
+
+  static Future<void> removeMember(int userId) async =>
+      ApiClient.delete('${_orgPath()}/members/$userId');
 }
+
