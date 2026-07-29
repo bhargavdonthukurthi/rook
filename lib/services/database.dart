@@ -320,8 +320,11 @@ class Database {
     return row.map((key, value) => MapEntry(key, (value as num).toDouble()));
   }
   static Future<double> getTotalExpenses() async => ((_row(await ApiClient.get('${_orgPath()}/dashboard'))['total_expenses'] as num?) ?? 0).toDouble();
+  static Future<List<Document>> getUpcomingRetentions() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['upcoming_retentions']).map(Document.fromRow).toList();
+  static Future<List<Map<String, dynamic>>> getProjectsProfitabilitySummary() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['projects_profitability']);
 
   // -------------------- Members / Team -------------------------------------
+
 
   static Future<OrgMember> addMember({
     required String displayName,
