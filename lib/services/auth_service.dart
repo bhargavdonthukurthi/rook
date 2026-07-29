@@ -14,7 +14,9 @@ class AuthService extends ChangeNotifier {
   bool get isAdmin => Session.canManage;
 
   Future<void> init() async {
+    ApiClient.onUnauthorized = signOut;
     final prefs = await SharedPreferences.getInstance();
+
     Session.accessToken = prefs.getString('api_access_token');
     Session.refreshToken = prefs.getString('api_refresh_token');
     Session.refreshSessionId = prefs.getString('api_refresh_session_id');
