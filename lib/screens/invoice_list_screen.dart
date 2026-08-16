@@ -186,17 +186,14 @@ class _SummaryBar extends StatelessWidget {
       _SummaryTile(
           label: 'Due Today',
           value: fmt.format(summary.dueToday),
-          valueColor: summary.dueToday > 0
-              ? const Color(0xFFEA580C)
-              : null),
+          valueColor: summary.dueToday > 0 ? AppTheme.warning : null),
       _SummaryTile(
           label: 'Due Within 30 Days',
           value: fmt.format(summary.dueWithin30Days)),
       _SummaryTile(
           label: 'Overdue',
           value: fmt.format(summary.overdue),
-          valueColor:
-              summary.overdue > 0 ? const Color(0xFFDC2626) : null),
+          valueColor: summary.overdue > 0 ? AppTheme.danger : null),
       _SummaryTile(
           label: 'Avg Days to Pay',
           value: summary.avgDaysToPay == 0
@@ -332,12 +329,12 @@ class _InvoiceRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
                 child: Text(
                   doc.reference.isEmpty ? '—' : doc.reference,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF1D4ED8),
+                    color: AppTheme.accent,
                     decoration: TextDecoration.underline,
-                    decorationColor: Color(0xFF1D4ED8),
+                    decorationColor: AppTheme.accent,
                   ),
                 ),
               ),
@@ -357,9 +354,7 @@ class _InvoiceRow extends StatelessWidget {
               doc.dueDate != null ? dateFmt.format(doc.dueDate!) : '—',
               style: TextStyle(
                 fontSize: 13,
-                color: _isDueRed(doc)
-                    ? const Color(0xFFDC2626)
-                    : AppTheme.muted,
+                color: _isDueRed(doc) ? AppTheme.danger : AppTheme.muted,
               ),
             ),
           ),
@@ -375,9 +370,7 @@ class _InvoiceRow extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: doc.balanceDue > 0
-                      ? const Color(0xFFDC2626)
-                      : const Color(0xFF16A34A),
+                  color: doc.balanceDue > 0 ? AppTheme.danger : AppTheme.success,
                 )),
           ),
         ]),
@@ -401,12 +394,12 @@ class StatusBadge extends StatelessWidget {
 
   Color get _fg => switch (status) {
         DocumentStatus.draft => AppTheme.muted,
-        DocumentStatus.open => const Color(0xFF1D4ED8),
-        DocumentStatus.pendingApproval => const Color(0xFFEA580C),
-        DocumentStatus.overdue => const Color(0xFFDC2626),
-        DocumentStatus.partiallyPaid => const Color(0xFFEA580C),
-        DocumentStatus.approved => const Color(0xFF16A34A),
-        DocumentStatus.paid => const Color(0xFF16A34A),
+        DocumentStatus.open => AppTheme.accent,
+        DocumentStatus.pendingApproval => AppTheme.warning,
+        DocumentStatus.overdue => AppTheme.danger,
+        DocumentStatus.partiallyPaid => AppTheme.warning,
+        DocumentStatus.approved => AppTheme.success,
+        DocumentStatus.paid => AppTheme.success,
         DocumentStatus.paidRetention => const Color(0xFF8B5CF6),
       };
 

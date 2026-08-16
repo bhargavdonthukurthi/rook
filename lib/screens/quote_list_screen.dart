@@ -206,11 +206,11 @@ class _SummaryBar extends StatelessWidget {
       _SummaryTile(
           label: 'Approved Value',
           value: fmt.format(summary.approved),
-          valueColor: const Color(0xFF16A34A)),
+          valueColor: AppTheme.success),
       _SummaryTile(
           label: 'Pending/Draft Value',
           value: fmt.format(summary.pending),
-          valueColor: const Color(0xFFEA580C)),
+          valueColor: AppTheme.warning),
       _SummaryTile(
           label: 'Total Quotes Count',
           value: '${summary.count} Quotes'),
@@ -336,12 +336,12 @@ class _QuoteRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
                 child: Text(
                   doc.reference.isEmpty ? '—' : doc.reference,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF1D4ED8),
+                    color: AppTheme.accent,
                     decoration: TextDecoration.underline,
-                    decorationColor: Color(0xFF1D4ED8),
+                    decorationColor: AppTheme.accent,
                   ),
                 ),
               ),

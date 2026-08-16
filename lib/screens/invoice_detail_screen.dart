@@ -370,7 +370,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
               icon: const Icon(Icons.payments_outlined, size: 16),
               label: const Text('Record Payment'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF16A34A),
+                backgroundColor: AppTheme.success,
                 foregroundColor: Colors.white,
               ),
             ),
@@ -582,8 +582,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                                 numFmt.format(_doc.balanceDue),
                                 bold: true,
                                 color: _doc.balanceDue > 0
-                                    ? const Color(0xFFDC2626)
-                                    : const Color(0xFF16A34A)),
+                                    ? AppTheme.danger
+                                    : AppTheme.success),
                           ]),
                         ),
                       ],
@@ -743,19 +743,18 @@ class _LockBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF7ED),
+        color: AppTheme.warningSoft,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFFED7AA)),
+        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
       ),
       child: Row(children: [
-        const Icon(Icons.lock_outline, size: 16, color: Color(0xFFEA580C)),
+        Icon(Icons.lock_outline, size: 16, color: AppTheme.warning),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
             'This invoice is ${status.label} and cannot be edited. '
             'Change the status to Draft or Open to enable editing.',
-            style: const TextStyle(
-                fontSize: 12, color: Color(0xFF9A3412)),
+            style: TextStyle(fontSize: 12, color: AppTheme.warning),
           ),
         ),
       ]),
@@ -855,19 +854,17 @@ class _OciChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0FDF4),
+        color: AppTheme.successSoft,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFBBF7D0)),
+        border: Border.all(color: AppTheme.success.withValues(alpha: 0.4)),
       ),
       child: Row(children: [
-        const Icon(Icons.cloud_done_outlined,
-            size: 16, color: Color(0xFF16A34A)),
+        Icon(Icons.cloud_done_outlined, size: 16, color: AppTheme.success),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             'Stored in OCI: $storageKey',
-            style: const TextStyle(
-                fontSize: 11, color: Color(0xFF166534)),
+            style: TextStyle(fontSize: 11, color: AppTheme.success),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

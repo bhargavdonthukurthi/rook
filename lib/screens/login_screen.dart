@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -33,10 +35,13 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   int _resendCountdown = 0;
   Timer? _timer;
 
+  StreamSubscription<Uri>? _linkSub;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _consumeOAuthCode());
+    _initDeepLinkListener();
   }
 
   @override
@@ -46,7 +51,34 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     _emailCtrl.dispose();
     _otpCtrl.dispose();
     _timer?.cancel();
+    _linkSub?.cancel();
     super.dispose();
+  }
+
+  /// Catches the `rook://auth/callback?code=...` redirect on Android/iOS/macOS
+  /// once Zoho hands control back to the app (see Config.oauthReturnUri and
+  /// the platform manifests/Info.plists that register the "rook" scheme).
+  /// Flutter Web instead reads the code straight from the browser's address
+  /// bar in _consumeOAuthCode, so this is skipped there.
+  Future<void> _initDeepLinkListener() async {
+    if (kIsWeb) return;
+    final appLinks = AppLinks();
+    try {
+      final initialUri = await appLinks.getInitialLink();
+      if (initialUri != null) _handleIncomingUri(initialUri);
+    } catch (_) {
+      // No platform channel available (e.g. Windows/Linux, which don't have
+      // the scheme registered) — the Zoho button falls back to being a no-op
+      // deep link there; nothing to recover from.
+    }
+    _linkSub = appLinks.uriLinkStream.listen(_handleIncomingUri, onError: (_) {});
+  }
+
+  void _handleIncomingUri(Uri uri) {
+    if (uri.scheme != 'rook') return;
+    final code = uri.queryParameters['code'];
+    if (code == null || code.isEmpty) return;
+    _exchangeZohoCode(code);
   }
 
   void _startResendTimer() {
@@ -64,8 +96,14 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   }
 
   Future<void> _consumeOAuthCode() async {
+    if (!kIsWeb) return;
     final code = Uri.base.queryParameters['code'];
     if (code == null || code.isEmpty) return;
+    await _exchangeZohoCode(code);
+  }
+
+  Future<void> _exchangeZohoCode(String code) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;

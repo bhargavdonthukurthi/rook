@@ -307,7 +307,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                 const SizedBox(width: 16),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
+                    backgroundColor: AppTheme.success,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
@@ -329,13 +329,13 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFD1FAE5),
+                      color: AppTheme.successSoft,
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF065F46).withValues(alpha: 0.2)),
+                      border: Border.all(color: AppTheme.success.withValues(alpha: 0.3)),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Project Linked',
-                      style: TextStyle(color: Color(0xFF065F46), fontSize: 11, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: AppTheme.success, fontSize: 11, fontWeight: FontWeight.bold),
                     ),
                   ),
               ],

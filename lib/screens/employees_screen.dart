@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -33,6 +32,27 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
       title: 'Employees',
       subtitle: 'Manage your team members, roles, departments, and records.',
       actions: [
+        SizedBox(
+          width: 240,
+          child: TextField(
+            decoration: InputDecoration(
+              hintText: 'Search by name, role, department…',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppTheme.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppTheme.border),
+              ),
+            ),
+            onChanged: (v) => setState(() => _search = v.toLowerCase()),
+          ),
+        ),
+        const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addEmployee,
           icon: const Icon(Icons.add, size: 18),
@@ -71,28 +91,12 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── Search & Filter Controls ──
+              // ── Filter Controls ──
               SectionCard(
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TextField(
-                      decoration: InputDecoration(
-                        hintText: 'Search team by name, role, department or email…',
-                        prefixIcon: Icon(Icons.search, size: 18, color: AppTheme.muted),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                      ),
-                      onChanged: (v) => setState(() => _search = v.toLowerCase()),
-                    ),
-                    const SizedBox(height: 12),
-                    const Divider(height: 1),
-                    const SizedBox(height: 12),
-                    
                     // Filter Rows
                     Wrap(
                       spacing: 12,
@@ -657,19 +661,31 @@ class _StatusChip extends StatelessWidget {
   const _StatusChip(this.status);
   @override
   Widget build(BuildContext context) {
-    final active = status == 'Active';
+    final Color fg, bg;
+    switch (status) {
+      case 'Active':
+        fg = AppTheme.success;
+        bg = AppTheme.successSoft;
+        break;
+      case 'On leave':
+        fg = AppTheme.warning;
+        bg = AppTheme.warningSoft;
+        break;
+      default: // Terminated
+        fg = AppTheme.danger;
+        bg = AppTheme.dangerSoft;
+    }
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+          color: bg,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: active ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA)),
+          border: Border.all(color: fg.withValues(alpha: 0.4)),
         ),
         child: Text(status,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-                color: active ? const Color(0xFF065F46) : const Color(0xFF991B1B))),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg)),
       ),
     );
   }
@@ -809,18 +825,14 @@ class _AttachmentsListState extends State<_AttachmentsList> {
   }
 
   Future<void> _upload() async {
-    final result = await FilePicker.platform.pickFiles(
-      withData: true, type: FileType.any,
-    );
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    Uint8List? bytes = file.bytes;
-    if (bytes == null && file.path != null) {
-      try {
-        bytes = File(file.path!).readAsBytesSync();
-      } catch (e) {
-        debugPrint('[Attachment] Failed to read bytes from path: $e');
-      }
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty) return;
+    final file = files.first;
+    Uint8List? bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (e) {
+      debugPrint('[Attachment] Failed to read bytes: $e');
     }
     if (bytes == null) {
       if (mounted) showSnack(context, 'Could not read file data');
@@ -833,12 +845,14 @@ class _AttachmentsListState extends State<_AttachmentsList> {
       }
       return;
     }
+    final dot = file.name.lastIndexOf('.');
+    final ext = (dot == -1 || dot == file.name.length - 1) ? null : file.name.substring(dot + 1).toLowerCase();
     setState(() => _uploading = true);
     try {
       await AttachmentStore.add(
         ownerType: widget.ownerType, ownerId: widget.ownerId,
         filename: file.name,
-        mimeType: AttachmentStore.guessMime(file.extension),
+        mimeType: AttachmentStore.guessMime(ext),
         bytes: bytes,
       );
       await _load();

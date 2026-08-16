@@ -690,24 +690,24 @@ class _StatusDropdown extends StatelessWidget {
   const _StatusDropdown({required this.value, this.onChanged});
 
   Color get _bg => switch (value) {
-        DocumentStatus.draft => const Color(0xFFF3F4F6),
-        DocumentStatus.open => const Color(0xFFEFF6FF),
-        DocumentStatus.pendingApproval => const Color(0xFFFFF7ED),
-        DocumentStatus.overdue => const Color(0xFFFEF2F2),
-        DocumentStatus.partiallyPaid => const Color(0xFFFFF7ED),
-        DocumentStatus.approved => const Color(0xFFECFDF5),
-        DocumentStatus.paid => const Color(0xFFECFDF5),
+        DocumentStatus.draft => AppTheme.subtle,
+        DocumentStatus.open => AppTheme.accentSoft,
+        DocumentStatus.pendingApproval => AppTheme.warningSoft,
+        DocumentStatus.overdue => AppTheme.dangerSoft,
+        DocumentStatus.partiallyPaid => AppTheme.warningSoft,
+        DocumentStatus.approved => AppTheme.successSoft,
+        DocumentStatus.paid => AppTheme.successSoft,
         DocumentStatus.paidRetention => const Color(0xFFF5F3FF),
       };
 
   Color get _fg => switch (value) {
-        DocumentStatus.draft => const Color(0xFF6B7280),
-        DocumentStatus.open => const Color(0xFF1D4ED8),
-        DocumentStatus.pendingApproval => const Color(0xFFEA580C),
-        DocumentStatus.overdue => const Color(0xFFDC2626),
-        DocumentStatus.partiallyPaid => const Color(0xFFEA580C),
-        DocumentStatus.approved => const Color(0xFF16A34A),
-        DocumentStatus.paid => const Color(0xFF16A34A),
+        DocumentStatus.draft => AppTheme.muted,
+        DocumentStatus.open => AppTheme.accent,
+        DocumentStatus.pendingApproval => AppTheme.warning,
+        DocumentStatus.overdue => AppTheme.danger,
+        DocumentStatus.partiallyPaid => AppTheme.warning,
+        DocumentStatus.approved => AppTheme.success,
+        DocumentStatus.paid => AppTheme.success,
         DocumentStatus.paidRetention => const Color(0xFF7C3AED),
       };
 
@@ -769,18 +769,17 @@ class _StorageInfo extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionCard(
       child: Row(children: [
-        const Icon(Icons.cloud_done_outlined,
-            size: 18, color: Color(0xFF16A34A)),
+        Icon(Icons.cloud_done_outlined, size: 18, color: AppTheme.success),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Stored in Oracle Object Storage',
+              Text('Stored in Oracle Object Storage',
                   style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF16A34A))),
+                      color: AppTheme.success)),
               const SizedBox(height: 2),
               Text(storageKey,
                   style: TextStyle(

@@ -36,6 +36,27 @@ class _ClientsScreenState extends State<ClientsScreen> {
       title: 'Clients',
       subtitle: 'Manage your client profiles, contact points, and activity.',
       actions: [
+        SizedBox(
+          width: 240,
+          child: TextField(
+            decoration: InputDecoration(
+              hintText: 'Search by name, contact, email…',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppTheme.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppTheme.border),
+              ),
+            ),
+            onChanged: (v) => setState(() => _search = v.toLowerCase()),
+          ),
+        ),
+        const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addClient,
           icon: const Icon(Icons.add, size: 18),
@@ -45,24 +66,6 @@ class _ClientsScreenState extends State<ClientsScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ── Search bar ──
-          SectionCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'Search by name, contact, email or industry…',
-                prefixIcon: Icon(Icons.search, size: 18, color: AppTheme.muted),
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              ),
-              onChanged: (v) => setState(() => _search = v.toLowerCase()),
-            ),
-          ),
-          const SizedBox(height: 24),
-          
           // ── Grid content ──
           FutureBuilder<List<Client>>(
             future: _future,
@@ -884,21 +887,16 @@ class _StatusChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFFECFDF5) : const Color(0xFFF3F4F6),
+          color: active ? AppTheme.successSoft : AppTheme.subtle,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: active
-                  ? const Color(0xFFA7F3D0)
-                  : const Color(0xFFD1D5DB)),
+          border: Border.all(color: active ? AppTheme.success.withValues(alpha: 0.4) : AppTheme.border),
         ),
         child: Text(
           status,
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,
-            color: active
-                ? const Color(0xFF065F46)
-                : const Color(0xFF6B7280),
+            color: active ? AppTheme.success : AppTheme.muted,
           ),
         ),
       ),
