@@ -22,8 +22,23 @@ class AppTheme {
   static Color get border => themeNotifier.isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB);
   static Color get text => themeNotifier.isDark ? const Color(0xFFF8FAFC) : const Color(0xFF111827);
   static Color get muted => themeNotifier.isDark ? const Color(0xFF94A3B8) : const Color(0xFF6B7280);
-  static Color get accent => themeNotifier.isDark ? const Color(0xFFF8FAFC) : const Color(0xFF111827);
+  static Color get accent => themeNotifier.isDark ? const Color(0xFF6FA0D6) : const Color(0xFF12467F);
+  static Color get accentSoft => themeNotifier.isDark ? const Color(0xFF1D2C3D) : const Color(0xFFE5EDF6);
   static Color get subtle => themeNotifier.isDark ? const Color(0xFF334155) : const Color(0xFFF3F4F6);
+
+  static Color get success => themeNotifier.isDark ? const Color(0xFF4CB694) : const Color(0xFF0F7B5C);
+  static Color get successSoft => themeNotifier.isDark ? const Color(0xFF17322A) : const Color(0xFFE3F3EC);
+  static Color get warning => themeNotifier.isDark ? const Color(0xFFD6A24C) : const Color(0xFF9C6A12);
+  static Color get warningSoft => themeNotifier.isDark ? const Color(0xFF362A15) : const Color(0xFFFBF0DC);
+  static Color get danger => themeNotifier.isDark ? const Color(0xFFD3847B) : const Color(0xFF9A3A34);
+  static Color get dangerSoft => themeNotifier.isDark ? const Color(0xFF3A211F) : const Color(0xFFF8E9E7);
+
+  // Rail is deliberately fixed-dark regardless of light/dark mode -- part of
+  // the approved shell redesign, not derived from themeNotifier.
+  static Color get railBg => const Color(0xFF161A22);
+  static Color get railLine => const Color(0xFF232833);
+  static Color get railInk => const Color(0xFFE8EAF0);
+  static Color get railInkSoft => const Color(0xFF9AA1B3);
 
   static ThemeData get light {
     final scheme = ColorScheme.light(
