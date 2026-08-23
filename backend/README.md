@@ -1,7 +1,7 @@
 # Rook API
 
 The FastAPI service is the trusted boundary for Rook. It is the only runtime
-that receives Turso, OCI, and Zoho credentials.
+that receives Turso and OCI credentials.
 
 ## Local development
 

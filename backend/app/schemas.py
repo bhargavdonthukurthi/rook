@@ -11,18 +11,8 @@ class APIModel(BaseModel):
 
 
 class LoginRequest(APIModel):
-    username: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=1024)
-
-
-class OTPRequest(APIModel):
-    email: str = Field(min_length=3, max_length=254)
-
-
-class OTPVerifyRequest(APIModel):
-    email: str = Field(min_length=3, max_length=254)
-    otp: str = Field(min_length=6, max_length=6)
-
 
 
 class RefreshRequest(APIModel):
@@ -34,8 +24,8 @@ class LogoutRequest(APIModel):
     session_id: str
 
 
-class OAuthCodeExchange(APIModel):
-    code: str
+class FirebaseExchangeRequest(APIModel):
+    id_token: str
 
 
 class OrganizationPayload(APIModel):
@@ -55,6 +45,25 @@ class OrganizationPayload(APIModel):
     signature_url: str = ""
     bank_details: str = ""
     currency: str = "₹"
+    # Branding (added for multi-tenant PDF templates)
+    letterhead_url: str = ""
+    name_arabic: str = ""
+    brand_color: str = "0F3284"
+    default_pdf_template: Literal["letterhead", "modern"] = "letterhead"
+    # General preferences
+    quote_number_prefix: str = "Q-"
+    invoice_number_prefix: str = "INV-"
+    next_quote_number: int = Field(default=1, ge=1)
+    next_invoice_number: int = Field(default=1, ge=1)
+    default_payment_terms: str = ""
+    default_due_days: int = Field(default=15, ge=0)
+    fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+
+
+class TaxRatePayload(APIModel):
+    name: str = Field(min_length=1, max_length=100)
+    percent: float = Field(ge=0, le=100)
+    is_default: bool = False
 
 
 class EmployeePayload(APIModel):
@@ -177,7 +186,6 @@ class MemberInvitePayload(APIModel):
 class MemberPayload(APIModel):
     display_name: str = Field(min_length=1, max_length=200)
     email: str = Field(min_length=3, max_length=254)
-    username: str = ""
     password: str = ""
     role: Literal["owner", "admin", "member", "viewer"] = "member"
     create_hr_employee: bool = True
@@ -188,6 +196,17 @@ class MemberPayload(APIModel):
 
 class UpdateMemberRolePayload(APIModel):
     role: Literal["owner", "admin", "member", "viewer"]
+
+
+class ResetPasswordPayload(APIModel):
+    password: str = Field(default="", max_length=1024)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if value and len(value) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return value
 
 
 class StatusPayload(APIModel):

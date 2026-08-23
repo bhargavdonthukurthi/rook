@@ -1,4 +1,7 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'config.dart';
+import 'firebase_options.dart';
 import 'theme/app_theme.dart';
 import 'services/auth_service.dart';
 import 'screens/auth_gate.dart';
@@ -7,6 +10,9 @@ final auth = AuthService();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Config.firebaseAuthSupported) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  }
   await auth.init();
   runApp(const BusinessSuiteApp());
 }
