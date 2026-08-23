@@ -20,26 +20,18 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 30
     cors_origins: str = "http://localhost:3000,http://localhost:8080"
-    zoho_client_id: str = ""
-    zoho_client_secret: str = ""
-    zoho_accounts_url: str = "https://accounts.zoho.com"
-    zoho_redirect_uri: str = ""
-    oauth_return_uris: str = ""
+    firebase_project_id: str = ""
     max_attachment_bytes: int = 5 * 1024 * 1024
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: str = ""
-    smtp_from_email: str = ""
 
 
     @property
     def cors_origin_list(self) -> list[str]:
         return [value.strip() for value in self.cors_origins.split(",") if value.strip()]
 
-    @property
-    def oauth_return_uri_list(self) -> list[str]:
-        return [value.strip() for value in self.oauth_return_uris.split(",") if value.strip()]
+
+def ensure_safe_jwt_secret(settings: Settings) -> None:
+    if settings.environment != "development" and (not settings.jwt_secret or settings.jwt_secret == "change-me-before-production"):
+        raise RuntimeError("JWT_SECRET must be set to a strong random value outside development")
 
 
 @lru_cache

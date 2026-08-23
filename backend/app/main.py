@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
 
 import bcrypt
-import httpx
-import jwt
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
@@ -21,14 +17,14 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from . import auth, domain
 from .migrations import migrate
 from .schemas import (
-    ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
-    LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, OAuthCodeExchange,
-    OTPRequest, OTPVerifyRequest, OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, StatusPayload,
-    UpdateMemberRolePayload,
+    ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
+    LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload,
+    OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, ResetPasswordPayload, StatusPayload,
+    TaxRatePayload, UpdateMemberRolePayload,
 )
 
 
-from .settings import Settings, get_settings
+from .settings import Settings, ensure_safe_jwt_secret, get_settings
 from .storage import ObjectStorage
 from .turso import TursoPipelineClient
 
@@ -36,6 +32,7 @@ from .turso import TursoPipelineClient
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    ensure_safe_jwt_secret(settings)
     db = TursoPipelineClient(settings)
     storage = ObjectStorage(settings)
     app.state.settings = settings
@@ -92,6 +89,10 @@ def object_key(org_id: int, kind: str, reference: str, suffix: str = "pdf") -> s
     return f"{org_id}/{kind}/{safe}_{secrets.token_hex(6)}.{suffix}"
 
 
+def client_info(request: Request) -> tuple[str | None, str | None]:
+    return (request.client.host if request.client else None, request.headers.get("user-agent"))
+
+
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -111,27 +112,16 @@ async def ready(request: Request) -> dict[str, str]:
 @app.post("/api/v1/auth/login", tags=["auth"])
 async def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
     db, settings = db_for(request), settings_for(request)
-    user = await auth.authenticate_password(db, payload.username, payload.password)
+    ip_address, user_agent = client_info(request)
+    user = await auth.authenticate_password(db, payload.email, payload.password)
     if not user:
+        await domain.record_event(db, org_id=None, event_type="auth.login_failed",
+            payload={"email": payload.email}, ip_address=ip_address, user_agent=user_agent)
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    await domain.record_event(db, org_id=None, event_type="auth.login_success", created_by_user_id=int(user["id"]),
+        ip_address=ip_address, user_agent=user_agent)
     return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
             "organizations": await domain.organizations_for_user(db, user)}
-
-
-@app.post("/api/v1/auth/otp/request", tags=["auth"])
-async def request_otp(payload: OTPRequest, request: Request) -> dict[str, str]:
-    db, settings = db_for(request), settings_for(request)
-    await auth.request_otp_code(db, settings, payload.email)
-    return {"message": f"Verification code sent to {payload.email}"}
-
-
-@app.post("/api/v1/auth/otp/verify", tags=["auth"])
-async def verify_otp(payload: OTPVerifyRequest, request: Request) -> dict[str, Any]:
-    db, settings = db_for(request), settings_for(request)
-    user = await auth.verify_otp_code(db, settings, payload.email, payload.otp)
-    return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
-            "organizations": await domain.organizations_for_user(db, user)}
-
 
 
 @app.post("/api/v1/auth/refresh", tags=["auth"])
@@ -150,82 +140,18 @@ async def me(request: Request, user: dict[str, Any] = Depends(current_user)) -> 
     return {"user": domain.serialize_user(user), "organizations": await domain.organizations_for_user(db_for(request), user)}
 
 
-@app.get("/api/v1/auth/zoho/start", tags=["auth"])
-async def zoho_start(request: Request, return_uri: str) -> RedirectResponse:
-    settings = settings_for(request)
-    if not settings.zoho_client_id or not settings.zoho_client_secret or not settings.zoho_redirect_uri:
-        raise HTTPException(status_code=503, detail="Zoho sign-in is not configured")
-    if return_uri not in settings.oauth_return_uri_list:
-        raise HTTPException(status_code=400, detail="Unapproved OAuth return URI")
-    state = jwt.encode({"type": "zoho_state", "return_uri": return_uri, "nonce": secrets.token_urlsafe(16),
-                        "exp": datetime.now(UTC) + timedelta(minutes=10)}, settings.jwt_secret, algorithm=settings.jwt_algorithm)
-    params = {"scope": "profile", "client_id": settings.zoho_client_id, "response_type": "code",
-              "redirect_uri": settings.zoho_redirect_uri, "access_type": "offline", "state": state}
-    return RedirectResponse(f"{settings.zoho_accounts_url.rstrip('/')}/oauth/v2/auth?{urlencode(params)}")
-
-
-@app.get("/api/v1/auth/zoho/callback", tags=["auth"])
-async def zoho_callback(request: Request, code: str, state: str) -> RedirectResponse:
-    settings, db = settings_for(request), db_for(request)
-    try:
-        signed_state = jwt.decode(state, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-        if signed_state.get("type") != "zoho_state":
-            raise jwt.InvalidTokenError("invalid state")
-        return_uri = str(signed_state["return_uri"])
-    except (jwt.PyJWTError, KeyError) as exc:
-        raise HTTPException(status_code=400, detail="Invalid or expired OAuth state") from exc
-    if return_uri not in settings.oauth_return_uri_list:
-        raise HTTPException(status_code=400, detail="Unapproved OAuth return URI")
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        token_response = await client.post(f"{settings.zoho_accounts_url.rstrip('/')}/oauth/v2/token", data={
-            "code": code, "client_id": settings.zoho_client_id, "client_secret": settings.zoho_client_secret,
-            "redirect_uri": settings.zoho_redirect_uri, "grant_type": "authorization_code"})
-        if token_response.status_code != 200:
-            raise HTTPException(status_code=401, detail="Zoho code exchange failed")
-        access_token = token_response.json().get("access_token")
-        profile_response = await client.get(f"{settings.zoho_accounts_url.rstrip('/')}/oauth/v2/userinfo", headers={"Authorization": f"Zoho-oauthtoken {access_token}"})
-    if profile_response.status_code != 200:
-        raise HTTPException(status_code=401, detail="Zoho profile lookup failed")
-    profile = profile_response.json()
-    email = str(profile.get("email") or "").strip()
+@app.post("/api/v1/auth/firebase/exchange", tags=["auth"])
+async def firebase_exchange(payload: FirebaseExchangeRequest, request: Request) -> dict[str, Any]:
+    db, settings = db_for(request), settings_for(request)
+    claims = auth.verify_firebase_token(settings, payload.id_token)
+    email = str(claims.get("email") or "").strip()
     if not email:
-        raise HTTPException(status_code=401, detail="Zoho profile has no email address")
+        raise HTTPException(status_code=401, detail="Firebase identity has no email address")
     user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1", [email])
     if not user:
-        base = re_username(email)
-        username = base
-        count = 1
-        while await db.one("SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1", [username]):
-            count += 1
-            username = f"{base}{count}"
-        password_hash = bcrypt.hashpw(secrets.token_urlsafe(32).encode(), bcrypt.gensalt()).decode()
-        inserted = await db.execute("INSERT INTO users (username, email, display_name, password_hash, status) VALUES (?, ?, ?, ?, 'active')",
-                                    [username, email, profile.get("display_name") or profile.get("name") or username, password_hash])
-        user = await db.one("SELECT * FROM users WHERE id = ?", [inserted.last_insert_id])
-    if not user or user.get("status") != "active":
-        raise HTTPException(status_code=401, detail="User account is unavailable")
-    one_time_code = secrets.token_urlsafe(40)
-    await db.execute("INSERT INTO oauth_codes (id, user_id, code_hash, expires_at) VALUES (?, ?, ?, ?)",
-                     [one_time_code, user["id"], hashlib.sha256(one_time_code.encode()).hexdigest(), (datetime.now(UTC) + timedelta(minutes=2)).isoformat()])
-    sep = "&" if "?" in return_uri else "?"
-    return RedirectResponse(f"{return_uri}{sep}{urlencode({'code': one_time_code})}")
-
-
-def re_username(email: str) -> str:
-    result = "".join(char for char in email.split("@", 1)[0].lower() if char.isalnum() or char in "_-")
-    return result or "zoho_user"
-
-
-@app.post("/api/v1/auth/zoho/exchange", tags=["auth"])
-async def zoho_exchange(payload: OAuthCodeExchange, request: Request) -> dict[str, Any]:
-    db, settings = db_for(request), settings_for(request)
-    record = await db.one("SELECT * FROM oauth_codes WHERE id = ?", [payload.code])
-    if not record or record.get("used_at") or record.get("code_hash") != hashlib.sha256(payload.code.encode()).hexdigest():
-        raise HTTPException(status_code=401, detail="Invalid OAuth code")
-    if datetime.fromisoformat(str(record["expires_at"]).replace("Z", "+00:00")) <= datetime.now(UTC):
-        raise HTTPException(status_code=401, detail="OAuth code expired")
-    await db.execute("UPDATE oauth_codes SET used_at = datetime('now') WHERE id = ?", [payload.code])
-    user = await domain.get_user(db, int(record["user_id"]))
+        raise HTTPException(status_code=404, detail="No account found for this email. Ask an admin to add you to an organization first.")
+    if user.get("status") != "active":
+        raise HTTPException(status_code=403, detail="User account is inactive")
     return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
             "organizations": await domain.organizations_for_user(db, user)}
 
@@ -249,7 +175,12 @@ async def organization(org_id: int, request: Request, user: dict[str, Any] = Dep
 
 @app.put("/api/v1/organizations/{org_id}", tags=["organizations"])
 async def update_organization(org_id: int, payload: OrganizationPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return await domain.update_organization(db_for(request), user, org_id, payload)
+    db = db_for(request)
+    result = await domain.update_organization(db, user, org_id, payload)
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.settings_changed", entity_type="orgs", entity_id=org_id,
+        created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+    return result
 
 
 @app.get("/api/v1/organizations/{org_id}/members", tags=["organizations"])
@@ -269,15 +200,16 @@ async def add_member(org_id: int, payload: MemberPayload, request: Request, user
     if not clean_name:
         clean_name = clean_email.split("@")[0].capitalize()
 
-    username = payload.username.strip()
-    if not username:
-        name_part = clean_email.split("@")[0]
-        username = "".join(c for c in name_part if c.isalnum() or c in "_-") or "user"
-
-    existing_user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE LIMIT 1", [clean_email, username])
+    existing_user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1", [clean_email])
     if existing_user:
         user_id = int(existing_user["id"])
     else:
+        base = "".join(c for c in clean_email.split("@")[0] if c.isalnum() or c in "_-") or "user"
+        username = base
+        suffix = 1
+        while await db.one("SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1", [username]):
+            suffix += 1
+            username = f"{base}{suffix}"
         raw_password = payload.password if payload.password else secrets.token_urlsafe(16)
         password_hash = bcrypt.hashpw(raw_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         res = await db.execute(
@@ -300,7 +232,10 @@ async def add_member(org_id: int, payload: MemberPayload, request: Request, user
                 [org_id, clean_name, clean_email, payload.employee_role or payload.role.capitalize(), payload.department, payload.salary],
             )
 
-    return {"user_id": user_id, "username": username, "email": clean_email, "display_name": clean_name, "role": payload.role}
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.member_added", entity_type="users", entity_id=user_id,
+        payload={"role": payload.role}, created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+    return {"user_id": user_id, "email": clean_email, "display_name": clean_name, "role": payload.role}
 
 
 @app.put("/api/v1/organizations/{org_id}/members/{user_id}/role", tags=["organizations"])
@@ -308,7 +243,26 @@ async def update_member_role(org_id: int, user_id: int, payload: UpdateMemberRol
     db = db_for(request)
     await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
     await db.execute("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?", [payload.role, org_id, user_id])
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.role_changed", entity_type="users", entity_id=user_id,
+        payload={"role": payload.role}, created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
     return {"status": "ok", "role": payload.role}
+
+
+@app.put("/api/v1/organizations/{org_id}/members/{user_id}/password", tags=["organizations"])
+async def reset_member_password(org_id: int, user_id: int, payload: ResetPasswordPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    membership = await db.one("SELECT * FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
+    if not membership:
+        raise HTTPException(status_code=404, detail="User is not a member of this organization")
+    new_password = payload.password or secrets.token_urlsafe(16)
+    password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    await db.execute("UPDATE users SET password_hash = ? WHERE id = ?", [password_hash, user_id])
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.password_reset", entity_type="users", entity_id=user_id,
+        created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+    return {"user_id": user_id, "new_password": new_password}
 
 
 @app.delete("/api/v1/organizations/{org_id}/members/{user_id}", status_code=204, tags=["organizations"])
@@ -316,34 +270,120 @@ async def remove_member(org_id: int, user_id: int, request: Request, user: dict[
     db = db_for(request)
     await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
     await db.execute("DELETE FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.member_removed", entity_type="users", entity_id=user_id,
+        created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
 
+
+# ----- Module entitlements ---------------------------------------------------
+
+@app.get("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
+async def org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[str]:
+    await domain.require_org(db_for(request), user, org_id)
+    return await domain.list_org_modules(db_for(request), org_id)
+
+
+# ----- Tax rates -------------------------------------------------------------
+
+@app.get("/api/v1/organizations/{org_id}/tax-rates", tags=["settings"])
+async def tax_rates(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    await domain.require_org(db_for(request), user, org_id)
+    return await domain.list_tax_rates(db_for(request), org_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/tax-rates", tags=["settings"])
+async def create_tax_rate(org_id: int, payload: TaxRatePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+    return await domain.save_tax_rate(db_for(request), org_id, payload)
+
+
+@app.put("/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}", tags=["settings"])
+async def update_tax_rate(org_id: int, tax_rate_id: int, payload: TaxRatePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+    return await domain.save_tax_rate(db_for(request), org_id, payload, tax_rate_id)
+
+
+@app.delete("/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}", status_code=204, tags=["settings"])
+async def delete_tax_rate(org_id: int, tax_rate_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
+    await domain.delete_tax_rate(db_for(request), org_id, tax_rate_id)
+    return Response(status_code=204)
+
+
+# ----- Branding uploads -------------------------------------------------------
+
+_BRANDING_COLUMNS = {"logo": "logo_url", "stamp": "stamp_url", "signature": "signature_url", "letterhead": "letterhead_url"}
+
+
+@app.post("/api/v1/organizations/{org_id}/branding/{asset_type}", tags=["settings"])
+async def upload_branding_asset(org_id: int, asset_type: str, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if asset_type not in _BRANDING_COLUMNS:
+        raise HTTPException(status_code=422, detail=f"asset_type must be one of {sorted(_BRANDING_COLUMNS)}")
+    db, storage = db_for(request), storage_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=422, detail="Uploaded file is empty")
+    if not storage.configured:
+        raise HTTPException(status_code=503, detail="Object storage is not configured")
+    key = object_key(org_id, f"branding-{asset_type}", asset_type, suffix=(file.filename or "png").rsplit(".", 1)[-1])
+    await storage.upload(key, content, file.content_type or "image/png")
+    column = _BRANDING_COLUMNS[asset_type]
+    url = storage.url_for(key)
+    await db.execute(f"UPDATE orgs SET {column} = ?, updated_at = datetime('now') WHERE id = ?", [url, org_id])
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.settings_changed", entity_type="orgs", entity_id=org_id,
+        payload={"asset_type": asset_type}, created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+    return await domain.get_organization(db, user, org_id)
+
+
+# ----- Audit log --------------------------------------------------------------
+
+@app.get("/api/v1/organizations/{org_id}/events", tags=["settings"])
+async def events(
+    org_id: int, request: Request,
+    event_type: str | None = None, created_by_user_id: int | None = None,
+    since: str | None = None, until: str | None = None, limit: int = 200,
+    user: dict[str, Any] = Depends(current_user),
+) -> list[dict[str, Any]]:
+    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
+    return await domain.list_events(db_for(request), org_id, event_type=event_type, created_by_user_id=created_by_user_id,
+        since=since, until=until, limit=limit)
 
 
 # ----- Employees, attachments, clients ------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/employees", tags=["employees"])
 async def employees(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
-    return await domain.list_employees(db_for(request), org_id)
+    db = db_for(request)
+    await domain.require_org(db, user, org_id)
+    await domain.require_module(db, org_id, "employees")
+    return await domain.list_employees(db, org_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/employees", tags=["employees"])
 async def create_employee(org_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
-    return await domain.save_employee(db_for(request), org_id, payload)
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
+    await domain.require_module(db, org_id, "employees")
+    return await domain.save_employee(db, org_id, payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/employees/{employee_id}", tags=["employees"])
 async def update_employee(org_id: int, employee_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
-    await domain.verify_child(db_for(request), org_id, "employees", employee_id)
-    return await domain.save_employee(db_for(request), org_id, payload, employee_id)
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
+    await domain.require_module(db, org_id, "employees")
+    await domain.verify_child(db, org_id, "employees", employee_id)
+    return await domain.save_employee(db, org_id, payload, employee_id)
 
 
 @app.delete("/api/v1/organizations/{org_id}/employees/{employee_id}", status_code=204, tags=["employees"])
 async def delete_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
-    await domain.delete_employee(db_for(request), org_id, employee_id)
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    await domain.require_module(db, org_id, "employees")
+    await domain.delete_employee(db, org_id, employee_id)
     return Response(status_code=204)
 
 
@@ -684,8 +724,14 @@ async def invoice_payments(org_id: int, invoice_id: int, request: Request, user:
 
 @app.post("/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments", tags=["payments"])
 async def record_payment(org_id: int, invoice_id: int, payload: PaymentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
-    return await domain.add_payment(db_for(request), org_id, invoice_id, payload)
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
+    result = await domain.add_payment(db, org_id, invoice_id, payload)
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="payment.recorded", entity_type="documents", entity_id=invoice_id,
+        payload={"amount": payload.amount, "method": payload.method}, created_by_user_id=int(user["id"]),
+        ip_address=ip_address, user_agent=user_agent)
+    return result
 
 
 @app.delete("/api/v1/organizations/{org_id}/payments/{payment_id}", status_code=204, tags=["payments"])
