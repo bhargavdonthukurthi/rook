@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
@@ -66,11 +67,7 @@ class _TeamScreenState extends State<TeamScreen> {
     final emailCtrl = TextEditingController(
       text: initialName.contains('Bala') ? 'balamuralikrishna@nikithtechservice.com' : '',
     );
-    final usernameCtrl = TextEditingController();
-    final deptCtrl = TextEditingController(text: 'Accounts & Finance');
-    final roleTitleCtrl = TextEditingController(text: 'Accounts Manager');
     String role = 'member';
-    bool createHr = true;
 
     final created = await showDialog<bool>(
       context: context,
@@ -109,88 +106,20 @@ class _TeamScreenState extends State<TeamScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: usernameCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Username (Optional)',
-                              hintText: 'Auto-generated if empty',
-                              prefixIcon: Icon(Icons.alternate_email),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: role,
-                            decoration: const InputDecoration(
-                              labelText: 'Access Role',
-                            ),
-                            items: const [
-                              DropdownMenuItem(value: 'owner', child: Text('Owner')),
-                              DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                              DropdownMenuItem(value: 'member', child: Text('Member')),
-                              DropdownMenuItem(value: 'viewer', child: Text('Viewer')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) setDlgState(() => role = v);
-                            },
-                          ),
-                        ),
+                    DropdownButtonFormField<String>(
+                      value: role,
+                      decoration: const InputDecoration(
+                        labelText: 'Access Role',
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'owner', child: Text('Owner')),
+                        DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                        DropdownMenuItem(value: 'member', child: Text('Member')),
+                        DropdownMenuItem(value: 'viewer', child: Text('Viewer')),
                       ],
-                    ),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A).withValues(alpha: 0.04),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Column(
-                        children: [
-                          CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Sync with HR Employee Directory',
-                              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                            ),
-                            subtitle: const Text(
-                              'Creates HR employee record for payroll & letters',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: createHr,
-                            onChanged: (v) => setDlgState(() => createHr = v ?? true),
-                          ),
-                          if (createHr) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: deptCtrl,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Department',
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: TextField(
-                                    controller: roleTitleCtrl,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Job Title',
-                                    ),
-                                  ),
-                                ),
-
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
+                      onChanged: (v) {
+                        if (v != null) setDlgState(() => role = v);
+                      },
                     ),
                   ],
                 ),
@@ -213,11 +142,8 @@ class _TeamScreenState extends State<TeamScreen> {
                     await Database.addMember(
                       displayName: nameCtrl.text.trim(),
                       email: emailCtrl.text.trim(),
-                      username: usernameCtrl.text.trim(),
                       role: role,
-                      createHrEmployee: createHr,
-                      department: deptCtrl.text.trim(),
-                      employeeRole: roleTitleCtrl.text.trim(),
+                      createHrEmployee: false,
                     );
                     if (!ctx.mounted) return;
                     Navigator.pop(ctx, true);
@@ -289,6 +215,72 @@ class _TeamScreenState extends State<TeamScreen> {
     );
 
     if (updated == true) _load();
+  }
+
+  Future<void> _resetPassword(OrgMember member) async {
+    final passwordCtrl = TextEditingController();
+    final reset = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Reset Password: ${member.displayName}'),
+        content: TextField(
+          controller: passwordCtrl,
+          decoration: const InputDecoration(
+            labelText: 'New Password (optional)',
+            hintText: 'Leave blank to auto-generate',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reset Password')),
+        ],
+      ),
+    );
+
+    if (reset != true) return;
+    if (!mounted) return;
+    try {
+      final newPassword = await Database.resetMemberPassword(member.userId, password: passwordCtrl.text.trim());
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Password Reset'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Share this password with the member now — it will not be shown again.'),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      newPassword,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, letterSpacing: 1),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.copy_outlined),
+                    tooltip: 'Copy to clipboard',
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: newPassword));
+                      showSnack(ctx, 'Password copied to clipboard');
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showSnack(context, 'Failed to reset password: $e');
+    }
   }
 
   Future<void> _removeMember(OrgMember member) async {
@@ -481,6 +473,7 @@ class _TeamScreenState extends State<TeamScreen> {
                                     icon: const Icon(Icons.more_vert),
                                     onSelected: (val) {
                                       if (val == 'role') _changeRole(m);
+                                      if (val == 'reset_password') _resetPassword(m);
                                       if (val == 'remove') _removeMember(m);
                                     },
                                     itemBuilder: (ctx) => [
@@ -491,6 +484,16 @@ class _TeamScreenState extends State<TeamScreen> {
                                             Icon(Icons.admin_panel_settings_outlined, size: 18),
                                             SizedBox(width: 8),
                                             Text('Change Role'),
+                                          ],
+                                        ),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'reset_password',
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.password_outlined, size: 18),
+                                            SizedBox(width: 8),
+                                            Text('Reset Password'),
                                           ],
                                         ),
                                       ),
