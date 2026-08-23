@@ -154,15 +154,15 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     margin: const EdgeInsets.only(bottom: 20),
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFEF2F2),
+                      color: AppTheme.dangerSoft,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                      border: Border.all(color: AppTheme.danger.withValues(alpha: 0.4)),
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.error_outline, color: Colors.red),
+                        Icon(Icons.error_outline, color: AppTheme.danger),
                         const SizedBox(width: 12),
-                        Expanded(child: Text(_error!, style: const TextStyle(color: Colors.red))),
+                        Expanded(child: Text(_error!, style: TextStyle(color: AppTheme.danger))),
                         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
                       ],
                     ),

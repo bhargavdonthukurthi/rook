@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
@@ -116,17 +115,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  String get _greeting {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  }
-
   @override
   Widget build(BuildContext context) {
     final hasOrg = _org?.isSetup ?? false;
-    final userName = auth.current?.displayName ?? 'Admin';
     final dateString = DateFormat('EEEE, MMMM d').format(DateTime.now());
 
     return ModulePage(
@@ -160,20 +151,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 if (_error != null) _ErrorBanner(error: _error!, onRetry: _load),
 
-                // Hero Greeting Banner Card
-                _HeroWelcomeBanner(
-                  greeting: _greeting,
-                  userName: userName,
-                  hasOrg: hasOrg,
-                  orgName: _org?.name ?? '',
-                  dateString: dateString,
-                ),
-                const SizedBox(height: 28),
-
                 if (!hasOrg) ...[
                   _OrgEmptyState(onSetup: _editOrg),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 24),
                 ],
+
+                // Attention strip -- surfaced above the KPIs since matured,
+                // unreleased retention is the one thing here that's actually
+                // time-sensitive.
+                _RetentionAlertsStrip(alerts: _retentionAlerts, currencySymbol: _org?.currency ?? '₹'),
 
                 // Top KPIs Indicators Row
                 _MetricsRow(
@@ -185,7 +171,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 28),
 
-                // Two Column Layout
+                // Two Column Layout: financial tracking on one side,
+                // activity + shortcuts on the other.
                 LayoutBuilder(builder: (context, constraints) {
                   final wide = constraints.maxWidth >= 1080;
 
@@ -202,8 +189,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         projectsProfit: _projectsProfit,
                         currencySymbol: _org?.currency ?? '₹',
                       ),
-                      const SizedBox(height: 24),
+                    ],
+                  );
 
+                  final sidebarColumn = Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       // Recent Documents Feed
                       _RecentActivity(
                         documents: _recentDocs,
@@ -214,13 +205,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         },
                         currencySymbol: _org?.currency ?? '₹',
                       ),
-                    ],
-                  );
-
-                  final sidebarColumn = Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _RetentionAlertsPanel(alerts: _retentionAlerts),
+                      const SizedBox(height: 24),
                       _QuickActionsPanel(),
                       const SizedBox(height: 24),
                       if (hasOrg) _WorkspaceSummaryCard(org: _org!),
@@ -254,82 +239,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 // ─────────────────────────────────────────────────────────
-//  Retention Alerts Widget
+//  Retention alert strip -- summary only; full detail already lives on
+//  the Projects screen's Retention Ledger tab.
 // ─────────────────────────────────────────────────────────
 
-class _RetentionAlertsPanel extends StatelessWidget {
+class _RetentionAlertsStrip extends StatelessWidget {
   final List<Document> alerts;
-  const _RetentionAlertsPanel({required this.alerts});
+  final String currencySymbol;
+  const _RetentionAlertsStrip({required this.alerts, required this.currencySymbol});
 
   @override
   Widget build(BuildContext context) {
-    final maturedAlerts = alerts.where((d) => d.retentionReleaseDate != null && d.retentionReleaseDate!.isBefore(DateTime.now()) && d.retentionStatus == 'held').toList();
-    if (maturedAlerts.isEmpty) return const SizedBox();
+    final matured = alerts.where((d) =>
+        d.retentionReleaseDate != null &&
+        d.retentionReleaseDate!.isBefore(DateTime.now()) &&
+        d.retentionStatus == 'held').toList();
+    if (matured.isEmpty) return const SizedBox();
 
-    return SectionCard(
-      title: 'Retention Alerts',
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                '${maturedAlerts.length} matured retentions!',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.orange),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: maturedAlerts.length.clamp(0, 3), // show up to 3 alerts
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, idx) {
-              final d = maturedAlerts[idx];
-              final df = DateFormat('yyyy-MM-dd');
-              return Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Invoice #${d.reference}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                          Text(d.project.isNotEmpty ? d.project : 'No Project Name', style: TextStyle(color: AppTheme.muted, fontSize: 11)),
-                          Text('Released: ${df.format(d.retentionReleaseDate!)}', style: const TextStyle(color: Colors.red, fontSize: 10, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      '\$${d.retentionAmount.toStringAsFixed(0)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () {
-                // Navigate to Projects page (index 1)
-                HomeShellController.of(context)?.onSelect(1);
-              },
-              child: const Text('Go to Projects Ledger', style: TextStyle(fontSize: 12)),
+    final total = matured.fold<double>(0, (sum, d) => sum + d.retentionAmount);
+    final money = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 0);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Material(
+        color: AppTheme.warningSoft,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => HomeShellController.of(context)?.onSelect(1),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
             ),
+            child: Row(children: [
+              Icon(Icons.warning_amber_rounded, color: AppTheme.warning, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    style: TextStyle(fontSize: 13, color: AppTheme.warning),
+                    children: [
+                      TextSpan(text: '${matured.length} retention${matured.length == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      TextSpan(text: matured.length == 1 ? ' has matured and is ready to release — ' : ' have matured and are ready to release — '),
+                      TextSpan(text: '${money.format(total)} combined.', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text('Review in Projects →',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.warning)),
+            ]),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -390,148 +354,6 @@ class _HoverCardState extends State<HoverCard> {
         ),
         child: widget.child,
       ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────
-//  Hero Welcome Banner Card
-// ─────────────────────────────────────────────────────────
-
-class _HeroWelcomeBanner extends StatelessWidget {
-  final String greeting;
-  final String userName;
-  final bool hasOrg;
-  final String orgName;
-  final String dateString;
-
-  const _HeroWelcomeBanner({
-    required this.greeting,
-    required this.userName,
-    required this.hasOrg,
-    required this.orgName,
-    required this.dateString,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          colors: isDark
-              ? [
-                  const Color(0xFF1E1B4B), // Indigo 950
-                  const Color(0xFF0F172A), // Slate 900
-                ]
-              : [
-                  const Color(0xFF4F46E5), // Indigo 600
-                  const Color(0xFF3B82F6), // Blue 500
-                ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.3)
-                : const Color(0xFF4F46E5).withValues(alpha: 0.15),
-            blurRadius: 15,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: LayoutBuilder(builder: (context, constraints) {
-        final isWide = constraints.maxWidth > 650;
-
-        final textBlock = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF312E81) // Indigo 900
-                    : Colors.white.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.calendar_today_outlined,
-                      size: 11, color: isDark ? const Color(0xFFC7D2FE) : Colors.white),
-                  const SizedBox(width: 6),
-                  Text(
-                    dateString,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? const Color(0xFFC7D2FE) : Colors.white,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              '$greeting, $userName',
-              style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w900,
-                color: Colors.white,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              hasOrg
-                  ? 'Welcome back to your workspace. Here\'s what\'s happening at $orgName today.'
-                  : 'Let\'s configure your company settings to fully customize your templates and invoices.',
-              style: TextStyle(
-                color: isDark
-                    ? const Color(0xFFCBD5E1) // Slate 300
-                    : Colors.white.withValues(alpha: 0.85),
-                fontSize: 14,
-                fontWeight: FontWeight.w400,
-              ),
-            ),
-          ],
-        );
-
-        if (isWide) {
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(child: textBlock),
-              const SizedBox(width: 24),
-              Container(
-                width: 90,
-                height: 90,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF312E81).withValues(alpha: 0.4)
-                      : Colors.white.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Icon(
-                    Icons.dashboard_customize_outlined,
-                    size: 40,
-                    color: isDark ? const Color(0xFFC7D2FE) : Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          );
-        } else {
-          return textBlock;
-        }
-      }),
     );
   }
 }
@@ -888,12 +710,17 @@ class _MetricsRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
+                Tooltip(
+                  message: value,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -1458,6 +1285,14 @@ class _DashboardStatusBadge extends StatelessWidget {
 // ─────────────────────────────────────────────────────────
 
 class _QuickActionsPanel extends StatelessWidget {
+  static const _actions = [
+    (label: 'New invoice', icon: Icons.receipt_long_outlined, color: Color(0xFF7C3AED), bg: Color(0xFFF5F3FF), tab: 4),
+    (label: 'New quote', icon: Icons.request_quote_outlined, color: Color(0xFFD97706), bg: Color(0xFFFFFBEB), tab: 3),
+    (label: 'Add employee', icon: Icons.person_add_alt_1_outlined, color: Color(0xFF4F46E5), bg: Color(0xFFEEF2FF), tab: 6),
+    (label: 'Generate letter', icon: Icons.description_outlined, color: Color(0xFF2563EB), bg: Color(0xFFEFF6FF), tab: 7),
+    (label: 'Stamp & sign', icon: Icons.approval_outlined, color: Color(0xFF059669), bg: Color(0xFFECFDF5), tab: 8),
+  ];
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -1470,124 +1305,54 @@ class _QuickActionsPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Quick Start Actions',
+          const Text('Quick start',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
           const SizedBox(height: 16),
-          _actionTile(
-            context,
-            label: 'New Invoice',
-            desc: 'Create and issue a bill to a client',
-            icon: Icons.receipt_long_outlined,
-            iconColor: const Color(0xFF7C3AED),
-            bgColor: const Color(0xFFF5F3FF),
-            targetTab: 4,
-          ),
-          const SizedBox(height: 12),
-          _actionTile(
-            context,
-            label: 'New Quote',
-            desc: 'Generate a cost estimate proposal',
-            icon: Icons.request_quote_outlined,
-            iconColor: const Color(0xFFD97706),
-            bgColor: const Color(0xFFFFFBEB),
-            targetTab: 3,
-          ),
-          const SizedBox(height: 12),
-          _actionTile(
-            context,
-            label: 'Add Employee',
-            desc: 'Register a team member profile',
-            icon: Icons.person_add_alt_1_outlined,
-            iconColor: const Color(0xFF4F46E5),
-            bgColor: const Color(0xFFEEF2FF),
-            targetTab: 6,
-          ),
-          const SizedBox(height: 12),
-          _actionTile(
-            context,
-            label: 'Generate Letters',
-            desc: 'Create HR/warning/promo letters',
-            icon: Icons.description_outlined,
-            iconColor: const Color(0xFF2563EB),
-            bgColor: const Color(0xFFEFF6FF),
-            targetTab: 7,
-          ),
-          const SizedBox(height: 12),
-          _actionTile(
-            context,
-            label: 'Stamp & Sign Doc',
-            desc: 'Upload document and drag-and-drop stamp/sign',
-            icon: Icons.approval_outlined,
-            iconColor: const Color(0xFF059669),
-            bgColor: const Color(0xFFECFDF5),
-            targetTab: 8,
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.35,
+            children: [for (final a in _actions) _actionTile(context, action: a)],
           ),
         ],
       ),
     );
   }
 
-  Widget _actionTile(
-    BuildContext context, {
-    required String label,
-    required String desc,
-    required IconData icon,
-    required Color iconColor,
-    required Color bgColor,
-    required int targetTab,
-  }) {
+  Widget _actionTile(BuildContext context, {required ({String label, IconData icon, Color color, Color bg, int tab}) action}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return HoverCard(
-      scale: 1.01,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () {
-            HomeShellController.of(context)?.onSelect(targetTab);
-          },
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            decoration: BoxDecoration(
-              border: Border.all(color: AppTheme.border),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: isDark ? iconColor.withValues(alpha: 0.15) : bgColor,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, size: 18, color: iconColor),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => HomeShellController.of(context)?.onSelect(action.tab),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            border: Border.all(color: AppTheme.border),
+            borderRadius: BorderRadius.circular(10),
+            color: AppTheme.subtle,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: isDark ? action.color.withValues(alpha: 0.18) : action.bg,
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 13.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        desc,
-                        style: TextStyle(
-                            color: AppTheme.muted,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.arrow_forward_ios_outlined,
-                    size: 11, color: AppTheme.muted),
-              ],
-            ),
+                child: Icon(action.icon, size: 16, color: action.color),
+              ),
+              const SizedBox(height: 8),
+              Text(action.label,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+            ],
           ),
         ),
       ),

@@ -6,6 +6,7 @@ import '../services/database.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
+import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
 class LettersScreen extends StatefulWidget {
@@ -148,13 +149,13 @@ class _LettersScreenState extends State<LettersScreen> {
                 }
                 final list = snap.data ?? [];
                 if (list.isEmpty) {
-                  return const SectionCard(
+                  return SectionCard(
                     child: Padding(
-                      padding: EdgeInsets.all(40.0),
+                      padding: const EdgeInsets.all(40.0),
                       child: Center(
                         child: Text(
                           'No letter history found.',
-                          style: TextStyle(color: Colors.grey),
+                          style: TextStyle(color: AppTheme.muted),
                         ),
                       ),
                     ),
@@ -204,7 +205,7 @@ class _LettersScreenState extends State<LettersScreen> {
                                   },
                                 ),
                               IconButton(
-                                icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                                icon: Icon(Icons.delete_outline, color: AppTheme.danger, size: 18),
                                 onPressed: () async {
                                   try {
                                     await Database.deleteLetter(item.id!);

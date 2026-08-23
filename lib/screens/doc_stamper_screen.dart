@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -109,23 +108,26 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
     }
   }
 
+  /// file_picker 12 dropped PlatformFile.extension; derive it from the name.
+  String? _extensionOf(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    if (dot == -1 || dot == fileName.length - 1) return null;
+    return fileName.substring(dot + 1).toLowerCase();
+  }
+
   Future<void> _pickDocument() async {
-    final result = await FilePicker.platform.pickFiles(
+    final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
-      withData: true,
     );
 
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    Uint8List? bytes = file.bytes;
-
-    if (bytes == null && file.path != null) {
-      try {
-        bytes = await File(file.path!).readAsBytes();
-      } catch (e) {
-        debugPrint('Error reading file: $e');
-      }
+    if (files.isEmpty) return;
+    final file = files.first;
+    Uint8List? bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (e) {
+      debugPrint('Error reading file: $e');
     }
 
     if (bytes == null) {
@@ -137,7 +139,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
       _loadingDoc = true;
       _docName = file.name;
       _docBytes = bytes;
-      _isPdf = file.extension?.toLowerCase() == 'pdf';
+      _isPdf = _extensionOf(file.name) == 'pdf';
       _currentPageIndex = 0;
       _placement.pageIndex = 0;
     });
@@ -170,24 +172,20 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
   }
 
   Future<void> _pickStamp() async {
-    final result = await FilePicker.platform.pickFiles(
+    final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'svg'],
-      withData: true,
     );
 
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    Uint8List? bytes = file.bytes;
-
-    if (bytes == null && file.path != null) {
-      try {
-        bytes = await File(file.path!).readAsBytes();
-      } catch (_) {}
-    }
+    if (files.isEmpty) return;
+    final file = files.first;
+    Uint8List? bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (_) {}
     if (bytes == null) return;
 
-    final ext = file.extension?.toLowerCase();
+    final ext = _extensionOf(file.name);
     Uint8List? previewPng;
     if (ext == 'svg') {
       final svgText = String.fromCharCodes(bytes);
@@ -209,24 +207,20 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
   }
 
   Future<void> _pickSignature() async {
-    final result = await FilePicker.platform.pickFiles(
+    final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'svg'],
-      withData: true,
     );
 
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.first;
-    Uint8List? bytes = file.bytes;
-
-    if (bytes == null && file.path != null) {
-      try {
-        bytes = await File(file.path!).readAsBytes();
-      } catch (_) {}
-    }
+    if (files.isEmpty) return;
+    final file = files.first;
+    Uint8List? bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (_) {}
     if (bytes == null) return;
 
-    final ext = file.extension?.toLowerCase();
+    final ext = _extensionOf(file.name);
     Uint8List? previewPng;
     if (ext == 'svg') {
       final svgText = String.fromCharCodes(bytes);
@@ -296,7 +290,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
         title: const Text('Document Stamper & Signer', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.surface,
         elevation: 0,
         actions: [
           Padding(
@@ -722,11 +716,11 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                   width: _placement.signSize,
                                   height: _placement.signSize,
                                   decoration: BoxDecoration(
-                                    border: Border.all(color: const Color(0xFF059669), width: 2),
-                                    color: const Color(0xFF059669).withValues(alpha: 0.08),
+                                    border: Border.all(color: AppTheme.green, width: 2),
+                                    color: AppTheme.green.withValues(alpha: 0.08),
                                     borderRadius: BorderRadius.circular(8),
                                     boxShadow: [
-                                      BoxShadow(color: const Color(0xFF059669).withValues(alpha: 0.3), blurRadius: 8),
+                                      BoxShadow(color: AppTheme.green.withValues(alpha: 0.3), blurRadius: 8),
                                     ],
                                   ),
                                   child: Stack(
@@ -745,12 +739,12 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                             : Column(
                                                 mainAxisAlignment: MainAxisAlignment.center,
                                                 children: [
-                                                  const Icon(Icons.draw, color: Color(0xFF059669), size: 28),
+                                                  Icon(Icons.draw, color: AppTheme.green, size: 28),
                                                   const SizedBox(height: 2),
-                                                  const Text(
+                                                  Text(
                                                     'SIGNATURE',
                                                     textAlign: TextAlign.center,
-                                                    style: TextStyle(color: Color(0xFF059669), fontSize: 8, fontWeight: FontWeight.w900),
+                                                    style: TextStyle(color: AppTheme.green, fontSize: 8, fontWeight: FontWeight.w900),
                                                   ),
                                                 ],
                                               ),
@@ -760,9 +754,9 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                         left: 0,
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                          decoration: const BoxDecoration(
-                                            color: Color(0xFF059669),
-                                            borderRadius: BorderRadius.only(topLeft: Radius.circular(6), bottomRight: Radius.circular(6)),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.green,
+                                            borderRadius: const BorderRadius.only(topLeft: Radius.circular(6), bottomRight: Radius.circular(6)),
                                           ),
                                           child: const Row(
                                             mainAxisSize: MainAxisSize.min,

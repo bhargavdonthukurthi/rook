@@ -21,6 +21,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Project? _activeProject;
   int _activeTab = 0; // 0: Milestones, 1: Expenses, 2: Retention
   Organization? _org;
+  String _search = '';
 
   @override
   void initState() {
@@ -94,6 +95,27 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       title: 'Projects',
       subtitle: 'Track client contracts, delivery milestones, and costs.',
       actions: [
+        SizedBox(
+          width: 240,
+          child: TextField(
+            decoration: InputDecoration(
+              hintText: 'Search by project or client…',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppTheme.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppTheme.border),
+              ),
+            ),
+            onChanged: (v) => setState(() => _search = v.toLowerCase()),
+          ),
+        ),
+        const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addProject,
           icon: const Icon(Icons.add, size: 18),
@@ -110,10 +132,22 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             );
           }
           if (snap.hasError) return _errorState(snap.error.toString());
-          final list = snap.data ?? [];
+          final all = snap.data ?? [];
+          final list = _search.isEmpty
+              ? all
+              : all.where((p) =>
+                  p.name.toLowerCase().contains(_search) ||
+                  _getClientName(p.clientId).toLowerCase().contains(_search)).toList();
 
+          if (all.isEmpty) return _emptyState();
           if (list.isEmpty) {
-            return _emptyState();
+            return Padding(
+              padding: const EdgeInsets.all(60),
+              child: Center(
+                child: Text('No projects match "$_search"',
+                    style: Theme.of(context).textTheme.titleMedium),
+              ),
+            );
           }
 
           return GridView.builder(
@@ -439,8 +473,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                     decoration: BoxDecoration(
                                       color: d.retentionStatus == 'released'
-                                          ? const Color(0xFFD1FAE5)
-                                          : (matured ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7)),
+                                          ? AppTheme.successSoft
+                                          : (matured ? AppTheme.dangerSoft : AppTheme.warningSoft),
                                       borderRadius: BorderRadius.circular(12),
                                     ),
                                     child: Text(
@@ -449,8 +483,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                         fontSize: 10,
                                         fontWeight: FontWeight.bold,
                                         color: d.retentionStatus == 'released'
-                                            ? const Color(0xFF065F46)
-                                            : (matured ? const Color(0xFF991B1B) : const Color(0xFF92400E)),
+                                            ? AppTheme.success
+                                            : (matured ? AppTheme.danger : AppTheme.warning),
                                       ),
                                     ),
                                   ),
@@ -739,9 +773,7 @@ class _ProjectCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: project.status == 'Active'
-                          ? const Color(0xFFD1FAE5)
-                          : const Color(0xFFF3F4F6),
+                      color: project.status == 'Active' ? AppTheme.successSoft : AppTheme.subtle,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
@@ -749,9 +781,7 @@ class _ProjectCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.bold,
-                        color: project.status == 'Active'
-                            ? const Color(0xFF065F46)
-                            : AppTheme.muted,
+                        color: project.status == 'Active' ? AppTheme.success : AppTheme.muted,
                       ),
                     ),
                   ),
@@ -917,8 +947,8 @@ class _MilestoneTile extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
                           color: milestone.status == 'Invoiced'
-                              ? const Color(0xFFF3F4F6)
-                              : (milestone.status == 'Approved' ? const Color(0xFFD1FAE5) : const Color(0xFFDBEAFE)),
+                              ? AppTheme.subtle
+                              : (milestone.status == 'Approved' ? AppTheme.successSoft : AppTheme.accentSoft),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(
@@ -931,7 +961,7 @@ class _MilestoneTile extends StatelessWidget {
                                 fontWeight: FontWeight.bold,
                                 color: milestone.status == 'Invoiced'
                                     ? AppTheme.muted
-                                    : (milestone.status == 'Approved' ? const Color(0xFF065F46) : const Color(0xFF1E40AF)),
+                                    : (milestone.status == 'Approved' ? AppTheme.success : AppTheme.accent),
                               ),
                             ),
                             if (milestone.status == 'Invoiced' && milestone.invoiceId != null) ...[
