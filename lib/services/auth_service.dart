@@ -1,4 +1,6 @@
+import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
@@ -42,10 +44,10 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  Future<String?> signIn(String username, String password) async {
+  Future<String?> signIn(String email, String password) async {
     try {
       final response = await ApiClient.post('/auth/login', body: {
-        'username': username.trim(),
+        'email': email.trim(),
         'password': password,
       }) as Map<String, dynamic>;
       await _applyLogin(response);
@@ -55,39 +57,39 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  Future<String?> requestOtp(String email) async {
+  /// Signs in with Google via Firebase, then exchanges the resulting Firebase
+  /// ID token for the backend's own JWT/refresh pair (same shape as every
+  /// other login method) via `/auth/firebase/exchange`.
+  Future<String?> signInWithFirebase() async {
     try {
-      await ApiClient.post('/auth/otp/request', body: {
-        'email': email.trim(),
-      });
-      return null;
-    } catch (e) {
-      return 'Sending OTP failed: $e';
-    }
-  }
-
-  Future<String?> verifyOtp(String email, String otp) async {
-    try {
-      final response = await ApiClient.post('/auth/otp/verify', body: {
-        'email': email.trim(),
-        'otp': otp.trim(),
+      firebase_auth.UserCredential userCredential;
+      if (kIsWeb) {
+        // google_sign_in's access token isn't scoped to Firebase's own
+        // auto-created OAuth client on web, which makes signInWithCredential
+        // fail with an audience mismatch. signInWithPopup handles the OAuth
+        // exchange internally with the correct client instead.
+        userCredential = await firebase_auth.FirebaseAuth.instance
+            .signInWithPopup(firebase_auth.GoogleAuthProvider());
+      } else {
+        final googleUser = await GoogleSignIn().signIn();
+        if (googleUser == null) return null; // user cancelled the picker
+        final googleAuth = await googleUser.authentication;
+        final credential = firebase_auth.GoogleAuthProvider.credential(
+          accessToken: googleAuth.accessToken,
+          idToken: googleAuth.idToken,
+        );
+        userCredential =
+            await firebase_auth.FirebaseAuth.instance.signInWithCredential(credential);
+      }
+      final idToken = await userCredential.user?.getIdToken();
+      if (idToken == null) return 'Google sign-in did not return an identity token';
+      final response = await ApiClient.post('/auth/firebase/exchange', body: {
+        'id_token': idToken,
       }) as Map<String, dynamic>;
       await _applyLogin(response);
       return null;
     } catch (e) {
-      return 'OTP verification failed: $e';
-    }
-  }
-
-
-  /// Exchange the short-lived code returned by backend-managed Zoho OAuth.
-  Future<String?> signInWithZohoCode(String code) async {
-    try {
-      final response = await ApiClient.post('/auth/zoho/exchange', body: {'code': code}) as Map<String, dynamic>;
-      await _applyLogin(response);
-      return null;
-    } catch (e) {
-      return 'Zoho sign-in failed: $e';
+      return 'Google sign-in failed: $e';
     }
   }
 

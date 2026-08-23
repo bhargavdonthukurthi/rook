@@ -34,6 +34,23 @@ class Database {
         'signature_url': value.signatureUrl,
         'bank_details': value.bankDetails,
         'currency': value.currency,
+        'letterhead_url': value.letterheadUrl,
+        'name_arabic': value.nameArabic,
+        'brand_color': value.brandColor,
+        'default_pdf_template': value.defaultPdfTemplate,
+        'quote_number_prefix': value.quoteNumberPrefix,
+        'invoice_number_prefix': value.invoiceNumberPrefix,
+        'next_quote_number': value.nextQuoteNumber,
+        'next_invoice_number': value.nextInvoiceNumber,
+        'default_payment_terms': value.defaultPaymentTerms,
+        'default_due_days': value.defaultDueDays,
+        'fiscal_year_start_month': value.fiscalYearStartMonth,
+      };
+
+  static Map<String, dynamic> _taxRatePayload(TaxRate value) => {
+        'name': value.name,
+        'percent': value.percent,
+        'is_default': value.isDefault,
       };
 
   static Map<String, dynamic> _employeePayload(Employee value) => {
@@ -147,6 +164,40 @@ class Database {
 
   static Future<List<OrgRef>> listOrgsForUser(int _) async =>
       _rows(await ApiClient.get('/organizations')).map(OrgRef.fromRow).toList();
+
+  static Future<Organization> uploadBrandingAsset({
+    required String assetType,
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  }) async =>
+      Organization.fromRow(_row(await ApiClient.upload('${_orgPath()}/branding/$assetType',
+          bytes: Uint8List.fromList(bytes), filename: filename, contentType: contentType)));
+
+  static Future<List<String>> getEnabledModules() async =>
+      (await ApiClient.get('${_orgPath()}/modules') as List<dynamic>).map((e) => e as String).toList();
+
+  // -------------------- Tax rates ------------------------------------------
+
+  static Future<List<TaxRate>> listTaxRates() async =>
+      _rows(await ApiClient.get('${_orgPath()}/tax-rates')).map(TaxRate.fromRow).toList();
+
+  static Future<TaxRate> saveTaxRate(TaxRate value) async => TaxRate.fromRow(_row(value.id == null
+      ? await ApiClient.post('${_orgPath()}/tax-rates', body: _taxRatePayload(value))
+      : await ApiClient.put('${_orgPath()}/tax-rates/${value.id}', body: _taxRatePayload(value))));
+
+  static Future<void> deleteTaxRate(int id) => ApiClient.delete('${_orgPath()}/tax-rates/$id');
+
+  // -------------------- Audit log ------------------------------------------
+
+  static Future<List<AuditEvent>> listEvents({String? eventType, DateTime? since, DateTime? until}) async {
+    final query = <String, String>{
+      if (eventType != null) 'event_type': eventType,
+      if (since != null) 'since': since.toIso8601String(),
+      if (until != null) 'until': until.toIso8601String(),
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/events', query: query)).map(AuditEvent.fromRow).toList();
+  }
 
   // -------------------- Employees and attachments -------------------------
 
@@ -329,7 +380,6 @@ class Database {
   static Future<OrgMember> addMember({
     required String displayName,
     required String email,
-    String username = '',
     String password = '',
     String role = 'member',
     bool createHrEmployee = true,
@@ -340,7 +390,6 @@ class Database {
     final payload = {
       'display_name': displayName,
       'email': email,
-      'username': username,
       'password': password,
       'role': role,
       'create_hr_employee': createHrEmployee,
@@ -354,6 +403,11 @@ class Database {
 
   static Future<void> updateMemberRole(int userId, String role) async =>
       ApiClient.put('${_orgPath()}/members/$userId/role', body: {'role': role});
+
+  static Future<String> resetMemberPassword(int userId, {String password = ''}) async {
+    final res = _row(await ApiClient.put('${_orgPath()}/members/$userId/password', body: {'password': password}));
+    return res['new_password'] as String;
+  }
 
   static Future<void> removeMember(int userId) async =>
       ApiClient.delete('${_orgPath()}/members/$userId');
