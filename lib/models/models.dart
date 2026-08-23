@@ -244,6 +244,13 @@ class Organization {
   String stampUrl, signatureUrl;
   String bankDetails;
   String currency;
+  // Branding
+  String letterheadUrl, nameArabic, brandColor;
+  String defaultPdfTemplate;
+  // General preferences
+  String quoteNumberPrefix, invoiceNumberPrefix, defaultPaymentTerms;
+  int nextQuoteNumber, nextInvoiceNumber, defaultDueDays, fiscalYearStartMonth;
+
   Organization({
     this.id, this.slug = '',
     this.name = '', this.tagline = '', this.industry = '', this.address = '',
@@ -251,6 +258,11 @@ class Organization {
     this.registrationNumber = '', this.foundedYear = '', this.companySize = '',
     this.logoUrl = '', this.stampUrl = '', this.signatureUrl = '',
     this.bankDetails = '', this.currency = '₹',
+    this.letterheadUrl = '', this.nameArabic = '', this.brandColor = '0F3284',
+    this.defaultPdfTemplate = 'letterhead',
+    this.quoteNumberPrefix = 'Q-', this.invoiceNumberPrefix = 'INV-',
+    this.defaultPaymentTerms = '', this.nextQuoteNumber = 1, this.nextInvoiceNumber = 1,
+    this.defaultDueDays = 15, this.fiscalYearStartMonth = 1,
   });
 
   factory Organization.fromRow(Map<String, dynamic> r) => Organization(
@@ -273,6 +285,17 @@ class Organization {
         signatureUrl: (r['signature_url'] ?? '') as String,
         bankDetails: (r['bank_details'] ?? '') as String,
         currency: (r['currency'] ?? '₹') as String,
+        letterheadUrl: (r['letterhead_url'] ?? '') as String,
+        nameArabic: (r['name_arabic'] ?? '') as String,
+        brandColor: (r['brand_color'] ?? '0F3284') as String,
+        defaultPdfTemplate: (r['default_pdf_template'] ?? 'letterhead') as String,
+        quoteNumberPrefix: (r['quote_number_prefix'] ?? 'Q-') as String,
+        invoiceNumberPrefix: (r['invoice_number_prefix'] ?? 'INV-') as String,
+        defaultPaymentTerms: (r['default_payment_terms'] ?? '') as String,
+        nextQuoteNumber: parseIntOrNull(r['next_quote_number']) ?? 1,
+        nextInvoiceNumber: parseIntOrNull(r['next_invoice_number']) ?? 1,
+        defaultDueDays: parseIntOrNull(r['default_due_days']) ?? 15,
+        fiscalYearStartMonth: parseIntOrNull(r['fiscal_year_start_month']) ?? 1,
       );
 
   bool get isSetup => name.trim().isNotEmpty;
@@ -284,7 +307,69 @@ class Organization {
         companySize: companySize, logoUrl: logoUrl,
         stampUrl: stampUrl, signatureUrl: signatureUrl,
         bankDetails: bankDetails, currency: currency,
+        letterheadUrl: letterheadUrl, nameArabic: nameArabic, brandColor: brandColor,
+        defaultPdfTemplate: defaultPdfTemplate,
+        quoteNumberPrefix: quoteNumberPrefix, invoiceNumberPrefix: invoiceNumberPrefix,
+        defaultPaymentTerms: defaultPaymentTerms, nextQuoteNumber: nextQuoteNumber,
+        nextInvoiceNumber: nextInvoiceNumber, defaultDueDays: defaultDueDays,
+        fiscalYearStartMonth: fiscalYearStartMonth,
       );
+}
+
+class TaxRate {
+  int? id;
+  String name;
+  double percent;
+  bool isDefault;
+  TaxRate({this.id, this.name = '', this.percent = 0, this.isDefault = false});
+
+  factory TaxRate.fromRow(Map<String, dynamic> r) => TaxRate(
+        id: parseIntOrNull(r['id']),
+        name: (r['name'] ?? '') as String,
+        percent: (r['percent'] as num?)?.toDouble() ?? 0,
+        isDefault: (r['is_default'] == 1 || r['is_default'] == true),
+      );
+}
+
+class AuditEvent {
+  final int id;
+  final String eventType;
+  final String? entityType;
+  final int? entityId;
+  final Map<String, dynamic> payload;
+  final String? actorName;
+  final String? ipAddress;
+  final DateTime createdAt;
+
+  const AuditEvent({
+    required this.id,
+    required this.eventType,
+    this.entityType,
+    this.entityId,
+    required this.payload,
+    this.actorName,
+    this.ipAddress,
+    required this.createdAt,
+  });
+
+  factory AuditEvent.fromRow(Map<String, dynamic> r) {
+    Map<String, dynamic> payload = {};
+    try {
+      payload = jsonDecode((r['payload_json'] ?? '{}') as String) as Map<String, dynamic>;
+    } catch (_) {}
+    return AuditEvent(
+      id: parseIntOrNull(r['id']) ?? 0,
+      eventType: (r['event_type'] ?? '') as String,
+      entityType: r['entity_type'] as String?,
+      entityId: parseIntOrNull(r['entity_id']),
+      payload: payload,
+      actorName: r['actor_name'] as String?,
+      ipAddress: r['ip_address'] as String?,
+      createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+    );
+  }
+
+  bool get isSecurityEvent => eventType.startsWith('auth.') || eventType.startsWith('org.');
 }
 
 class StampPlacement {
