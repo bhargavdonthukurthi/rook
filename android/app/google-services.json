@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "124760234727",
+    "project_id": "rook-51d26",
+    "storage_bucket": "rook-51d26.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:124760234727:android:dd0512e67230f66704e042",
+        "android_client_info": {
+          "package_name": "com.example.business_saas"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "124760234727-9vs8fhvehjgknbucmsmrhlnspe5tehjl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBfbDZ0qQa1ZwpPaR6VUAFtu665RCPHCIU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "124760234727-9vs8fhvehjgknbucmsmrhlnspe5tehjl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

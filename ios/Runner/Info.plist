@@ -45,5 +45,18 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<!-- Catches the rook://auth/callback redirect the backend sends after a
+	     Zoho OAuth sign-in (see Config.oauthReturnUri). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.nikithtechservice.rook.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>rook</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
