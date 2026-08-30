@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -339,35 +340,18 @@ class PdfService {
     final font = isInvoice ? pw.Font.times() : pw.Font.helvetica();
     final fontBold = isInvoice ? pw.Font.timesBold() : pw.Font.helveticaBold();
     
-    // Load dynamic assets
-    pw.MemoryImage? logoImage;
-    pw.MemoryImage? letterheadImage;
-    String? stampSvg;
+    // Per-org branding assets -- fetched from the org's uploaded URLs rather
+    // than bundled with the app, so an unconfigured org degrades gracefully
+    // instead of inheriting any other org's identity.
+    final logoImage = await _fetchBrandingImage(org.logoUrl);
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
+    final stampImage = await _fetchBrandingImage(org.stampUrl);
+    final signatureImage = await _fetchBrandingImage(org.signatureUrl);
+    final brandColor = _parseBrandColor(org.brandColor);
+
+    // Shared infrastructure font -- renders any org's Arabic name, not a
+    // per-org branding asset, so it stays a bundled font.
     pw.Font? arabicFont;
-
-    try {
-      final logoBytes = await rootBundle.load('assets/logo.png');
-      logoImage = pw.MemoryImage(logoBytes.buffer.asUint8List());
-    } catch (e) {
-      // ignore: avoid_print
-      print('[PDF] Error loading logo.png: $e');
-    }
-
-    try {
-      final lhBytes = await rootBundle.load('assets/letterhead.jpeg');
-      letterheadImage = pw.MemoryImage(lhBytes.buffer.asUint8List());
-    } catch (e) {
-      // ignore: avoid_print
-      print('[PDF] Error loading letterhead.jpeg: $e');
-    }
-
-    try {
-      stampSvg = await rootBundle.loadString('assets/nnt-stamp.svg');
-    } catch (e) {
-      // ignore: avoid_print
-      print('[PDF] Error loading nnt-stamp.svg: $e');
-    }
-
     try {
       final arabicBytes = await rootBundle.load('assets/NotoNaskhArabic-Regular.ttf');
       arabicFont = pw.Font.ttf(arabicBytes);
@@ -376,109 +360,100 @@ class PdfService {
       print('[PDF] Error loading NotoNaskhArabic font: $e');
     }
 
+    // 'letterhead' only gets the full-bleed image treatment once the org has
+    // actually uploaded one -- otherwise it degrades to the same drawn
+    // header/footer as 'modern', rather than a blank page.
+    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final contactLine = _contactLine(org);
+
     doc.addPage(pw.MultiPage(
       footer: (c) => _pageFooter(c),
       pageTheme: pw.PageTheme(
         pageFormat: PdfPageFormat.a4,
-        margin: pw.EdgeInsets.fromLTRB(30, pdfLayout == 'letterhead' ? 105 : 120, 30, 60),
+        margin: pw.EdgeInsets.fromLTRB(30, usingLetterheadImage ? 105 : 120, 30, 60),
         buildBackground: (c) {
-          if (pdfLayout == 'letterhead' && letterheadImage != null) {
+          if (usingLetterheadImage) {
             return pw.FullPage(
               ignoreMargins: true,
               child: pw.Image(letterheadImage, fit: pw.BoxFit.fill),
             );
-          } else if (pdfLayout == 'dynamic') {
-            // Draw dynamic NNT header and footer
-            return pw.Stack(
-              children: [
-                // Header
-                pw.Positioned(
-                  top: 20,
-                  left: 20,
-                  right: 20,
-                  child: pw.Column(
-                    children: [
-                      pw.Row(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: [
-                          if (logoImage != null)
-                            pw.Image(logoImage, width: 95, height: 70, fit: pw.BoxFit.contain)
-                          else
-                            pw.SizedBox(width: 95, height: 70),
-                          pw.SizedBox(width: 14),
-                          pw.Expanded(
-                            child: pw.Column(
-                              crossAxisAlignment: pw.CrossAxisAlignment.start,
-                              children: [
-                                // Arabic company name
-                                if (arabicFont != null)
-                                  pw.Text(
-                                    'نيكيث نوفا للخدمات الفنية ذ.م.م',
-                                    textDirection: pw.TextDirection.rtl,
-                                    style: pw.TextStyle(
-                                      font: arabicFont,
-                                      fontSize: 22,
-                                      color: PdfColor.fromInt(0xFF0F3284), // blue
-                                    ),
-                                  )
-                                else
-                                  pw.Text(
-                                    'نيكيث نوفا للخدمات الفنية ذ.م.م',
-                                    style: const pw.TextStyle(fontSize: 16),
-                                  ),
-                                pw.SizedBox(height: 6),
-                                // English Company Name
-                                pw.Text(
-                                  'NIKITH NOVA TECHNICAL SERVICES L.L.C.',
-                                  style: pw.TextStyle(
-                                    font: pw.Font.helveticaBold(),
-                                    fontSize: 14,
-                                    color: PdfColor.fromInt(0xFFA11933), // red
-                                  ),
-                                ),
-                              ],
+          }
+          // Draw the org's own header/footer directly (the 'modern' look).
+          return pw.Stack(
+            children: [
+              // Header
+              pw.Positioned(
+                top: 20,
+                left: 20,
+                right: 20,
+                child: pw.Column(
+                  children: [
+                    pw.Row(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        if (logoImage != null)
+                          pw.Image(logoImage, width: 95, height: 70, fit: pw.BoxFit.contain)
+                        else
+                          pw.Container(
+                            width: 70,
+                            height: 70,
+                            decoration: pw.BoxDecoration(color: brandColor, borderRadius: pw.BorderRadius.circular(10)),
+                            child: pw.Center(
+                              child: pw.Text(
+                                _initials(org.name),
+                                style: pw.TextStyle(color: PdfColors.white, fontSize: 24, fontWeight: pw.FontWeight.bold),
+                              ),
                             ),
                           ),
-                        ],
-                      ),
-                      pw.SizedBox(height: 8),
-                      // Red line
-                      pw.Container(
-                        height: 1.5,
-                        color: PdfColor.fromInt(0xFFA11933),
-                      ),
-                    ],
-                  ),
+                        pw.SizedBox(width: 14),
+                        pw.Expanded(
+                          child: pw.Column(
+                            crossAxisAlignment: pw.CrossAxisAlignment.start,
+                            children: [
+                              if (org.nameArabic.isNotEmpty) ...[
+                                if (arabicFont != null)
+                                  pw.Text(
+                                    org.nameArabic,
+                                    textDirection: pw.TextDirection.rtl,
+                                    style: pw.TextStyle(font: arabicFont, fontSize: 22, color: brandColor),
+                                  )
+                                else
+                                  pw.Text(org.nameArabic, style: const pw.TextStyle(fontSize: 16)),
+                                pw.SizedBox(height: 6),
+                              ],
+                              pw.Text(
+                                org.name,
+                                style: pw.TextStyle(font: pw.Font.helveticaBold(), fontSize: 14, color: brandColor),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    pw.SizedBox(height: 8),
+                    pw.Container(height: 1.5, color: brandColor),
+                  ],
                 ),
-                // Footer
+              ),
+              // Footer
+              if (contactLine.isNotEmpty)
                 pw.Positioned(
                   bottom: 25,
                   left: 20,
                   right: 20,
                   child: pw.Column(
                     children: [
-                      // Blue line
-                      pw.Container(
-                        height: 1.5,
-                        color: PdfColor.fromInt(0xFF0F3284),
-                      ),
+                      pw.Container(height: 1.5, color: brandColor),
                       pw.SizedBox(height: 10),
-                      // Contact text
                       pw.Text(
-                        'Phone : 0524545456, 0507995449   •   Email: info@nikithtechservice.com   •   Dubai - U.A.E',
-                        style: pw.TextStyle(
-                          font: pw.Font.times(),
-                          fontSize: 10,
-                          color: PdfColors.black,
-                        ),
+                        contactLine,
+                        style: pw.TextStyle(font: pw.Font.times(), fontSize: 10, color: PdfColors.black),
                       ),
                     ],
                   ),
                 ),
-              ],
-            );
-          }
-          return pw.SizedBox();
+            ],
+          );
         },
       ),
       build: (c) => [
@@ -584,9 +559,11 @@ class PdfService {
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text('Signature : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
-              if (stampSvg != null)
-                pw.SvgImage(svg: stampSvg, width: 65, height: 65)
+              signatureImage != null
+                  ? pw.Image(signatureImage, width: 120, height: 50, fit: pw.BoxFit.contain)
+                  : pw.Text('Signature : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
+              if (stampImage != null)
+                pw.Image(stampImage, width: 65, height: 65, fit: pw.BoxFit.contain)
               else
                 pw.SizedBox(width: 65, height: 65),
               pw.Text('Received by : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
@@ -615,6 +592,37 @@ class PdfService {
     ));
 
     return doc.save();
+  }
+
+  static Future<pw.MemoryImage?> _fetchBrandingImage(String url) async {
+    if (url.isEmpty) return null;
+    try {
+      final response = await http.get(Uri.parse(url));
+      if (response.statusCode != 200) return null;
+      return pw.MemoryImage(response.bodyBytes);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PDF] Error loading branding asset $url: $e');
+      return null;
+    }
+  }
+
+  static PdfColor _parseBrandColor(String hex) {
+    final cleaned = hex.trim().replaceAll('#', '');
+    if (cleaned.length == 6) {
+      final parsed = int.tryParse(cleaned, radix: 16);
+      if (parsed != null) return PdfColor.fromInt(0xFF000000 | parsed);
+    }
+    return PdfColor.fromInt(0xFF0F3284);
+  }
+
+  static String _contactLine(Organization org) {
+    final parts = [
+      if (org.phone.isNotEmpty) 'Phone : ${org.phone}',
+      if (org.email.isNotEmpty) 'Email: ${org.email}',
+      if (org.address.isNotEmpty) org.address.replaceAll('\n', ', '),
+    ];
+    return parts.join('   •   ');
   }
 
   static Future<Uint8List> _letterDoc({

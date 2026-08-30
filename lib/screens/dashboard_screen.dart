@@ -199,9 +199,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       _RecentActivity(
                         documents: _recentDocs,
                         onViewDoc: (doc) {
-                          // Direct navigation based on kind
-                          final index = doc.kind == 'quote' ? 3 : 4;
-                          HomeShellController.of(context)?.onSelect(index);
+                          final moduleId = doc.kind == 'quote' ? 'quotes' : 'invoices';
+                          HomeShellController.of(context)?.selectModule(moduleId);
                         },
                         currencySymbol: _org?.currency ?? '₹',
                       ),
@@ -266,7 +265,7 @@ class _RetentionAlertsStrip extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
-          onTap: () => HomeShellController.of(context)?.onSelect(1),
+          onTap: () => HomeShellController.of(context)?.selectModule('projects'),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
@@ -961,8 +960,7 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
 
                 return InkWell(
                   onTap: () {
-                    // Navigate to Projects Ledger (index 1)
-                    HomeShellController.of(context)?.onSelect(1);
+                    HomeShellController.of(context)?.selectModule('projects');
                   },
                   borderRadius: BorderRadius.circular(8),
                   child: Padding(
@@ -1286,11 +1284,11 @@ class _DashboardStatusBadge extends StatelessWidget {
 
 class _QuickActionsPanel extends StatelessWidget {
   static const _actions = [
-    (label: 'New invoice', icon: Icons.receipt_long_outlined, color: Color(0xFF7C3AED), bg: Color(0xFFF5F3FF), tab: 4),
-    (label: 'New quote', icon: Icons.request_quote_outlined, color: Color(0xFFD97706), bg: Color(0xFFFFFBEB), tab: 3),
-    (label: 'Add employee', icon: Icons.person_add_alt_1_outlined, color: Color(0xFF4F46E5), bg: Color(0xFFEEF2FF), tab: 6),
-    (label: 'Generate letter', icon: Icons.description_outlined, color: Color(0xFF2563EB), bg: Color(0xFFEFF6FF), tab: 7),
-    (label: 'Stamp & sign', icon: Icons.approval_outlined, color: Color(0xFF059669), bg: Color(0xFFECFDF5), tab: 8),
+    (label: 'New invoice', icon: Icons.receipt_long_outlined, color: Color(0xFF7C3AED), bg: Color(0xFFF5F3FF), moduleId: 'invoices'),
+    (label: 'New quote', icon: Icons.request_quote_outlined, color: Color(0xFFD97706), bg: Color(0xFFFFFBEB), moduleId: 'quotes'),
+    (label: 'Add employee', icon: Icons.person_add_alt_1_outlined, color: Color(0xFF4F46E5), bg: Color(0xFFEEF2FF), moduleId: 'employees'),
+    (label: 'Generate letter', icon: Icons.description_outlined, color: Color(0xFF2563EB), bg: Color(0xFFEFF6FF), moduleId: 'letters'),
+    (label: 'Stamp & sign', icon: Icons.approval_outlined, color: Color(0xFF059669), bg: Color(0xFFECFDF5), moduleId: 'doc_stamper'),
   ];
 
   @override
@@ -1322,12 +1320,12 @@ class _QuickActionsPanel extends StatelessWidget {
     );
   }
 
-  Widget _actionTile(BuildContext context, {required ({String label, IconData icon, Color color, Color bg, int tab}) action}) {
+  Widget _actionTile(BuildContext context, {required ({String label, IconData icon, Color color, Color bg, String moduleId}) action}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => HomeShellController.of(context)?.onSelect(action.tab),
+        onTap: () => HomeShellController.of(context)?.selectModule(action.moduleId),
         borderRadius: BorderRadius.circular(10),
         child: Container(
           padding: const EdgeInsets.all(12),
@@ -1416,7 +1414,7 @@ class _OrgEditDialogState extends State<OrgEditDialog> {
   late final _taxId = TextEditingController(text: _o.taxId);
   late final _regNo = TextEditingController(text: _o.registrationNumber);
   late final _founded = TextEditingController(text: _o.foundedYear);
-  late final _bankDetails = TextEditingController(text: _o.bankDetails);
+  late String _bankDetails = _o.bankDetails;
   late final _currency = TextEditingController(text: _o.currency.isEmpty ? '₹' : _o.currency);
   static const _sizes = [
     '1-10',
@@ -1440,7 +1438,6 @@ class _OrgEditDialogState extends State<OrgEditDialog> {
       _taxId,
       _regNo,
       _founded,
-      _bankDetails,
       _currency
     ]) {
       c.dispose();
@@ -1460,7 +1457,7 @@ class _OrgEditDialogState extends State<OrgEditDialog> {
       ..taxId = _taxId.text.trim()
       ..registrationNumber = _regNo.text.trim()
       ..foundedYear = _founded.text.trim()
-      ..bankDetails = _bankDetails.text.trim()
+      ..bankDetails = _bankDetails
       ..currency = _currency.text.trim().isEmpty ? '₹' : _currency.text.trim();
   }
 
@@ -1549,11 +1546,9 @@ class _OrgEditDialogState extends State<OrgEditDialog> {
                       hint: 'e.g. ₹, \$, AED, Rs.',
                     ),
                     const SizedBox(height: 12),
-                    TField(
-                      label: 'Default Bank Details',
-                      controller: _bankDetails,
-                      lines: 3,
-                      hint: 'e.g. Account Name, Bank Name, Account Number, IBAN, Swift etc.',
+                    BankDetailsField(
+                      value: _bankDetails,
+                      onChanged: (v) => _bankDetails = v,
                     ),
                     const SizedBox(height: 20),
                     _section('Company info'),

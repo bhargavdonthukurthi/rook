@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../main.dart' show auth;
-import '../models/models.dart';
 import '../services/database.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
@@ -16,16 +15,19 @@ import 'quote_list_screen.dart';
 import 'quote_screen.dart';
 import 'payments_screen.dart';
 import 'projects_screen.dart';
+import 'settings/settings_screen.dart';
 import 'team_screen.dart';
 
 class HomeShellController extends InheritedWidget {
   final int index;
   final ValueChanged<int> onSelect;
+  final ValueChanged<String> selectModule;
 
   const HomeShellController({
     super.key,
     required this.index,
     required this.onSelect,
+    required this.selectModule,
     required super.child,
   });
 
@@ -37,11 +39,15 @@ class HomeShellController extends InheritedWidget {
       index != oldWidget.index;
 }
 
+/// One entry in the app's module registry -- the pricing/packaging unit for
+/// the SaaS pivot. Adding a module later is appending one entry here; nothing
+/// else about HomeShell needs to change shape.
 class _NavItem {
+  final String moduleId;
   final String label;
   final IconData icon;
   final Widget screen;
-  const _NavItem(this.label, this.icon, this.screen);
+  const _NavItem(this.moduleId, this.label, this.icon, this.screen);
 }
 
 class HomeShell extends StatefulWidget {
@@ -52,27 +58,70 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
-  static final _items = <_NavItem>[
-    const _NavItem('Dashboard', Icons.dashboard_outlined, DashboardScreen()),
-    const _NavItem('Projects', Icons.assignment_outlined, ProjectsScreen()),
-    const _NavItem('Clients', Icons.handshake_outlined, ClientsScreen()),
-    const _NavItem('Quotes', Icons.request_quote_outlined, QuoteListScreen()),
-    const _NavItem('Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
-    const _NavItem('Payments', Icons.payments_outlined, PaymentsScreen()),
-    const _NavItem('Employees', Icons.people_alt_outlined, EmployeesScreen()),
-    const _NavItem('Team & Accounts', Icons.manage_accounts_outlined, TeamScreen()),
-    const _NavItem('Letters', Icons.description_outlined, LettersScreen()),
-    const _NavItem('Doc Stamper', Icons.approval_outlined, DocStamperScreen()),
+
+  /// The full module registry. `moduleId` must match the backend's
+  /// CURRENT_MODULE_IDS (backend/app/migrations.py) so entitlement filtering
+  /// lines up -- keep the two in sync when adding a module.
+  static final _allItems = <_NavItem>[
+    const _NavItem('dashboard', 'Dashboard', Icons.dashboard_outlined, DashboardScreen()),
+    const _NavItem('projects', 'Projects', Icons.assignment_outlined, ProjectsScreen()),
+    const _NavItem('clients', 'Clients', Icons.handshake_outlined, ClientsScreen()),
+    const _NavItem('quotes', 'Quotes', Icons.request_quote_outlined, QuoteListScreen()),
+    const _NavItem('invoices', 'Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
+    const _NavItem('payments', 'Payments', Icons.payments_outlined, PaymentsScreen()),
+    const _NavItem('employees', 'Employees', Icons.people_alt_outlined, EmployeesScreen()),
+    const _NavItem('team', 'Team & Accounts', Icons.manage_accounts_outlined, TeamScreen()),
+    const _NavItem('letters', 'Letters', Icons.description_outlined, LettersScreen()),
+    const _NavItem('doc_stamper', 'Doc Stamper', Icons.approval_outlined, DocStamperScreen()),
   ];
 
-  /// Bottom-tab indices on mobile: Dashboard, Invoices, Clients, Projects.
+  /// Entitled module ids for the active org. Defaults to "everything" so the
+  /// nav doesn't flash empty before the real list loads -- matches the
+  /// migration's own backfill default for existing orgs.
+  List<String> _enabledModuleIds = _allItems.map((i) => i.moduleId).toList();
+  List<_NavItem> get _items => _allItems.where((i) => _enabledModuleIds.contains(i.moduleId)).toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadModules();
+  }
+
+  Future<void> _loadModules() async {
+    try {
+      final modules = await Database.getEnabledModules();
+      if (!mounted) return;
+      setState(() {
+        _enabledModuleIds = modules;
+        if (_index >= _items.length) _index = 0;
+      });
+    } catch (_) {
+      // Keep the optimistic "everything enabled" default on failure -- a
+      // transient entitlements-fetch error shouldn't lock a paying org out
+      // of their own modules.
+    }
+  }
+
+  /// Bottom-tab labels on mobile: Dashboard, Invoices, Clients, Projects.
   /// Everything else lives behind "More" -- picked as the presumed
-  /// highest-frequency screens; swap freely once real usage is known.
-  static const _mobilePrimary = [0, 4, 2, 1];
+  /// highest-frequency modules; swap freely once real usage is known.
+  /// Referenced by moduleId (not index) so filtering never shifts which
+  /// modules count as "primary".
+  static const _mobilePrimaryIds = ['dashboard', 'invoices', 'clients', 'projects'];
 
   void _select(int i) => setState(() => _index = i);
 
+  /// Navigate by module id instead of a raw index -- safe against the nav
+  /// list being filtered by entitlements, unlike a hardcoded position.
+  void _selectModule(String moduleId) {
+    final items = _items;
+    final i = items.indexWhere((item) => item.moduleId == moduleId);
+    if (i != -1) _select(i);
+  }
+
   Future<void> _openMore() async {
+    final items = _items;
+    final primary = _mobilePrimaryIds.toSet();
     final chosen = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
@@ -81,11 +130,11 @@ class _HomeShellState extends State<HomeShell> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (int i = 0; i < _items.length; i++)
-              if (!_mobilePrimary.contains(i))
+            for (int i = 0; i < items.length; i++)
+              if (!primary.contains(items[i].moduleId))
                 ListTile(
-                  leading: Icon(_items[i].icon, color: AppTheme.text),
-                  title: Text(_items[i].label, style: TextStyle(color: AppTheme.text)),
+                  leading: Icon(items[i].icon, color: AppTheme.text),
+                  title: Text(items[i].label, style: TextStyle(color: AppTheme.text)),
                   onTap: () => Navigator.pop(context, i),
                 ),
           ],
@@ -101,18 +150,21 @@ class _HomeShellState extends State<HomeShell> {
     return HomeShellController(
       index: _index,
       onSelect: _select,
+      selectModule: _selectModule,
       child: wide ? _buildWide() : _buildNarrow(),
     );
   }
 
   Widget _buildWide() {
+    final items = _items;
+    final index = _index < items.length ? _index : 0;
     return Scaffold(
       body: Row(children: [
-        _Rail(items: _items, selected: _index, onSelect: _select),
+        _Rail(items: items, selected: index, onSelect: _select),
         Expanded(
           child: Column(children: [
             const _GlobalAppBar(),
-            Expanded(child: _items[_index].screen),
+            Expanded(child: items[index].screen),
           ]),
         ),
       ]),
@@ -120,20 +172,22 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _buildNarrow() {
+    final items = _items;
+    final index = _index < items.length ? _index : 0;
     return Scaffold(
       appBar: AppBar(
         backgroundColor: AppTheme.surface,
         elevation: 0,
         titleSpacing: 20,
-        title: Text(_items[_index].label,
+        title: Text(items[index].label,
             style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w700, fontSize: 17)),
         actions: const [Padding(padding: EdgeInsets.only(right: 16), child: _AvatarMenuButton())],
       ),
-      body: _items[_index].screen,
+      body: items[index].screen,
       bottomNavigationBar: _MobileBottomBar(
-        items: _items,
-        primaryIndices: _mobilePrimary,
-        selected: _index,
+        items: items,
+        primaryModuleIds: _mobilePrimaryIds.toSet(),
+        selected: index,
         onSelect: _select,
         onMore: _openMore,
       ),
@@ -255,21 +309,8 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
     if (orgId != Session.orgId) await auth.selectOrg(orgId);
   }
 
-  Future<void> _openSettings() async {
-    try {
-      final org = await Database.getOrganization();
-      if (!mounted) return;
-      final result = await showDialog<Organization>(
-        context: context,
-        builder: (_) => OrgEditDialog(existing: org),
-      );
-      if (result == null) return;
-      await Database.saveOrganization(result);
-      if (!mounted) return;
-      showSnack(context, 'Organization details updated');
-    } catch (e) {
-      if (mounted) showSnack(context, 'Error: $e');
-    }
+  void _openSettings() {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
   }
 
   Future<void> _createFrom(String choice, BuildContext context) async {
@@ -281,10 +322,10 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
         Navigator.push(context, MaterialPageRoute(builder: (_) => const QuoteFormScreen(), fullscreenDialog: true));
         break;
       case 'employee':
-        HomeShellController.of(context)?.onSelect(6);
+        HomeShellController.of(context)?.selectModule('employees');
         break;
       case 'letter':
-        HomeShellController.of(context)?.onSelect(8);
+        HomeShellController.of(context)?.selectModule('letters');
         break;
     }
   }
@@ -393,7 +434,7 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
           icon: Icon(Icons.notifications_outlined, color: AppTheme.muted),
         ),
         IconButton(
-          tooltip: 'Organization settings',
+          tooltip: 'Settings',
           onPressed: _openSettings,
           icon: Icon(Icons.settings_outlined, color: AppTheme.muted),
         ),
@@ -501,13 +542,13 @@ class _AvatarMenuButtonState extends State<_AvatarMenuButton> {
 
 class _MobileBottomBar extends StatelessWidget {
   final List<_NavItem> items;
-  final List<int> primaryIndices;
+  final Set<String> primaryModuleIds;
   final int selected;
   final ValueChanged<int> onSelect;
   final VoidCallback onMore;
   const _MobileBottomBar({
     required this.items,
-    required this.primaryIndices,
+    required this.primaryModuleIds,
     required this.selected,
     required this.onSelect,
     required this.onMore,
@@ -515,7 +556,14 @@ class _MobileBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final onMoreScreen = !primaryIndices.contains(selected);
+    // Only modules both entitled (present in `items`) and marked primary get
+    // a tab -- if a subscription drops a "primary" module, it just quietly
+    // falls back to living behind More instead of leaving a gap.
+    final primaryEntries = [
+      for (int i = 0; i < items.length; i++)
+        if (primaryModuleIds.contains(items[i].moduleId)) i,
+    ];
+    final onMoreScreen = !primaryEntries.contains(selected);
     return Container(
       height: 62,
       decoration: BoxDecoration(
@@ -525,7 +573,7 @@ class _MobileBottomBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Row(children: [
-          for (final i in primaryIndices)
+          for (final i in primaryEntries)
             _BottomBarTile(
               icon: items[i].icon,
               label: items[i].label,

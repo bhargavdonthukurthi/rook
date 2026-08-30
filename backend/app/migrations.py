@@ -3,6 +3,13 @@ from __future__ import annotations
 from .turso import TursoPipelineClient
 
 
+# The module ids HomeShell's nav registry renders today -- kept here too so the
+# migration backfill and the Flutter registry can't silently drift apart.
+CURRENT_MODULE_IDS = [
+    "dashboard", "projects", "clients", "quotes", "invoices",
+    "payments", "employees", "team", "letters", "doc_stamper",
+]
+
 # These statements describe the current Flutter-owned schema. CREATE IF NOT
 # EXISTS makes the first backend deployment safe for a populated Turso DB.
 CURRENT_SCHEMA = [
@@ -131,5 +138,64 @@ async def migrate(db: TursoPipelineClient) -> None:
         )''')
         await db.execute("CREATE INDEX IF NOT EXISTS idx_auth_otps_email ON auth_otps(email)")
         await db.execute("INSERT INTO schema_migrations (version) VALUES (5)")
+    if 6 not in versions:
+        # Org branding + general-preferences columns.
+        for statement in (
+            "ALTER TABLE orgs ADD COLUMN letterhead_url TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN name_arabic TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN brand_color TEXT NOT NULL DEFAULT '0F3284'",
+            "ALTER TABLE orgs ADD COLUMN default_pdf_template TEXT NOT NULL DEFAULT 'letterhead'",
+            "ALTER TABLE orgs ADD COLUMN quote_number_prefix TEXT NOT NULL DEFAULT 'Q-'",
+            "ALTER TABLE orgs ADD COLUMN invoice_number_prefix TEXT NOT NULL DEFAULT 'INV-'",
+            "ALTER TABLE orgs ADD COLUMN next_quote_number INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE orgs ADD COLUMN next_invoice_number INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE orgs ADD COLUMN default_payment_terms TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN default_due_days INTEGER NOT NULL DEFAULT 15",
+            "ALTER TABLE orgs ADD COLUMN fiscal_year_start_month INTEGER NOT NULL DEFAULT 1",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception:
+                pass
+
+        # Per-module entitlements -- the pricing/packaging unit for the SaaS pivot.
+        await db.execute('''CREATE TABLE IF NOT EXISTS org_modules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, module_id TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, module_id)
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_org_modules_org ON org_modules(org_id)")
+
+        # Backfill every existing org with every current module enabled, so this
+        # migration is invisible to existing usage -- scaffolding, not a feature flip.
+        existing_orgs = await db.query("SELECT id FROM orgs")
+        if existing_orgs:
+            await db.batch([
+                (
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, ?, 1)",
+                    [int(row["id"]), module_id],
+                )
+                for row in existing_orgs
+                for module_id in CURRENT_MODULE_IDS
+            ])
+
+        # Shared event log: notifications substrate, AI substrate, and audit/security log.
+        await db.execute('''CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER, event_type TEXT NOT NULL,
+            entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
+            created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_events_org_created ON events(org_id, created_at)")
+
+        # Reusable named tax rates, replacing raw per-document percentages.
+        await db.execute('''CREATE TABLE IF NOT EXISTS tax_rates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+            percent REAL NOT NULL DEFAULT 0, is_default INTEGER NOT NULL DEFAULT 0,
+            meta_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_tax_rates_org ON tax_rates(org_id)")
+
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (6)")
 
 

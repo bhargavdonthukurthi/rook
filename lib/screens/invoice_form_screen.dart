@@ -55,7 +55,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       _autoNumber();
     }
     final defaultPaymentTerms = "90% Payment due within 7 days from invoice date.\n10% Retention upon final inspection & handover.";
-    final defaultBankDetails = "Account Name: NIKITH NOVA TECHNICAL SERVICES LLC\nAccount No: 144622145200011\nIBAN: AE62 0030 0144 6221 4920 001\nBank Name: Abu Dhabi Commercial Bank (ADCB)\nSWIFT CODE: ADCBAEAA";
 
     _number = TextEditingController(text: _inv.invoiceNumber);
     _clientName = TextEditingController(text: _inv.clientName);
@@ -71,7 +70,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 
     if (widget.doc == null) {
       _inv.paymentTerms = defaultPaymentTerms;
-      _inv.bankDetails = defaultBankDetails;
     }
     _loadClients();
     _loadProjects();
@@ -84,8 +82,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       if (org != null) {
         setState(() {
           _org = org;
-          final defaultBankDetails = "Account Name: NIKITH NOVA TECHNICAL SERVICES LLC\nAccount No: 144622145200011\nIBAN: AE62 0030 0144 6221 4920 001\nBank Name: Abu Dhabi Commercial Bank (ADCB)\nSWIFT CODE: ADCBAEAA";
-          if (_inv.bankDetails == defaultBankDetails || _inv.bankDetails.isEmpty) {
+          if (widget.doc == null && _inv.bankDetails.isEmpty) {
             _inv.bankDetails = org.bankDetails;
           }
         });

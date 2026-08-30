@@ -417,6 +417,143 @@ class TotalsPanel extends StatelessWidget {
   }
 }
 
+/// Structured bank-details editor -- freeform label/value rows serialized as
+/// "Label: Value" lines (the same format PdfService's `_buildBankTable`
+/// already parses for the PDF, so no storage format change is needed).
+/// Values are masked by default since account numbers/IBANs are sensitive
+/// enough that they shouldn't sit in plaintext on screen.
+class BankDetailsField extends StatefulWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+  const BankDetailsField({super.key, required this.value, required this.onChanged});
+
+  @override
+  State<BankDetailsField> createState() => _BankDetailsFieldState();
+}
+
+class _BankRow {
+  final TextEditingController label;
+  final TextEditingController value;
+  _BankRow(String label, String value)
+      : label = TextEditingController(text: label),
+        value = TextEditingController(text: value);
+  void dispose() {
+    label.dispose();
+    value.dispose();
+  }
+}
+
+class _BankDetailsFieldState extends State<BankDetailsField> {
+  late final List<_BankRow> _rows = _parse(widget.value);
+  bool _revealed = false;
+
+  static List<_BankRow> _parse(String raw) {
+    final rows = <_BankRow>[];
+    for (final line in raw.split('\n')) {
+      if (line.trim().isEmpty) continue;
+      final idx = line.indexOf(':');
+      rows.add(idx == -1
+          ? _BankRow('', line.trim())
+          : _BankRow(line.substring(0, idx).trim(), line.substring(idx + 1).trim()));
+    }
+    if (rows.isEmpty) rows.add(_BankRow('', ''));
+    return rows;
+  }
+
+  @override
+  void dispose() {
+    for (final r in _rows) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  void _emit() {
+    final lines = <String>[];
+    for (final r in _rows) {
+      final label = r.label.text.trim();
+      final value = r.value.text.trim();
+      if (label.isEmpty && value.isEmpty) continue;
+      lines.add(label.isEmpty ? value : '$label: $value');
+    }
+    widget.onChanged(lines.join('\n'));
+  }
+
+  void _addRow() => setState(() => _rows.add(_BankRow('', '')));
+
+  void _removeRow(int i) {
+    setState(() => _rows.removeAt(i).dispose());
+    _emit();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          Text('Bank details',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppTheme.muted)),
+          const Spacer(),
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => setState(() => _revealed = !_revealed),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(_revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                    size: 15, color: AppTheme.muted),
+                const SizedBox(width: 5),
+                Text(_revealed ? 'Hide' : 'Show', style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+              ]),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        for (int i = 0; i < _rows.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _rows[i].label,
+                  decoration: const InputDecoration(hintText: 'Field (e.g. IBAN)'),
+                  onChanged: (_) => _emit(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _rows[i].value,
+                  obscureText: !_revealed,
+                  obscuringCharacter: '•',
+                  decoration: const InputDecoration(hintText: 'Value'),
+                  onChanged: (_) => _emit(),
+                ),
+              ),
+              IconButton(
+                onPressed: _rows.length == 1 ? null : () => _removeRow(i),
+                icon: const Icon(Icons.close, size: 18),
+                color: _rows.length == 1 ? AppTheme.border : AppTheme.muted,
+                tooltip: 'Remove field',
+              ),
+            ]),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _addRow,
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('Add field'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 Future<void> showSnack(BuildContext ctx, String msg) async {
   ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(msg)));
 }

@@ -7,9 +7,10 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .migrations import CURRENT_MODULE_IDS
 from .schemas import (
     ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
-    MilestonePayload, OrganizationPayload, PaymentPayload, ProjectPayload,
+    MilestonePayload, OrganizationPayload, PaymentPayload, ProjectPayload, TaxRatePayload,
 )
 from .turso import TursoPipelineClient
 
@@ -52,6 +53,34 @@ async def require_org(db: TursoPipelineClient, user: dict[str, Any], org_id: int
     return role
 
 
+async def require_module(db: TursoPipelineClient, org_id: int, module_id: str) -> None:
+    row = await db.one("SELECT enabled FROM org_modules WHERE org_id = ? AND module_id = ?", [org_id, module_id])
+    if not row or int(row.get("enabled") or 0) != 1:
+        raise HTTPException(status_code=403, detail=f"Your organization is not subscribed to the '{module_id}' module")
+
+
+async def record_event(
+    db: TursoPipelineClient,
+    *,
+    org_id: int | None,
+    event_type: str,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    payload: dict[str, Any] | None = None,
+    created_by_user_id: int | None = None,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> None:
+    """Single write path for the shared events table -- business activity,
+    security/audit events, and the future AI/notifications substrate all read
+    from this one log instead of parallel per-feature mechanisms."""
+    await db.execute(
+        '''INSERT INTO events (org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id, ip_address, user_agent)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+        [org_id, event_type, entity_type, entity_id, json.dumps(payload or {}), created_by_user_id, ip_address, user_agent],
+    )
+
+
 def serialize_user(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row.get(key) for key in ("id", "username", "display_name", "email", "is_super_admin")}
 
@@ -66,15 +95,25 @@ async def organizations_for_user(db: TursoPipelineClient, user: dict[str, Any]) 
 async def create_organization(db: TursoPipelineClient, user: dict[str, Any], payload: OrganizationPayload) -> dict[str, Any]:
     slug = slugify(payload.name)
     result = await db.execute('''INSERT INTO orgs (slug, name, tagline, industry, address, phone, email, website,
-        tax_id, registration_number, founded_year, company_size, logo_url, stamp_url, signature_url, bank_details, currency, created_by_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        tax_id, registration_number, founded_year, company_size, logo_url, stamp_url, signature_url, bank_details, currency,
+        letterhead_url, name_arabic, brand_color, default_pdf_template, quote_number_prefix, invoice_number_prefix,
+        next_quote_number, next_invoice_number, default_payment_terms, default_due_days, fiscal_year_start_month, created_by_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         [slug, payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email,
          payload.website, payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size,
-         payload.logo_url, payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency, user["id"]])
+         payload.logo_url, payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
+         payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
+         payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
+         payload.default_payment_terms, payload.default_due_days, payload.fiscal_year_start_month, user["id"]])
     assert result.last_insert_id is not None
-    await db.execute("INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, 'owner', ?)", [result.last_insert_id, user["id"], user["id"]])
-    await db.execute("UPDATE users SET default_org_id = ? WHERE id = ? AND default_org_id IS NULL", [result.last_insert_id, user["id"]])
-    return await get_organization(db, user, result.last_insert_id)
+    org_id = result.last_insert_id
+    await db.execute("INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, 'owner', ?)", [org_id, user["id"], user["id"]])
+    await db.execute("UPDATE users SET default_org_id = ? WHERE id = ? AND default_org_id IS NULL", [org_id, user["id"]])
+    await db.batch([
+        ("INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, ?, 1)", [org_id, module_id])
+        for module_id in CURRENT_MODULE_IDS
+    ])
+    return await get_organization(db, user, org_id)
 
 
 async def get_organization(db: TursoPipelineClient, user: dict[str, Any], org_id: int) -> dict[str, Any]:
@@ -89,15 +128,20 @@ async def update_organization(db: TursoPipelineClient, user: dict[str, Any], org
     await require_org(db, user, org_id, MANAGE_ROLES)
     await db.execute('''UPDATE orgs SET name=?, tagline=?, industry=?, address=?, phone=?, email=?, website=?,
         tax_id=?, registration_number=?, founded_year=?, company_size=?, logo_url=?, stamp_url=?, signature_url=?, bank_details=?, currency=?,
+        letterhead_url=?, name_arabic=?, brand_color=?, default_pdf_template=?, quote_number_prefix=?, invoice_number_prefix=?,
+        next_quote_number=?, next_invoice_number=?, default_payment_terms=?, default_due_days=?, fiscal_year_start_month=?,
         updated_at=datetime('now') WHERE id = ?''',
         [payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email, payload.website,
          payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size, payload.logo_url,
-         payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency, org_id])
+         payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
+         payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
+         payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
+         payload.default_payment_terms, payload.default_due_days, payload.fiscal_year_start_month, org_id])
     return await get_organization(db, user, org_id)
 
 
 async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_id: int, *, project: bool = False) -> dict[str, Any]:
-    if table not in {"employees", "clients", "projects", "documents", "letters", "attachments", "invoice_payments", "project_milestones", "project_expenses"}:
+    if table not in {"employees", "clients", "projects", "documents", "letters", "attachments", "invoice_payments", "project_milestones", "project_expenses", "tax_rates"}:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:
         row = await db.one(f"SELECT t.* FROM {table} t JOIN projects p ON p.id = t.project_id WHERE t.id = ? AND p.org_id = ?", [entity_id, org_id])
@@ -357,3 +401,61 @@ async def dashboard(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
         WHERE p.org_id=? ORDER BY p.name''', [org_id, org_id])
     return {"stats": counts or {"employees": 0, "quotes": 0, "invoices": 0}, "upcoming_retentions": retentions,
             "total_expenses": float((total_expenses or {}).get("total") or 0), "projects_profitability": profitability}
+
+
+async def list_org_modules(db: TursoPipelineClient, org_id: int) -> list[str]:
+    rows = await db.query("SELECT module_id FROM org_modules WHERE org_id = ? AND enabled = 1", [org_id])
+    return [str(row["module_id"]) for row in rows]
+
+
+async def list_tax_rates(db: TursoPipelineClient, org_id: int) -> list[dict[str, Any]]:
+    return await db.query("SELECT * FROM tax_rates WHERE org_id = ? ORDER BY is_default DESC, name", [org_id])
+
+
+async def save_tax_rate(db: TursoPipelineClient, org_id: int, payload: TaxRatePayload, tax_rate_id: int | None = None) -> dict[str, Any]:
+    if payload.is_default:
+        await db.execute("UPDATE tax_rates SET is_default = 0 WHERE org_id = ?", [org_id])
+    values = [payload.name, payload.percent, int(payload.is_default)]
+    if tax_rate_id is None:
+        result = await db.execute("INSERT INTO tax_rates (org_id, name, percent, is_default) VALUES (?, ?, ?, ?)", [org_id, *values])
+        tax_rate_id = result.last_insert_id
+    else:
+        await db.execute("UPDATE tax_rates SET name=?, percent=?, is_default=? WHERE org_id=? AND id=?", [*values, org_id, tax_rate_id])
+    return await verify_child(db, org_id, "tax_rates", int(tax_rate_id))
+
+
+async def delete_tax_rate(db: TursoPipelineClient, org_id: int, tax_rate_id: int) -> None:
+    await verify_child(db, org_id, "tax_rates", tax_rate_id)
+    await db.execute("DELETE FROM tax_rates WHERE org_id = ? AND id = ?", [org_id, tax_rate_id])
+
+
+async def list_events(
+    db: TursoPipelineClient,
+    org_id: int,
+    *,
+    event_type: str | None = None,
+    created_by_user_id: int | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """Backs the Security section's Audit Log viewer -- reads the same events
+    table record_event() writes to, so what's logged is always what's visible."""
+    sql = '''SELECT e.*, u.display_name AS actor_name FROM events e
+        LEFT JOIN users u ON u.id = e.created_by_user_id WHERE e.org_id = ?'''
+    args: list[Any] = [org_id]
+    if event_type is not None:
+        sql += " AND e.event_type = ?"
+        args.append(event_type)
+    if created_by_user_id is not None:
+        sql += " AND e.created_by_user_id = ?"
+        args.append(created_by_user_id)
+    if since is not None:
+        sql += " AND e.created_at >= ?"
+        args.append(since)
+    if until is not None:
+        sql += " AND e.created_at <= ?"
+        args.append(until)
+    sql += " ORDER BY e.created_at DESC, e.id DESC LIMIT ?"
+    args.append(min(max(limit, 1), 500))
+    return await db.query(sql, args)
