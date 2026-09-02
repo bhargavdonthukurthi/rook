@@ -106,6 +106,17 @@ class Database {
         'date_logged': value.dateLogged.toIso8601String(),
       };
 
+  static Map<String, dynamic> _tablePayload(CustomTable t) => {
+        'headers': t.headers,
+        'rows': t.rows,
+        'amount_column_index': t.amountColumnIndex,
+        'column_widths': t.columnWidths,
+        'row_heights': t.rowHeights,
+        'label': t.label,
+        'show_subtotal': t.showSubtotal,
+        'show_total': t.showTotal,
+      };
+
   static Map<String, dynamic> _documentPayload(Document value) {
     final items = value.items
         .map((item) => {
@@ -116,11 +127,10 @@ class Database {
             })
         .toList();
     final table = value.isCustomTable && value.customTable != null
-        ? {
-            'headers': value.customTable!.headers,
-            'rows': value.customTable!.rows,
-            'amount_column_index': value.customTable!.amountColumnIndex,
-          }
+        ? _tablePayload(value.customTable!)
+        : null;
+    final additionalTables = value.isCustomTable && value.additionalTables != null
+        ? value.additionalTables!.map(_tablePayload).toList()
         : null;
     return {
       'client_id': value.clientId,
@@ -137,6 +147,7 @@ class Database {
       'tax_percent': value.taxPercent,
       'items': items,
       'custom_table': table,
+      'additional_tables': additionalTables,
       'project': value.project,
       'payment_terms': value.paymentTerms,
       'bank_details': value.bankDetails,

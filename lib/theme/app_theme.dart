@@ -95,6 +95,16 @@ class AppTheme {
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
       ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          foregroundColor: const Color(0xFF6B7280),
+          selectedBackgroundColor: const Color(0xFFE5EDF6),
+          selectedForegroundColor: const Color(0xFF12467F),
+          side: const BorderSide(color: Color(0xFFE5E7EB)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      ),
       dividerTheme: const DividerThemeData(color: Color(0xFFE5E7EB), thickness: 1),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: const Color(0xFF111827),
@@ -160,6 +170,16 @@ class AppTheme {
           side: const BorderSide(color: Color(0xFF334155)),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          foregroundColor: const Color(0xFF94A3B8),
+          selectedBackgroundColor: const Color(0xFF1D2C3D),
+          selectedForegroundColor: const Color(0xFF6FA0D6),
+          side: const BorderSide(color: Color(0xFF334155)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
       ),
       dividerTheme: const DividerThemeData(color: Color(0xFF334155), thickness: 1),

@@ -417,92 +417,127 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   // Line items
                   SectionCard(
                     title: 'Line items',
-                    padding: EdgeInsets.zero,
-                    child: Column(
+                    child: Builder(builder: (context) {
+                      final isMultiTable = _doc.isCustomTable && _doc.customTable != null;
+                      final allTables = isMultiTable
+                          ? [_doc.customTable!, ...?_doc.additionalTables]
+                          : const <CustomTable>[];
+                      final showGrandTotal = !isMultiTable || allTables.last.showTotal;
+                      final showGrandSubtotalRow = !isMultiTable || allTables.last.showSubtotal;
+
+                      return Column(
                       children: [
-                        if (_doc.isCustomTable && _doc.customTable != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 10),
-                            color: AppTheme.subtle,
-                            child: Row(
-                              children: [
-                                for (int i = 0; i < _doc.customTable!.headers.length; i++)
-                                  Expanded(
-                                    flex: i == 0 ? 4 : 2,
-                                    child: _TH(_doc.customTable!.headers[i].toUpperCase()),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          for (int rowIdx = 0; rowIdx < _doc.customTable!.rows.length; rowIdx++)
+                        if (isMultiTable) ...[
+                          for (int blockIdx = 0; blockIdx < allTables.length; blockIdx++) ...[
+                            if ((allTables[blockIdx].label ?? '').isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
+                                child: Text(allTables[blockIdx].label!,
+                                    style: Theme.of(context).textTheme.titleMedium),
+                              ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              child: Builder(
-                                builder: (context) {
-                                  final row = _doc.customTable!.rows[rowIdx];
-                                  final List<({String text, int columnIndex, int colSpan})> mergedCells = [];
-                                  int i = 0;
-                                  while (i < row.length) {
-                                    final text = row[i];
-                                    int span = 1;
-                                    int start = i;
-                                    while (i + 1 < row.length && row[i + 1] == '<<') {
-                                      span++;
-                                      i++;
-                                    }
-                                    mergedCells.add((text: text, columnIndex: start, colSpan: span));
-                                    i++;
-                                  }
-
-                                  int getFlexForSpan(int startIndex, int colSpan) {
-                                    int totalFlex = 0;
-                                    for (int i = startIndex; i < startIndex + colSpan; i++) {
-                                      totalFlex += (i == 0 ? 4 : 2);
-                                    }
-                                    return totalFlex;
-                                  }
-
-                                  bool isCellMergedAbove(int rIdx, int cIdx) {
-                                    if (rIdx <= 0 || rIdx >= _doc.customTable!.rows.length) return false;
-                                    final prevRow = _doc.customTable!.rows[rIdx - 1];
-                                    final currentRow = _doc.customTable!.rows[rIdx];
-                                    return cIdx < prevRow.length && cIdx < currentRow.length && currentRow[cIdx] == '^^';
-                                  }
-
-                                  return IntrinsicHeight(
-                                    child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                      children: [
-                                        for (final cell in mergedCells)
-                                          Expanded(
-                                            flex: getFlexForSpan(cell.columnIndex, cell.colSpan),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(vertical: 10),
-                                              decoration: BoxDecoration(
-                                                border: Border(
-                                                  top: isCellMergedAbove(rowIdx, cell.columnIndex)
-                                                      ? BorderSide.none
-                                                      : BorderSide(color: AppTheme.border),
-                                                ),
-                                              ),
-                                              child: Text(
-                                                cell.text == '^^' ? '' : cell.text,
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: cell.columnIndex == _doc.customTable!.amountColumnIndex
-                                                      ? FontWeight.w600
-                                                      : FontWeight.normal,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              color: AppTheme.subtle,
+                              child: Row(
+                                children: [
+                                  for (int i = 0; i < allTables[blockIdx].headers.length; i++)
+                                    Expanded(
+                                      flex: i == 0 ? 4 : 2,
+                                      child: _TH(allTables[blockIdx].headers[i].toUpperCase()),
                                     ),
-                                  );
-                                },
+                                ],
                               ),
                             ),
+                            for (int rowIdx = 0; rowIdx < allTables[blockIdx].rows.length; rowIdx++)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                child: Builder(
+                                  builder: (context) {
+                                    final table = allTables[blockIdx];
+                                    final row = table.rows[rowIdx];
+                                    final List<({String text, int columnIndex, int colSpan})> mergedCells = [];
+                                    int i = 0;
+                                    while (i < row.length) {
+                                      final text = row[i];
+                                      int span = 1;
+                                      int start = i;
+                                      while (i + 1 < row.length && row[i + 1] == '<<') {
+                                        span++;
+                                        i++;
+                                      }
+                                      mergedCells.add((text: text, columnIndex: start, colSpan: span));
+                                      i++;
+                                    }
+
+                                    int getFlexForSpan(int startIndex, int colSpan) {
+                                      final widths = table.columnWidths;
+                                      final useCustomWidths = widths != null && widths.length == table.headers.length;
+                                      int totalFlex = 0;
+                                      for (int i = startIndex; i < startIndex + colSpan; i++) {
+                                        totalFlex += useCustomWidths ? widths[i].round().clamp(1, 100000) : (i == 0 ? 4 : 2);
+                                      }
+                                      return totalFlex;
+                                    }
+
+                                    bool isCellMergedAbove(int rIdx, int cIdx) {
+                                      if (rIdx <= 0 || rIdx >= table.rows.length) return false;
+                                      final prevRow = table.rows[rIdx - 1];
+                                      final currentRow = table.rows[rIdx];
+                                      return cIdx < prevRow.length && cIdx < currentRow.length && currentRow[cIdx] == '^^';
+                                    }
+
+                                    final rowHeights = table.rowHeights;
+                                    final minRowHeight = (rowHeights != null && rowIdx < rowHeights.length) ? rowHeights[rowIdx] : 0.0;
+
+                                    return ConstrainedBox(
+                                      constraints: BoxConstraints(minHeight: minRowHeight),
+                                      child: IntrinsicHeight(
+                                        child: Row(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            for (final cell in mergedCells)
+                                              Expanded(
+                                                flex: getFlexForSpan(cell.columnIndex, cell.colSpan),
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                                  decoration: BoxDecoration(
+                                                    border: Border(
+                                                      top: isCellMergedAbove(rowIdx, cell.columnIndex)
+                                                          ? BorderSide.none
+                                                          : BorderSide(color: AppTheme.border),
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    cell.text == '^^' ? '' : cell.text,
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: cell.columnIndex == table.amountColumnIndex
+                                                          ? FontWeight.w600
+                                                          : FontWeight.normal,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            if (allTables[blockIdx].showSubtotal &&
+                                !(blockIdx == allTables.length - 1 && allTables[blockIdx].showTotal))
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                alignment: Alignment.centerRight,
+                                decoration: BoxDecoration(border: Border(top: BorderSide(color: AppTheme.border))),
+                                child: Text(
+                                  'Subtotal: ${numFmt.format(allTables[blockIdx].subtotal)}',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.muted),
+                                ),
+                              ),
+                          ],
                         ] else ...[
                           // Header
                           Container(
@@ -561,33 +596,36 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                             ),
                         ],
                         // Totals
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: AppTheme.subtle,
-                            border: Border(
-                                top: BorderSide(color: AppTheme.border)),
+                        if (showGrandTotal)
+                          Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: AppTheme.subtle,
+                              border: Border(
+                                  top: BorderSide(color: AppTheme.border)),
+                            ),
+                            child: Column(children: [
+                              if (showGrandSubtotalRow)
+                                _TotalRow('Subtotal',
+                                    numFmt.format(_doc.subtotal)),
+                              if (_doc.taxPercent > 0)
+                                _TotalRow(
+                                    'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
+                                    numFmt.format(_doc.tax)),
+                              const SizedBox(height: 6),
+                              _TotalRow('Total', numFmt.format(_doc.total),
+                                  bold: true),
+                              _TotalRow('Balance due',
+                                  numFmt.format(_doc.balanceDue),
+                                  bold: true,
+                                  color: _doc.balanceDue > 0
+                                      ? AppTheme.danger
+                                      : AppTheme.success),
+                            ]),
                           ),
-                          child: Column(children: [
-                            _TotalRow('Subtotal',
-                                numFmt.format(_doc.subtotal)),
-                            if (_doc.taxPercent > 0)
-                              _TotalRow(
-                                  'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
-                                  numFmt.format(_doc.tax)),
-                            const SizedBox(height: 6),
-                            _TotalRow('Total', numFmt.format(_doc.total),
-                                bold: true),
-                            _TotalRow('Balance due',
-                                numFmt.format(_doc.balanceDue),
-                                bold: true,
-                                color: _doc.balanceDue > 0
-                                    ? AppTheme.danger
-                                    : AppTheme.success),
-                          ]),
-                        ),
                       ],
-                    ),
+                      );
+                    }),
                   ),
                   if (_doc.notes.isNotEmpty) ...[
                     const SizedBox(height: 12),

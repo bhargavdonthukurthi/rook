@@ -25,6 +25,7 @@ class PdfService {
       isInvoice: false,
       isCustomTable: q.isCustomTable,
       customTable: q.customTable,
+      additionalTables: q.additionalTables,
     );
   }
 
@@ -42,6 +43,7 @@ class PdfService {
       isInvoice: true,
       isCustomTable: inv.isCustomTable,
       customTable: inv.customTable,
+      additionalTables: inv.additionalTables,
       retentionPercent: inv.retentionPercent,
       retentionAmount: inv.retentionAmount,
       retentionReleaseDate: inv.retentionReleaseDate,
@@ -325,6 +327,7 @@ class PdfService {
     required bool isInvoice,
     bool isCustomTable = false,
     CustomTable? customTable,
+    List<CustomTable>? additionalTables,
     double retentionPercent = 0,
     double retentionAmount = 0,
     DateTime? retentionReleaseDate,
@@ -514,7 +517,7 @@ class PdfService {
         ],
 
         // --- Items Table ---
-        _buildItemsTable(
+        ..._buildItemsTable(
           isCustomTable: isCustomTable,
           items: items,
           customTable: customTable,
@@ -528,6 +531,7 @@ class PdfService {
           retentionPercent: retentionPercent,
           retentionAmount: retentionAmount,
           retentionReleaseDate: retentionReleaseDate,
+          additionalTables: additionalTables ?? const [],
         ),
         pw.SizedBox(height: 15),
 
@@ -1066,6 +1070,53 @@ class PdfService {
     return DateTime.tryParse(v.toString());
   }
 
+  static pw.TableRow _makeSummaryRow({
+    required String label,
+    required double val,
+    required NumberFormat money,
+    required pw.Font fontBold,
+    required int colCount,
+    bool isNegative = false,
+    String extraText = '',
+    pw.Border? Function(int colIdx)? cellBorderBuilder,
+  }) {
+    final cells = <pw.Widget>[];
+    for (int i = 0; i < colCount; i++) {
+      final border = cellBorderBuilder?.call(i);
+      if (i == colCount - 2) {
+        cells.add(
+          pw.Container(
+            padding: const pw.EdgeInsets.all(6),
+            alignment: pw.Alignment.centerRight,
+            decoration: border != null ? pw.BoxDecoration(border: border) : null,
+            child: pw.Text(label + extraText, style: pw.TextStyle(font: fontBold, fontSize: 10)),
+          ),
+        );
+      } else if (i == colCount - 1) {
+        final prefix = isNegative ? '-' : '';
+        cells.add(
+          pw.Container(
+            padding: const pw.EdgeInsets.all(6),
+            alignment: pw.Alignment.centerRight,
+            decoration: border != null ? pw.BoxDecoration(border: border) : null,
+            child: pw.Text('$prefix${money.format(val)}', style: pw.TextStyle(font: fontBold, fontSize: 10)),
+          ),
+        );
+      } else {
+        cells.add(
+          pw.Container(
+            decoration: border != null ? pw.BoxDecoration(border: border) : null,
+            child: pw.SizedBox(),
+          ),
+        );
+      }
+    }
+    return pw.TableRow(
+      decoration: const pw.BoxDecoration(color: PdfColors.white),
+      children: cells,
+    );
+  }
+
   static List<pw.TableRow> _buildSummaryRows({
     required double subtotal,
     required double taxPercent,
@@ -1078,50 +1129,27 @@ class PdfService {
     required pw.Font fontBold,
     required int colCount,
     required bool isInvoice,
+    bool includeSubtotalRow = true,
     pw.Border? Function(int colIdx)? cellBorderBuilder,
   }) {
     final rows = <pw.TableRow>[];
 
-    pw.TableRow makeRow(String label, double val, {bool isNegative = false, String extraText = ''}) {
-      final cells = <pw.Widget>[];
-      for (int i = 0; i < colCount; i++) {
-        final border = cellBorderBuilder?.call(i);
-        if (i == colCount - 2) {
-          cells.add(
-            pw.Container(
-              padding: const pw.EdgeInsets.all(6),
-              alignment: pw.Alignment.centerRight,
-              decoration: border != null ? pw.BoxDecoration(border: border) : null,
-              child: pw.Text(label + extraText, style: pw.TextStyle(font: fontBold, fontSize: 10)),
-            ),
-          );
-        } else if (i == colCount - 1) {
-          final prefix = isNegative ? '-' : '';
-          cells.add(
-            pw.Container(
-              padding: const pw.EdgeInsets.all(6),
-              alignment: pw.Alignment.centerRight,
-              decoration: border != null ? pw.BoxDecoration(border: border) : null,
-              child: pw.Text('$prefix${money.format(val)}', style: pw.TextStyle(font: fontBold, fontSize: 10)),
-            ),
-          );
-        } else {
-          cells.add(
-            pw.Container(
-              decoration: border != null ? pw.BoxDecoration(border: border) : null,
-              child: pw.SizedBox(),
-            ),
-          );
-        }
-      }
-      return pw.TableRow(
-        decoration: const pw.BoxDecoration(color: PdfColors.white),
-        children: cells,
-      );
-    }
+    pw.TableRow makeRow(String label, double val, {bool isNegative = false, String extraText = ''}) =>
+        _makeSummaryRow(
+          label: label,
+          val: val,
+          money: money,
+          fontBold: fontBold,
+          colCount: colCount,
+          isNegative: isNegative,
+          extraText: extraText,
+          cellBorderBuilder: cellBorderBuilder,
+        );
 
     // Subtotal
-    rows.add(makeRow('Subtotal', subtotal));
+    if (includeSubtotalRow) {
+      rows.add(makeRow('Subtotal', subtotal));
+    }
 
     // Tax
     if (taxPercent > 0) {
@@ -1147,7 +1175,7 @@ class PdfService {
     return rows;
   }
 
-  static pw.Widget _buildItemsTable({
+  static List<pw.Widget> _buildItemsTable({
     required bool isCustomTable,
     required List<LineItem> items,
     required CustomTable? customTable,
@@ -1161,12 +1189,19 @@ class PdfService {
     double retentionPercent = 0,
     double retentionAmount = 0,
     DateTime? retentionReleaseDate,
+    List<CustomTable> additionalTables = const [],
   }) {
     final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
     if (isCustomTable && customTable != null) {
+      final allTables = [customTable, ...additionalTables];
+      final blockWidgets = <pw.Widget>[];
+      double cumulativeSubtotal = 0;
+      for (int blockIdx = 0; blockIdx < allTables.length; blockIdx++) {
+      final customTable = allTables[blockIdx];
+      final bool isLastBlock = blockIdx == allTables.length - 1;
       final double subtotal = customTable.subtotal;
       final int colCount = customTable.headers.length;
-      
+
       bool isCellMergedBelow(int rIdx, int cIdx) {
         if (rIdx < 0 || rIdx + 1 >= customTable.rows.length) return false;
         final nextRow = customTable.rows[rIdx + 1];
@@ -1196,7 +1231,14 @@ class PdfService {
       }
 
       final Map<int, pw.TableColumnWidth> columnWidths = {};
-      if (colCount > 0) {
+      final persistedWidths = customTable.columnWidths;
+      final persistedWidthSum = persistedWidths?.fold<double>(0, (a, b) => a + b) ?? 0;
+      if (persistedWidths != null && persistedWidths.length == colCount && persistedWidthSum > 0) {
+        const double totalWidth = 535.0; // A4 width is 595. Margins are 30 left/right -> 535 printable width
+        for (int i = 0; i < colCount; i++) {
+          columnWidths[i] = pw.FixedColumnWidth((persistedWidths[i] / persistedWidthSum) * totalWidth);
+        }
+      } else if (colCount > 0) {
         const double totalWidth = 535.0; // A4 width is 595. Margins are 30 left/right -> 535 printable width
         final widths = List<double>.filled(colCount, 0.0);
         final assigned = List<bool>.filled(colCount, false);
@@ -1285,20 +1327,39 @@ class PdfService {
         }
       }
 
-      final summaryRows = _buildSummaryRows(
-        subtotal: subtotal,
-        taxPercent: taxPercent,
-        tax: tax,
-        total: total,
-        retentionPercent: retentionPercent,
-        retentionAmount: retentionAmount,
-        retentionReleaseDate: retentionReleaseDate,
-        money: money,
-        fontBold: fontBold,
-        colCount: colCount,
-        isInvoice: isInvoice,
-        cellBorderBuilder: (cIdx) => buildCellBorder(customTable.rows.length, cIdx),
-      );
+      cumulativeSubtotal += subtotal;
+
+      List<pw.TableRow> summaryRows;
+      if (isLastBlock && customTable.showTotal) {
+        summaryRows = _buildSummaryRows(
+          subtotal: cumulativeSubtotal,
+          taxPercent: taxPercent,
+          tax: tax,
+          total: total,
+          retentionPercent: retentionPercent,
+          retentionAmount: retentionAmount,
+          retentionReleaseDate: retentionReleaseDate,
+          money: money,
+          fontBold: fontBold,
+          colCount: colCount,
+          isInvoice: isInvoice,
+          includeSubtotalRow: customTable.showSubtotal,
+          cellBorderBuilder: (cIdx) => buildCellBorder(customTable.rows.length, cIdx),
+        );
+      } else if (customTable.showSubtotal) {
+        summaryRows = [
+          _makeSummaryRow(
+            label: 'Subtotal',
+            val: subtotal,
+            money: money,
+            fontBold: fontBold,
+            colCount: colCount,
+            cellBorderBuilder: (cIdx) => buildCellBorder(customTable.rows.length, cIdx),
+          ),
+        ];
+      } else {
+        summaryRows = [];
+      }
 
       pw.Alignment getAlignment(int colIdx) {
         if (colIdx == customTable.amountColumnIndex) {
@@ -1323,7 +1384,10 @@ class PdfService {
         return colIdx == 0 ? pw.Alignment.centerLeft : pw.Alignment.center;
       }
 
-      return pw.Table(
+      final persistedRowHeights = customTable.rowHeights;
+      final useRowHeights = persistedRowHeights != null && persistedRowHeights.length == customTable.rows.length;
+
+      final tableWidget = pw.Table(
         columnWidths: columnWidths,
         defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
         children: [
@@ -1358,6 +1422,7 @@ class PdfService {
                   pw.Container(
                     padding: const pw.EdgeInsets.all(6),
                     alignment: getAlignment(colIdx),
+                    constraints: useRowHeights ? pw.BoxConstraints(minHeight: persistedRowHeights[rowIdx]) : null,
                     decoration: pw.BoxDecoration(
                       border: buildCellBorder(rowIdx, colIdx),
                     ),
@@ -1375,6 +1440,25 @@ class PdfService {
           ...summaryRows,
         ],
       );
+
+      final label = customTable.label;
+      blockWidgets.add(
+        (label != null && label.isNotEmpty)
+            ? pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(label, style: pw.TextStyle(font: fontBold, fontSize: 11)),
+                  pw.SizedBox(height: 6),
+                  tableWidget,
+                ],
+              )
+            : tableWidget,
+      );
+      if (!isLastBlock) {
+        blockWidgets.add(pw.SizedBox(height: 12));
+      }
+      }
+      return blockWidgets;
     }
 
     final double subtotal = items.fold(0, (s, i) => s + i.total);
@@ -1394,7 +1478,7 @@ class PdfService {
     );
 
     if (isInvoice) {
-      return pw.Table(
+      return [pw.Table(
         columnWidths: const {
           0: pw.FixedColumnWidth(40),
           1: pw.FixedColumnWidth(270),
@@ -1465,9 +1549,9 @@ class PdfService {
             ),
           ...summaryRows,
         ],
-      );
+      )];
     } else {
-      return pw.Table(
+      return [pw.Table(
         columnWidths: const {
           0: pw.FixedColumnWidth(35),
           1: pw.FixedColumnWidth(260),
@@ -1538,7 +1622,7 @@ class PdfService {
             ),
           ...summaryRows,
         ],
-      );
+      )];
     }
   }
 

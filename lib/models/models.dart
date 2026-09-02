@@ -49,11 +49,34 @@ class CustomTable {
   List<String> headers;
   List<List<String>> rows;
   int? amountColumnIndex;
+  // Per-column relative width weight and per-row minimum height, in the same
+  // units the editor lays cells out in. Null until the user actually drags a
+  // resize handle -- every renderer must treat an absent/length-mismatched
+  // value as "no custom sizing" and fall back to today's behavior, so a
+  // document nobody has resized renders identically before and after this
+  // field existed.
+  List<double>? columnWidths;
+  List<double>? rowHeights;
+  // Optional heading rendered above this table's grid. Null/empty means no
+  // heading, matching the behavior before this field existed.
+  String? label;
+  // showSubtotal/showTotal both default true so a single-table document (every
+  // document that predates these fields) renders its Subtotal/Tax/Total exactly
+  // as it always has. showTotal only takes effect when this table is
+  // positionally the LAST table in the document -- checked at render time, not
+  // stored here -- so it rolls up every table's subtotal into one grand total.
+  bool showSubtotal;
+  bool showTotal;
 
   CustomTable({
     required this.headers,
     required this.rows,
     this.amountColumnIndex,
+    this.columnWidths,
+    this.rowHeights,
+    this.label,
+    this.showSubtotal = true,
+    this.showTotal = true,
   });
 
   factory CustomTable.defaultTable() => CustomTable(
@@ -85,18 +108,19 @@ class Quote {
   List<LineItem> items;
   bool isCustomTable;
   CustomTable? customTable;
+  List<CustomTable>? additionalTables;
 
   Quote({
     this.projectId,
     this.clientName = '', this.clientEmail = '', this.clientAddress = '',
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
-    this.isCustomTable = false, this.customTable,
+    this.isCustomTable = false, this.customTable, this.additionalTables,
   }) : items = items ?? [LineItem()];
 
   double get subtotal {
     if (isCustomTable && customTable != null) {
-      return customTable!.subtotal;
+      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
     }
     return items.fold(0, (s, i) => s + i.total);
   }
@@ -113,6 +137,7 @@ class Invoice {
   List<LineItem> items;
   bool isCustomTable;
   CustomTable? customTable;
+  List<CustomTable>? additionalTables;
   double retentionPercent;
   double retentionAmount;
   DateTime? retentionReleaseDate;
@@ -125,7 +150,7 @@ class Invoice {
     this.clientAddress = '', DateTime? issueDate, DateTime? dueDate,
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
-    this.isCustomTable = false, this.customTable,
+    this.isCustomTable = false, this.customTable, this.additionalTables,
     this.retentionPercent = 0, this.retentionAmount = 0, this.retentionReleaseDate,
     this.retentionStatus = 'held', this.balanceDue = 0,
   })  : issueDate = issueDate ?? DateTime.now(),
@@ -134,7 +159,7 @@ class Invoice {
 
   double get subtotal {
     if (isCustomTable && customTable != null) {
-      return customTable!.subtotal;
+      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
     }
     return items.fold(0, (s, i) => s + i.total);
   }
@@ -534,6 +559,7 @@ class Document {
   String project, paymentTerms, bankDetails, pdfLayout;
   bool isCustomTable;
   CustomTable? customTable;
+  List<CustomTable>? additionalTables;
   double retentionPercent;
   double retentionAmount;
   DateTime? retentionReleaseDate;
@@ -567,6 +593,7 @@ class Document {
     this.pdfLayout = 'letterhead',
     this.isCustomTable = false,
     this.customTable,
+    this.additionalTables,
     this.retentionPercent = 0,
     this.retentionAmount = 0,
     this.retentionReleaseDate,
@@ -578,20 +605,43 @@ class Document {
 
   double get subtotal {
     if (isCustomTable && customTable != null) {
-      return customTable!.subtotal;
+      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
     }
     return items.fold(0, (s, i) => s + i.total);
   }
   double get tax => subtotal * (taxPercent / 100);
   double get computedTotal => subtotal + tax;
 
+  static Map<String, dynamic> _tableToMap(CustomTable t) => {
+        'headers': t.headers,
+        'rows': t.rows,
+        'amountColumnIndex': t.amountColumnIndex,
+        'columnWidths': t.columnWidths,
+        'rowHeights': t.rowHeights,
+        'label': t.label,
+        'showSubtotal': t.showSubtotal,
+        'showTotal': t.showTotal,
+      };
+
+  static CustomTable _tableFromMap(Map map) => CustomTable(
+        headers: List<String>.from(map['headers'] as List? ?? []),
+        rows: (map['rows'] as List? ?? [])
+            .map((r) => List<String>.from(r as List? ?? []))
+            .toList(),
+        amountColumnIndex: parseIntOrNull(map['amountColumnIndex']),
+        columnWidths: (map['columnWidths'] as List?)?.map((e) => (e as num).toDouble()).toList(),
+        rowHeights: (map['rowHeights'] as List?)?.map((e) => (e as num).toDouble()).toList(),
+        label: map['label'] as String?,
+        showSubtotal: (map['showSubtotal'] as bool?) ?? true,
+        showTotal: (map['showTotal'] as bool?) ?? true,
+      );
+
   String get itemsJson {
     if (isCustomTable && customTable != null) {
       return jsonEncode({
         'isCustomTable': true,
-        'headers': customTable!.headers,
-        'rows': customTable!.rows,
-        'amountColumnIndex': customTable!.amountColumnIndex,
+        ..._tableToMap(customTable!),
+        'additionalTables': additionalTables?.map(_tableToMap).toList(),
       });
     }
     return jsonEncode(items
@@ -604,23 +654,17 @@ class Document {
         .toList());
   }
 
-  static (List<LineItem>, bool, CustomTable?) _parseItemsOrTable(String? json) {
+  static (List<LineItem>, bool, CustomTable?, List<CustomTable>?) _parseItemsOrTable(String? json) {
     if (json == null || json.isEmpty || json == '[]') {
-      return ([], false, null);
+      return ([], false, null, null);
     }
     try {
       final decoded = jsonDecode(json);
       if (decoded is Map && decoded['isCustomTable'] == true) {
-        final headers = List<String>.from(decoded['headers'] as List? ?? []);
-        final rowsRaw = decoded['rows'] as List? ?? [];
-        final rows = rowsRaw.map((r) => List<String>.from(r as List? ?? [])).toList();
-        final amountColumnIndex = parseIntOrNull(decoded['amountColumnIndex']);
-        final table = CustomTable(
-          headers: headers,
-          rows: rows,
-          amountColumnIndex: amountColumnIndex,
-        );
-        return ([], true, table);
+        final table = _tableFromMap(decoded);
+        final additionalRaw = decoded['additionalTables'] as List?;
+        final additional = additionalRaw?.map((m) => _tableFromMap(m as Map)).toList();
+        return ([], true, table, additional);
       } else if (decoded is List) {
         final list = decoded
             .map((m) => LineItem(
@@ -630,14 +674,14 @@ class Document {
                   type: LineItemType.fromDb(m['type'] as String?),
                 ))
             .toList();
-        return (list, false, null);
+        return (list, false, null, null);
       }
     } catch (_) {}
-    return ([], false, null);
+    return ([], false, null, null);
   }
 
   factory Document.fromRow(Map<String, dynamic> r) {
-    final (items, isCustomTable, customTable) =
+    final (items, isCustomTable, customTable, additionalTables) =
         Document._parseItemsOrTable(r['items_json'] as String?);
     return Document(
       id: parseIntOrNull(r['id']),
@@ -658,6 +702,7 @@ class Document {
       items: items,
       isCustomTable: isCustomTable,
       customTable: customTable,
+      additionalTables: additionalTables,
       total: (r['total'] as num?)?.toDouble() ?? 0,
       balanceDue: (r['balance_due'] as num?)?.toDouble() ?? 0,
       storageKey: r['storage_key'] as String?,
@@ -695,6 +740,7 @@ class Document {
         pdfLayout: pdfLayout,
         isCustomTable: isCustomTable,
         customTable: customTable,
+        additionalTables: additionalTables,
         retentionPercent: retentionPercent,
         retentionAmount: retentionAmount,
         retentionReleaseDate: retentionReleaseDate,
@@ -716,6 +762,7 @@ class Document {
         pdfLayout: pdfLayout,
         isCustomTable: isCustomTable,
         customTable: customTable,
+        additionalTables: additionalTables,
       );
 }
 

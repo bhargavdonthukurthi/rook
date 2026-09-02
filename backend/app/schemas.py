@@ -130,6 +130,11 @@ class CustomTablePayload(APIModel):
     headers: list[str] = Field(min_length=1)
     rows: list[list[str]]
     amount_column_index: int | None = None
+    column_widths: list[float] | None = None
+    row_heights: list[float] | None = None
+    label: str | None = None
+    show_subtotal: bool = True
+    show_total: bool = True
 
 
 class DocumentPayload(APIModel):
@@ -147,6 +152,7 @@ class DocumentPayload(APIModel):
     tax_percent: float = Field(default=0, ge=0)
     items: list[LineItemPayload] = Field(default_factory=list)
     custom_table: CustomTablePayload | None = None
+    additional_tables: list[CustomTablePayload] | None = None
     project: str = ""
     payment_terms: str = ""
     bank_details: str = ""

@@ -525,57 +525,22 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                     ]),
                   ),
                   const SizedBox(height: 16),
-                  SectionCard(
-                    title: 'Line items',
-                    child: Column(children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          SegmentedButton<bool>(
-                            segments: const [
-                              ButtonSegment(value: false, label: Text('Standard Items')),
-                              ButtonSegment(value: true, label: Text('Custom Table')),
-                            ],
-                            selected: {_inv.isCustomTable},
-                            onSelectionChanged: (val) {
-                              setState(() {
-                                _inv.isCustomTable = val.first;
-                                if (_inv.isCustomTable) {
-                                  _inv.customTable ??= CustomTable.defaultTable();
-                                }
-                              });
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      if (_inv.isCustomTable)
-                        CustomTableEditor(
-                          table: _inv.customTable ??= CustomTable.defaultTable(),
-                          onChanged: () => setState(() {}),
-                        )
-                      else ...[
-                        for (int i = 0; i < _inv.items.length; i++)
-                          LineItemRow(
-                            key: ValueKey(_inv.items[i]),
-                            item: _inv.items[i],
-                            onChanged: () => setState(() {}),
-                            onRemove: _inv.items.length > 1
-                                ? () =>
-                                    setState(() => _inv.items.removeAt(i))
-                                : null,
-                          ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () =>
-                                setState(() => _inv.items.add(LineItem())),
-                            icon: const Icon(Icons.add, size: 18),
-                            label: const Text('Add item'),
-                          ),
-                        ),
-                      ],
-                    ]),
+                  LineItemsSection(
+                    isCustomTable: _inv.isCustomTable,
+                    onModeChanged: (val) => setState(() {
+                      _inv.isCustomTable = val;
+                      if (val) _inv.customTable ??= CustomTable.defaultTable();
+                    }),
+                    getAllTables: () => [
+                      _inv.customTable ??= CustomTable.defaultTable(),
+                      ...?_inv.additionalTables,
+                    ],
+                    onTablesChanged: (list) => setState(() {
+                      _inv.customTable = list.first;
+                      _inv.additionalTables = list.length > 1 ? list.sublist(1) : null;
+                    }),
+                    items: _inv.items,
+                    onChanged: () => setState(() {}),
                   ),
                   const SizedBox(height: 16),
                   SectionCard(

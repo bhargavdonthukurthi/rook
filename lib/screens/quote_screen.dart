@@ -379,59 +379,22 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  SectionCard(
-                    title: 'Line items',
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            SegmentedButton<bool>(
-                              segments: const [
-                                ButtonSegment(value: false, label: Text('Standard Items')),
-                                ButtonSegment(value: true, label: Text('Custom Table')),
-                              ],
-                              selected: {_quote.isCustomTable},
-                              onSelectionChanged: (val) {
-                                setState(() {
-                                  _quote.isCustomTable = val.first;
-                                  if (_quote.isCustomTable) {
-                                    _quote.customTable ??= CustomTable.defaultTable();
-                                  }
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        if (_quote.isCustomTable)
-                          CustomTableEditor(
-                            table: _quote.customTable ??= CustomTable.defaultTable(),
-                            onChanged: () => setState(() {}),
-                          )
-                        else ...[
-                          for (int i = 0; i < _quote.items.length; i++)
-                            LineItemRow(
-                              key: ValueKey(_quote.items[i]),
-                              item: _quote.items[i],
-                              onChanged: () => setState(() {}),
-                              onRemove: _quote.items.length > 1
-                                  ? () => setState(
-                                      () => _quote.items.removeAt(i))
-                                  : null,
-                            ),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              onPressed: () => setState(
-                                  () => _quote.items.add(LineItem())),
-                              icon: const Icon(Icons.add, size: 18),
-                              label: const Text('Add item'),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                  LineItemsSection(
+                    isCustomTable: _quote.isCustomTable,
+                    onModeChanged: (val) => setState(() {
+                      _quote.isCustomTable = val;
+                      if (val) _quote.customTable ??= CustomTable.defaultTable();
+                    }),
+                    getAllTables: () => [
+                      _quote.customTable ??= CustomTable.defaultTable(),
+                      ...?_quote.additionalTables,
+                    ],
+                    onTablesChanged: (list) => setState(() {
+                      _quote.customTable = list.first;
+                      _quote.additionalTables = list.length > 1 ? list.sublist(1) : null;
+                    }),
+                    items: _quote.items,
+                    onChanged: () => setState(() {}),
                   ),
                   SectionCard(
                     title: 'Notes (optional)',

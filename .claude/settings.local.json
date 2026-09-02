@@ -2,7 +2,8 @@
   "permissions": {
     "allow": [
       "Bash(python -m pytest tests/ -q)",
-      "Bash(python -c \"import app.main\")"
+      "Bash(python -c \"import app.main\")",
+      "Bash(python -m pytest tests/test_domain.py -q)"
     ]
   }
 }

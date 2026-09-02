@@ -25,6 +25,80 @@ def test_custom_table_subtotal_uses_configured_amount_column() -> None:
     assert json.loads(encoded)["isCustomTable"] is True
 
 
+def test_custom_table_sizing_fields_round_trip() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Name", "Amount"], "rows": [["A", "100"]],
+            "amount_column_index": 1, "column_widths": [120.0, 80.0], "row_heights": [40.0],
+        },
+    })
+    encoded, _ = document_item_json(payload)
+    decoded = json.loads(encoded)
+    assert decoded["columnWidths"] == [120.0, 80.0]
+    assert decoded["rowHeights"] == [40.0]
+
+
+def test_custom_table_sizing_fields_default_to_null() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {"headers": ["Name", "Amount"], "rows": [["A", "100"]], "amount_column_index": 1},
+    })
+    encoded, _ = document_item_json(payload)
+    decoded = json.loads(encoded)
+    assert decoded["columnWidths"] is None
+    assert decoded["rowHeights"] is None
+
+
+def test_custom_table_multi_block_fields_round_trip() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Name", "Amount"], "rows": [["A", "100"]],
+            "amount_column_index": 1, "label": "Materials", "show_subtotal": True, "show_total": False,
+        },
+        "additional_tables": [
+            {"headers": ["Name", "Amount"], "rows": [["B", "50"]], "amount_column_index": 1,
+             "label": "Labor", "show_subtotal": True, "show_total": True},
+        ],
+    })
+    encoded, subtotal = document_item_json(payload)
+    decoded = json.loads(encoded)
+    assert decoded["label"] == "Materials"
+    assert decoded["showSubtotal"] is True
+    assert decoded["showTotal"] is False
+    assert len(decoded["additionalTables"]) == 1
+    assert decoded["additionalTables"][0]["label"] == "Labor"
+    assert decoded["additionalTables"][0]["showTotal"] is True
+    assert subtotal == 150
+
+
+def test_custom_table_subtotal_sums_across_additional_tables() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {"headers": ["Name", "Amount"], "rows": [["A", "100"], ["B", "50"]], "amount_column_index": 1},
+        "additional_tables": [
+            {"headers": ["Name", "Amount"], "rows": [["C", "25"]], "amount_column_index": 1},
+            {"headers": ["Name", "Amount"], "rows": [["D", "10"], ["E", "5"]], "amount_column_index": 1},
+        ],
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 190
+
+
+def test_custom_table_multi_block_fields_default_for_backward_compat() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {"headers": ["Name", "Amount"], "rows": [["A", "100"]], "amount_column_index": 1},
+    })
+    encoded, _ = document_item_json(payload)
+    decoded = json.loads(encoded)
+    assert decoded["label"] is None
+    assert decoded["showSubtotal"] is True
+    assert decoded["showTotal"] is True
+    assert decoded["additionalTables"] is None
+
+
 import pytest
 from fastapi import HTTPException
 from app.settings import Settings

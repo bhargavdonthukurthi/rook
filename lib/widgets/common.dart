@@ -561,11 +561,20 @@ Future<void> showSnack(BuildContext ctx, String msg) async {
 class CustomTableEditor extends StatefulWidget {
   final CustomTable table;
   final VoidCallback onChanged;
+  // Whether this instance is positionally the last table in the document --
+  // only the last table's "Show total" toggle has any effect on the rendered
+  // output, so the checkbox itself is only offered here to avoid a control
+  // that would silently do nothing.
+  final bool isLastTable;
+  // Null disables removal (e.g. this is the only table left).
+  final VoidCallback? onRemoveTable;
 
   const CustomTableEditor({
     super.key,
     required this.table,
     required this.onChanged,
+    this.isLastTable = true,
+    this.onRemoveTable,
   });
 
   @override
@@ -575,15 +584,36 @@ class CustomTableEditor extends StatefulWidget {
 class _CustomTableEditorState extends State<CustomTableEditor> {
   final List<TextEditingController> _headerControllers = [];
   final List<List<TextEditingController>> _cellControllers = [];
+  late final TextEditingController _labelController;
+
+  static const double _defaultColWidth = 150.0;
+  static const double _minColWidth = 60.0;
+  static const double _defaultRowHeight = 40.0;
+  static const double _minRowHeight = 28.0;
+
+  // Cells stay borderless deliberately: a dense grid of individually-boxed
+  // inputs nested inside the outer rounded container would look noisy --
+  // row/column dividers carry the structure instead, the way Material data
+  // tables separate cells without giving each one its own input chrome.
+  static const InputDecoration _cellDecoration = InputDecoration(
+    border: InputBorder.none,
+    enabledBorder: InputBorder.none,
+    focusedBorder: InputBorder.none,
+    filled: false,
+    isDense: true,
+    contentPadding: EdgeInsets.zero,
+  );
 
   @override
   void initState() {
     super.initState();
+    _labelController = TextEditingController(text: widget.table.label ?? '');
     _syncControllers();
   }
 
   @override
   void dispose() {
+    _labelController.dispose();
     _disposeControllers();
     super.dispose();
   }
@@ -603,11 +633,11 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
 
   void _syncControllers() {
     _disposeControllers();
-    
+
     for (final h in widget.table.headers) {
       _headerControllers.add(TextEditingController(text: h));
     }
-    
+
     for (final row in widget.table.rows) {
       final rowControllers = <TextEditingController>[];
       for (final cell in row) {
@@ -617,269 +647,547 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
     }
   }
 
+  double _colWidth(int i) {
+    final w = widget.table.columnWidths;
+    return (w != null && i < w.length) ? w[i] : _defaultColWidth;
+  }
+
+  double? _rowMinHeight(int r) {
+    final h = widget.table.rowHeights;
+    return (h != null && r < h.length) ? h[r] : null;
+  }
+
+  void _resizeColumn(int i, double dx) {
+    final n = widget.table.headers.length;
+    final current = widget.table.columnWidths;
+    final w = (current != null && current.length == n) ? current : List.generate(n, (j) => _colWidth(j));
+    w[i] = (w[i] + dx).clamp(_minColWidth, 2000.0);
+    setState(() => widget.table.columnWidths = w);
+    widget.onChanged();
+  }
+
+  void _resizeRow(int r, double dy) {
+    final n = widget.table.rows.length;
+    final current = widget.table.rowHeights;
+    final h = (current != null && current.length == n) ? current : List.generate(n, (j) => _rowMinHeight(j) ?? _defaultRowHeight);
+    h[r] = (h[r] + dy).clamp(_minRowHeight, 2000.0);
+    setState(() => widget.table.rowHeights = h);
+    widget.onChanged();
+  }
+
+  void _removeColumn(int i) {
+    setState(() {
+      widget.table.headers.removeAt(i);
+      for (final row in widget.table.rows) {
+        if (i < row.length) row.removeAt(i);
+      }
+      if (widget.table.amountColumnIndex == i) {
+        widget.table.amountColumnIndex = null;
+      } else if (widget.table.amountColumnIndex != null && widget.table.amountColumnIndex! > i) {
+        widget.table.amountColumnIndex = widget.table.amountColumnIndex! - 1;
+      }
+      if (widget.table.columnWidths != null && i < widget.table.columnWidths!.length) {
+        widget.table.columnWidths!.removeAt(i);
+      }
+      _syncControllers();
+    });
+    widget.onChanged();
+  }
+
+  void _addColumn() {
+    final colCount = widget.table.headers.length;
+    setState(() {
+      widget.table.headers.add('Col ${colCount + 1}');
+      for (final row in widget.table.rows) {
+        row.add('');
+      }
+      widget.table.columnWidths?.add(_defaultColWidth);
+      _syncControllers();
+    });
+    widget.onChanged();
+  }
+
+  void _removeRow(int rowIdx) {
+    setState(() {
+      widget.table.rows.removeAt(rowIdx);
+      if (widget.table.rowHeights != null && rowIdx < widget.table.rowHeights!.length) {
+        widget.table.rowHeights!.removeAt(rowIdx);
+      }
+      _syncControllers();
+    });
+    widget.onChanged();
+  }
+
+  void _addRow() {
+    final colCount = widget.table.headers.length;
+    setState(() {
+      widget.table.rows.add(List.generate(colCount, (_) => ''));
+      widget.table.rowHeights?.add(_defaultRowHeight);
+      _syncControllers();
+    });
+    widget.onChanged();
+  }
+
+  void _toggleMergeLeft(int rowIdx, int colIdx) {
+    setState(() {
+      widget.table.rows[rowIdx][colIdx] = widget.table.rows[rowIdx][colIdx] == '<<' ? '' : '<<';
+      _syncControllers();
+    });
+    widget.onChanged();
+  }
+
+  void _toggleMergeTop(int rowIdx, int colIdx) {
+    setState(() {
+      widget.table.rows[rowIdx][colIdx] = widget.table.rows[rowIdx][colIdx] == '^^' ? '' : '^^';
+      _syncControllers();
+    });
+    widget.onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colCount = widget.table.headers.length;
-    
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Column Configuration / Settings
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text('Custom Table Layout', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.text)),
-            Row(
-              children: [
-                const Text('Amount Column: ', style: TextStyle(fontSize: 12.5)),
-                DropdownButton<int?>(
-                  value: widget.table.amountColumnIndex,
-                  style: TextStyle(color: AppTheme.text, fontSize: 13),
-                  dropdownColor: AppTheme.surface,
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('None (Sum: 0)')),
-                    for (int i = 0; i < colCount; i++)
-                      DropdownMenuItem(
-                        value: i,
-                        child: Text(widget.table.headers[i].isNotEmpty ? widget.table.headers[i] : 'Col ${i + 1}'),
-                      ),
-                  ],
-                  onChanged: (v) {
-                    setState(() {
-                      widget.table.amountColumnIndex = v;
-                    });
-                    widget.onChanged();
-                  },
+            Expanded(
+              child: TextField(
+                controller: _labelController,
+                style: Theme.of(context).textTheme.titleMedium,
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                  hintText: 'Section title (optional)',
+                  hintStyle: Theme.of(context).textTheme.titleMedium?.copyWith(color: AppTheme.muted),
                 ),
-              ],
+                onChanged: (v) {
+                  widget.table.label = v.isEmpty ? null : v;
+                  widget.onChanged();
+                },
+              ),
             ),
+            const SizedBox(width: 12),
+            Text('Amount Column: ', style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
+            DropdownButton<int?>(
+              value: widget.table.amountColumnIndex,
+              style: TextStyle(color: AppTheme.text, fontSize: 13),
+              dropdownColor: AppTheme.surface,
+              items: [
+                const DropdownMenuItem(value: null, child: Text('None (Sum: 0)')),
+                for (int i = 0; i < colCount; i++)
+                  DropdownMenuItem(
+                    value: i,
+                    child: Text(widget.table.headers[i].isNotEmpty ? widget.table.headers[i] : 'Col ${i + 1}'),
+                  ),
+              ],
+              onChanged: (v) {
+                setState(() => widget.table.amountColumnIndex = v);
+                widget.onChanged();
+              },
+            ),
+            if (widget.onRemoveTable != null) ...[
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Remove table',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
+                onPressed: widget.onRemoveTable,
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 4),
+        Row(children: [
+          Icon(Icons.open_with, size: 13, color: AppTheme.muted),
+          const SizedBox(width: 5),
+          Text('Drag the thin lines between columns or rows to resize them',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.muted)),
+        ]),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            _buildToggleCheckbox(
+              label: 'Show subtotal',
+              value: widget.table.showSubtotal,
+              onChanged: (v) {
+                setState(() => widget.table.showSubtotal = v ?? true);
+                widget.onChanged();
+              },
+            ),
+            if (widget.isLastTable) ...[
+              const SizedBox(width: 16),
+              _buildToggleCheckbox(
+                label: 'Show total (sums all tables)',
+                value: widget.table.showTotal,
+                onChanged: (v) {
+                  setState(() => widget.table.showTotal = v ?? true);
+                  widget.onChanged();
+                },
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),
-        
-        // Table Grid
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Table(
-            defaultColumnWidth: const FixedColumnWidth(150),
-            columnWidths: {
-              colCount: const FixedColumnWidth(50), // Delete button column
-            },
-            border: TableBorder.all(color: AppTheme.border, width: 1),
-            children: [
-              // Header Row (editable text fields for headers)
-              TableRow(
-                decoration: BoxDecoration(color: AppTheme.subtle),
-                children: [
-                  for (int i = 0; i < colCount; i++)
-                    Padding(
-                      padding: const EdgeInsets.all(4.0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _headerControllers[i],
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                              decoration: const InputDecoration(
-                                hintText: 'Col Header',
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                filled: false,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              onChanged: (v) {
-                                widget.table.headers[i] = v;
-                                widget.onChanged();
-                              },
-                            ),
-                          ),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            icon: const Icon(Icons.remove_circle, size: 14, color: Colors.red),
-                            onPressed: colCount > 1
-                                ? () {
-                                    setState(() {
-                                      widget.table.headers.removeAt(i);
-                                      for (final row in widget.table.rows) {
-                                        if (i < row.length) {
-                                          row.removeAt(i);
-                                        }
-                                      }
-                                      if (widget.table.amountColumnIndex == i) {
-                                        widget.table.amountColumnIndex = null;
-                                      } else if (widget.table.amountColumnIndex != null && widget.table.amountColumnIndex! > i) {
-                                        widget.table.amountColumnIndex = widget.table.amountColumnIndex! - 1;
-                                      }
-                                      _syncControllers();
-                                    });
-                                    widget.onChanged();
-                                  }
-                                : null,
-                          ),
-                        ],
-                      ),
-                    ),
-                  // Empty space in header for the row delete button
-                  const SizedBox(),
+        Container(
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildHeaderRow(colCount),
+                for (int rowIdx = 0; rowIdx < widget.table.rows.length; rowIdx++) ...[
+                  Divider(height: 1, color: AppTheme.border),
+                  _buildDataRow(rowIdx, colCount),
                 ],
-              ),
-              
-              // Data Rows
-              for (int rowIdx = 0; rowIdx < widget.table.rows.length; rowIdx++)
-                TableRow(
-                  children: [
-                    for (int colIdx = 0; colIdx < colCount; colIdx++)
-                      Padding(
-                        padding: const EdgeInsets.all(4.0),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: widget.table.rows[rowIdx][colIdx] == '<<'
-                                  ? const Text(
-                                      'Merged with left',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontStyle: FontStyle.italic,
-                                        color: Colors.grey,
-                                      ),
-                                    )
-                                  : (widget.table.rows[rowIdx][colIdx] == '^^'
-                                      ? const Text(
-                                          'Merged with top',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontStyle: FontStyle.italic,
-                                            color: Colors.grey,
-                                          ),
-                                        )
-                                      : TextField(
-                                          controller: _cellControllers[rowIdx][colIdx],
-                                          style: const TextStyle(fontSize: 12.5),
-                                          decoration: const InputDecoration(
-                                            border: InputBorder.none,
-                                            enabledBorder: InputBorder.none,
-                                            focusedBorder: InputBorder.none,
-                                            filled: false,
-                                            contentPadding: EdgeInsets.zero,
-                                          ),
-                                          onChanged: (v) {
-                                            widget.table.rows[rowIdx][colIdx] = v;
-                                            widget.onChanged();
-                                          },
-                                        )),
-                            ),
-                            if (colIdx > 0 && widget.table.rows[rowIdx][colIdx] != '^^')
-                              IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                icon: widget.table.rows[rowIdx][colIdx] == '<<'
-                                    ? const Icon(Icons.link_off, size: 14, color: Colors.blue)
-                                    : const Icon(Icons.link, size: 14, color: Colors.grey),
-                                tooltip: widget.table.rows[rowIdx][colIdx] == '<<'
-                                    ? 'Split cell'
-                                    : 'Merge with left cell',
-                                onPressed: () {
-                                  setState(() {
-                                    if (widget.table.rows[rowIdx][colIdx] == '<<') {
-                                      widget.table.rows[rowIdx][colIdx] = '';
-                                    } else {
-                                      widget.table.rows[rowIdx][colIdx] = '<<';
-                                    }
-                                    _syncControllers();
-                                  });
-                                  widget.onChanged();
-                                },
-                              ),
-                            if (rowIdx > 0 && widget.table.rows[rowIdx][colIdx] != '<<') ...[
-                              if (colIdx > 0 && widget.table.rows[rowIdx][colIdx] != '^^')
-                                const SizedBox(width: 4),
-                              IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                icon: widget.table.rows[rowIdx][colIdx] == '^^'
-                                    ? const RotatedBox(
-                                        quarterTurns: 1,
-                                        child: Icon(Icons.link_off, size: 14, color: Colors.blue),
-                                      )
-                                    : const RotatedBox(
-                                        quarterTurns: 1,
-                                        child: Icon(Icons.link, size: 14, color: Colors.grey),
-                                      ),
-                                tooltip: widget.table.rows[rowIdx][colIdx] == '^^'
-                                    ? 'Split cell'
-                                    : 'Merge with top cell',
-                                onPressed: () {
-                                  setState(() {
-                                    if (widget.table.rows[rowIdx][colIdx] == '^^') {
-                                      widget.table.rows[rowIdx][colIdx] = '';
-                                    } else {
-                                      widget.table.rows[rowIdx][colIdx] = '^^';
-                                    }
-                                    _syncControllers();
-                                  });
-                                  widget.onChanged();
-                                },
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    // Delete Row Button
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(Icons.close, size: 16, color: Colors.grey),
-                      onPressed: widget.table.rows.length > 1
-                          ? () {
-                              setState(() {
-                                widget.table.rows.removeAt(rowIdx);
-                                _syncControllers();
-                              });
-                              widget.onChanged();
-                            }
-                          : null,
-                    ),
-                  ],
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
-        
-        // Add Buttons
         Row(
           children: [
             TextButton.icon(
-              onPressed: () {
-                setState(() {
-                  widget.table.rows.add(List.generate(colCount, (_) => ''));
-                  _syncControllers();
-                });
-                widget.onChanged();
-              },
+              onPressed: _addRow,
               icon: const Icon(Icons.add, size: 16),
               label: const Text('Add Row', style: TextStyle(fontSize: 12.5)),
             ),
             const SizedBox(width: 12),
             TextButton.icon(
-              onPressed: () {
-                setState(() {
-                  widget.table.headers.add('Col ${colCount + 1}');
-                  for (final row in widget.table.rows) {
-                    row.add('');
-                  }
-                  _syncControllers();
-                });
-                widget.onChanged();
-              },
+              onPressed: _addColumn,
               icon: const Icon(Icons.add_box, size: 16),
               label: const Text('Add Column', style: TextStyle(fontSize: 12.5)),
             ),
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildToggleCheckbox({
+    required String label,
+    required bool value,
+    required ValueChanged<bool?> onChanged,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 18,
+          height: 18,
+          child: Checkbox(
+            value: value,
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: onChanged,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
+      ],
+    );
+  }
+
+  Widget _buildHeaderRow(int colCount) {
+    return Container(
+      color: AppTheme.subtle,
+      child: IntrinsicHeight(
+        child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < colCount; i++) ...[
+            SizedBox(
+              width: _colWidth(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _headerControllers[i],
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        decoration: _cellDecoration.copyWith(hintText: 'Col Header'),
+                        onChanged: (v) {
+                          widget.table.headers[i] = v;
+                          widget.onChanged();
+                        },
+                      ),
+                    ),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: Icon(Icons.remove_circle_outline, size: 14, color: colCount > 1 ? AppTheme.danger : AppTheme.border),
+                      onPressed: colCount > 1 ? () => _removeColumn(i) : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _ResizeHandle(vertical: true, onDrag: (dx) => _resizeColumn(i, dx)),
+          ],
+          const SizedBox(width: 40),
+        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDataRow(int rowIdx, int colCount) {
+    final rowContent = IntrinsicHeight(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: _rowMinHeight(rowIdx) ?? 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (int colIdx = 0; colIdx < colCount; colIdx++) ...[
+              SizedBox(
+                width: _colWidth(colIdx),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: _buildCell(rowIdx, colIdx),
+                ),
+              ),
+              const SizedBox(width: 8), // inert -- aligns with the header's interactive resize handle
+            ],
+            SizedBox(
+              width: 40,
+              child: Center(
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: Icon(Icons.close, size: 16, color: widget.table.rows.length > 1 ? AppTheme.muted : AppTheme.border),
+                  onPressed: widget.table.rows.length > 1 ? () => _removeRow(rowIdx) : null,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    // IntrinsicWidth first: this whole column sits inside a horizontally
+    // SingleChildScrollView, which hands it an *unbounded* width -- stretching
+    // the resize handle straight to that would crash with "BoxConstraints
+    // forces an infinite width." IntrinsicWidth resolves a real, finite width
+    // from rowContent's own content first, and *that* is safe to stretch to.
+    return IntrinsicWidth(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          rowContent,
+          _ResizeHandle(vertical: false, onDrag: (dy) => _resizeRow(rowIdx, dy)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCell(int rowIdx, int colIdx) {
+    final row = widget.table.rows[rowIdx];
+    final value = colIdx < row.length ? row[colIdx] : '';
+    final isMergedLeft = value == '<<';
+    final isMergedTop = value == '^^';
+
+    return Row(
+      children: [
+        Expanded(
+          child: isMergedLeft
+              ? Text('Merged with left', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: AppTheme.muted))
+              : isMergedTop
+                  ? Text('Merged with top', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: AppTheme.muted))
+                  : TextField(
+                      controller: _cellControllers[rowIdx][colIdx],
+                      style: const TextStyle(fontSize: 12.5),
+                      decoration: _cellDecoration,
+                      onChanged: (v) {
+                        widget.table.rows[rowIdx][colIdx] = v;
+                        widget.onChanged();
+                      },
+                    ),
+        ),
+        if (colIdx > 0 && !isMergedTop)
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            icon: Icon(isMergedLeft ? Icons.link_off : Icons.link, size: 14, color: isMergedLeft ? AppTheme.accent : AppTheme.muted),
+            tooltip: isMergedLeft ? 'Split cell' : 'Merge with left cell',
+            onPressed: () => _toggleMergeLeft(rowIdx, colIdx),
+          ),
+        if (rowIdx > 0 && !isMergedLeft) ...[
+          if (colIdx > 0 && !isMergedTop) const SizedBox(width: 4),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            icon: RotatedBox(
+              quarterTurns: 1,
+              child: Icon(isMergedTop ? Icons.link_off : Icons.link, size: 14, color: isMergedTop ? AppTheme.accent : AppTheme.muted),
+            ),
+            tooltip: isMergedTop ? 'Split cell' : 'Merge with top cell',
+            onPressed: () => _toggleMergeTop(rowIdx, colIdx),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Thin draggable hairline used by [CustomTableEditor] to resize a column
+/// (vertical hairline, drag horizontally) or a row (horizontal hairline,
+/// drag vertically) -- the same LayoutBuilder-free GestureDetector.onPanUpdate
+/// -> setState mechanic already used to drag-position the stamp/signature
+/// overlay in doc_stamper_screen.dart, applied to a size instead of a position.
+/// Thickens and turns accent-colored on hover/drag -- a bare 1px line in the
+/// border color is too easy to miss to be the only signal that it's draggable.
+class _ResizeHandle extends StatefulWidget {
+  final bool vertical;
+  final ValueChanged<double> onDrag;
+  const _ResizeHandle({required this.vertical, required this.onDrag});
+
+  @override
+  State<_ResizeHandle> createState() => _ResizeHandleState();
+}
+
+class _ResizeHandleState extends State<_ResizeHandle> {
+  bool _hovering = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _hovering || _dragging;
+    final vertical = widget.vertical;
+    // A childless Container with an unspecified (null) cross-axis dimension
+    // collapses to zero in that axis -- `double.infinity` is what actually
+    // makes it fill the available space (clamped by the parent's bound),
+    // which is what turns this into a real full-height/-width table line
+    // instead of an invisible, unclickable dot.
+    final hairline = AnimatedContainer(
+      duration: const Duration(milliseconds: 100),
+      width: vertical ? (active ? 3.0 : 1.5) : double.infinity,
+      height: vertical ? double.infinity : (active ? 3.0 : 1.5),
+      color: active ? AppTheme.accent : AppTheme.border,
+    );
+    return MouseRegion(
+      cursor: vertical ? SystemMouseCursors.resizeColumn : SystemMouseCursors.resizeRow,
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (_) => setState(() => _dragging = true),
+        onPanEnd: (_) => setState(() => _dragging = false),
+        onPanCancel: () => setState(() => _dragging = false),
+        onPanUpdate: (d) => widget.onDrag(vertical ? d.delta.dx : d.delta.dy),
+        child: vertical
+            ? SizedBox(width: 8, child: Center(child: hairline))
+            : SizedBox(height: 8, child: Center(child: hairline)),
+      ),
+    );
+  }
+}
+
+/// Shared "Line items" card for the invoice/quote editors -- the Standard
+/// Items / Custom Table toggle plus whichever editor is active. Replaces the
+/// same ~30-line block that used to be pasted separately into each screen.
+class LineItemsSection extends StatelessWidget {
+  final bool isCustomTable;
+  final ValueChanged<bool> onModeChanged;
+  // Returns the document's tables in order (table 1 first). The caller owns
+  // whatever storage split backs this list -- LineItemsSection only ever
+  // works with a plain ordered list.
+  final List<CustomTable> Function() getAllTables;
+  final ValueChanged<List<CustomTable>> onTablesChanged;
+  final List<LineItem> items;
+  final VoidCallback onChanged;
+
+  const LineItemsSection({
+    super.key,
+    required this.isCustomTable,
+    required this.onModeChanged,
+    required this.getAllTables,
+    required this.onTablesChanged,
+    required this.items,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tables = isCustomTable ? getAllTables() : const <CustomTable>[];
+    return SectionCard(
+      title: 'Line items',
+      child: Column(children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('Standard Items')),
+                ButtonSegment(value: true, label: Text('Custom Table')),
+              ],
+              selected: {isCustomTable},
+              onSelectionChanged: (val) => onModeChanged(val.first),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (isCustomTable) ...[
+          for (int i = 0; i < tables.length; i++) ...[
+            if (i > 0) const SizedBox(height: 20),
+            CustomTableEditor(
+              key: ValueKey(tables[i]),
+              table: tables[i],
+              isLastTable: i == tables.length - 1,
+              onChanged: onChanged,
+              onRemoveTable: tables.length > 1
+                  ? () => onTablesChanged([...tables]..removeAt(i))
+                  : null,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add table'),
+            ),
+          ),
+        ] else ...[
+          for (int i = 0; i < items.length; i++)
+            LineItemRow(
+              key: ValueKey(items[i]),
+              item: items[i],
+              onChanged: onChanged,
+              onRemove: items.length > 1
+                  ? () {
+                      items.removeAt(i);
+                      onChanged();
+                    }
+                  : null,
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                items.add(LineItem());
+                onChanged();
+              },
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add item'),
+            ),
+          ),
+        ],
+      ]),
     );
   }
 }

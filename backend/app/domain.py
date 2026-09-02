@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from .migrations import CURRENT_MODULE_IDS
 from .schemas import (
-    ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
+    ClientPayload, CustomTablePayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
     MilestonePayload, OrganizationPayload, PaymentPayload, ProjectPayload, TaxRatePayload,
 )
 from .turso import TursoPipelineClient
@@ -259,19 +259,41 @@ async def save_expense(db: TursoPipelineClient, org_id: int, project_id: int, pa
     return await verify_child(db, org_id, "project_expenses", int(expense_id))
 
 
+def _table_subtotal(table: CustomTablePayload) -> float:
+    subtotal = 0.0
+    if table.amount_column_index is not None and 0 <= table.amount_column_index < len(table.headers):
+        for row in table.rows:
+            if len(row) > table.amount_column_index:
+                cleaned = re.sub(r"[^0-9.-]", "", row[table.amount_column_index])
+                try:
+                    subtotal += float(cleaned) if cleaned else 0.0
+                except ValueError:
+                    pass
+    return subtotal
+
+
+def _table_to_dict(table: CustomTablePayload) -> dict[str, Any]:
+    return {
+        "headers": table.headers,
+        "rows": table.rows,
+        "amountColumnIndex": table.amount_column_index,
+        "columnWidths": table.column_widths,
+        "rowHeights": table.row_heights,
+        "label": table.label,
+        "showSubtotal": table.show_subtotal,
+        "showTotal": table.show_total,
+    }
+
+
 def document_item_json(payload: DocumentPayload) -> tuple[str, float]:
     if payload.custom_table is not None:
-        table = payload.custom_table
-        subtotal = 0.0
-        if table.amount_column_index is not None and 0 <= table.amount_column_index < len(table.headers):
-            for row in table.rows:
-                if len(row) > table.amount_column_index:
-                    cleaned = re.sub(r"[^0-9.-]", "", row[table.amount_column_index])
-                    try:
-                        subtotal += float(cleaned) if cleaned else 0.0
-                    except ValueError:
-                        pass
-        return json.dumps({"isCustomTable": True, "headers": table.headers, "rows": table.rows, "amountColumnIndex": table.amount_column_index}), subtotal
+        tables = [payload.custom_table, *(payload.additional_tables or [])]
+        subtotal = sum(_table_subtotal(t) for t in tables)
+        return json.dumps({
+            "isCustomTable": True,
+            **_table_to_dict(payload.custom_table),
+            "additionalTables": [_table_to_dict(t) for t in payload.additional_tables] if payload.additional_tables else None,
+        }), subtotal
     subtotal = 0.0
     items: list[dict[str, Any]] = []
     for item in payload.items:
