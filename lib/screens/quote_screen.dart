@@ -21,6 +21,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   late final TextEditingController _clientEmail;
   late final TextEditingController _clientAddr;
   late final TextEditingController _notes;
+  late final TextEditingController _paymentTerms;
   late final TextEditingController _tax;
   late final TextEditingController _project;
   late DocumentStatus _status;
@@ -403,6 +404,15 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                       controller: _notes,
                       lines: 3,
                       onChanged: (v) => _quote.notes = v,
+                    ),
+                  ),
+                  SectionCard(
+                    title: 'Payment Terms (optional)',
+                    child: TField(
+                      label: 'Payment Terms',
+                      controller: _paymentTerms,
+                      lines: 3,
+                      onChanged: (v) => _quote.paymentTerms = v,
                     ),
                   ),
                 ],

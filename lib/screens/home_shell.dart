@@ -68,7 +68,7 @@ class _HomeShellState extends State<HomeShell> {
     const _NavItem('clients', 'Clients', Icons.handshake_outlined, ClientsScreen()),
     const _NavItem('quotes', 'Quotes', Icons.request_quote_outlined, QuoteListScreen()),
     const _NavItem('invoices', 'Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
-    const _NavItem('payments', 'Payments', Icons.payments_outlined, PaymentsScreen()),
+    const _NavItem('payments', 'Payments Received', Icons.payments_outlined, PaymentsScreen()),
     const _NavItem('employees', 'Employees', Icons.people_alt_outlined, EmployeesScreen()),
     const _NavItem('team', 'Team & Accounts', Icons.manage_accounts_outlined, TeamScreen()),
     const _NavItem('letters', 'Letters', Icons.description_outlined, LettersScreen()),

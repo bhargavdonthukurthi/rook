@@ -537,6 +537,18 @@ class PdfService {
 
         // --- Notes (Quotation) or Payment Terms / Bank Details (Invoice) ---
         if (isInvoice) ...[
+            if (notes.isNotEmpty) ...[
+            pw.Text(
+              'Notes:',
+              style: pw.TextStyle(font: fontBold, fontSize: 11),
+            ),
+            pw.SizedBox(height: 5),
+            pw.Text(
+              notes,
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+            pw.SizedBox(height: 25),
+          ],
           if (paymentTerms.isNotEmpty) ...[
             pw.Text(
               'Payment Terms :',
@@ -550,31 +562,48 @@ class PdfService {
             pw.SizedBox(height: 15),
           ],
           if (bankDetails.isNotEmpty) ...[
-            pw.Text(
-              'Direct Transfer of funds can also be made to our account which is furnished below.',
-              style: pw.TextStyle(font: font, fontSize: 11),
-            ),
+            pw.Text( 'Bank Details :',
+                    style: pw.TextStyle(font: fontBold, fontSize: 11),
+                  ),
             pw.SizedBox(height: 5),
-            _buildBankTable(bankDetails, font),
-            pw.SizedBox(height: 25),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(16.0),
+              decoration: pw.BoxDecoration(
+                // Defines the outline style of the box
+                border: pw.Border.all(
+                  color: PdfColor.fromInt(0xFF000000), // Line color
+                  width: 1.0,         // Line thicknessk
+                ),
+                borderRadius: pw.BorderRadius.circular(2.0), // Optional: rounded corners
+              ),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'Direct Transfer of funds can also be made to our account which is furnished below.',
+                    style: pw.TextStyle(font: font, fontSize: 11),
+                  ),
+                  pw.SizedBox(height: 5),
+                  _buildBankTable(bankDetails, font),
+                  pw.SizedBox(height: 25),
+                ],
+              ),
+            )
           ],
-          
-          // Signatures for Invoice
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              signatureImage != null
-                  ? pw.Image(signatureImage, width: 120, height: 50, fit: pw.BoxFit.contain)
-                  : pw.Text('Signature : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
-              if (stampImage != null)
-                pw.Image(stampImage, width: 65, height: 65, fit: pw.BoxFit.contain)
-              else
-                pw.SizedBox(width: 65, height: 65),
-              pw.Text('Received by : _______________________', style: pw.TextStyle(font: font, fontSize: 11)),
-            ],
-          ),
         ] else ...[
           // For Quote
+          if (paymentTerms.isNotEmpty) ...[
+            pw.Text(
+              'Payment Terms :',
+              style: pw.TextStyle(font: fontBold, fontSize: 11),
+            ),
+            pw.SizedBox(height: 5),
+            pw.Text(
+              paymentTerms,
+              style: pw.TextStyle(font: font, fontSize: 11),
+            ),
+            pw.SizedBox(height: 15),
+          ],
           if (notes.isNotEmpty) ...[
             pw.Text(
               'Notes:',
@@ -586,11 +615,7 @@ class PdfService {
               style: pw.TextStyle(font: font, fontSize: 11),
             ),
             pw.SizedBox(height: 25),
-          ],
-          pw.Align(
-            alignment: pw.Alignment.centerLeft,
-            child: pw.Text('Authorized Signature', style: pw.TextStyle(font: font, fontSize: 11)),
-          ),
+          ]
         ],
       ],
     ));
