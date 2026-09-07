@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
+import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
 import '../services/pdf_saver.dart';
@@ -6,6 +8,13 @@ import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+
+const _quoteStatuses = [
+  DocumentStatus.draft,
+  DocumentStatus.open,
+  DocumentStatus.pendingApproval,
+  DocumentStatus.approved,
+];
 
 class QuoteFormScreen extends StatefulWidget {
   final Document? doc; // null = new quote
@@ -22,7 +31,6 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   late final TextEditingController _clientAddr;
   late final TextEditingController _notes;
   late final TextEditingController _paymentTerms;
-  late final TextEditingController _tax;
   late final TextEditingController _project;
   late DocumentStatus _status;
 
@@ -34,7 +42,6 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
 
   List<Client> _clients = [];
   Client? _selectedClient;
-  List<Project> _projects = [];
 
   @override
   void initState() {
@@ -47,23 +54,22 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _status = doc.status;
     } else {
       _quote = Quote();
+
       _status = DocumentStatus.draft;
     }
-    
+
     _number = TextEditingController(text: doc?.reference ?? '');
     _clientName = TextEditingController(text: _quote.clientName);
     _clientEmail = TextEditingController(text: _quote.clientEmail);
     _clientAddr = TextEditingController(text: _quote.clientAddress);
     _notes = TextEditingController(text: _quote.notes);
-    _tax = TextEditingController(
-        text: _quote.taxPercent == 0 ? '0' : _quote.taxPercent.toString());
+    _paymentTerms = TextEditingController(text: _quote.paymentTerms);
     _project = TextEditingController(text: _quote.project);
 
     if (doc == null) {
       _autoNumber();
     }
     _loadClients();
-    _loadProjects();
     _loadOrg();
   }
 
@@ -78,16 +84,6 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           }
         });
       }
-    } catch (_) {}
-  }
-
-  Future<void> _loadProjects() async {
-    try {
-      final list = await Database.listProjects();
-      if (!mounted) return;
-      setState(() {
-        _projects = list;
-      });
     } catch (_) {}
   }
 
@@ -126,34 +122,39 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     _clientEmail.dispose();
     _clientAddr.dispose();
     _notes.dispose();
-    _tax.dispose();
+    _paymentTerms.dispose();
     _project.dispose();
     super.dispose();
   }
 
   Document _buildDoc() => Document(
-        id: _existingId,
-        orgId: Session.requireOrgId(),
-        clientId: _selectedClient?.id,
-        projectId: _quote.projectId,
-        kind: 'quote',
-        reference: _number.text.trim(),
-        clientName: _clientName.text.trim(),
-        clientEmail: _clientEmail.text.trim(),
-        clientAddress: _clientAddr.text.trim(),
-        status: _status,
-        issueDate: widget.doc?.issueDate ?? DateTime.now(),
-        notes: _notes.text.trim(),
-        taxPercent: _quote.taxPercent,
-        items: _quote.items,
-        total: _quote.total,
-        balanceDue: 0,
-        storageKey: _storageKey,
-        createdByUserId: widget.doc?.createdByUserId ?? Session.user?.id,
-        project: _project.text.trim(),
-        pdfLayout: _quote.pdfLayout,
-        bankDetails: _quote.bankDetails,
-      );
+    id: _existingId,
+    orgId: Session.requireOrgId(),
+    clientId: _selectedClient?.id,
+    projectId: _quote.projectId,
+    kind: 'quote',
+    reference: _number.text.trim(),
+    clientName: _clientName.text.trim(),
+    clientEmail: _clientEmail.text.trim(),
+    clientAddress: _clientAddr.text.trim(),
+    status: _status,
+    issueDate: widget.doc?.issueDate ?? DateTime.now(),
+    notes: _notes.text.trim(),
+    taxPercent: _quote.taxPercent,
+    items: _quote.items,
+    total: _quote.total,
+    balanceDue: 0,
+    storageKey: _storageKey,
+    createdByUserId: widget.doc?.createdByUserId ?? Session.user?.id,
+    project: _project.text.trim(),
+    pdfLayout: _quote.pdfLayout,
+    bankDetails: _quote.bankDetails,
+    discountValue: _quote.discountValue,
+    discountIsPercent: _quote.discountIsPercent,
+    shippingCharges: _quote.shippingCharges,
+    adjustment: _quote.adjustment,
+    roundOff: _quote.roundOff,
+  );
 
   Future<void> _saveOnly() async {
     if (_clientName.text.trim().isEmpty) {
@@ -178,6 +179,65 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
   }
 
+  Future<void> _previewPdf() async {
+    setState(() => _busy = true);
+    try {
+      final org = await Database.getOrganization() ?? Organization();
+      final bytes = await PdfService.quote(org, _quote);
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('PDF Preview'),
+              IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+          contentPadding: const EdgeInsets.all(8),
+          content: SizedBox(
+            width: 900,
+            height: 700,
+            child: PdfPreview(
+              build: (format) async => bytes,
+              allowPrinting: true,
+              allowSharing: true,
+              canChangePageFormat: false,
+              canChangeOrientation: false,
+              pdfFileName: '${_number.text.trim()}.pdf',
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showSnack(context, 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _changeStatus(DocumentStatus s) async {
+    if (_existingId == null) {
+      showSnack(context, 'Save the quote first before changing status');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await Database.updateDocumentStatus(_existingId!, s);
+      setState(() => _status = s);
+      _didSave = true;
+      if (mounted) showSnack(context, 'Status updated to ${s.label}');
+    } catch (e) {
+      if (mounted) showSnack(context, 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _generate() async {
     if (_clientName.text.trim().isEmpty) {
       showSnack(context, 'Client name is required');
@@ -191,7 +251,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           ? 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}'
           : _number.text.trim();
       final path = await PdfSaver.saveAndOpen(bytes, 'quote_$ref.pdf');
-      
+
       final doc = _buildDoc();
       if (_existingId != null) {
         await Database.updateDocument(doc);
@@ -224,15 +284,58 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           icon: const Icon(Icons.close),
           onPressed: () => Navigator.pop(context, _didSave),
         ),
-        title: Text(titleText,
-            style: TextStyle(
-                color: AppTheme.text,
-                fontSize: 16,
-                fontWeight: FontWeight.w600)),
+        title: Text(
+          titleText,
+          style: TextStyle(
+            color: AppTheme.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         actions: [
-          TextButton(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              'Total: ${_org?.currency ?? '₹'}${_quote.total.toStringAsFixed(2)}',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: AppTheme.text,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (_existingId != null && auth.isAdmin)
+            StatusDropdown(
+              value: _status,
+              statuses: _quoteStatuses,
+              onChanged: _busy ? null : _changeStatus,
+            ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _previewPdf,
+            icon: const Icon(Icons.remove_red_eye_outlined, size: 14),
+            label: const Text('Preview'),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
             onPressed: _busy ? null : _saveOnly,
             child: const Text('Save draft'),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _generate,
+            icon: _busy
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.picture_as_pdf_outlined, size: 16),
+            label: const Text('Generate PDF'),
           ),
           const SizedBox(width: 16),
         ],
@@ -241,201 +344,147 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           child: Divider(height: 1),
         ),
       ),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 3,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            SectionCard(
+              title: 'Quote Details',
               child: Column(
                 children: [
-                  SectionCard(
-                    title: 'Quote Details',
-                    child: Column(
-                      children: [
-                        DropdownButtonFormField<Client?>(
-                          initialValue: _selectedClient,
-                          decoration: const InputDecoration(
-                            labelText: 'Select client profile (optional)',
-                            isDense: true,
-                          ),
-                          items: [
-                            const DropdownMenuItem<Client?>(
-                              value: null,
-                              child: Text('Custom client / Enter details manually'),
-                            ),
-                            ..._clients.map((c) => DropdownMenuItem<Client?>(
-                                  value: c,
-                                  child: Text('${c.name} (${c.contactName})'),
-                                )),
-                          ],
-                          onChanged: (c) {
-                            setState(() {
-                              _selectedClient = c;
-                              if (c != null) {
-                                _clientName.text = c.name;
-                                _clientEmail.text = c.email;
-                                _clientAddr.text = c.address;
-                                _quote.clientName = c.name;
-                                _quote.clientEmail = c.email;
-                                _quote.clientAddress = c.address;
-                              }
-                            });
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TField(
-                                label: 'Quote #',
-                                controller: _number,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TField(
-                                label: 'Client name',
-                                controller: _clientName,
-                                onChanged: (v) {
-                                  _quote.clientName = v;
-                                  if (_selectedClient != null && _selectedClient!.name != v) {
-                                    setState(() => _selectedClient = null);
-                                  }
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TField(
-                                label: 'Email',
-                                controller: _clientEmail,
-                                keyboard: TextInputType.emailAddress,
-                                onChanged: (v) {
-                                  _quote.clientEmail = v;
-                                  if (_selectedClient != null && _selectedClient!.email != v) {
-                                    setState(() => _selectedClient = null);
-                                  }
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TField(
-                                label: 'Address',
-                                controller: _clientAddr,
-                                lines: 1,
-                                onChanged: (v) {
-                                  _quote.clientAddress = v;
-                                  if (_selectedClient != null && _selectedClient!.address != v) {
-                                    setState(() => _selectedClient = null);
-                                  }
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<int?>(
-                          initialValue: _quote.projectId,
-                          decoration: const InputDecoration(
-                            labelText: 'Link to Project Profile (optional)',
-                            isDense: true,
-                          ),
-                          items: [
-                            const DropdownMenuItem<int?>(
-                              value: null,
-                              child: Text('Not linked to any project profile'),
-                            ),
-                            ..._projects.map((p) => DropdownMenuItem<int?>(
-                                  value: p.id,
-                                  child: Text(p.name),
-                                )),
-                          ],
-                          onChanged: (pId) {
-                            setState(() {
-                              _quote.projectId = pId;
-                              if (pId != null) {
-                                final match = _projects.where((proj) => proj.id == pId);
-                                if (match.isNotEmpty) {
-                                  _project.text = match.first.name;
-                                  _quote.project = match.first.name;
-                                }
-                              }
-                            });
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        TField(
-                          label: 'Project Name',
-                          controller: _project,
-                          onChanged: (v) => _quote.project = v,
-                        ),
-                      ],
+                  DropdownButtonFormField<Client?>(
+                    initialValue: _selectedClient,
+                    decoration: const InputDecoration(
+                      labelText: 'Select client profile (optional)',
+                      isDense: true,
                     ),
+                    items: [
+                      const DropdownMenuItem<Client?>(
+                        value: null,
+                        child: Text('Custom client / Enter details manually'),
+                      ),
+                      ..._clients.map(
+                        (c) => DropdownMenuItem<Client?>(
+                          value: c,
+                          child: Text('${c.name} (${c.contactName})'),
+                        ),
+                      ),
+                    ],
+                    onChanged: (c) {
+                      setState(() {
+                        _selectedClient = c;
+                        if (c != null) {
+                          _clientName.text = c.name;
+                          _clientEmail.text = c.email;
+                          _clientAddr.text = c.address;
+                          _quote.clientName = c.name;
+                          _quote.clientEmail = c.email;
+                          _quote.clientAddress = c.address;
+                        }
+                      });
+                    },
                   ),
                   const SizedBox(height: 16),
-                  LineItemsSection(
-                    isCustomTable: _quote.isCustomTable,
-                    onModeChanged: (val) => setState(() {
-                      _quote.isCustomTable = val;
-                      if (val) _quote.customTable ??= CustomTable.defaultTable();
-                    }),
-                    getAllTables: () => [
-                      _quote.customTable ??= CustomTable.defaultTable(),
-                      ...?_quote.additionalTables,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TField(label: 'Quote #', controller: _number),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TField(
+                          label: 'Client name',
+                          controller: _clientName,
+                          onChanged: (v) {
+                            _quote.clientName = v;
+                            if (_selectedClient != null &&
+                                _selectedClient!.name != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
+                        ),
+                      ),
                     ],
-                    onTablesChanged: (list) => setState(() {
-                      _quote.customTable = list.first;
-                      _quote.additionalTables = list.length > 1 ? list.sublist(1) : null;
-                    }),
-                    items: _quote.items,
-                    onChanged: () => setState(() {}),
                   ),
-                  SectionCard(
-                    title: 'Notes (optional)',
-                    child: TField(
-                      label: 'Notes',
-                      controller: _notes,
-                      lines: 3,
-                      onChanged: (v) => _quote.notes = v,
-                    ),
-                  ),
-                  SectionCard(
-                    title: 'Payment Terms (optional)',
-                    child: TField(
-                      label: 'Payment Terms',
-                      controller: _paymentTerms,
-                      lines: 3,
-                      onChanged: (v) => _quote.paymentTerms = v,
-                    ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TField(
+                          label: 'Email',
+                          controller: _clientEmail,
+                          keyboard: TextInputType.emailAddress,
+                          onChanged: (v) {
+                            _quote.clientEmail = v;
+                            if (_selectedClient != null &&
+                                _selectedClient!.email != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TField(
+                          label: 'Address',
+                          controller: _clientAddr,
+                          lines: 1,
+                          onChanged: (v) {
+                            _quote.clientAddress = v;
+                            if (_selectedClient != null &&
+                                _selectedClient!.address != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(width: 20),
-          Expanded(
-            flex: 2,
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              child: TotalsPanel(
-                subtotal: _quote.subtotal,
-                tax: _quote.tax,
-                total: _quote.total,
-                taxPercent: _quote.taxPercent,
-                busy: _busy,
-                onGenerate: _generate,
-                currencySymbol: _org?.currency ?? '₹',
+            const SizedBox(height: 16),
+            LineItemsSection(
+              isCustomTable: _quote.isCustomTable,
+              onModeChanged: (val) => setState(() {
+                _quote.isCustomTable = val;
+                if (val) _quote.customTable ??= CustomTable.defaultTable();
+              }),
+              getAllTables: () => [
+                _quote.customTable ??= CustomTable.defaultTable(),
+                ...?_quote.additionalTables,
+              ],
+              onTablesChanged: (list) => setState(() {
+                _quote.customTable = list.first;
+                _quote.additionalTables = list.length > 1
+                    ? list.sublist(1)
+                    : null;
+              }),
+              items: _quote.items,
+              onChanged: () => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            SectionCard(
+              title: 'Notes (optional)',
+              child: TField(
+                label: 'Notes',
+                controller: _notes,
+                lines: 3,
+                onChanged: (v) => _quote.notes = v,
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            SectionCard(
+              title: 'Payment Terms (optional)',
+              child: TField(
+                label: 'Payment Terms',
+                controller: _paymentTerms,
+                lines: 3,
+                onChanged: (v) => _quote.paymentTerms = v,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

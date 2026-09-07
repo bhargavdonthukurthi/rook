@@ -509,7 +509,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                                                     ),
                                                   ),
                                                   child: Text(
-                                                    cell.text == '^^' ? '' : cell.text,
+                                                    table.hasAutoAmount && cell.columnIndex == table.amountColumnIndex
+                                                        ? valFmt.format(table.computedAmountForRow(rowIdx))
+                                                        : (cell.text == '^^' ? '' : cell.text),
                                                     style: TextStyle(
                                                       fontSize: 13,
                                                       fontWeight: cell.columnIndex == table.amountColumnIndex
@@ -608,10 +610,22 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                               if (showGrandSubtotalRow)
                                 _TotalRow('Subtotal',
                                     numFmt.format(_doc.subtotal)),
+                              if (_doc.discountValue != 0)
+                                _TotalRow(
+                                    _doc.discountIsPercent
+                                        ? 'Discount (${_doc.discountValue.toStringAsFixed(0)}%)'
+                                        : 'Discount',
+                                    '-${numFmt.format(_doc.discountAmount)}'),
                               if (_doc.taxPercent > 0)
                                 _TotalRow(
                                     'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
                                     numFmt.format(_doc.tax)),
+                              if (_doc.shippingCharges != 0)
+                                _TotalRow('Shipping Charges', numFmt.format(_doc.shippingCharges)),
+                              if (_doc.adjustment != 0)
+                                _TotalRow('Adjustment', numFmt.format(_doc.adjustment)),
+                              if (_doc.roundOff != 0)
+                                _TotalRow('Round Off', numFmt.format(_doc.roundOff)),
                               const SizedBox(height: 6),
                               _TotalRow('Total', numFmt.format(_doc.total),
                                   bold: true),

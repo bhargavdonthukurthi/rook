@@ -1,6 +1,6 @@
 import json
 
-from app.domain import document_item_json
+from app.domain import compute_document_totals, document_item_json
 from app.schemas import DocumentPayload
 
 
@@ -23,6 +23,58 @@ def test_custom_table_subtotal_uses_configured_amount_column() -> None:
     encoded, subtotal = document_item_json(payload)
     assert subtotal == 125
     assert json.loads(encoded)["isCustomTable"] is True
+
+
+def test_custom_table_amount_auto_computes_from_quantity_and_rate() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Description", "Quantity", "Rate", "Amount"],
+            "rows": [["Widget", "3", "10", "999"], ["Gadget", "2", "5", "888"]],
+            "amount_column_index": 3, "quantity_column_index": 1, "rate_column_index": 2,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 40
+
+
+def test_custom_table_amount_falls_back_when_only_one_of_quantity_rate_set() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Description", "Quantity", "Amount"],
+            "rows": [["Widget", "3", "50"]],
+            "amount_column_index": 2, "quantity_column_index": 1,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 50
+
+
+def test_custom_table_amount_falls_back_when_quantity_and_rate_are_same_column() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Description", "Rate", "Amount"],
+            "rows": [["Widget", "5", "50"]],
+            "amount_column_index": 2, "quantity_column_index": 1, "rate_column_index": 1,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 50
+
+
+def test_custom_table_auto_amount_treats_blank_quantity_or_rate_as_zero() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Description", "Quantity", "Rate", "Amount"],
+            "rows": [["Widget", "", "10", "999"], ["Gadget", "2", "5", "888"]],
+            "amount_column_index": 3, "quantity_column_index": 1, "rate_column_index": 2,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 10
 
 
 def test_custom_table_sizing_fields_round_trip() -> None:
@@ -97,6 +149,56 @@ def test_custom_table_multi_block_fields_default_for_backward_compat() -> None:
     assert decoded["showSubtotal"] is True
     assert decoded["showTotal"] is True
     assert decoded["additionalTables"] is None
+
+
+def test_compute_document_totals_backward_compat_when_new_fields_are_zero() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z", "tax_percent": 10,
+    })
+    tax, total, retention_amount, balance_due = compute_document_totals(200, payload)
+    assert tax == 20
+    assert total == 220
+    assert retention_amount == 0
+    assert balance_due == 220
+
+
+def test_compute_document_totals_applies_percent_discount_before_tax() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z", "tax_percent": 10,
+        "discount_value": 10, "discount_is_percent": True,
+    })
+    tax, total, _, _ = compute_document_totals(200, payload)
+    assert tax == 18
+    assert total == 198
+
+
+def test_compute_document_totals_applies_flat_discount() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "discount_value": 30, "discount_is_percent": False,
+    })
+    _, total, _, _ = compute_document_totals(100, payload)
+    assert total == 70
+
+
+def test_compute_document_totals_adds_shipping_adjustment_and_round_off() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "shipping_charges": 15, "adjustment": -5, "round_off": 0.25,
+    })
+    _, total, _, _ = compute_document_totals(100, payload)
+    assert total == 110.25
+
+
+def test_compute_document_totals_retention_applies_to_fully_loaded_total() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z",
+        "shipping_charges": 100, "retention_percent": 10,
+    })
+    _, total, retention_amount, balance_due = compute_document_totals(100, payload)
+    assert total == 200
+    assert retention_amount == 20
+    assert balance_due == 180
 
 
 import pytest

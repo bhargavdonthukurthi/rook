@@ -12,7 +12,6 @@ int? parseIntOrNull(dynamic value) {
   return null;
 }
 
-
 enum LineItemType {
   standard,
   flatFee,
@@ -20,9 +19,9 @@ enum LineItemType {
 
   String get dbValue => name;
   static LineItemType fromDb(String? v) => LineItemType.values.firstWhere(
-        (e) => e.name == v,
-        orElse: () => LineItemType.standard,
-      );
+    (e) => e.name == v,
+    orElse: () => LineItemType.standard,
+  );
 }
 
 class LineItem {
@@ -49,6 +48,13 @@ class CustomTable {
   List<String> headers;
   List<List<String>> rows;
   int? amountColumnIndex;
+  // When both are set (and distinct), the Amount column stops being manually
+  // typed and instead auto-computes as quantity * rate per row -- see
+  // hasAutoAmount/computedAmountForRow. Null on every document that predates
+  // this feature, so subtotal/rendering fall back to today's raw-Amount-cell
+  // behavior unchanged.
+  int? quantityColumnIndex;
+  int? rateColumnIndex;
   // Per-column relative width weight and per-row minimum height, in the same
   // units the editor lays cells out in. Null until the user actually drags a
   // resize handle -- every renderer must treat an absent/length-mismatched
@@ -72,6 +78,8 @@ class CustomTable {
     required this.headers,
     required this.rows,
     this.amountColumnIndex,
+    this.quantityColumnIndex,
+    this.rateColumnIndex,
     this.columnWidths,
     this.rowHeights,
     this.label,
@@ -80,21 +88,48 @@ class CustomTable {
   });
 
   factory CustomTable.defaultTable() => CustomTable(
-        headers: ['Description', 'Details', 'Amount'],
-        rows: [['', '', '']],
-        amountColumnIndex: 2,
-      );
+    headers: ['#', 'Item description', 'Quantity', 'Rate', 'Amount'],
+    rows: [
+      ['', '', '', '', ''],
+    ],
+    amountColumnIndex: 4,
+    quantityColumnIndex: 2,
+    rateColumnIndex: 3,
+  );
+
+  double _numericCell(int rowIndex, int colIndex) {
+    if (rowIndex >= rows.length ||
+        colIndex < 0 ||
+        colIndex >= rows[rowIndex].length) {
+      return 0;
+    }
+    return double.tryParse(
+          rows[rowIndex][colIndex].replaceAll(RegExp(r'[^0-9.-]'), ''),
+        ) ??
+        0;
+  }
+
+  bool get hasAutoAmount =>
+      quantityColumnIndex != null &&
+      rateColumnIndex != null &&
+      quantityColumnIndex != rateColumnIndex;
+
+  double computedAmountForRow(int rowIndex) => hasAutoAmount
+      ? _numericCell(rowIndex, quantityColumnIndex!) *
+            _numericCell(rowIndex, rateColumnIndex!)
+      : 0;
 
   double get subtotal {
-    if (amountColumnIndex == null || amountColumnIndex! < 0 || amountColumnIndex! >= headers.length) {
+    if (amountColumnIndex == null ||
+        amountColumnIndex! < 0 ||
+        amountColumnIndex! >= headers.length) {
       return 0;
     }
     double sum = 0;
-    for (final row in rows) {
-      if (amountColumnIndex! < row.length) {
-        final val = double.tryParse(row[amountColumnIndex!].replaceAll(RegExp(r'[^0-9.-]'), '')) ?? 0;
-        sum += val;
-      }
+    for (int i = 0; i < rows.length; i++) {
+      sum += hasAutoAmount
+          ? computedAmountForRow(i)
+          : _numericCell(i, amountColumnIndex!);
     }
     return sum;
   }
@@ -109,23 +144,53 @@ class Quote {
   bool isCustomTable;
   CustomTable? customTable;
   List<CustomTable>? additionalTables;
+  // All four default to 0 (discountIsPercent to true, inert when discountValue
+  // is 0), so a document that predates these fields computes tax/total exactly
+  // as it did before they existed.
+  double discountValue;
+  bool discountIsPercent;
+  double shippingCharges;
+  double adjustment;
+  double roundOff;
 
   Quote({
     this.projectId,
-    this.clientName = '', this.clientEmail = '', this.clientAddress = '',
-    this.notes = '', this.taxPercent = 0, List<LineItem>? items,
-    this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
-    this.isCustomTable = false, this.customTable, this.additionalTables,
+    this.clientName = '',
+    this.clientEmail = '',
+    this.clientAddress = '',
+    this.notes = '',
+    this.taxPercent = 0,
+    List<LineItem>? items,
+    this.project = '',
+    this.paymentTerms = '',
+    this.bankDetails = '',
+    this.pdfLayout = 'letterhead',
+    this.isCustomTable = false,
+    this.customTable,
+    this.additionalTables,
+    this.discountValue = 0,
+    this.discountIsPercent = true,
+    this.shippingCharges = 0,
+    this.adjustment = 0,
+    this.roundOff = 0,
   }) : items = items ?? [LineItem()];
 
   double get subtotal {
     if (isCustomTable && customTable != null) {
-      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
+      return [
+        customTable!,
+        ...?additionalTables,
+      ].fold(0.0, (s, t) => s + t.subtotal);
     }
     return items.fold(0, (s, i) => s + i.total);
   }
-  double get tax => subtotal * (taxPercent / 100);
-  double get total => subtotal + tax;
+
+  double get discountAmount =>
+      discountIsPercent ? subtotal * discountValue / 100 : discountValue;
+  double get netSubtotal => subtotal - discountAmount;
+  double get tax => netSubtotal * (taxPercent / 100);
+  double get total =>
+      netSubtotal + tax + shippingCharges + adjustment + roundOff;
 }
 
 class Invoice {
@@ -143,28 +208,60 @@ class Invoice {
   DateTime? retentionReleaseDate;
   String retentionStatus;
   double balanceDue;
+  double discountValue;
+  bool discountIsPercent;
+  double shippingCharges;
+  double adjustment;
+  double roundOff;
 
   Invoice({
     this.projectId,
-    this.invoiceNumber = '', this.clientName = '', this.clientEmail = '',
-    this.clientAddress = '', DateTime? issueDate, DateTime? dueDate,
-    this.notes = '', this.taxPercent = 0, List<LineItem>? items,
-    this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
-    this.isCustomTable = false, this.customTable, this.additionalTables,
-    this.retentionPercent = 0, this.retentionAmount = 0, this.retentionReleaseDate,
-    this.retentionStatus = 'held', this.balanceDue = 0,
-  })  : issueDate = issueDate ?? DateTime.now(),
-        dueDate = dueDate ?? DateTime.now().add(const Duration(days: 15)),
-        items = items ?? [LineItem()];
+    this.invoiceNumber = '',
+    this.clientName = '',
+    this.clientEmail = '',
+    this.clientAddress = '',
+    DateTime? issueDate,
+    DateTime? dueDate,
+    this.notes = '',
+    this.taxPercent = 0,
+    List<LineItem>? items,
+    this.project = '',
+    this.paymentTerms = '',
+    this.bankDetails = '',
+    this.pdfLayout = 'letterhead',
+    this.isCustomTable = false,
+    this.customTable,
+    this.additionalTables,
+    this.retentionPercent = 0,
+    this.retentionAmount = 0,
+    this.retentionReleaseDate,
+    this.retentionStatus = 'held',
+    this.balanceDue = 0,
+    this.discountValue = 0,
+    this.discountIsPercent = true,
+    this.shippingCharges = 0,
+    this.adjustment = 0,
+    this.roundOff = 0,
+  }) : issueDate = issueDate ?? DateTime.now(),
+       dueDate = dueDate ?? DateTime.now().add(const Duration(days: 15)),
+       items = items ?? [LineItem()];
 
   double get subtotal {
     if (isCustomTable && customTable != null) {
-      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
+      return [
+        customTable!,
+        ...?additionalTables,
+      ].fold(0.0, (s, t) => s + t.subtotal);
     }
     return items.fold(0, (s, i) => s + i.total);
   }
-  double get tax => subtotal * (taxPercent / 100);
-  double get total => subtotal + tax;
+
+  double get discountAmount =>
+      discountIsPercent ? subtotal * discountValue / 100 : discountValue;
+  double get netSubtotal => subtotal - discountAmount;
+  double get tax => netSubtotal * (taxPercent / 100);
+  double get total =>
+      netSubtotal + tax + shippingCharges + adjustment + roundOff;
 }
 
 class Employee {
@@ -177,30 +274,41 @@ class Employee {
   DateTime? passportExpiry;
 
   Employee({
-    this.id, this.name = '', this.email = '', this.phone = '', this.role = '',
-    this.department = '', this.salary = 0, DateTime? joiningDate,
+    this.id,
+    this.name = '',
+    this.email = '',
+    this.phone = '',
+    this.role = '',
+    this.department = '',
+    this.salary = 0,
+    DateTime? joiningDate,
     this.status = 'Active',
-    this.nationality = '', this.nationalId = '', this.passportNumber = '',
-    this.dateOfBirth, this.passportExpiry,
+    this.nationality = '',
+    this.nationalId = '',
+    this.passportNumber = '',
+    this.dateOfBirth,
+    this.passportExpiry,
   }) : joiningDate = joiningDate ?? DateTime.now();
 
   factory Employee.fromRow(Map<String, dynamic> r) => Employee(
-        id: parseIntOrNull(r['id']),
+    id: parseIntOrNull(r['id']),
 
-        name: (r['name'] ?? '') as String,
-        email: (r['email'] ?? '') as String,
-        phone: (r['phone'] ?? '') as String,
-        role: (r['role'] ?? '') as String,
-        department: (r['department'] ?? '') as String,
-        salary: (r['salary'] as num?)?.toDouble() ?? 0,
-        joiningDate: DateTime.tryParse(r['joining_date']?.toString() ?? '') ?? DateTime.now(),
-        status: (r['status'] ?? 'Active') as String,
-        nationality: (r['nationality'] ?? '') as String,
-        nationalId: (r['national_id'] ?? '') as String,
-        passportNumber: (r['passport_number'] ?? '') as String,
-        dateOfBirth: DateTime.tryParse(r['date_of_birth']?.toString() ?? ''),
-        passportExpiry: DateTime.tryParse(r['passport_expiry']?.toString() ?? ''),
-      );
+    name: (r['name'] ?? '') as String,
+    email: (r['email'] ?? '') as String,
+    phone: (r['phone'] ?? '') as String,
+    role: (r['role'] ?? '') as String,
+    department: (r['department'] ?? '') as String,
+    salary: (r['salary'] as num?)?.toDouble() ?? 0,
+    joiningDate:
+        DateTime.tryParse(r['joining_date']?.toString() ?? '') ??
+        DateTime.now(),
+    status: (r['status'] ?? 'Active') as String,
+    nationality: (r['nationality'] ?? '') as String,
+    nationalId: (r['national_id'] ?? '') as String,
+    passportNumber: (r['passport_number'] ?? '') as String,
+    dateOfBirth: DateTime.tryParse(r['date_of_birth']?.toString() ?? ''),
+    passportExpiry: DateTime.tryParse(r['passport_expiry']?.toString() ?? ''),
+  );
 
   bool get hasId => passportNumber.isNotEmpty || nationalId.isNotEmpty;
 
@@ -217,9 +325,16 @@ class OfferLetter {
   DateTime startDate;
   double salary;
   OfferLetter({
-    this.candidateName = '', this.candidateAddress = '', this.position = '',
-    this.department = '', this.reportingTo = '', this.companyName = '',
-    this.companyAddress = '', this.hrName = '', DateTime? startDate, this.salary = 0,
+    this.candidateName = '',
+    this.candidateAddress = '',
+    this.position = '',
+    this.department = '',
+    this.reportingTo = '',
+    this.companyName = '',
+    this.companyAddress = '',
+    this.hrName = '',
+    DateTime? startDate,
+    this.salary = 0,
   }) : startDate = startDate ?? DateTime.now().add(const Duration(days: 14));
 }
 
@@ -238,27 +353,34 @@ class UndertakingLetter {
     List<Employee>? selectedEmployees,
     this.companyName = '',
     this.hrName = '',
-  })  : issueDate = issueDate ?? DateTime.now(),
-        selectedEmployees = selectedEmployees ?? [];
+  }) : issueDate = issueDate ?? DateTime.now(),
+       selectedEmployees = selectedEmployees ?? [];
 }
 
 enum LetterType {
-  experience, relieving, recommendation, warning, termination,
-  appreciation, promotion, salaryRevision, undertaking,
+  experience,
+  relieving,
+  recommendation,
+  warning,
+  termination,
+  appreciation,
+  promotion,
+  salaryRevision,
+  undertaking,
 }
 
 extension LetterTypeX on LetterType {
   String get label => switch (this) {
-        LetterType.experience => 'Experience Letter',
-        LetterType.relieving => 'Relieving Letter',
-        LetterType.recommendation => 'Recommendation Letter',
-        LetterType.warning => 'Warning Letter',
-        LetterType.termination => 'Termination Letter',
-        LetterType.appreciation => 'Appreciation Letter',
-        LetterType.promotion => 'Promotion Letter',
-        LetterType.salaryRevision => 'Salary Revision Letter',
-        LetterType.undertaking => 'Undertaking Letter',
-      };
+    LetterType.experience => 'Experience Letter',
+    LetterType.relieving => 'Relieving Letter',
+    LetterType.recommendation => 'Recommendation Letter',
+    LetterType.warning => 'Warning Letter',
+    LetterType.termination => 'Termination Letter',
+    LetterType.appreciation => 'Appreciation Letter',
+    LetterType.promotion => 'Promotion Letter',
+    LetterType.salaryRevision => 'Salary Revision Letter',
+    LetterType.undertaking => 'Undertaking Letter',
+  };
 }
 
 class Organization {
@@ -277,68 +399,102 @@ class Organization {
   int nextQuoteNumber, nextInvoiceNumber, defaultDueDays, fiscalYearStartMonth;
 
   Organization({
-    this.id, this.slug = '',
-    this.name = '', this.tagline = '', this.industry = '', this.address = '',
-    this.phone = '', this.email = '', this.website = '', this.taxId = '',
-    this.registrationNumber = '', this.foundedYear = '', this.companySize = '',
-    this.logoUrl = '', this.stampUrl = '', this.signatureUrl = '',
-    this.bankDetails = '', this.currency = '₹',
-    this.letterheadUrl = '', this.nameArabic = '', this.brandColor = '0F3284',
+    this.id,
+    this.slug = '',
+    this.name = '',
+    this.tagline = '',
+    this.industry = '',
+    this.address = '',
+    this.phone = '',
+    this.email = '',
+    this.website = '',
+    this.taxId = '',
+    this.registrationNumber = '',
+    this.foundedYear = '',
+    this.companySize = '',
+    this.logoUrl = '',
+    this.stampUrl = '',
+    this.signatureUrl = '',
+    this.bankDetails = '',
+    this.currency = '₹',
+    this.letterheadUrl = '',
+    this.nameArabic = '',
+    this.brandColor = '0F3284',
     this.defaultPdfTemplate = 'letterhead',
-    this.quoteNumberPrefix = 'Q-', this.invoiceNumberPrefix = 'INV-',
-    this.defaultPaymentTerms = '', this.nextQuoteNumber = 1, this.nextInvoiceNumber = 1,
-    this.defaultDueDays = 15, this.fiscalYearStartMonth = 1,
+    this.quoteNumberPrefix = 'Q-',
+    this.invoiceNumberPrefix = 'INV-',
+    this.defaultPaymentTerms = '',
+    this.nextQuoteNumber = 1,
+    this.nextInvoiceNumber = 1,
+    this.defaultDueDays = 15,
+    this.fiscalYearStartMonth = 1,
   });
 
   factory Organization.fromRow(Map<String, dynamic> r) => Organization(
-        id: parseIntOrNull(r['id']),
+    id: parseIntOrNull(r['id']),
 
-        slug: (r['slug'] ?? '') as String,
-        name: (r['name'] ?? '') as String,
-        tagline: (r['tagline'] ?? '') as String,
-        industry: (r['industry'] ?? '') as String,
-        address: (r['address'] ?? '') as String,
-        phone: (r['phone'] ?? '') as String,
-        email: (r['email'] ?? '') as String,
-        website: (r['website'] ?? '') as String,
-        taxId: (r['tax_id'] ?? '') as String,
-        registrationNumber: (r['registration_number'] ?? '') as String,
-        foundedYear: (r['founded_year'] ?? '') as String,
-        companySize: (r['company_size'] ?? '') as String,
-        logoUrl: (r['logo_url'] ?? '') as String,
-        stampUrl: (r['stamp_url'] ?? '') as String,
-        signatureUrl: (r['signature_url'] ?? '') as String,
-        bankDetails: (r['bank_details'] ?? '') as String,
-        currency: (r['currency'] ?? '₹') as String,
-        letterheadUrl: (r['letterhead_url'] ?? '') as String,
-        nameArabic: (r['name_arabic'] ?? '') as String,
-        brandColor: (r['brand_color'] ?? '0F3284') as String,
-        defaultPdfTemplate: (r['default_pdf_template'] ?? 'letterhead') as String,
-        quoteNumberPrefix: (r['quote_number_prefix'] ?? 'Q-') as String,
-        invoiceNumberPrefix: (r['invoice_number_prefix'] ?? 'INV-') as String,
-        defaultPaymentTerms: (r['default_payment_terms'] ?? '') as String,
-        nextQuoteNumber: parseIntOrNull(r['next_quote_number']) ?? 1,
-        nextInvoiceNumber: parseIntOrNull(r['next_invoice_number']) ?? 1,
-        defaultDueDays: parseIntOrNull(r['default_due_days']) ?? 15,
-        fiscalYearStartMonth: parseIntOrNull(r['fiscal_year_start_month']) ?? 1,
-      );
+    slug: (r['slug'] ?? '') as String,
+    name: (r['name'] ?? '') as String,
+    tagline: (r['tagline'] ?? '') as String,
+    industry: (r['industry'] ?? '') as String,
+    address: (r['address'] ?? '') as String,
+    phone: (r['phone'] ?? '') as String,
+    email: (r['email'] ?? '') as String,
+    website: (r['website'] ?? '') as String,
+    taxId: (r['tax_id'] ?? '') as String,
+    registrationNumber: (r['registration_number'] ?? '') as String,
+    foundedYear: (r['founded_year'] ?? '') as String,
+    companySize: (r['company_size'] ?? '') as String,
+    logoUrl: (r['logo_url'] ?? '') as String,
+    stampUrl: (r['stamp_url'] ?? '') as String,
+    signatureUrl: (r['signature_url'] ?? '') as String,
+    bankDetails: (r['bank_details'] ?? '') as String,
+    currency: (r['currency'] ?? '₹') as String,
+    letterheadUrl: (r['letterhead_url'] ?? '') as String,
+    nameArabic: (r['name_arabic'] ?? '') as String,
+    brandColor: (r['brand_color'] ?? '0F3284') as String,
+    defaultPdfTemplate: (r['default_pdf_template'] ?? 'letterhead') as String,
+    quoteNumberPrefix: (r['quote_number_prefix'] ?? 'Q-') as String,
+    invoiceNumberPrefix: (r['invoice_number_prefix'] ?? 'INV-') as String,
+    defaultPaymentTerms: (r['default_payment_terms'] ?? '') as String,
+    nextQuoteNumber: parseIntOrNull(r['next_quote_number']) ?? 1,
+    nextInvoiceNumber: parseIntOrNull(r['next_invoice_number']) ?? 1,
+    defaultDueDays: parseIntOrNull(r['default_due_days']) ?? 15,
+    fiscalYearStartMonth: parseIntOrNull(r['fiscal_year_start_month']) ?? 1,
+  );
 
   bool get isSetup => name.trim().isNotEmpty;
   Organization copy() => Organization(
-        id: id, slug: slug,
-        name: name, tagline: tagline, industry: industry, address: address,
-        phone: phone, email: email, website: website, taxId: taxId,
-        registrationNumber: registrationNumber, foundedYear: foundedYear,
-        companySize: companySize, logoUrl: logoUrl,
-        stampUrl: stampUrl, signatureUrl: signatureUrl,
-        bankDetails: bankDetails, currency: currency,
-        letterheadUrl: letterheadUrl, nameArabic: nameArabic, brandColor: brandColor,
-        defaultPdfTemplate: defaultPdfTemplate,
-        quoteNumberPrefix: quoteNumberPrefix, invoiceNumberPrefix: invoiceNumberPrefix,
-        defaultPaymentTerms: defaultPaymentTerms, nextQuoteNumber: nextQuoteNumber,
-        nextInvoiceNumber: nextInvoiceNumber, defaultDueDays: defaultDueDays,
-        fiscalYearStartMonth: fiscalYearStartMonth,
-      );
+    id: id,
+    slug: slug,
+    name: name,
+    tagline: tagline,
+    industry: industry,
+    address: address,
+    phone: phone,
+    email: email,
+    website: website,
+    taxId: taxId,
+    registrationNumber: registrationNumber,
+    foundedYear: foundedYear,
+    companySize: companySize,
+    logoUrl: logoUrl,
+    stampUrl: stampUrl,
+    signatureUrl: signatureUrl,
+    bankDetails: bankDetails,
+    currency: currency,
+    letterheadUrl: letterheadUrl,
+    nameArabic: nameArabic,
+    brandColor: brandColor,
+    defaultPdfTemplate: defaultPdfTemplate,
+    quoteNumberPrefix: quoteNumberPrefix,
+    invoiceNumberPrefix: invoiceNumberPrefix,
+    defaultPaymentTerms: defaultPaymentTerms,
+    nextQuoteNumber: nextQuoteNumber,
+    nextInvoiceNumber: nextInvoiceNumber,
+    defaultDueDays: defaultDueDays,
+    fiscalYearStartMonth: fiscalYearStartMonth,
+  );
 }
 
 class TaxRate {
@@ -349,11 +505,11 @@ class TaxRate {
   TaxRate({this.id, this.name = '', this.percent = 0, this.isDefault = false});
 
   factory TaxRate.fromRow(Map<String, dynamic> r) => TaxRate(
-        id: parseIntOrNull(r['id']),
-        name: (r['name'] ?? '') as String,
-        percent: (r['percent'] as num?)?.toDouble() ?? 0,
-        isDefault: (r['is_default'] == 1 || r['is_default'] == true),
-      );
+    id: parseIntOrNull(r['id']),
+    name: (r['name'] ?? '') as String,
+    percent: (r['percent'] as num?)?.toDouble() ?? 0,
+    isDefault: (r['is_default'] == 1 || r['is_default'] == true),
+  );
 }
 
 class AuditEvent {
@@ -380,7 +536,9 @@ class AuditEvent {
   factory AuditEvent.fromRow(Map<String, dynamic> r) {
     Map<String, dynamic> payload = {};
     try {
-      payload = jsonDecode((r['payload_json'] ?? '{}') as String) as Map<String, dynamic>;
+      payload =
+          jsonDecode((r['payload_json'] ?? '{}') as String)
+              as Map<String, dynamic>;
     } catch (_) {}
     return AuditEvent(
       id: parseIntOrNull(r['id']) ?? 0,
@@ -390,11 +548,14 @@ class AuditEvent {
       payload: payload,
       actorName: r['actor_name'] as String?,
       ipAddress: r['ip_address'] as String?,
-      createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+      createdAt:
+          DateTime.tryParse(r['created_at']?.toString() ?? '') ??
+          DateTime.now(),
     );
   }
 
-  bool get isSecurityEvent => eventType.startsWith('auth.') || eventType.startsWith('org.');
+  bool get isSecurityEvent =>
+      eventType.startsWith('auth.') || eventType.startsWith('org.');
 }
 
 class StampPlacement {
@@ -424,11 +585,15 @@ class StampPlacement {
     this.canvasHeight = 700,
   });
 
-  double get relativeStampWidth => canvasWidth > 0 ? (stampSize / canvasWidth).clamp(0.02, 0.80) : 0.18;
-  double get relativeStampHeight => canvasHeight > 0 ? (stampSize / canvasHeight).clamp(0.02, 0.80) : 0.18;
+  double get relativeStampWidth =>
+      canvasWidth > 0 ? (stampSize / canvasWidth).clamp(0.02, 0.80) : 0.18;
+  double get relativeStampHeight =>
+      canvasHeight > 0 ? (stampSize / canvasHeight).clamp(0.02, 0.80) : 0.18;
 
-  double get relativeSignWidth => canvasWidth > 0 ? (signSize / canvasWidth).clamp(0.02, 0.80) : 0.18;
-  double get relativeSignHeight => canvasHeight > 0 ? (signSize / canvasHeight).clamp(0.02, 0.80) : 0.18;
+  double get relativeSignWidth =>
+      canvasWidth > 0 ? (signSize / canvasWidth).clamp(0.02, 0.80) : 0.18;
+  double get relativeSignHeight =>
+      canvasHeight > 0 ? (signSize / canvasHeight).clamp(0.02, 0.80) : 0.18;
 }
 
 /// Authenticated user (held in Session.user).
@@ -469,17 +634,21 @@ class OrgRef {
   });
 
   factory OrgRef.fromRow(Map<String, dynamic> r) => OrgRef(
-        id: parseIntOrNull(r['id']) ?? 0,
+    id: parseIntOrNull(r['id']) ?? 0,
 
-        slug: (r['slug'] ?? '') as String,
-        name: (r['name'] ?? '') as String,
-        role: (r['role'] ?? 'viewer') as String,
-      );
+    slug: (r['slug'] ?? '') as String,
+    name: (r['name'] ?? '') as String,
+    role: (r['role'] ?? 'viewer') as String,
+  );
 }
 
 class DashboardStats {
   final int employees, quotes, invoices;
-  const DashboardStats({this.employees = 0, this.quotes = 0, this.invoices = 0});
+  const DashboardStats({
+    this.employees = 0,
+    this.quotes = 0,
+    this.invoices = 0,
+  });
 }
 
 // ─────────────────────────────────────────────
@@ -497,37 +666,37 @@ enum DocumentStatus {
   paidRetention;
 
   String get dbValue => switch (this) {
-        DocumentStatus.draft => 'draft',
-        DocumentStatus.open => 'open',
-        DocumentStatus.pendingApproval => 'pending_approval',
-        DocumentStatus.overdue => 'overdue',
-        DocumentStatus.partiallyPaid => 'partially_paid',
-        DocumentStatus.approved => 'approved',
-        DocumentStatus.paid => 'paid',
-        DocumentStatus.paidRetention => 'paid_retention',
-      };
+    DocumentStatus.draft => 'draft',
+    DocumentStatus.open => 'open',
+    DocumentStatus.pendingApproval => 'pending_approval',
+    DocumentStatus.overdue => 'overdue',
+    DocumentStatus.partiallyPaid => 'partially_paid',
+    DocumentStatus.approved => 'approved',
+    DocumentStatus.paid => 'paid',
+    DocumentStatus.paidRetention => 'paid_retention',
+  };
 
   String get label => switch (this) {
-        DocumentStatus.draft => 'DRAFT',
-        DocumentStatus.open => 'OPEN',
-        DocumentStatus.pendingApproval => 'PENDING APPROVAL',
-        DocumentStatus.overdue => 'OVERDUE',
-        DocumentStatus.partiallyPaid => 'PARTIALLY PAID',
-        DocumentStatus.approved => 'APPROVED',
-        DocumentStatus.paid => 'PAID',
-        DocumentStatus.paidRetention => 'PAID (RETENTION HELD)',
-      };
+    DocumentStatus.draft => 'DRAFT',
+    DocumentStatus.open => 'OPEN',
+    DocumentStatus.pendingApproval => 'PENDING APPROVAL',
+    DocumentStatus.overdue => 'OVERDUE',
+    DocumentStatus.partiallyPaid => 'PARTIALLY PAID',
+    DocumentStatus.approved => 'APPROVED',
+    DocumentStatus.paid => 'PAID',
+    DocumentStatus.paidRetention => 'PAID (RETENTION HELD)',
+  };
 
   static DocumentStatus fromDb(String? v) => switch (v) {
-        'open' => DocumentStatus.open,
-        'pending_approval' => DocumentStatus.pendingApproval,
-        'overdue' => DocumentStatus.overdue,
-        'partially_paid' => DocumentStatus.partiallyPaid,
-        'approved' => DocumentStatus.approved,
-        'paid' => DocumentStatus.paid,
-        'paid_retention' => DocumentStatus.paidRetention,
-        _ => DocumentStatus.draft,
-      };
+    'open' => DocumentStatus.open,
+    'pending_approval' => DocumentStatus.pendingApproval,
+    'overdue' => DocumentStatus.overdue,
+    'partially_paid' => DocumentStatus.partiallyPaid,
+    'approved' => DocumentStatus.approved,
+    'paid' => DocumentStatus.paid,
+    'paid_retention' => DocumentStatus.paidRetention,
+    _ => DocumentStatus.draft,
+  };
 }
 
 // ─────────────────────────────────────────────
@@ -564,6 +733,11 @@ class Document {
   double retentionAmount;
   DateTime? retentionReleaseDate;
   String retentionStatus;
+  double discountValue;
+  bool discountIsPercent;
+  double shippingCharges;
+  double adjustment;
+  double roundOff;
 
   Document({
     this.id,
@@ -598,43 +772,64 @@ class Document {
     this.retentionAmount = 0,
     this.retentionReleaseDate,
     this.retentionStatus = 'held',
-  })  : issueDate = issueDate ?? DateTime.now(),
-        items = items ?? [],
-        createdAt = createdAt ?? DateTime.now(),
-        updatedAt = updatedAt ?? DateTime.now();
+    this.discountValue = 0,
+    this.discountIsPercent = true,
+    this.shippingCharges = 0,
+    this.adjustment = 0,
+    this.roundOff = 0,
+  }) : issueDate = issueDate ?? DateTime.now(),
+       items = items ?? [],
+       createdAt = createdAt ?? DateTime.now(),
+       updatedAt = updatedAt ?? DateTime.now();
 
   double get subtotal {
     if (isCustomTable && customTable != null) {
-      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
+      return [
+        customTable!,
+        ...?additionalTables,
+      ].fold(0.0, (s, t) => s + t.subtotal);
     }
     return items.fold(0, (s, i) => s + i.total);
   }
-  double get tax => subtotal * (taxPercent / 100);
-  double get computedTotal => subtotal + tax;
+
+  double get discountAmount =>
+      discountIsPercent ? subtotal * discountValue / 100 : discountValue;
+  double get netSubtotal => subtotal - discountAmount;
+  double get tax => netSubtotal * (taxPercent / 100);
+  double get computedTotal =>
+      netSubtotal + tax + shippingCharges + adjustment + roundOff;
 
   static Map<String, dynamic> _tableToMap(CustomTable t) => {
-        'headers': t.headers,
-        'rows': t.rows,
-        'amountColumnIndex': t.amountColumnIndex,
-        'columnWidths': t.columnWidths,
-        'rowHeights': t.rowHeights,
-        'label': t.label,
-        'showSubtotal': t.showSubtotal,
-        'showTotal': t.showTotal,
-      };
+    'headers': t.headers,
+    'rows': t.rows,
+    'amountColumnIndex': t.amountColumnIndex,
+    'quantityColumnIndex': t.quantityColumnIndex,
+    'rateColumnIndex': t.rateColumnIndex,
+    'columnWidths': t.columnWidths,
+    'rowHeights': t.rowHeights,
+    'label': t.label,
+    'showSubtotal': t.showSubtotal,
+    'showTotal': t.showTotal,
+  };
 
   static CustomTable _tableFromMap(Map map) => CustomTable(
-        headers: List<String>.from(map['headers'] as List? ?? []),
-        rows: (map['rows'] as List? ?? [])
-            .map((r) => List<String>.from(r as List? ?? []))
-            .toList(),
-        amountColumnIndex: parseIntOrNull(map['amountColumnIndex']),
-        columnWidths: (map['columnWidths'] as List?)?.map((e) => (e as num).toDouble()).toList(),
-        rowHeights: (map['rowHeights'] as List?)?.map((e) => (e as num).toDouble()).toList(),
-        label: map['label'] as String?,
-        showSubtotal: (map['showSubtotal'] as bool?) ?? true,
-        showTotal: (map['showTotal'] as bool?) ?? true,
-      );
+    headers: List<String>.from(map['headers'] as List? ?? []),
+    rows: (map['rows'] as List? ?? [])
+        .map((r) => List<String>.from(r as List? ?? []))
+        .toList(),
+    amountColumnIndex: parseIntOrNull(map['amountColumnIndex']),
+    quantityColumnIndex: parseIntOrNull(map['quantityColumnIndex']),
+    rateColumnIndex: parseIntOrNull(map['rateColumnIndex']),
+    columnWidths: (map['columnWidths'] as List?)
+        ?.map((e) => (e as num).toDouble())
+        .toList(),
+    rowHeights: (map['rowHeights'] as List?)
+        ?.map((e) => (e as num).toDouble())
+        .toList(),
+    label: map['label'] as String?,
+    showSubtotal: (map['showSubtotal'] as bool?) ?? true,
+    showTotal: (map['showTotal'] as bool?) ?? true,
+  );
 
   String get itemsJson {
     if (isCustomTable && customTable != null) {
@@ -644,17 +839,22 @@ class Document {
         'additionalTables': additionalTables?.map(_tableToMap).toList(),
       });
     }
-    return jsonEncode(items
-        .map((i) => {
+    return jsonEncode(
+      items
+          .map(
+            (i) => {
               'description': i.description,
               'quantity': i.quantity,
               'unitPrice': i.unitPrice,
               'type': i.type.dbValue,
-            })
-        .toList());
+            },
+          )
+          .toList(),
+    );
   }
 
-  static (List<LineItem>, bool, CustomTable?, List<CustomTable>?) _parseItemsOrTable(String? json) {
+  static (List<LineItem>, bool, CustomTable?, List<CustomTable>?)
+  _parseItemsOrTable(String? json) {
     if (json == null || json.isEmpty || json == '[]') {
       return ([], false, null, null);
     }
@@ -663,16 +863,20 @@ class Document {
       if (decoded is Map && decoded['isCustomTable'] == true) {
         final table = _tableFromMap(decoded);
         final additionalRaw = decoded['additionalTables'] as List?;
-        final additional = additionalRaw?.map((m) => _tableFromMap(m as Map)).toList();
+        final additional = additionalRaw
+            ?.map((m) => _tableFromMap(m as Map))
+            .toList();
         return ([], true, table, additional);
       } else if (decoded is List) {
         final list = decoded
-            .map((m) => LineItem(
-                  description: (m['description'] as String?) ?? '',
-                  quantity: (m['quantity'] as num?)?.toDouble() ?? 1,
-                  unitPrice: (m['unitPrice'] as num?)?.toDouble() ?? 0,
-                  type: LineItemType.fromDb(m['type'] as String?),
-                ))
+            .map(
+              (m) => LineItem(
+                description: (m['description'] as String?) ?? '',
+                quantity: (m['quantity'] as num?)?.toDouble() ?? 1,
+                unitPrice: (m['unitPrice'] as num?)?.toDouble() ?? 0,
+                type: LineItemType.fromDb(m['type'] as String?),
+              ),
+            )
             .toList();
         return (list, false, null, null);
       }
@@ -694,7 +898,8 @@ class Document {
       clientEmail: (r['client_email'] ?? '') as String,
       clientAddress: (r['client_address'] ?? '') as String,
       status: DocumentStatus.fromDb(r['status'] as String?),
-      issueDate: DateTime.tryParse(r['issue_date']?.toString() ?? '') ??
+      issueDate:
+          DateTime.tryParse(r['issue_date']?.toString() ?? '') ??
           DateTime.now(),
       dueDate: DateTime.tryParse(r['due_date']?.toString() ?? ''),
       notes: (r['notes'] ?? '') as String,
@@ -709,61 +914,81 @@ class Document {
       createdByUserId: parseIntOrNull(r['created_by_user_id']),
 
       createdAt:
-          DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+          DateTime.tryParse(r['created_at']?.toString() ?? '') ??
+          DateTime.now(),
       updatedAt:
-          DateTime.tryParse(r['updated_at']?.toString() ?? '') ?? DateTime.now(),
+          DateTime.tryParse(r['updated_at']?.toString() ?? '') ??
+          DateTime.now(),
       project: (r['project'] ?? '') as String,
       paymentTerms: (r['payment_terms'] ?? '') as String,
       bankDetails: (r['bank_details'] ?? '') as String,
       pdfLayout: (r['pdf_layout'] ?? 'letterhead') as String,
       retentionPercent: (r['retention_percent'] as num?)?.toDouble() ?? 0,
       retentionAmount: (r['retention_amount'] as num?)?.toDouble() ?? 0,
-      retentionReleaseDate: DateTime.tryParse(r['retention_release_date']?.toString() ?? ''),
+      retentionReleaseDate: DateTime.tryParse(
+        r['retention_release_date']?.toString() ?? '',
+      ),
       retentionStatus: (r['retention_status'] ?? 'held') as String,
+      discountValue: (r['discount_value'] as num?)?.toDouble() ?? 0,
+      discountIsPercent:
+          (r['discount_is_percent'] == 1 || r['discount_is_percent'] == true),
+      shippingCharges: (r['shipping_charges'] as num?)?.toDouble() ?? 0,
+      adjustment: (r['adjustment'] as num?)?.toDouble() ?? 0,
+      roundOff: (r['round_off'] as num?)?.toDouble() ?? 0,
     );
   }
 
   Invoice toInvoice() => Invoice(
-        projectId: projectId,
-        invoiceNumber: reference,
-        clientName: clientName,
-        clientEmail: clientEmail,
-        clientAddress: clientAddress,
-        issueDate: issueDate,
-        dueDate: dueDate ?? issueDate.add(const Duration(days: 15)),
-        notes: notes,
-        taxPercent: taxPercent,
-        items: items.isEmpty ? [LineItem()] : List.from(items),
-        project: project,
-        paymentTerms: paymentTerms,
-        bankDetails: bankDetails,
-        pdfLayout: pdfLayout,
-        isCustomTable: isCustomTable,
-        customTable: customTable,
-        additionalTables: additionalTables,
-        retentionPercent: retentionPercent,
-        retentionAmount: retentionAmount,
-        retentionReleaseDate: retentionReleaseDate,
-        retentionStatus: retentionStatus,
-        balanceDue: balanceDue,
-      );
+    projectId: projectId,
+    invoiceNumber: reference,
+    clientName: clientName,
+    clientEmail: clientEmail,
+    clientAddress: clientAddress,
+    issueDate: issueDate,
+    dueDate: dueDate ?? issueDate.add(const Duration(days: 15)),
+    notes: notes,
+    taxPercent: taxPercent,
+    items: items.isEmpty ? [LineItem()] : List.from(items),
+    project: project,
+    paymentTerms: paymentTerms,
+    bankDetails: bankDetails,
+    pdfLayout: pdfLayout,
+    isCustomTable: isCustomTable,
+    customTable: customTable,
+    additionalTables: additionalTables,
+    retentionPercent: retentionPercent,
+    retentionAmount: retentionAmount,
+    retentionReleaseDate: retentionReleaseDate,
+    retentionStatus: retentionStatus,
+    balanceDue: balanceDue,
+    discountValue: discountValue,
+    discountIsPercent: discountIsPercent,
+    shippingCharges: shippingCharges,
+    adjustment: adjustment,
+    roundOff: roundOff,
+  );
 
   Quote toQuote() => Quote(
-        projectId: projectId,
-        clientName: clientName,
-        clientEmail: clientEmail,
-        clientAddress: clientAddress,
-        notes: notes,
-        taxPercent: taxPercent,
-        items: items.isEmpty ? [LineItem()] : List.from(items),
-        project: project,
-        paymentTerms: paymentTerms,
-        bankDetails: bankDetails,
-        pdfLayout: pdfLayout,
-        isCustomTable: isCustomTable,
-        customTable: customTable,
-        additionalTables: additionalTables,
-      );
+    projectId: projectId,
+    clientName: clientName,
+    clientEmail: clientEmail,
+    clientAddress: clientAddress,
+    notes: notes,
+    taxPercent: taxPercent,
+    items: items.isEmpty ? [LineItem()] : List.from(items),
+    project: project,
+    paymentTerms: paymentTerms,
+    bankDetails: bankDetails,
+    pdfLayout: pdfLayout,
+    isCustomTable: isCustomTable,
+    customTable: customTable,
+    additionalTables: additionalTables,
+    discountValue: discountValue,
+    discountIsPercent: discountIsPercent,
+    shippingCharges: shippingCharges,
+    adjustment: adjustment,
+    roundOff: roundOff,
+  );
 }
 
 // ─────────────────────────────────────────────
@@ -809,15 +1034,15 @@ class InvoicePayment {
   });
 
   factory InvoicePayment.fromRow(Map<String, dynamic> r) => InvoicePayment(
-        id: parseIntOrNull(r['id']),
-        orgId: parseIntOrNull(r['org_id']) ?? 0,
-        invoiceId: parseIntOrNull(r['invoice_id']) ?? 0,
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']) ?? 0,
+    invoiceId: parseIntOrNull(r['invoice_id']) ?? 0,
 
-        amount: (r['amount'] as num).toDouble(),
-        paymentDate: DateTime.parse(r['payment_date'] as String),
-        method: (r['method'] ?? 'Bank Transfer') as String,
-        notes: (r['notes'] ?? '') as String,
-      );
+    amount: (r['amount'] as num).toDouble(),
+    paymentDate: DateTime.parse(r['payment_date'] as String),
+    method: (r['method'] ?? 'Bank Transfer') as String,
+    notes: (r['notes'] ?? '') as String,
+  );
 }
 
 // ─────────────────────────────────────────────
@@ -826,15 +1051,15 @@ class InvoicePayment {
 
 class Client {
   int? id;
-  String name;         // company / client name
-  String contactName;  // primary contact person
+  String name; // company / client name
+  String contactName; // primary contact person
   String email;
   String phone;
   String address;
   String industry;
   String website;
   String notes;
-  String status;       // 'Active' | 'Inactive'
+  String status; // 'Active' | 'Inactive'
   DateTime createdAt;
   DateTime updatedAt;
 
@@ -851,26 +1076,26 @@ class Client {
     this.status = 'Active',
     DateTime? createdAt,
     DateTime? updatedAt,
-  })  : createdAt = createdAt ?? DateTime.now(),
-        updatedAt = updatedAt ?? DateTime.now();
+  }) : createdAt = createdAt ?? DateTime.now(),
+       updatedAt = updatedAt ?? DateTime.now();
 
   factory Client.fromRow(Map<String, dynamic> r) => Client(
-        id: parseIntOrNull(r['id']),
+    id: parseIntOrNull(r['id']),
 
-        name: (r['name'] ?? '') as String,
-        contactName: (r['contact_name'] ?? '') as String,
-        email: (r['email'] ?? '') as String,
-        phone: (r['phone'] ?? '') as String,
-        address: (r['address'] ?? '') as String,
-        industry: (r['industry'] ?? '') as String,
-        website: (r['website'] ?? '') as String,
-        notes: (r['notes'] ?? '') as String,
-        status: (r['status'] ?? 'Active') as String,
-        createdAt:
-            DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
-        updatedAt:
-            DateTime.tryParse(r['updated_at']?.toString() ?? '') ?? DateTime.now(),
-      );
+    name: (r['name'] ?? '') as String,
+    contactName: (r['contact_name'] ?? '') as String,
+    email: (r['email'] ?? '') as String,
+    phone: (r['phone'] ?? '') as String,
+    address: (r['address'] ?? '') as String,
+    industry: (r['industry'] ?? '') as String,
+    website: (r['website'] ?? '') as String,
+    notes: (r['notes'] ?? '') as String,
+    status: (r['status'] ?? 'Active') as String,
+    createdAt:
+        DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+    updatedAt:
+        DateTime.tryParse(r['updated_at']?.toString() ?? '') ?? DateTime.now(),
+  );
 }
 
 class Attachment {
@@ -893,22 +1118,25 @@ class Attachment {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory Attachment.fromRow(Map<String, dynamic> r) => Attachment(
-        id: parseIntOrNull(r['id']),
-        ownerType: (r['owner_type'] ?? '') as String,
-        ownerId: parseIntOrNull(r['owner_id']) ?? 0,
-        filename: (r['filename'] ?? '') as String,
-        mimeType: (r['mime_type'] ?? '') as String,
-        sizeBytes: parseIntOrNull(r['size_bytes']) ?? 0,
+    id: parseIntOrNull(r['id']),
+    ownerType: (r['owner_type'] ?? '') as String,
+    ownerId: parseIntOrNull(r['owner_id']) ?? 0,
+    filename: (r['filename'] ?? '') as String,
+    mimeType: (r['mime_type'] ?? '') as String,
+    sizeBytes: parseIntOrNull(r['size_bytes']) ?? 0,
 
-        createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
-      );
+    createdAt:
+        DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+  );
 
   bool get isImage => mimeType.startsWith('image/');
   bool get isPdf => mimeType == 'application/pdf';
 
   String get sizeLabel {
     if (sizeBytes < 1024) return '$sizeBytes B';
-    if (sizeBytes < 1024 * 1024) return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
+    if (sizeBytes < 1024 * 1024) {
+      return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
+    }
     return '${(sizeBytes / 1024 / 1024).toStringAsFixed(1)} MB';
   }
 }
@@ -951,22 +1179,24 @@ class LetterRecord {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory LetterRecord.fromRow(Map<String, dynamic> r) => LetterRecord(
-        id: parseIntOrNull(r['id']),
-        orgId: parseIntOrNull(r['org_id']) ?? 0,
-        employeeId: parseIntOrNull(r['employee_id']),
-        candidateName: (r['candidate_name'] ?? '') as String,
-        letterType: (r['letter_type'] ?? '') as String,
-        issueDate: DateTime.tryParse(r['issue_date']?.toString() ?? '') ?? DateTime.now(),
-        subject: (r['subject'] ?? '') as String,
-        signatoryName: (r['signatory_name'] ?? '') as String,
-        signatoryTitle: (r['signatory_title'] ?? '') as String,
-        details: (r['details'] ?? '') as String,
-        metaJson: (r['meta_json'] ?? '{}') as String,
-        storageKey: r['storage_key'] as String?,
-        createdByUserId: parseIntOrNull(r['created_by_user_id']),
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']) ?? 0,
+    employeeId: parseIntOrNull(r['employee_id']),
+    candidateName: (r['candidate_name'] ?? '') as String,
+    letterType: (r['letter_type'] ?? '') as String,
+    issueDate:
+        DateTime.tryParse(r['issue_date']?.toString() ?? '') ?? DateTime.now(),
+    subject: (r['subject'] ?? '') as String,
+    signatoryName: (r['signatory_name'] ?? '') as String,
+    signatoryTitle: (r['signatory_title'] ?? '') as String,
+    details: (r['details'] ?? '') as String,
+    metaJson: (r['meta_json'] ?? '{}') as String,
+    storageKey: r['storage_key'] as String?,
+    createdByUserId: parseIntOrNull(r['created_by_user_id']),
 
-        createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
-      );
+    createdAt:
+        DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+  );
 
   Map<String, dynamic> get metaMap {
     try {
@@ -1002,24 +1232,27 @@ class Project {
     this.endDate,
     DateTime? createdAt,
     DateTime? updatedAt,
-  })  : startDate = startDate ?? DateTime.now(),
-        createdAt = createdAt ?? DateTime.now(),
-        updatedAt = updatedAt ?? DateTime.now();
+  }) : startDate = startDate ?? DateTime.now(),
+       createdAt = createdAt ?? DateTime.now(),
+       updatedAt = updatedAt ?? DateTime.now();
 
   factory Project.fromRow(Map<String, dynamic> r) => Project(
-        id: parseIntOrNull(r['id']),
-        orgId: parseIntOrNull(r['org_id']) ?? 0,
-        clientId: parseIntOrNull(r['client_id']),
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']) ?? 0,
+    clientId: parseIntOrNull(r['client_id']),
 
-        name: (r['name'] ?? '') as String,
-        tagline: (r['tagline'] ?? '') as String,
-        contractValue: (r['contract_value'] as num?)?.toDouble() ?? 0,
-        status: (r['status'] ?? 'Active') as String,
-        startDate: DateTime.tryParse(r['start_date']?.toString() ?? '') ?? DateTime.now(),
-        endDate: DateTime.tryParse(r['end_date']?.toString() ?? ''),
-        createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
-        updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? '') ?? DateTime.now(),
-      );
+    name: (r['name'] ?? '') as String,
+    tagline: (r['tagline'] ?? '') as String,
+    contractValue: (r['contract_value'] as num?)?.toDouble() ?? 0,
+    status: (r['status'] ?? 'Active') as String,
+    startDate:
+        DateTime.tryParse(r['start_date']?.toString() ?? '') ?? DateTime.now(),
+    endDate: DateTime.tryParse(r['end_date']?.toString() ?? ''),
+    createdAt:
+        DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+    updatedAt:
+        DateTime.tryParse(r['updated_at']?.toString() ?? '') ?? DateTime.now(),
+  );
 }
 
 class ProjectMilestone {
@@ -1044,22 +1277,24 @@ class ProjectMilestone {
   }) : createdAt = createdAt ?? DateTime.now();
 
   factory ProjectMilestone.fromRow(Map<String, dynamic> r) => ProjectMilestone(
-        id: parseIntOrNull(r['id']),
-        projectId: parseIntOrNull(r['project_id']) ?? 0,
-        title: (r['title'] ?? '') as String,
-        billingPercentage: (r['billing_percentage'] as num?)?.toDouble() ?? 0,
-        amount: (r['amount'] as num?)?.toDouble() ?? 0,
-        status: (r['status'] ?? 'Pending') as String,
-        invoiceId: parseIntOrNull(r['invoice_id']),
+    id: parseIntOrNull(r['id']),
+    projectId: parseIntOrNull(r['project_id']) ?? 0,
+    title: (r['title'] ?? '') as String,
+    billingPercentage: (r['billing_percentage'] as num?)?.toDouble() ?? 0,
+    amount: (r['amount'] as num?)?.toDouble() ?? 0,
+    status: (r['status'] ?? 'Pending') as String,
+    invoiceId: parseIntOrNull(r['invoice_id']),
 
-        createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
-      );
+    createdAt:
+        DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
+  );
 }
 
 class ProjectExpense {
   int? id;
   int projectId;
-  String type; // 'Labor' | 'Materials' | 'Equipment' | 'Subcontractor' | 'Other'
+  String
+  type; // 'Labor' | 'Materials' | 'Equipment' | 'Subcontractor' | 'Other'
   String description;
   double amount;
   DateTime dateLogged;
@@ -1074,14 +1309,15 @@ class ProjectExpense {
   }) : dateLogged = dateLogged ?? DateTime.now();
 
   factory ProjectExpense.fromRow(Map<String, dynamic> r) => ProjectExpense(
-        id: parseIntOrNull(r['id']),
-        projectId: parseIntOrNull(r['project_id']) ?? 0,
+    id: parseIntOrNull(r['id']),
+    projectId: parseIntOrNull(r['project_id']) ?? 0,
 
-        type: (r['type'] ?? 'Labor') as String,
-        description: (r['description'] ?? '') as String,
-        amount: (r['amount'] as num?)?.toDouble() ?? 0,
-        dateLogged: DateTime.tryParse(r['date_logged']?.toString() ?? '') ?? DateTime.now(),
-      );
+    type: (r['type'] ?? 'Labor') as String,
+    description: (r['description'] ?? '') as String,
+    amount: (r['amount'] as num?)?.toDouble() ?? 0,
+    dateLogged:
+        DateTime.tryParse(r['date_logged']?.toString() ?? '') ?? DateTime.now(),
+  );
 }
 
 class OrgMember {
@@ -1102,12 +1338,12 @@ class OrgMember {
   });
 
   factory OrgMember.fromRow(Map<String, dynamic> r) => OrgMember(
-        userId: parseIntOrNull(r['user_id']) ?? parseIntOrNull(r['id']) ?? 0,
-        username: (r['username'] ?? '') as String,
-        displayName: (r['display_name'] ?? '') as String,
-        email: (r['email'] ?? '') as String,
-        role: (r['role'] ?? 'member') as String,
-        joinedAt: DateTime.tryParse(r['joined_at']?.toString() ?? '') ?? DateTime.now(),
-      );
+    userId: parseIntOrNull(r['user_id']) ?? parseIntOrNull(r['id']) ?? 0,
+    username: (r['username'] ?? '') as String,
+    displayName: (r['display_name'] ?? '') as String,
+    email: (r['email'] ?? '') as String,
+    role: (r['role'] ?? 'member') as String,
+    joinedAt:
+        DateTime.tryParse(r['joined_at']?.toString() ?? '') ?? DateTime.now(),
+  );
 }
-
