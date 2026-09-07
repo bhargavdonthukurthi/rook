@@ -130,6 +130,8 @@ class CustomTablePayload(APIModel):
     headers: list[str] = Field(min_length=1)
     rows: list[list[str]]
     amount_column_index: int | None = None
+    quantity_column_index: int | None = None
+    rate_column_index: int | None = None
     column_widths: list[float] | None = None
     row_heights: list[float] | None = None
     label: str | None = None
@@ -160,6 +162,11 @@ class DocumentPayload(APIModel):
     retention_percent: float = Field(default=0, ge=0, le=100)
     retention_release_date: str | None = None
     retention_status: str = "held"
+    discount_value: float = 0
+    discount_is_percent: bool = True
+    shipping_charges: float = 0
+    adjustment: float = 0
+    round_off: float = 0
 
 
 class PaymentPayload(APIModel):

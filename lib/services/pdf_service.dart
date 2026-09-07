@@ -26,6 +26,12 @@ class PdfService {
       isCustomTable: q.isCustomTable,
       customTable: q.customTable,
       additionalTables: q.additionalTables,
+      discountValue: q.discountValue,
+      discountIsPercent: q.discountIsPercent,
+      discountAmount: q.discountAmount,
+      shippingCharges: q.shippingCharges,
+      adjustment: q.adjustment,
+      roundOff: q.roundOff,
     );
   }
 
@@ -44,6 +50,12 @@ class PdfService {
       isCustomTable: inv.isCustomTable,
       customTable: inv.customTable,
       additionalTables: inv.additionalTables,
+      discountValue: inv.discountValue,
+      discountIsPercent: inv.discountIsPercent,
+      discountAmount: inv.discountAmount,
+      shippingCharges: inv.shippingCharges,
+      adjustment: inv.adjustment,
+      roundOff: inv.roundOff,
       retentionPercent: inv.retentionPercent,
       retentionAmount: inv.retentionAmount,
       retentionReleaseDate: inv.retentionReleaseDate,
@@ -328,6 +340,12 @@ class PdfService {
     bool isCustomTable = false,
     CustomTable? customTable,
     List<CustomTable>? additionalTables,
+    double discountValue = 0,
+    bool discountIsPercent = true,
+    double discountAmount = 0,
+    double shippingCharges = 0,
+    double adjustment = 0,
+    double roundOff = 0,
     double retentionPercent = 0,
     double retentionAmount = 0,
     DateTime? retentionReleaseDate,
@@ -532,6 +550,12 @@ class PdfService {
           retentionAmount: retentionAmount,
           retentionReleaseDate: retentionReleaseDate,
           additionalTables: additionalTables ?? const [],
+          discountValue: discountValue,
+          discountIsPercent: discountIsPercent,
+          discountAmount: discountAmount,
+          shippingCharges: shippingCharges,
+          adjustment: adjustment,
+          roundOff: roundOff,
         ),
         pw.SizedBox(height: 15),
 
@@ -1155,6 +1179,12 @@ class PdfService {
     required int colCount,
     required bool isInvoice,
     bool includeSubtotalRow = true,
+    double discountValue = 0,
+    bool discountIsPercent = true,
+    double discountAmount = 0,
+    double shippingCharges = 0,
+    double adjustment = 0,
+    double roundOff = 0,
     pw.Border? Function(int colIdx)? cellBorderBuilder,
   }) {
     final rows = <pw.TableRow>[];
@@ -1176,12 +1206,29 @@ class PdfService {
       rows.add(makeRow('Subtotal', subtotal));
     }
 
+    // Discount
+    if (discountValue != 0) {
+      final label = discountIsPercent ? 'Discount (${discountValue.toStringAsFixed(0)}%)' : 'Discount';
+      rows.add(makeRow(label, discountAmount, isNegative: true));
+    }
+
     // Tax
     if (taxPercent > 0) {
       rows.add(makeRow('Tax (${taxPercent.toStringAsFixed(0)}%)', tax));
     }
 
-    final double grossTotal = subtotal + tax;
+    // Shipping / Adjustment / Round Off
+    if (shippingCharges != 0) {
+      rows.add(makeRow('Shipping Charges', shippingCharges));
+    }
+    if (adjustment != 0) {
+      rows.add(makeRow('Adjustment', adjustment));
+    }
+    if (roundOff != 0) {
+      rows.add(makeRow('Round Off', roundOff));
+    }
+
+    final double grossTotal = subtotal - discountAmount + tax + shippingCharges + adjustment + roundOff;
 
     // Retention
     if (retentionPercent > 0 && !isInvoice) {
@@ -1215,6 +1262,12 @@ class PdfService {
     double retentionAmount = 0,
     DateTime? retentionReleaseDate,
     List<CustomTable> additionalTables = const [],
+    double discountValue = 0,
+    bool discountIsPercent = true,
+    double discountAmount = 0,
+    double shippingCharges = 0,
+    double adjustment = 0,
+    double roundOff = 0,
   }) {
     final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
     if (isCustomTable && customTable != null) {
@@ -1369,6 +1422,12 @@ class PdfService {
           colCount: colCount,
           isInvoice: isInvoice,
           includeSubtotalRow: customTable.showSubtotal,
+          discountValue: discountValue,
+          discountIsPercent: discountIsPercent,
+          discountAmount: discountAmount,
+          shippingCharges: shippingCharges,
+          adjustment: adjustment,
+          roundOff: roundOff,
           cellBorderBuilder: (cIdx) => buildCellBorder(customTable.rows.length, cIdx),
         );
       } else if (customTable.showSubtotal) {
@@ -1452,11 +1511,13 @@ class PdfService {
                       border: buildCellBorder(rowIdx, colIdx),
                     ),
                     child: pw.Text(
-                      colIdx < customTable.rows[rowIdx].length
-                          ? (customTable.rows[rowIdx][colIdx] == '<<' || customTable.rows[rowIdx][colIdx] == '^^'
-                              ? ''
-                              : customTable.rows[rowIdx][colIdx])
-                          : '',
+                      customTable.hasAutoAmount && colIdx == customTable.amountColumnIndex
+                          ? moneyNoSymbol.format(customTable.computedAmountForRow(rowIdx))
+                          : (colIdx < customTable.rows[rowIdx].length
+                              ? (customTable.rows[rowIdx][colIdx] == '<<' || customTable.rows[rowIdx][colIdx] == '^^'
+                                  ? ''
+                                  : customTable.rows[rowIdx][colIdx])
+                              : ''),
                       style: pw.TextStyle(font: font, fontSize: 10),
                     ),
                   ),
@@ -1499,6 +1560,12 @@ class PdfService {
       fontBold: fontBold,
       colCount: 5,
       isInvoice: isInvoice,
+      discountValue: discountValue,
+      discountIsPercent: discountIsPercent,
+      discountAmount: discountAmount,
+      shippingCharges: shippingCharges,
+      adjustment: adjustment,
+      roundOff: roundOff,
       cellBorderBuilder: null,
     );
 

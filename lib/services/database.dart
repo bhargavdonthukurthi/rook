@@ -110,6 +110,8 @@ class Database {
         'headers': t.headers,
         'rows': t.rows,
         'amount_column_index': t.amountColumnIndex,
+        'quantity_column_index': t.quantityColumnIndex,
+        'rate_column_index': t.rateColumnIndex,
         'column_widths': t.columnWidths,
         'row_heights': t.rowHeights,
         'label': t.label,
@@ -155,6 +157,11 @@ class Database {
       'retention_percent': value.retentionPercent,
       'retention_release_date': value.retentionReleaseDate?.toIso8601String(),
       'retention_status': value.retentionStatus,
+      'discount_value': value.discountValue,
+      'discount_is_percent': value.discountIsPercent,
+      'shipping_charges': value.shippingCharges,
+      'adjustment': value.adjustment,
+      'round_off': value.roundOff,
     };
   }
 

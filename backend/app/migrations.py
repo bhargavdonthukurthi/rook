@@ -197,5 +197,19 @@ async def migrate(db: TursoPipelineClient) -> None:
         await db.execute("CREATE INDEX IF NOT EXISTS idx_tax_rates_org ON tax_rates(org_id)")
 
         await db.execute("INSERT INTO schema_migrations (version) VALUES (6)")
+    if 7 not in versions:
+        # Discount/shipping/adjustment/round-off columns for the richer totals panel.
+        for statement in (
+            "ALTER TABLE documents ADD COLUMN discount_value REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN discount_is_percent INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE documents ADD COLUMN shipping_charges REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN adjustment REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN round_off REAL NOT NULL DEFAULT 0",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception:
+                pass
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (7)")
 
 

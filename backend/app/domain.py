@@ -259,16 +259,33 @@ async def save_expense(db: TursoPipelineClient, org_id: int, project_id: int, pa
     return await verify_child(db, org_id, "project_expenses", int(expense_id))
 
 
+def _numeric_cell(row: list[str], col_index: int | None) -> float:
+    if col_index is None or col_index < 0 or col_index >= len(row):
+        return 0.0
+    cleaned = re.sub(r"[^0-9.-]", "", row[col_index])
+    try:
+        return float(cleaned) if cleaned else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _has_auto_amount(table: CustomTablePayload) -> bool:
+    return (
+        table.quantity_column_index is not None
+        and table.rate_column_index is not None
+        and table.quantity_column_index != table.rate_column_index
+    )
+
+
 def _table_subtotal(table: CustomTablePayload) -> float:
     subtotal = 0.0
     if table.amount_column_index is not None and 0 <= table.amount_column_index < len(table.headers):
+        auto_amount = _has_auto_amount(table)
         for row in table.rows:
-            if len(row) > table.amount_column_index:
-                cleaned = re.sub(r"[^0-9.-]", "", row[table.amount_column_index])
-                try:
-                    subtotal += float(cleaned) if cleaned else 0.0
-                except ValueError:
-                    pass
+            if auto_amount:
+                subtotal += _numeric_cell(row, table.quantity_column_index) * _numeric_cell(row, table.rate_column_index)
+            else:
+                subtotal += _numeric_cell(row, table.amount_column_index)
     return subtotal
 
 
@@ -303,24 +320,35 @@ def document_item_json(payload: DocumentPayload) -> tuple[str, float]:
     return json.dumps(items), subtotal
 
 
+def compute_document_totals(subtotal: float, payload: DocumentPayload) -> tuple[float, float, float, float]:
+    """Returns (tax, total, retention_amount, balance_due). Must stay in lockstep
+    with the Dart Quote/Invoice/Document getters in lib/models/models.dart."""
+    discount_amount = subtotal * payload.discount_value / 100 if payload.discount_is_percent else payload.discount_value
+    net_subtotal = subtotal - discount_amount
+    tax = net_subtotal * payload.tax_percent / 100
+    total = net_subtotal + tax + payload.shipping_charges + payload.adjustment + payload.round_off
+    retention_amount = total * payload.retention_percent / 100
+    return tax, total, retention_amount, total - retention_amount
+
+
 async def save_document(db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None) -> dict[str, Any]:
     if payload.client_id is not None:
         await verify_child(db, org_id, "clients", payload.client_id)
     if payload.project_id is not None:
         await verify_child(db, org_id, "projects", payload.project_id)
     items_json, subtotal = document_item_json(payload)
-    total = subtotal + subtotal * payload.tax_percent / 100
-    retention_amount = total * payload.retention_percent / 100
-    balance_due = total - retention_amount
+    _, total, retention_amount, balance_due = compute_document_totals(subtotal, payload)
     values = [payload.client_id, payload.project_id, payload.kind, payload.reference, payload.recipient, payload.client_email,
               payload.client_address, payload.status, payload.issue_date, payload.due_date, payload.notes, payload.tax_percent,
               items_json, total, balance_due, payload.project, payload.payment_terms, payload.bank_details, payload.pdf_layout,
-              payload.retention_percent, retention_amount, payload.retention_release_date, payload.retention_status]
+              payload.retention_percent, retention_amount, payload.retention_release_date, payload.retention_status,
+              payload.discount_value, int(payload.discount_is_percent), payload.shipping_charges, payload.adjustment, payload.round_off]
     if document_id is None:
         result = await db.execute('''INSERT INTO documents (org_id, client_id, project_id, kind, reference, recipient, client_email,
             client_address, status, issue_date, due_date, notes, tax_percent, items_json, total, balance_due, created_by_user_id,
-            project, payment_terms, bank_details, pdf_layout, retention_percent, retention_amount, retention_release_date, retention_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values[:16], user_id, *values[16:]])
+            project, payment_terms, bank_details, pdf_layout, retention_percent, retention_amount, retention_release_date, retention_status,
+            discount_value, discount_is_percent, shipping_charges, adjustment, round_off)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values[:16], user_id, *values[16:]])
         document_id = result.last_insert_id
     else:
         previous = await verify_child(db, org_id, "documents", document_id)
@@ -328,7 +356,8 @@ async def save_document(db: TursoPipelineClient, org_id: int, user_id: int, payl
             raise HTTPException(status_code=422, detail="Document kind cannot change")
         await db.execute('''UPDATE documents SET client_id=?, project_id=?, reference=?, recipient=?, client_email=?, client_address=?,
             status=?, issue_date=?, due_date=?, notes=?, tax_percent=?, items_json=?, total=?, balance_due=?, project=?, payment_terms=?,
-            bank_details=?, pdf_layout=?, retention_percent=?, retention_amount=?, retention_release_date=?, retention_status=?, updated_at=datetime('now')
+            bank_details=?, pdf_layout=?, retention_percent=?, retention_amount=?, retention_release_date=?, retention_status=?,
+            discount_value=?, discount_is_percent=?, shipping_charges=?, adjustment=?, round_off=?, updated_at=datetime('now')
             WHERE org_id=? AND id=?''', [*values[:2], *values[3:16], *values[16:], org_id, document_id])
         if payload.kind == "invoice":
             await recalculate_invoice(db, org_id, document_id)
