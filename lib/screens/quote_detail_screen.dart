@@ -356,7 +356,10 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: PdfPreview(
-                  key: ValueKey('${_doc.id}-${_doc.status.dbValue}-${_doc.pdfLayout}'),
+                  // Includes updatedAt (bumped server-side on every save) so
+                  // editing a document's content actually invalidates the
+                  // cached preview, not just changes to id/status/layout.
+                  key: ValueKey('${_doc.id}-${_doc.status.dbValue}-${_doc.pdfLayout}-${_doc.updatedAt.millisecondsSinceEpoch}'),
                   build: _buildPdf,
                   scrollViewDecoration: BoxDecoration(
                     color: themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),

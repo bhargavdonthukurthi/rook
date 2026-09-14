@@ -354,12 +354,12 @@ class PdfService {
     
     // Format helpers
     final df = DateFormat('MMMM d, yyyy');
-    final money = NumberFormat.currency(symbol: org.currency.isEmpty ? '' : '${org.currency} ', decimalDigits: isInvoice ? 0 : 2);
+    final money = NumberFormat.currency(symbol: org.currency.isEmpty ? '' : '${org.currency} ', decimalDigits: 2);
 
-    // Font Styles
-    // Invoices use Times-Roman (Serif), Quotes use Helvetica
-    final font = isInvoice ? pw.Font.times() : pw.Font.helvetica();
-    final fontBold = isInvoice ? pw.Font.timesBold() : pw.Font.helveticaBold();
+    // Font Styles -- Helvetica for both document kinds, per user preference
+    // (invoices previously used Times/serif here, which read as dated).
+    final font = pw.Font.helvetica();
+    final fontBold = pw.Font.helveticaBold();
     
     // Per-org branding assets -- fetched from the org's uploaded URLs rather
     // than bundled with the app, so an unconfigured org degrades gracefully
@@ -528,7 +528,7 @@ class PdfService {
         // --- Project ---
         if (project.isNotEmpty) ...[
           pw.Text(
-            'Project : $project',
+            'Project: $project',
             style: pw.TextStyle(font: fontBold, fontSize: 11),
           ),
           pw.SizedBox(height: 15),
@@ -567,38 +567,32 @@ class PdfService {
               style: pw.TextStyle(font: fontBold, fontSize: 11),
             ),
             pw.SizedBox(height: 5),
-            pw.Text(
-              notes,
-              style: pw.TextStyle(font: font, fontSize: 11),
-            ),
+            ..._buildBulletedLines(notes, font),
             pw.SizedBox(height: 25),
           ],
           if (paymentTerms.isNotEmpty) ...[
             pw.Text(
-              'Payment Terms :',
+              'Payment Terms:',
               style: pw.TextStyle(font: fontBold, fontSize: 11),
             ),
             pw.SizedBox(height: 5),
-            pw.Text(
-              paymentTerms,
-              style: pw.TextStyle(font: font, fontSize: 11),
-            ),
+            ..._buildBulletedLines(paymentTerms, font),
             pw.SizedBox(height: 15),
           ],
           if (bankDetails.isNotEmpty) ...[
-            pw.Text( 'Bank Details :',
-                    style: pw.TextStyle(font: fontBold, fontSize: 11),
-                  ),
-            pw.SizedBox(height: 5),
+            // A bordered Container wrapping a Table is still free to split
+            // across a page break (the border only wraps whichever piece
+            // rendered on a given page) -- so force this whole block onto a
+            // fresh page first if it doesn't already have enough room,
+            // rather than let it split mid-box. freeSpace is a generous
+            // estimate of the block's own height (intro line + one row per
+            // bank-details line + padding/border).
+            pw.NewPage(freeSpace: 60 + bankDetails.split('\n').length * 22),
             pw.Container(
               padding: const pw.EdgeInsets.all(16.0),
               decoration: pw.BoxDecoration(
-                // Defines the outline style of the box
-                border: pw.Border.all(
-                  color: PdfColor.fromInt(0xFF000000), // Line color
-                  width: 1.0,         // Line thicknessk
-                ),
-                borderRadius: pw.BorderRadius.circular(2.0), // Optional: rounded corners
+                border: pw.Border.all(color: PdfColors.black, width: 1.0),
+                borderRadius: pw.BorderRadius.circular(2.0),
               ),
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -609,23 +603,20 @@ class PdfService {
                   ),
                   pw.SizedBox(height: 5),
                   _buildBankTable(bankDetails, font),
-                  pw.SizedBox(height: 25),
                 ],
               ),
-            )
+            ),
+            pw.SizedBox(height: 25),
           ],
         ] else ...[
           // For Quote
           if (paymentTerms.isNotEmpty) ...[
             pw.Text(
-              'Payment Terms :',
+              'Payment Terms:',
               style: pw.TextStyle(font: fontBold, fontSize: 11),
             ),
             pw.SizedBox(height: 5),
-            pw.Text(
-              paymentTerms,
-              style: pw.TextStyle(font: font, fontSize: 11),
-            ),
+            ..._buildBulletedLines(paymentTerms, font),
             pw.SizedBox(height: 15),
           ],
           if (notes.isNotEmpty) ...[
@@ -634,10 +625,7 @@ class PdfService {
               style: pw.TextStyle(font: fontBold, fontSize: 11),
             ),
             pw.SizedBox(height: 5),
-            pw.Text(
-              notes,
-              style: pw.TextStyle(font: font, fontSize: 11),
-            ),
+            ..._buildBulletedLines(notes, font),
             pw.SizedBox(height: 25),
           ]
         ],
@@ -1166,6 +1154,73 @@ class PdfService {
     );
   }
 
+  // Single source of truth for which summary lines appear and in what order --
+  // both the inline (in-table) rendering and the boxed (right-aligned)
+  // rendering read from this, so Subtotal/Discount/Tax/Shipping/Adjustment/
+  // RoundOff/Retention/Total selection logic lives in exactly one place.
+  static List<({String label, double val, bool isNegative, String extraText})> _summaryLines({
+    required double subtotal,
+    required double taxPercent,
+    required double tax,
+    required double retentionPercent,
+    required double retentionAmount,
+    required DateTime? retentionReleaseDate,
+    required bool isInvoice,
+    bool includeSubtotalRow = true,
+    double discountValue = 0,
+    bool discountIsPercent = true,
+    double discountAmount = 0,
+    double shippingCharges = 0,
+    double adjustment = 0,
+    double roundOff = 0,
+  }) {
+    final lines = <({String label, double val, bool isNegative, String extraText})>[];
+
+    if (includeSubtotalRow) {
+      lines.add((label: 'Subtotal', val: subtotal, isNegative: false, extraText: ''));
+    }
+
+    if (discountValue != 0) {
+      final label = discountIsPercent ? 'Discount (${discountValue.toStringAsFixed(0)}%)' : 'Discount';
+      lines.add((label: label, val: discountAmount, isNegative: true, extraText: ''));
+    }
+
+    if (taxPercent > 0) {
+      lines.add((label: 'Tax (${taxPercent.toStringAsFixed(0)}%)', val: tax, isNegative: false, extraText: ''));
+    }
+
+    if (shippingCharges != 0) {
+      lines.add((label: 'Shipping Charges', val: shippingCharges, isNegative: false, extraText: ''));
+    }
+    if (adjustment != 0) {
+      lines.add((label: 'Adjustment', val: adjustment, isNegative: false, extraText: ''));
+    }
+    if (roundOff != 0) {
+      lines.add((label: 'Round Off', val: roundOff, isNegative: false, extraText: ''));
+    }
+
+    final double grossTotal = subtotal - discountAmount + tax + shippingCharges + adjustment + roundOff;
+
+    if (retentionPercent > 0 && !isInvoice) {
+      lines.add((label: 'Gross Total', val: grossTotal, isNegative: false, extraText: ''));
+      final releaseStr = retentionReleaseDate != null
+          ? ' (Release: ${DateFormat('MMM d, yyyy').format(retentionReleaseDate)})'
+          : '';
+      lines.add((
+        label: 'Retention (${retentionPercent.toStringAsFixed(0)}%)',
+        val: retentionAmount,
+        isNegative: true,
+        extraText: releaseStr,
+      ));
+    }
+
+    final double dueNow = (retentionPercent > 0 && !isInvoice) ? (grossTotal - retentionAmount) : grossTotal;
+    final String finalLabel = (retentionPercent > 0 && !isInvoice) ? 'Balance Due Now' : 'Total';
+    lines.add((label: finalLabel, val: dueNow, isNegative: false, extraText: ''));
+
+    return lines;
+  }
+
   static List<pw.TableRow> _buildSummaryRows({
     required double subtotal,
     required double taxPercent,
@@ -1187,64 +1242,121 @@ class PdfService {
     double roundOff = 0,
     pw.Border? Function(int colIdx)? cellBorderBuilder,
   }) {
-    final rows = <pw.TableRow>[];
-
-    pw.TableRow makeRow(String label, double val, {bool isNegative = false, String extraText = ''}) =>
+    final lines = _summaryLines(
+      subtotal: subtotal,
+      taxPercent: taxPercent,
+      tax: tax,
+      retentionPercent: retentionPercent,
+      retentionAmount: retentionAmount,
+      retentionReleaseDate: retentionReleaseDate,
+      isInvoice: isInvoice,
+      includeSubtotalRow: includeSubtotalRow,
+      discountValue: discountValue,
+      discountIsPercent: discountIsPercent,
+      discountAmount: discountAmount,
+      shippingCharges: shippingCharges,
+      adjustment: adjustment,
+      roundOff: roundOff,
+    );
+    return [
+      for (final line in lines)
         _makeSummaryRow(
-          label: label,
-          val: val,
+          label: line.label,
+          val: line.val,
           money: money,
           fontBold: fontBold,
           colCount: colCount,
-          isNegative: isNegative,
-          extraText: extraText,
+          isNegative: line.isNegative,
+          extraText: line.extraText,
           cellBorderBuilder: cellBorderBuilder,
-        );
+        ),
+    ];
+  }
 
-    // Subtotal
-    if (includeSubtotalRow) {
-      rows.add(makeRow('Subtotal', subtotal));
-    }
-
-    // Discount
-    if (discountValue != 0) {
-      final label = discountIsPercent ? 'Discount (${discountValue.toStringAsFixed(0)}%)' : 'Discount';
-      rows.add(makeRow(label, discountAmount, isNegative: true));
-    }
-
-    // Tax
-    if (taxPercent > 0) {
-      rows.add(makeRow('Tax (${taxPercent.toStringAsFixed(0)}%)', tax));
-    }
-
-    // Shipping / Adjustment / Round Off
-    if (shippingCharges != 0) {
-      rows.add(makeRow('Shipping Charges', shippingCharges));
-    }
-    if (adjustment != 0) {
-      rows.add(makeRow('Adjustment', adjustment));
-    }
-    if (roundOff != 0) {
-      rows.add(makeRow('Round Off', roundOff));
-    }
-
-    final double grossTotal = subtotal - discountAmount + tax + shippingCharges + adjustment + roundOff;
-
-    // Retention
-    if (retentionPercent > 0 && !isInvoice) {
-      rows.add(makeRow('Gross Total', grossTotal));
-      final releaseStr = retentionReleaseDate != null
-          ? ' (Release: ${DateFormat('MMM d, yyyy').format(retentionReleaseDate)})'
-          : '';
-      rows.add(makeRow('Retention (${retentionPercent.toStringAsFixed(0)}%)', retentionAmount, isNegative: true, extraText: releaseStr));
-    }
-
-    // Final Total
-    final double dueNow = (retentionPercent > 0 && !isInvoice) ? (grossTotal - retentionAmount) : grossTotal;
-    final String finalLabel = (retentionPercent > 0 && !isInvoice) ? 'Balance Due Now' : 'Total';
-    rows.add(makeRow(finalLabel, dueNow));
-
-    return rows;
+  // Right-aligned, ~220pt boxed rendering of the same summary lines used by
+  // _buildSummaryRows -- used for the last Custom Table block's grand total
+  // instead of appending those rows into the table's own grid (see Phase 6).
+  static pw.Widget _buildSummaryBox({
+    required double subtotal,
+    required double taxPercent,
+    required double tax,
+    required double retentionPercent,
+    required double retentionAmount,
+    required DateTime? retentionReleaseDate,
+    required NumberFormat money,
+    required pw.Font font,
+    required pw.Font fontBold,
+    required bool isInvoice,
+    bool includeSubtotalRow = true,
+    double discountValue = 0,
+    bool discountIsPercent = true,
+    double discountAmount = 0,
+    double shippingCharges = 0,
+    double adjustment = 0,
+    double roundOff = 0,
+  }) {
+    final lines = _summaryLines(
+      subtotal: subtotal,
+      taxPercent: taxPercent,
+      tax: tax,
+      retentionPercent: retentionPercent,
+      retentionAmount: retentionAmount,
+      retentionReleaseDate: retentionReleaseDate,
+      isInvoice: isInvoice,
+      includeSubtotalRow: includeSubtotalRow,
+      discountValue: discountValue,
+      discountIsPercent: discountIsPercent,
+      discountAmount: discountAmount,
+      shippingCharges: shippingCharges,
+      adjustment: adjustment,
+      roundOff: roundOff,
+    );
+    final lastIdx = lines.length - 1;
+    return pw.Container(
+      width: 230,
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < lastIdx; i++)
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(vertical: 3),
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(
+                    lines[i].label + lines[i].extraText,
+                    style: pw.TextStyle(font: font, fontSize: 10, color: PdfColors.grey800),
+                  ),
+                  pw.Text(
+                    '${lines[i].isNegative ? '-' : ''}${money.format(lines[i].val)}',
+                    style: pw.TextStyle(font: font, fontSize: 10, color: PdfColors.grey800),
+                  ),
+                ],
+              ),
+            ),
+          pw.Container(
+            margin: const pw.EdgeInsets.only(top: 4),
+            padding: const pw.EdgeInsets.symmetric(vertical: 4),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(top: pw.BorderSide(color: PdfColors.black, width: 1.0)),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  lines[lastIdx].label + lines[lastIdx].extraText,
+                  style: pw.TextStyle(font: fontBold, fontSize: 11),
+                ),
+                pw.Text(
+                  '${lines[lastIdx].isNegative ? '-' : ''}${money.format(lines[lastIdx].val)}',
+                  style: pw.TextStyle(font: fontBold, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   static List<pw.Widget> _buildItemsTable({
@@ -1408,7 +1520,34 @@ class PdfService {
       cumulativeSubtotal += subtotal;
 
       List<pw.TableRow> summaryRows;
-      if (isLastBlock && customTable.showTotal) {
+      pw.Widget? summaryBox;
+      if (isLastBlock && customTable.showTotal && customTable.boxedTotal) {
+        // The last block's grand total renders as a right-aligned box after
+        // the table instead of extra rows inside it -- it's the single
+        // source for Subtotal + everything else, so no inline summaryRows here.
+        summaryRows = [];
+        summaryBox = _buildSummaryBox(
+          subtotal: cumulativeSubtotal,
+          taxPercent: taxPercent,
+          tax: tax,
+          retentionPercent: retentionPercent,
+          retentionAmount: retentionAmount,
+          retentionReleaseDate: retentionReleaseDate,
+          money: money,
+          font: font,
+          fontBold: fontBold,
+          isInvoice: isInvoice,
+          includeSubtotalRow: customTable.showSubtotal,
+          discountValue: discountValue,
+          discountIsPercent: discountIsPercent,
+          discountAmount: discountAmount,
+          shippingCharges: shippingCharges,
+          adjustment: adjustment,
+          roundOff: roundOff,
+        );
+      } else if (isLastBlock && customTable.showTotal) {
+        // Old way: the full summary appended as extra rows inside this
+        // block's own table grid, no separate box.
         summaryRows = _buildSummaryRows(
           subtotal: cumulativeSubtotal,
           taxPercent: taxPercent,
@@ -1512,12 +1651,12 @@ class PdfService {
                     ),
                     child: pw.Text(
                       customTable.hasAutoAmount && colIdx == customTable.amountColumnIndex
-                          ? moneyNoSymbol.format(customTable.computedAmountForRow(rowIdx))
-                          : (colIdx < customTable.rows[rowIdx].length
+                          ? customTable.computedAmountForRow(rowIdx).toStringAsFixed(2)
+                          : colIdx < customTable.rows[rowIdx].length
                               ? (customTable.rows[rowIdx][colIdx] == '<<' || customTable.rows[rowIdx][colIdx] == '^^'
                                   ? ''
                                   : customTable.rows[rowIdx][colIdx])
-                              : ''),
+                              : '',
                       style: pw.TextStyle(font: font, fontSize: 10),
                     ),
                   ),
@@ -1540,6 +1679,18 @@ class PdfService {
               )
             : tableWidget,
       );
+      if (summaryBox != null) {
+        blockWidgets.add(pw.SizedBox(height: 10));
+        blockWidgets.add(
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Expanded(child: pw.SizedBox()),
+              summaryBox,
+            ],
+          ),
+        );
+      }
       if (!isLastBlock) {
         blockWidgets.add(pw.SizedBox(height: 12));
       }
@@ -1716,6 +1867,36 @@ class PdfService {
         ],
       )];
     }
+  }
+
+  static List<pw.Widget> _buildBulletedLines(String text, pw.Font font, {double fontSize = 11}) {
+    // Middle dot (U+00B7), not a real bullet (U+2022) -- the base14
+    // Helvetica/Times fonts this PDF uses have no glyph for U+2022 (see the
+    // dart_pdf Fonts-Management wiki), but U+00B7 is part of the standard
+    // WinAnsi encoding those fonts do support, so it renders correctly.
+    return [
+      for (final line in text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty))
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 2),
+          // The dot is its own widget at a distinctly larger size, not a
+          // TextSpan sharing the line's own text run -- mixing font sizes in
+          // one RichText/TextSpan risked the taller glyph getting clipped
+          // down to the smaller run's line height instead of actually
+          // rendering bigger.
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.SizedBox(
+                width: 12,
+                child: pw.Text('·', style: pw.TextStyle(font: font, fontSize: fontSize + 9)),
+              ),
+              pw.Expanded(
+                child: pw.Text(line, style: pw.TextStyle(font: font, fontSize: fontSize)),
+              ),
+            ],
+          ),
+        ),
+    ];
   }
 
   static pw.Widget _buildBankTable(String bankDetailsString, pw.Font font) {

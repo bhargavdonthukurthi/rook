@@ -117,6 +117,7 @@ class Database {
         'label': t.label,
         'show_subtotal': t.showSubtotal,
         'show_total': t.showTotal,
+        'boxed_total': t.boxedTotal,
       };
 
   static Map<String, dynamic> _documentPayload(Document value) {
