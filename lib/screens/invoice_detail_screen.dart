@@ -424,6 +424,31 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                           : const <CustomTable>[];
                       final showGrandTotal = !isMultiTable || allTables.last.showTotal;
                       final showGrandSubtotalRow = !isMultiTable || allTables.last.showSubtotal;
+                      final useBoxedTotal = isMultiTable && allTables.last.boxedTotal;
+                      final totalsColumn = Column(children: [
+                        if (showGrandSubtotalRow)
+                          _TotalRow('Subtotal', numFmt.format(_doc.subtotal)),
+                        if (_doc.discountValue != 0)
+                          _TotalRow(
+                              _doc.discountIsPercent
+                                  ? 'Discount (${_doc.discountValue.toStringAsFixed(0)}%)'
+                                  : 'Discount',
+                              '-${numFmt.format(_doc.discountAmount)}'),
+                        if (_doc.taxPercent > 0)
+                          _TotalRow('Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
+                              numFmt.format(_doc.tax)),
+                        if (_doc.shippingCharges != 0)
+                          _TotalRow('Shipping Charges', numFmt.format(_doc.shippingCharges)),
+                        if (_doc.adjustment != 0)
+                          _TotalRow('Adjustment', numFmt.format(_doc.adjustment)),
+                        if (_doc.roundOff != 0)
+                          _TotalRow('Round Off', numFmt.format(_doc.roundOff)),
+                        const SizedBox(height: 6),
+                        _TotalRow('Total', numFmt.format(_doc.total), bold: true),
+                        _TotalRow('Balance due', numFmt.format(_doc.balanceDue),
+                            bold: true,
+                            color: _doc.balanceDue > 0 ? AppTheme.danger : AppTheme.success),
+                      ]);
 
                       return Column(
                       children: [
@@ -510,7 +535,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                                                   ),
                                                   child: Text(
                                                     table.hasAutoAmount && cell.columnIndex == table.amountColumnIndex
-                                                        ? valFmt.format(table.computedAmountForRow(rowIdx))
+                                                        ? table.computedAmountForRow(rowIdx).toStringAsFixed(2)
                                                         : (cell.text == '^^' ? '' : cell.text),
                                                     style: TextStyle(
                                                       fontSize: 13,
@@ -597,46 +622,37 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                               ]),
                             ),
                         ],
-                        // Totals
+                        // Totals -- boxed tables render this narrow and
+                        // right-aligned, matching the generated PDF; the old
+                        // way stays full-width, as it always has.
                         if (showGrandTotal)
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: AppTheme.subtle,
-                              border: Border(
-                                  top: BorderSide(color: AppTheme.border)),
-                            ),
-                            child: Column(children: [
-                              if (showGrandSubtotalRow)
-                                _TotalRow('Subtotal',
-                                    numFmt.format(_doc.subtotal)),
-                              if (_doc.discountValue != 0)
-                                _TotalRow(
-                                    _doc.discountIsPercent
-                                        ? 'Discount (${_doc.discountValue.toStringAsFixed(0)}%)'
-                                        : 'Discount',
-                                    '-${numFmt.format(_doc.discountAmount)}'),
-                              if (_doc.taxPercent > 0)
-                                _TotalRow(
-                                    'Tax (${_doc.taxPercent.toStringAsFixed(0)}%)',
-                                    numFmt.format(_doc.tax)),
-                              if (_doc.shippingCharges != 0)
-                                _TotalRow('Shipping Charges', numFmt.format(_doc.shippingCharges)),
-                              if (_doc.adjustment != 0)
-                                _TotalRow('Adjustment', numFmt.format(_doc.adjustment)),
-                              if (_doc.roundOff != 0)
-                                _TotalRow('Round Off', numFmt.format(_doc.roundOff)),
-                              const SizedBox(height: 6),
-                              _TotalRow('Total', numFmt.format(_doc.total),
-                                  bold: true),
-                              _TotalRow('Balance due',
-                                  numFmt.format(_doc.balanceDue),
-                                  bold: true,
-                                  color: _doc.balanceDue > 0
-                                      ? AppTheme.danger
-                                      : AppTheme.success),
-                            ]),
-                          ),
+                          useBoxedTotal
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Expanded(child: SizedBox()),
+                                    SizedBox(
+                                      width: 300,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(16),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.subtle,
+                                          border: Border.all(color: AppTheme.border),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: totalsColumn,
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Container(
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.subtle,
+                                    border: Border(top: BorderSide(color: AppTheme.border)),
+                                  ),
+                                  child: totalsColumn,
+                                ),
                       ],
                       );
                     }),
@@ -703,7 +719,12 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: PdfPreview(
-                key: ValueKey('${_doc.id}-${_doc.status.dbValue}'),
+                // Includes updatedAt (bumped server-side on every save) so
+                // editing a document's content -- not just its id or status
+                // -- actually invalidates the cached preview. Without it,
+                // reopening this screen after an edit kept showing whatever
+                // PDF was last rendered for this id/status pair.
+                key: ValueKey('${_doc.id}-${_doc.status.dbValue}-${_doc.updatedAt.millisecondsSinceEpoch}'),
                 build: _buildPdf,
                 scrollViewDecoration: BoxDecoration(
                   color: themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),

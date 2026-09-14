@@ -58,8 +58,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       _status = DocumentStatus.draft;
       _autoNumber();
     }
-    final defaultPaymentTerms =
-        "90% Payment due within 7 days from invoice date.\n10% Retention upon final inspection & handover.";
+    final defaultPaymentTerms = "90% Payment due within 7 days from invoice date.\n10% Retention upon final inspection & handover.";
 
     _number = TextEditingController(text: _inv.invoiceNumber);
     _clientName = TextEditingController(text: _inv.clientName);
@@ -67,25 +66,18 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     _clientAddr = TextEditingController(text: _inv.clientAddress);
     _notes = TextEditingController(text: _inv.notes);
     _tax = TextEditingController(
-      text: _inv.taxPercent == 0 ? '0' : _inv.taxPercent.toString(),
-    );
+        text: _inv.taxPercent == 0 ? '0' : _inv.taxPercent.toString());
     _discount = TextEditingController(
-      text: _inv.discountValue == 0 ? '0' : _inv.discountValue.toString(),
-    );
+        text: _inv.discountValue == 0 ? '0' : _inv.discountValue.toString());
     _shipping = TextEditingController(
-      text: _inv.shippingCharges == 0 ? '0' : _inv.shippingCharges.toString(),
-    );
+        text: _inv.shippingCharges == 0 ? '0' : _inv.shippingCharges.toString());
     _adjustment = TextEditingController(
-      text: _inv.adjustment == 0 ? '0' : _inv.adjustment.toString(),
-    );
+        text: _inv.adjustment == 0 ? '0' : _inv.adjustment.toString());
     _roundOff = TextEditingController(
-      text: _inv.roundOff == 0 ? '0' : _inv.roundOff.toString(),
-    );
+        text: _inv.roundOff == 0 ? '0' : _inv.roundOff.toString());
     _project = TextEditingController(text: _inv.project);
     _paymentTerms = TextEditingController(
-      text: _inv.paymentTerms.isEmpty && widget.doc == null
-          ? defaultPaymentTerms
-          : _inv.paymentTerms,
+      text: _inv.paymentTerms.isEmpty && widget.doc == null ? defaultPaymentTerms : _inv.paymentTerms,
     );
 
     if (widget.doc == null) {
@@ -140,7 +132,8 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     try {
       final docs = await Database.listDocuments('invoice');
       final n = docs.length + 1;
-      final num = 'INV-${DateTime.now().year}-${n.toString().padLeft(4, '0')}';
+      final num =
+          'INV-${DateTime.now().year}-${n.toString().padLeft(4, '0')}';
       if (!mounted) return;
       setState(() {
         _inv.invoiceNumber = num;
@@ -167,36 +160,39 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   }
 
   Document _buildDoc() => Document(
-    id: _existingId,
-    orgId: Session.requireOrgId(),
-    clientId: _selectedClient?.id,
-    projectId: _inv.projectId,
-    kind: 'invoice',
-    reference: _number.text.trim(),
-    clientName: _clientName.text.trim(),
-    clientEmail: _clientEmail.text.trim(),
-    clientAddress: _clientAddr.text.trim(),
-    status: _status,
-    issueDate: _inv.issueDate,
-    dueDate: _inv.dueDate,
-    notes: _notes.text.trim(),
-    taxPercent: _inv.taxPercent,
-    items: List.from(_inv.items),
-    storageKey: _storageKey,
-    project: _project.text.trim(),
-    paymentTerms: _paymentTerms.text.trim(),
-    bankDetails: _inv.bankDetails,
-    pdfLayout: _inv.pdfLayout,
-    retentionPercent: _inv.retentionPercent,
-    retentionAmount: _inv.total * (_inv.retentionPercent / 100),
-    retentionReleaseDate: _inv.retentionReleaseDate,
-    retentionStatus: _inv.retentionStatus,
-    discountValue: _inv.discountValue,
-    discountIsPercent: _inv.discountIsPercent,
-    shippingCharges: _inv.shippingCharges,
-    adjustment: _inv.adjustment,
-    roundOff: _inv.roundOff,
-  );
+        id: _existingId,
+        orgId: Session.requireOrgId(),
+        clientId: _selectedClient?.id,
+        projectId: _inv.projectId,
+        kind: 'invoice',
+        reference: _number.text.trim(),
+        clientName: _clientName.text.trim(),
+        clientEmail: _clientEmail.text.trim(),
+        clientAddress: _clientAddr.text.trim(),
+        status: _status,
+        issueDate: _inv.issueDate,
+        dueDate: _inv.dueDate,
+        notes: _notes.text.trim(),
+        taxPercent: _inv.taxPercent,
+        items: List.from(_inv.items),
+        storageKey: _storageKey,
+        project: _project.text.trim(),
+        paymentTerms: _paymentTerms.text.trim(),
+        bankDetails: _inv.bankDetails,
+        pdfLayout: _inv.pdfLayout,
+        isCustomTable: _inv.isCustomTable,
+        customTable: _inv.customTable,
+        additionalTables: _inv.additionalTables,
+        retentionPercent: _inv.retentionPercent,
+        retentionAmount: _inv.total * (_inv.retentionPercent / 100),
+        retentionReleaseDate: _inv.retentionReleaseDate,
+        retentionStatus: _inv.retentionStatus,
+        discountValue: _inv.discountValue,
+        discountIsPercent: _inv.discountIsPercent,
+        shippingCharges: _inv.shippingCharges,
+        adjustment: _inv.adjustment,
+        roundOff: _inv.roundOff,
+      );
 
   Future<void> _save() async {
     if (_number.text.trim().isEmpty) {
@@ -242,17 +238,13 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 
       // 3. Store the rendered PDF through the authenticated backend.
       final uploaded = await Database.uploadDocumentPdf(
-        _existingId!,
-        bytes,
-        '${_inv.invoiceNumber}.pdf',
+        _existingId!, bytes, '${_inv.invoiceNumber}.pdf',
       );
       _storageKey = uploaded.storageKey;
 
       // 5. Open locally
-      final path = await PdfSaver.saveAndOpen(
-        bytes,
-        '${_inv.invoiceNumber}.pdf',
-      );
+      final path =
+          await PdfSaver.saveAndOpen(bytes, '${_inv.invoiceNumber}.pdf');
       _didSave = true;
       if (mounted) showSnack(context, 'Saved & uploaded — $path');
     } catch (e) {
@@ -337,10 +329,9 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         title: Text(
           isEdit ? 'Edit Invoice' : 'New Invoice',
           style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.text,
-          ),
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.text),
         ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
@@ -398,11 +389,8 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                 ? const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
+                    child:
+                        CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : const Icon(Icons.picture_as_pdf_outlined, size: 16),
             label: const Text('Generate PDF'),
           ),
@@ -413,440 +401,384 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            SectionCard(
-              title: 'Invoice details',
-              child: Column(
-                children: [
-                  TField(
-                    label: 'Invoice number',
-                    controller: _number,
-                    onChanged: (v) => _inv.invoiceNumber = v,
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int?>(
-                    initialValue: _inv.projectId,
-                    decoration: const InputDecoration(
-                      labelText: 'Link to Project Profile (optional)',
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text('Not linked to any project profile'),
+                  LayoutBuilder(builder: (context, constraints) {
+                    final isWide = constraints.maxWidth > 650;
+                    final invoiceDetailsCard = SectionCard(
+                    title: 'Invoice details',
+                    child: Column(children: [
+                      TField(
+                        label: 'Invoice number',
+                        controller: _number,
+                        onChanged: (v) => _inv.invoiceNumber = v,
                       ),
-                      ..._projects.map(
-                        (p) => DropdownMenuItem<int?>(
-                          value: p.id,
-                          child: Text(p.name),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<int?>(
+                        initialValue: _inv.projectId,
+                        decoration: const InputDecoration(
+                          labelText: 'Link to Project Profile (optional)',
+                          isDense: true,
                         ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Not linked to any project profile'),
+                          ),
+                          ..._projects.map((p) => DropdownMenuItem<int?>(
+                                value: p.id,
+                                child: Text(p.name),
+                              )),
+                          if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
+                            DropdownMenuItem<int?>(
+                              value: _inv.projectId,
+                              child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project Profile (Loading...)'),
+                            ),
+                        ],
+                        onChanged: (pId) {
+                          setState(() {
+                            _inv.projectId = pId;
+                            if (pId != null) {
+                              final match = _projects.where((proj) => proj.id == pId);
+                              if (match.isNotEmpty) {
+                                _project.text = match.first.name;
+                                _inv.project = match.first.name;
+                              }
+                            }
+                          });
+                        },
                       ),
-                      if (_inv.projectId != null &&
-                          !_projects.any((p) => p.id == _inv.projectId))
-                        DropdownMenuItem<int?>(
-                          value: _inv.projectId,
-                          child: Text(
-                            _inv.project.isNotEmpty
-                                ? _inv.project
-                                : 'Project Profile (Loading...)',
+                      const SizedBox(height: 12),
+                      TField(
+                        label: 'Project Name',
+                        controller: _project,
+                        onChanged: (v) => _inv.project = v,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                          child: DateField(
+                            label: 'Issue date',
+                            value: _inv.issueDate,
+                            onChanged: (d) =>
+                                setState(() => _inv.issueDate = d),
                           ),
                         ),
-                    ],
-                    onChanged: (pId) {
-                      setState(() {
-                        _inv.projectId = pId;
-                        if (pId != null) {
-                          final match = _projects.where(
-                            (proj) => proj.id == pId,
-                          );
-                          if (match.isNotEmpty) {
-                            _project.text = match.first.name;
-                            _inv.project = match.first.name;
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DateField(
+                            label: 'Due date',
+                            // Invoice.dueDate defaults to issueDate+15d in constructor
+                            value: _inv.dueDate,
+                            onChanged: (d) =>
+                                setState(() => _inv.dueDate = d),
+                          ),
+                        ),
+                      ]),
+                    ]),
+                  );
+                    final billToCard = SectionCard(
+                    title: 'Bill to',
+                    child: Column(children: [
+                      DropdownButtonFormField<Client?>(
+                        initialValue: _selectedClient,
+                        decoration: const InputDecoration(
+                          labelText: 'Select client profile (optional)',
+                          isDense: true,
+                        ),
+                        items: [
+                          const DropdownMenuItem<Client?>(
+                            value: null,
+                            child: Text('Custom client / Enter details manually'),
+                          ),
+                          ..._clients.map((c) => DropdownMenuItem<Client?>(
+                                value: c,
+                                child: Text('${c.name} (${c.contactName})'),
+                              )),
+                          if (_selectedClient != null && !_clients.any((c) => c.id == _selectedClient!.id))
+                            DropdownMenuItem<Client?>(
+                              value: _selectedClient,
+                              child: Text('${_selectedClient!.name} (Loading...)'),
+                            ),
+                        ],
+                        onChanged: (c) {
+                          setState(() {
+                            _selectedClient = c;
+                            if (c != null) {
+                              _clientName.text = c.name;
+                              _clientEmail.text = c.email;
+                              _clientAddr.text = c.address;
+                              _inv.clientName = c.name;
+                              _inv.clientEmail = c.email;
+                              _inv.clientAddress = c.address;
+                            }
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      TField(
+                        label: 'Client name',
+                        controller: _clientName,
+                        onChanged: (v) {
+                          _inv.clientName = v;
+                          if (_selectedClient != null && _selectedClient!.name != v) {
+                            setState(() => _selectedClient = null);
                           }
-                        }
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TField(
-                    label: 'Project Name',
-                    controller: _project,
-                    onChanged: (v) => _inv.project = v,
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DateField(
-                          label: 'Issue date',
-                          value: _inv.issueDate,
-                          onChanged: (d) => setState(() => _inv.issueDate = d),
-                        ),
+                        },
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DateField(
-                          label: 'Due date',
-                          // Invoice.dueDate defaults to issueDate+15d in constructor
-                          value: _inv.dueDate,
-                          onChanged: (d) => setState(() => _inv.dueDate = d),
-                        ),
+                      const SizedBox(height: 12),
+                      TField(
+                        label: 'Email',
+                        controller: _clientEmail,
+                        keyboard: TextInputType.emailAddress,
+                        onChanged: (v) {
+                          _inv.clientEmail = v;
+                          if (_selectedClient != null && _selectedClient!.email != v) {
+                            setState(() => _selectedClient = null);
+                          }
+                        },
                       ),
+                      const SizedBox(height: 12),
+                      TField(
+                        label: 'Address',
+                        controller: _clientAddr,
+                        lines: 2,
+                        onChanged: (v) {
+                          _inv.clientAddress = v;
+                          if (_selectedClient != null && _selectedClient!.address != v) {
+                            setState(() => _selectedClient = null);
+                          }
+                        },
+                      ),
+                    ]),
+                  );
+                    return isWide
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: invoiceDetailsCard),
+                              const SizedBox(width: 16),
+                              Expanded(child: billToCard),
+                            ],
+                          )
+                        : Column(
+                            children: [
+                              invoiceDetailsCard,
+                              const SizedBox(height: 16),
+                              billToCard,
+                            ],
+                          );
+                  }),
+                  const SizedBox(height: 16),
+                  LineItemsSection(
+                    isCustomTable: _inv.isCustomTable,
+                    onModeChanged: (val) => setState(() {
+                      _inv.isCustomTable = val;
+                      if (val) _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true);
+                    }),
+                    getAllTables: () => [
+                      _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true),
+                      ...?_inv.additionalTables,
                     ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            SectionCard(
-              title: 'Bill to',
-              child: Column(
-                children: [
-                  DropdownButtonFormField<Client?>(
-                    initialValue: _selectedClient,
-                    decoration: const InputDecoration(
-                      labelText: 'Select client profile (optional)',
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem<Client?>(
-                        value: null,
-                        child: Text('Custom client / Enter details manually'),
-                      ),
-                      ..._clients.map(
-                        (c) => DropdownMenuItem<Client?>(
-                          value: c,
-                          child: Text('${c.name} (${c.contactName})'),
-                        ),
-                      ),
-                      if (_selectedClient != null &&
-                          !_clients.any((c) => c.id == _selectedClient!.id))
-                        DropdownMenuItem<Client?>(
-                          value: _selectedClient,
-                          child: Text('${_selectedClient!.name} (Loading...)'),
-                        ),
-                    ],
-                    onChanged: (c) {
-                      setState(() {
-                        _selectedClient = c;
-                        if (c != null) {
-                          _clientName.text = c.name;
-                          _clientEmail.text = c.email;
-                          _clientAddr.text = c.address;
-                          _inv.clientName = c.name;
-                          _inv.clientEmail = c.email;
-                          _inv.clientAddress = c.address;
-                        }
-                      });
-                    },
+                    onTablesChanged: (list) => setState(() {
+                      _inv.customTable = list.first;
+                      _inv.additionalTables = list.length > 1 ? list.sublist(1) : null;
+                    }),
+                    items: _inv.items,
+                    onChanged: () => setState(() {}),
                   ),
                   const SizedBox(height: 16),
-                  TField(
-                    label: 'Client name',
-                    controller: _clientName,
-                    onChanged: (v) {
-                      _inv.clientName = v;
-                      if (_selectedClient != null &&
-                          _selectedClient!.name != v) {
-                        setState(() => _selectedClient = null);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TField(
-                    label: 'Email',
-                    controller: _clientEmail,
-                    keyboard: TextInputType.emailAddress,
-                    onChanged: (v) {
-                      _inv.clientEmail = v;
-                      if (_selectedClient != null &&
-                          _selectedClient!.email != v) {
-                        setState(() => _selectedClient = null);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TField(
-                    label: 'Address',
-                    controller: _clientAddr,
-                    lines: 2,
-                    onChanged: (v) {
-                      _inv.clientAddress = v;
-                      if (_selectedClient != null &&
-                          _selectedClient!.address != v) {
-                        setState(() => _selectedClient = null);
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            LineItemsSection(
-              isCustomTable: _inv.isCustomTable,
-              onModeChanged: (val) => setState(() {
-                _inv.isCustomTable = val;
-                if (val) _inv.customTable ??= CustomTable.defaultTable();
-              }),
-              getAllTables: () => [
-                _inv.customTable ??= CustomTable.defaultTable(),
-                ...?_inv.additionalTables,
-              ],
-              onTablesChanged: (list) => setState(() {
-                _inv.customTable = list.first;
-                _inv.additionalTables = list.length > 1
-                    ? list.sublist(1)
-                    : null;
-              }),
-              items: _inv.items,
-              onChanged: () => setState(() {}),
-            ),
-            const SizedBox(height: 16),
-            SectionCard(
-              title: 'Notes, terms & tax',
-              child: Column(
-                children: [
-                  TField(
-                    label: 'Payment terms',
-                    controller: _paymentTerms,
-                    lines: 3,
-                    onChanged: (v) => _inv.paymentTerms = v,
-                  ),
+                  SectionCard(
+                    title: 'Notes, terms & tax',
+                    child: Column(children: [
+                      TField(
+                        label: 'Payment terms',
+                        controller: _paymentTerms,
+                        lines: 3,
+                        onChanged: (v) => _inv.paymentTerms = v,
+                      ),
 
-                  const SizedBox(height: 12),
-                  TField(
-                    label: 'General notes',
-                    controller: _notes,
-                    lines: 2,
-                    onChanged: (v) => _inv.notes = v,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Tax %',
-                          controller: _tax,
-                          keyboard: TextInputType.number,
-                          onChanged: (v) => setState(() {
-                            _inv.taxPercent = double.tryParse(v) ?? 0;
-                            if (_inv.retentionPercent > 0) {
-                              _inv.retentionAmount =
-                                  _inv.total * (_inv.retentionPercent / 100);
-                            }
-                          }),
-                        ),
+                      const SizedBox(height: 12),
+                      TField(
+                        label: 'General notes',
+                        controller: _notes,
+                        lines: 2,
+                        onChanged: (v) => _inv.notes = v,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Shipping Charges',
-                          controller: _shipping,
-                          keyboard: TextInputType.number,
-                          onChanged: (v) => setState(() {
-                            _inv.shippingCharges = double.tryParse(v) ?? 0;
-                            if (_inv.retentionPercent > 0) {
-                              _inv.retentionAmount =
-                                  _inv.total * (_inv.retentionPercent / 100);
-                            }
-                          }),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: TField(
-                          label: 'Discount',
-                          controller: _discount,
-                          keyboard: TextInputType.number,
-                          onChanged: (v) => setState(() {
-                            _inv.discountValue = double.tryParse(v) ?? 0;
-                            if (_inv.retentionPercent > 0) {
-                              _inv.retentionAmount =
-                                  _inv.total * (_inv.retentionPercent / 100);
-                            }
-                          }),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<bool>(
-                          initialValue: _inv.discountIsPercent,
-                          decoration: const InputDecoration(
-                            labelText: 'Type',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                          ),
-                          items: [
-                            const DropdownMenuItem(
-                              value: true,
-                              child: Text('%'),
-                            ),
-                            DropdownMenuItem(
-                              value: false,
-                              child: Text(_org?.currency ?? '₹'),
-                            ),
-                          ],
-                          onChanged: (v) {
-                            if (v == null) return;
-                            setState(() {
-                              _inv.discountIsPercent = v;
+                      const SizedBox(height: 16),
+                      Row(children: [
+                        Expanded(
+                          child: TField(
+                            label: 'Tax %',
+                            controller: _tax,
+                            keyboard: TextInputType.number,
+                            onChanged: (v) => setState(() {
+                              _inv.taxPercent = double.tryParse(v) ?? 0;
                               if (_inv.retentionPercent > 0) {
-                                _inv.retentionAmount =
-                                    _inv.total * (_inv.retentionPercent / 100);
+                                _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
+                              }
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TField(
+                            label: 'Shipping Charges',
+                            controller: _shipping,
+                            keyboard: TextInputType.number,
+                            onChanged: (v) => setState(() {
+                              _inv.shippingCharges = double.tryParse(v) ?? 0;
+                              if (_inv.retentionPercent > 0) {
+                                _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
+                              }
+                            }),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                          flex: 2,
+                          child: TField(
+                            label: 'Discount',
+                            controller: _discount,
+                            keyboard: TextInputType.number,
+                            onChanged: (v) => setState(() {
+                              _inv.discountValue = double.tryParse(v) ?? 0;
+                              if (_inv.retentionPercent > 0) {
+                                _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
+                              }
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<bool>(
+                            initialValue: _inv.discountIsPercent,
+                            decoration: const InputDecoration(
+                              labelText: 'Type',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            ),
+                            items: [
+                              const DropdownMenuItem(value: true, child: Text('%')),
+                              DropdownMenuItem(value: false, child: Text(_org?.currency ?? '₹')),
+                            ],
+                            onChanged: (v) {
+                              if (v == null) return;
+                              setState(() {
+                                _inv.discountIsPercent = v;
+                                if (_inv.retentionPercent > 0) {
+                                  _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                          child: TField(
+                            label: 'Adjustment',
+                            controller: _adjustment,
+                            keyboard: const TextInputType.numberWithOptions(signed: true, decimal: true),
+                            onChanged: (v) => setState(() {
+                              _inv.adjustment = double.tryParse(v) ?? 0;
+                              if (_inv.retentionPercent > 0) {
+                                _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
+                              }
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TField(
+                            label: 'Round Off',
+                            controller: _roundOff,
+                            keyboard: const TextInputType.numberWithOptions(signed: true, decimal: true),
+                            onChanged: (v) => setState(() {
+                              _inv.roundOff = double.tryParse(v) ?? 0;
+                              if (_inv.retentionPercent > 0) {
+                                _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
+                              }
+                            }),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 16),
+                      // Retention Configuration Panel
+                      DropdownButtonFormField<double>(
+                        initialValue: _inv.retentionPercent,
+                        decoration: const InputDecoration(
+                          labelText: 'Retention Deduct %',
+                          border: OutlineInputBorder(),
+                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        items: () {
+                          final List<double> opts = [0.0, 5.0, 10.0, 15.0];
+                          if (!opts.contains(_inv.retentionPercent)) {
+                            opts.add(_inv.retentionPercent);
+                          }
+                          opts.sort();
+                          return opts.map((val) => DropdownMenuItem(
+                            value: val,
+                            child: Text(val == 0.0 ? 'No Retention (0%)' : '${val.toStringAsFixed(2)}% Retention'),
+                          )).toList();
+                        }(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() {
+                              _inv.retentionPercent = val;
+                              _inv.retentionAmount = _inv.total * (val / 100);
+                              _inv.balanceDue = _inv.total - _inv.retentionAmount;
+                              if (val > 0 && _inv.retentionReleaseDate == null) {
+                                _inv.retentionReleaseDate = _inv.issueDate.add(const Duration(days: 365));
                               }
                             });
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Adjustment',
-                          controller: _adjustment,
-                          keyboard: const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          ),
-                          onChanged: (v) => setState(() {
-                            _inv.adjustment = double.tryParse(v) ?? 0;
-                            if (_inv.retentionPercent > 0) {
-                              _inv.retentionAmount =
-                                  _inv.total * (_inv.retentionPercent / 100);
-                            }
-                          }),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Round Off',
-                          controller: _roundOff,
-                          keyboard: const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          ),
-                          onChanged: (v) => setState(() {
-                            _inv.roundOff = double.tryParse(v) ?? 0;
-                            if (_inv.retentionPercent > 0) {
-                              _inv.retentionAmount =
-                                  _inv.total * (_inv.retentionPercent / 100);
-                            }
-                          }),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  // Retention Configuration Panel
-                  DropdownButtonFormField<double>(
-                    initialValue: _inv.retentionPercent,
-                    decoration: const InputDecoration(
-                      labelText: 'Retention Deduct %',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                    ),
-                    items: () {
-                      final List<double> opts = [0.0, 5.0, 10.0, 15.0];
-                      if (!opts.contains(_inv.retentionPercent)) {
-                        opts.add(_inv.retentionPercent);
-                      }
-                      opts.sort();
-                      return opts
-                          .map(
-                            (val) => DropdownMenuItem(
-                              value: val,
-                              child: Text(
-                                val == 0.0
-                                    ? 'No Retention (0%)'
-                                    : '${val.toStringAsFixed(2)}% Retention',
-                              ),
-                            ),
-                          )
-                          .toList();
-                    }(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() {
-                          _inv.retentionPercent = val;
-                          _inv.retentionAmount = _inv.total * (val / 100);
-                          _inv.balanceDue = _inv.total - _inv.retentionAmount;
-                          if (val > 0 && _inv.retentionReleaseDate == null) {
-                            _inv.retentionReleaseDate = _inv.issueDate.add(
-                              const Duration(days: 365),
-                            );
                           }
-                        });
-                      }
-                    },
-                  ),
-                  if (_inv.retentionPercent > 0) ...[
-                    const SizedBox(height: 12),
-                    InkWell(
-                      onTap: () async {
-                        final d = await showDatePicker(
-                          context: context,
-                          initialDate:
-                              _inv.retentionReleaseDate ??
-                              DateTime.now().add(const Duration(days: 365)),
-                          firstDate: DateTime.now().subtract(
-                            const Duration(days: 365),
-                          ),
-                          lastDate: DateTime.now().add(
-                            const Duration(days: 1825),
-                          ),
-                        );
-                        if (d != null) {
-                          setState(() {
-                            _inv.retentionReleaseDate = d;
-                          });
-                        }
-                      },
-                      child: InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'Retention Release Date',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                        ),
-                        child: Text(
-                          _inv.retentionReleaseDate == null
-                              ? 'Pick Date'
-                              : DateFormat(
-                                  'yyyy-MM-dd',
-                                ).format(_inv.retentionReleaseDate!),
-                        ),
+                        },
                       ),
-                    ),
+                      if (_inv.retentionPercent > 0) ...[
+                        const SizedBox(height: 12),
+                        InkWell(
+                          onTap: () async {
+                            final d = await showDatePicker(
+                              context: context,
+                              initialDate: _inv.retentionReleaseDate ?? DateTime.now().add(const Duration(days: 365)),
+                              firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                              lastDate: DateTime.now().add(const Duration(days: 1825)),
+                            );
+                            if (d != null) {
+                              setState(() {
+                                _inv.retentionReleaseDate = d;
+                              });
+                            }
+                          },
+                          child: InputDecorator(
+                            decoration: const InputDecoration(
+                              labelText: 'Retention Release Date',
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            ),
+                            child: Text(
+                              _inv.retentionReleaseDate == null
+                                  ? 'Pick Date'
+                                  : DateFormat('yyyy-MM-dd').format(_inv.retentionReleaseDate!),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ]),
+                  ),
+                  if (_storageKey != null) ...[
+                    const SizedBox(height: 16),
+                    _StorageInfo(storageKey: _storageKey!),
                   ],
                 ],
               ),
             ),
-            if (_storageKey != null) ...[
-              const SizedBox(height: 16),
-              _StorageInfo(storageKey: _storageKey!),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
+          );
+        }
 }
 
 const _invoiceStatuses = [
@@ -866,34 +798,28 @@ class _StorageInfo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      child: Row(
-        children: [
-          Icon(Icons.cloud_done_outlined, size: 18, color: AppTheme.success),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Stored in Oracle Object Storage',
+      child: Row(children: [
+        Icon(Icons.cloud_done_outlined, size: 18, color: AppTheme.success),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Stored in Oracle Object Storage',
                   style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.success,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  storageKey,
-                  style: TextStyle(fontSize: 11, color: AppTheme.muted),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.success)),
+              const SizedBox(height: 2),
+              Text(storageKey,
+                  style: TextStyle(
+                      fontSize: 11, color: AppTheme.muted),
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+                  overflow: TextOverflow.ellipsis),
+            ],
           ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 }

@@ -259,8 +259,8 @@ async def save_expense(db: TursoPipelineClient, org_id: int, project_id: int, pa
     return await verify_child(db, org_id, "project_expenses", int(expense_id))
 
 
-def _numeric_cell(row: list[str], col_index: int | None) -> float:
-    if col_index is None or col_index < 0 or col_index >= len(row):
+def _numeric_cell(row: list[str], col_index: int) -> float:
+    if col_index < 0 or col_index >= len(row):
         return 0.0
     cleaned = re.sub(r"[^0-9.-]", "", row[col_index])
     try:
@@ -278,14 +278,15 @@ def _has_auto_amount(table: CustomTablePayload) -> bool:
 
 
 def _table_subtotal(table: CustomTablePayload) -> float:
+    if table.amount_column_index is None or not (0 <= table.amount_column_index < len(table.headers)):
+        return 0.0
+    auto_amount = _has_auto_amount(table)
     subtotal = 0.0
-    if table.amount_column_index is not None and 0 <= table.amount_column_index < len(table.headers):
-        auto_amount = _has_auto_amount(table)
-        for row in table.rows:
-            if auto_amount:
-                subtotal += _numeric_cell(row, table.quantity_column_index) * _numeric_cell(row, table.rate_column_index)
-            else:
-                subtotal += _numeric_cell(row, table.amount_column_index)
+    for row in table.rows:
+        if auto_amount:
+            subtotal += _numeric_cell(row, table.quantity_column_index) * _numeric_cell(row, table.rate_column_index)
+        elif len(row) > table.amount_column_index:
+            subtotal += _numeric_cell(row, table.amount_column_index)
     return subtotal
 
 
@@ -294,11 +295,14 @@ def _table_to_dict(table: CustomTablePayload) -> dict[str, Any]:
         "headers": table.headers,
         "rows": table.rows,
         "amountColumnIndex": table.amount_column_index,
+        "quantityColumnIndex": table.quantity_column_index,
+        "rateColumnIndex": table.rate_column_index,
         "columnWidths": table.column_widths,
         "rowHeights": table.row_heights,
         "label": table.label,
         "showSubtotal": table.show_subtotal,
         "showTotal": table.show_total,
+        "boxedTotal": table.boxed_total,
     }
 
 

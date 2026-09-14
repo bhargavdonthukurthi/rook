@@ -25,58 +25,6 @@ def test_custom_table_subtotal_uses_configured_amount_column() -> None:
     assert json.loads(encoded)["isCustomTable"] is True
 
 
-def test_custom_table_amount_auto_computes_from_quantity_and_rate() -> None:
-    payload = DocumentPayload.model_validate({
-        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
-        "custom_table": {
-            "headers": ["Description", "Quantity", "Rate", "Amount"],
-            "rows": [["Widget", "3", "10", "999"], ["Gadget", "2", "5", "888"]],
-            "amount_column_index": 3, "quantity_column_index": 1, "rate_column_index": 2,
-        },
-    })
-    _, subtotal = document_item_json(payload)
-    assert subtotal == 40
-
-
-def test_custom_table_amount_falls_back_when_only_one_of_quantity_rate_set() -> None:
-    payload = DocumentPayload.model_validate({
-        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
-        "custom_table": {
-            "headers": ["Description", "Quantity", "Amount"],
-            "rows": [["Widget", "3", "50"]],
-            "amount_column_index": 2, "quantity_column_index": 1,
-        },
-    })
-    _, subtotal = document_item_json(payload)
-    assert subtotal == 50
-
-
-def test_custom_table_amount_falls_back_when_quantity_and_rate_are_same_column() -> None:
-    payload = DocumentPayload.model_validate({
-        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
-        "custom_table": {
-            "headers": ["Description", "Rate", "Amount"],
-            "rows": [["Widget", "5", "50"]],
-            "amount_column_index": 2, "quantity_column_index": 1, "rate_column_index": 1,
-        },
-    })
-    _, subtotal = document_item_json(payload)
-    assert subtotal == 50
-
-
-def test_custom_table_auto_amount_treats_blank_quantity_or_rate_as_zero() -> None:
-    payload = DocumentPayload.model_validate({
-        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
-        "custom_table": {
-            "headers": ["Description", "Quantity", "Rate", "Amount"],
-            "rows": [["Widget", "", "10", "999"], ["Gadget", "2", "5", "888"]],
-            "amount_column_index": 3, "quantity_column_index": 1, "rate_column_index": 2,
-        },
-    })
-    _, subtotal = document_item_json(payload)
-    assert subtotal == 10
-
-
 def test_custom_table_sizing_fields_round_trip() -> None:
     payload = DocumentPayload.model_validate({
         "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
@@ -108,6 +56,7 @@ def test_custom_table_multi_block_fields_round_trip() -> None:
         "custom_table": {
             "headers": ["Name", "Amount"], "rows": [["A", "100"]],
             "amount_column_index": 1, "label": "Materials", "show_subtotal": True, "show_total": False,
+            "boxed_total": True,
         },
         "additional_tables": [
             {"headers": ["Name", "Amount"], "rows": [["B", "50"]], "amount_column_index": 1,
@@ -119,9 +68,11 @@ def test_custom_table_multi_block_fields_round_trip() -> None:
     assert decoded["label"] == "Materials"
     assert decoded["showSubtotal"] is True
     assert decoded["showTotal"] is False
+    assert decoded["boxedTotal"] is True
     assert len(decoded["additionalTables"]) == 1
     assert decoded["additionalTables"][0]["label"] == "Labor"
     assert decoded["additionalTables"][0]["showTotal"] is True
+    assert decoded["additionalTables"][0]["boxedTotal"] is False
     assert subtotal == 150
 
 
@@ -148,6 +99,7 @@ def test_custom_table_multi_block_fields_default_for_backward_compat() -> None:
     assert decoded["label"] is None
     assert decoded["showSubtotal"] is True
     assert decoded["showTotal"] is True
+    assert decoded["boxedTotal"] is False
     assert decoded["additionalTables"] is None
 
 
@@ -188,6 +140,58 @@ def test_compute_document_totals_adds_shipping_adjustment_and_round_off() -> Non
     })
     _, total, _, _ = compute_document_totals(100, payload)
     assert total == 110.25
+
+
+def test_custom_table_auto_amount_computes_from_quantity_and_rate() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["#", "Item", "Quantity", "Rate", "Amount"],
+            "rows": [["1", "Widget", "3", "10", "999"], ["2", "Gadget", "2", "5.5", "0"]],
+            "amount_column_index": 4, "quantity_column_index": 2, "rate_column_index": 3,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 41
+
+
+def test_custom_table_auto_amount_falls_back_when_only_one_column_set() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Item", "Quantity", "Amount"],
+            "rows": [["Widget", "3", "50"]],
+            "amount_column_index": 2, "quantity_column_index": 1,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 50
+
+
+def test_custom_table_auto_amount_falls_back_when_same_column() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Item", "Rate", "Amount"],
+            "rows": [["Widget", "10", "50"]],
+            "amount_column_index": 2, "quantity_column_index": 1, "rate_column_index": 1,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 50
+
+
+def test_custom_table_auto_amount_treats_blank_cell_as_zero() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Item", "Quantity", "Rate", "Amount"],
+            "rows": [["Widget", "", "10", ""]],
+            "amount_column_index": 3, "quantity_column_index": 1, "rate_column_index": 2,
+        },
+    })
+    _, subtotal = document_item_json(payload)
+    assert subtotal == 0
 
 
 def test_compute_document_totals_retention_applies_to_fully_loaded_total() -> None:

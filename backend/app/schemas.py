@@ -137,6 +137,7 @@ class CustomTablePayload(APIModel):
     label: str | None = None
     show_subtotal: bool = True
     show_total: bool = True
+    boxed_total: bool = False
 
 
 class DocumentPayload(APIModel):
