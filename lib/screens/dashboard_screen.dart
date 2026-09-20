@@ -3,8 +3,16 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/app_card.dart';
+import '../widgets/mobile/entity_list_tile.dart';
+import '../widgets/mobile/status_chip.dart';
 import 'home_shell.dart' show HomeShellController;
+import 'invoice_detail_screen.dart';
+import 'invoice_form_screen.dart';
+import 'quote_detail_screen.dart';
+import 'quote_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -39,7 +47,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _error = null;
     });
     try {
-      final org = await Database.getOrganization();
+      final orgFuture = Database.getOrganization();
+      final dashFuture = Database.getDashboard();
+      final results = await Future.wait([orgFuture, dashFuture]);
+      final org = results[0] as Organization?;
+      final dashboard = results[1] as Map<String, dynamic>;
 
       List<Document> recentDocs = [];
       double monthBilling = 0;
@@ -51,30 +63,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
       double totalInvoiced = 0;
 
       if (org != null) {
-        final invoices = await Database.listDocuments('invoice');
-        final quotes = await Database.listDocuments('quote');
-        retentionAlerts = await Database.getUpcomingRetentions();
-        totalExpenses = await Database.getTotalExpenses();
-        projectsProfit = await Database.getProjectsProfitabilitySummary();
+        final rawRecent = (dashboard['recent_documents'] as List<dynamic>?) ?? [];
+        recentDocs = rawRecent.map((r) => Document.fromRow(Map<String, dynamic>.from(r as Map))).take(4).toList();
 
-        // Combine and sort by createdAt
-        final allDocs = [...invoices, ...quotes]
-          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-        recentDocs = allDocs.take(4).toList();
+        final rawRetentions = (dashboard['upcoming_retentions'] as List<dynamic>?) ?? [];
+        retentionAlerts = rawRetentions.map((r) => Document.fromRow(Map<String, dynamic>.from(r as Map))).toList();
 
-        final now = DateTime.now();
-        final currentMonthInvoices = invoices.where((d) =>
-            d.createdAt.year == now.year && d.createdAt.month == now.month);
-        monthBilling = currentMonthInvoices.fold<double>(
-            0.0, (sum, d) => sum + d.total);
+        final rawProfit = (dashboard['projects_profitability'] as List<dynamic>?) ?? [];
+        projectsProfit = rawProfit.map((r) => Map<String, dynamic>.from(r as Map)).toList();
 
-        // Calculate aggregates:
-        final finalizedInvoices = invoices.where((d) => d.status != DocumentStatus.draft);
-        totalInvoiced = finalizedInvoices.fold<double>(0.0, (sum, d) => sum + d.total);
-        totalOutstanding = finalizedInvoices.fold<double>(0.0, (sum, d) => sum + d.balanceDue);
-        totalRetentionLocked = finalizedInvoices
-            .where((d) => d.status == DocumentStatus.paidRetention && d.retentionStatus == 'held')
-            .fold<double>(0.0, (sum, d) => sum + d.retentionAmount);
+        totalExpenses = ((dashboard['total_expenses'] as num?) ?? 0).toDouble();
+        monthBilling = ((dashboard['month_billing'] as num?) ?? 0).toDouble();
+        totalInvoiced = ((dashboard['total_invoiced'] as num?) ?? 0).toDouble();
+        totalOutstanding = ((dashboard['total_outstanding'] as num?) ?? 0).toDouble();
+        totalRetentionLocked = ((dashboard['total_retention_locked'] as num?) ?? 0).toDouble();
       }
 
       if (!mounted) return;
@@ -123,6 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ModulePage(
       title: 'Command Center',
       subtitle: '$dateString · Business Health Summary',
+      mobileBody: _buildMobileDashboard(context),
       actions: [
         if (hasOrg)
           OutlinedButton.icon(
@@ -233,6 +236,569 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 }),
               ],
             ),
+    );
+  }
+
+  Widget _buildMobileDashboard(BuildContext context) {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 3),
+      );
+    }
+
+    final currency = _org?.currency ?? '₹';
+    final hasOrg = _org?.isSetup ?? false;
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      color: AppTheme.accent,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+        children: [
+          if (_error != null) ...[
+            _ErrorBanner(error: _error!, onRetry: _load),
+            const SizedBox(height: AppSpace.md),
+          ],
+
+          if (!hasOrg) ...[
+            _OrgEmptyState(onSetup: _editOrg),
+            const SizedBox(height: AppSpace.lg),
+          ] else ...[
+            _MobileOrgHeader(org: _org!, onEdit: _editOrg),
+            const SizedBox(height: AppSpace.lg),
+          ],
+
+          _RetentionAlertsStrip(alerts: _retentionAlerts, currencySymbol: currency),
+
+          _MobileMetricGrid(
+            totalInvoiced: _totalInvoiced,
+            totalOutstanding: _totalOutstanding,
+            monthBilling: _monthBilling,
+            totalRetentionLocked: _totalRetentionLocked,
+            currencySymbol: currency,
+          ),
+          const SizedBox(height: AppSpace.xl),
+
+          _MobileQuickActions(
+            onNewInvoice: () async {
+              final changed = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(builder: (_) => const InvoiceFormScreen(), fullscreenDialog: true),
+              );
+              if (changed == true) _load();
+            },
+            onNewQuote: () async {
+              final changed = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(builder: (_) => const QuoteFormScreen(), fullscreenDialog: true),
+              );
+              if (changed == true) _load();
+            },
+            onOpenPayments: () => HomeShellController.of(context)?.selectModule('payments'),
+            onOpenClients: () => HomeShellController.of(context)?.selectModule('clients'),
+          ),
+          const SizedBox(height: AppSpace.xl),
+
+          _MobileGoalCard(
+            monthBilling: _monthBilling,
+            target: _billingTarget,
+            currencySymbol: currency,
+          ),
+          const SizedBox(height: AppSpace.xl),
+
+          _MobileRecentActivity(
+            documents: _recentDocs,
+            currencySymbol: currency,
+            onViewAll: () => HomeShellController.of(context)?.selectModule('invoices'),
+            onSelectDoc: (doc) async {
+              if (doc.kind == 'quote') {
+                final changed = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(builder: (_) => QuoteDetailScreen(doc: doc)),
+                );
+                if (changed == true) _load();
+              } else {
+                final changed = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(builder: (_) => InvoiceDetailScreen(doc: doc)),
+                );
+                if (changed == true) _load();
+              }
+            },
+          ),
+          const SizedBox(height: AppMobile.scrollBottomClearanceWithFab),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileOrgHeader extends StatelessWidget {
+  final Organization org;
+  final VoidCallback onEdit;
+  const _MobileOrgHeader({required this.org, required this.onEdit});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppTheme.accent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              org.name.isNotEmpty ? org.name[0].toUpperCase() : 'R',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.accent,
+              ),
+            ),
+          ),
+          const SizedBox(width: AppSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  org.name.isNotEmpty ? org.name : 'My Organization',
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  org.businessType.toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                    color: AppTheme.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 20),
+            tooltip: 'Edit Org Details',
+            onPressed: onEdit,
+            color: AppTheme.muted,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileMetricGrid extends StatelessWidget {
+  final double totalInvoiced;
+  final double totalOutstanding;
+  final double monthBilling;
+  final double totalRetentionLocked;
+  final String currencySymbol;
+
+  const _MobileMetricGrid({
+    required this.totalInvoiced,
+    required this.totalOutstanding,
+    required this.monthBilling,
+    required this.totalRetentionLocked,
+    required this.currencySymbol,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.compactCurrency(symbol: currencySymbol, decimalDigits: 1);
+
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 2,
+      crossAxisSpacing: 12,
+      mainAxisSpacing: 12,
+      childAspectRatio: 1.35,
+      children: [
+        _MobileMetricCard(
+          label: 'Total Invoiced',
+          value: numFmt.format(totalInvoiced),
+          icon: Icons.receipt_long_outlined,
+          color: AppTheme.accent,
+        ),
+        _MobileMetricCard(
+          label: 'Outstanding',
+          value: numFmt.format(totalOutstanding),
+          icon: Icons.pending_actions_outlined,
+          color: totalOutstanding > 0 ? AppTheme.warning : AppTheme.success,
+        ),
+        _MobileMetricCard(
+          label: 'This Month',
+          value: numFmt.format(monthBilling),
+          icon: Icons.trending_up_outlined,
+          color: AppTheme.success,
+        ),
+        _MobileMetricCard(
+          label: 'Retention Locked',
+          value: numFmt.format(totalRetentionLocked),
+          icon: Icons.lock_clock_outlined,
+          color: const Color(0xFF8B5CF6),
+        ),
+      ],
+    );
+  }
+}
+
+class _MobileMetricCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _MobileMetricCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.muted,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 14, color: color),
+              ),
+            ],
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileQuickActions extends StatelessWidget {
+  final VoidCallback onNewInvoice;
+  final VoidCallback onNewQuote;
+  final VoidCallback onOpenPayments;
+  final VoidCallback onOpenClients;
+
+  const _MobileQuickActions({
+    required this.onNewInvoice,
+    required this.onNewQuote,
+    required this.onOpenPayments,
+    required this.onOpenClients,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm, vertical: AppSpace.md),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _QuickActionButton(
+            icon: Icons.add_circle_outline,
+            label: '+ Invoice',
+            color: AppTheme.accent,
+            onTap: onNewInvoice,
+          ),
+          _QuickActionButton(
+            icon: Icons.request_quote_outlined,
+            label: '+ Quote',
+            color: const Color(0xFF0284C7),
+            onTap: onNewQuote,
+          ),
+          _QuickActionButton(
+            icon: Icons.payments_outlined,
+            label: 'Payments',
+            color: AppTheme.success,
+            onTap: onOpenPayments,
+          ),
+          _QuickActionButton(
+            icon: Icons.handshake_outlined,
+            label: 'Clients',
+            color: const Color(0xFF7C3AED),
+            onTap: onOpenClients,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _QuickActionButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.12),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 22, color: color),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileGoalCard extends StatelessWidget {
+  final double monthBilling;
+  final double target;
+  final String currencySymbol;
+
+  const _MobileGoalCard({
+    required this.monthBilling,
+    required this.target,
+    required this.currencySymbol,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 0);
+    final pct = target > 0 ? (monthBilling / target).clamp(0.0, 1.0) : 0.0;
+    final pctInt = (pct * 100).toInt();
+
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'MONTHLY BILLING TARGET',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                  color: AppTheme.muted,
+                ),
+              ),
+              Text(
+                '$pctInt%',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: pct >= 1.0 ? AppTheme.success : AppTheme.accent,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: pct,
+              minHeight: 8,
+              backgroundColor: AppTheme.border,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                pct >= 1.0 ? AppTheme.success : AppTheme.accent,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                numFmt.format(monthBilling),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'Target: ${numFmt.format(target)}',
+                style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileRecentActivity extends StatelessWidget {
+  final List<Document> documents;
+  final String currencySymbol;
+  final VoidCallback onViewAll;
+  final ValueChanged<Document> onSelectDoc;
+
+  const _MobileRecentActivity({
+    required this.documents,
+    required this.currencySymbol,
+    required this.onViewAll,
+    required this.onSelectDoc,
+  });
+
+  AppTone _statusToTone(DocumentStatus status) {
+    switch (status) {
+      case DocumentStatus.paid:
+      case DocumentStatus.approved:
+        return AppTone.success;
+      case DocumentStatus.pendingApproval:
+      case DocumentStatus.partiallyPaid:
+        return AppTone.warning;
+      case DocumentStatus.overdue:
+        return AppTone.danger;
+      case DocumentStatus.open:
+        return AppTone.info;
+      case DocumentStatus.draft:
+      case DocumentStatus.paidRetention:
+        return AppTone.neutral;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    final dateFmt = DateFormat('MMM d');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'RECENT ACTIVITY',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.8,
+                color: AppTheme.muted,
+              ),
+            ),
+            TextButton(
+              onPressed: onViewAll,
+              child: const Text('View All', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        AppCard(
+          padding: EdgeInsets.zero,
+          child: documents.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(AppSpace.xl),
+                  child: Center(
+                    child: Text(
+                      'No recent documents created yet',
+                      style: TextStyle(fontSize: 13, color: AppTheme.muted),
+                    ),
+                  ),
+                )
+              : Column(
+                  children: [
+                    for (int i = 0; i < documents.length; i++) ...[
+                      if (i > 0) entityListDivider(),
+                      EntityListTile(
+                        leadingIcon: documents[i].kind == 'quote'
+                            ? Icons.request_quote_outlined
+                            : Icons.receipt_long_outlined,
+                        title: documents[i].reference.isNotEmpty
+                            ? documents[i].reference
+                            : 'Draft ${documents[i].kind}',
+                        subtitle:
+                            '${documents[i].clientName} · ${dateFmt.format(documents[i].issueDate)}',
+                        trailing: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              numFmt.format(documents[i].total),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            AppStatusChip(
+                              label: documents[i].status.name,
+                              tone: _statusToTone(documents[i].status),
+                            ),
+                          ],
+                        ),
+                        onTap: () => onSelectDoc(documents[i]),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
     );
   }
 }
@@ -719,6 +1285,7 @@ class _MetricsRow extends StatelessWidget {
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.5,
+                      fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -908,132 +1475,182 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
               style: TextStyle(color: AppTheme.muted, fontSize: 13),
             ),
             const SizedBox(height: 20),
-            // Header Row
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.subtle,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
+            LayoutBuilder(builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= AppMobile.mediumMax;
+              final count = projectsProfit.length.clamp(0, 5); // show top 5 projects
+
+              if (!isWide) {
+                return Column(
+                  children: [
+                    for (int idx = 0; idx < count; idx++) ...[
+                      _phoneRow(context, projectsProfit[idx], currency),
+                      if (idx < count - 1) entityListDivider(),
+                    ],
+                  ],
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Expanded(
-                    flex: 3,
-                    child: Text('PROJECT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
-                  ),
-                  const Expanded(
-                    flex: 2,
-                    child: Text('CONTRACT VALUE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
-                  ),
-                  const Expanded(
-                    flex: 2,
-                    child: Text('INVOICED REV', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
-                  ),
-                  const Expanded(
-                    flex: 2,
-                    child: Text('LOGGED COST', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
-                  ),
-                  const Expanded(
-                    flex: 2,
-                    child: Text('MARGIN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            // Items List
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: projectsProfit.length.clamp(0, 5), // show top 5 projects
-              separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
-              itemBuilder: (context, idx) {
-                final p = projectsProfit[idx];
-                final String name = p['name'] ?? 'Unknown Project';
-                final double contract = (p['contract_value'] as num?)?.toDouble() ?? 0.0;
-                final double revenue = (p['revenue'] as num?)?.toDouble() ?? 0.0;
-                final double cost = (p['cost'] as num?)?.toDouble() ?? 0.0;
-
-                final double profit = revenue - cost;
-                final double margin = revenue > 0 ? (profit / revenue) * 100 : (cost > 0 ? -100.0 : 0.0);
-                final bool isPositive = margin >= 0;
-
-                return InkWell(
-                  onTap: () {
-                    HomeShellController.of(context)?.selectModule('projects');
-                  },
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  // Header Row
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.subtle,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                     child: Row(
                       children: [
-                        Expanded(
+                        const Expanded(
                           flex: 3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                name,
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                p['status'] ?? 'Active',
-                                style: TextStyle(color: AppTheme.muted, fontSize: 11),
-                              ),
-                            ],
-                          ),
+                          child: Text('PROJECT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
                         ),
-                        Expanded(
+                        const Expanded(
                           flex: 2,
-                          child: Text(currency.format(contract), style: const TextStyle(fontSize: 13)),
+                          child: Text('CONTRACT VALUE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
                         ),
-                        Expanded(
+                        const Expanded(
                           flex: 2,
-                          child: Text(currency.format(revenue), style: const TextStyle(fontSize: 13)),
+                          child: Text('INVOICED REV', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
                         ),
-                        Expanded(
+                        const Expanded(
                           flex: 2,
-                          child: Text(
-                            currency.format(cost),
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: cost > 0 ? Colors.red.shade400 : null,
-                            ),
-                          ),
+                          child: Text('LOGGED COST', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
                         ),
-                        Expanded(
+                        const Expanded(
                           flex: 2,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: isPositive ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  '${margin.toStringAsFixed(0)}%',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: isPositive ? const Color(0xFF065F46) : const Color(0xFF991B1B),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                          child: Text('MARGIN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.5)),
                         ),
                       ],
                     ),
                   ),
-                );
-              },
-            ),
+                  const SizedBox(height: 8),
+                  // Items List
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: count,
+                    separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
+                    itemBuilder: (context, idx) {
+                      final p = projectsProfit[idx];
+                      final String name = p['name'] ?? 'Unknown Project';
+                      final double contract = (p['contract_value'] as num?)?.toDouble() ?? 0.0;
+                      final double revenue = (p['revenue'] as num?)?.toDouble() ?? 0.0;
+                      final double cost = (p['cost'] as num?)?.toDouble() ?? 0.0;
+
+                      final double profit = revenue - cost;
+                      final double margin = revenue > 0 ? (profit / revenue) * 100 : (cost > 0 ? -100.0 : 0.0);
+                      final bool isPositive = margin >= 0;
+
+                      return InkWell(
+                        onTap: () {
+                          HomeShellController.of(context)?.selectModule('projects');
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      p['status'] ?? 'Active',
+                                      style: TextStyle(color: AppTheme.muted, fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Text(currency.format(contract), style: const TextStyle(fontSize: 13)),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Text(currency.format(revenue), style: const TextStyle(fontSize: 13)),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  currency.format(cost),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: cost > 0 ? Colors.red.shade400 : null,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _marginChip(margin, isPositive),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              );
+            }),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _marginChip(double margin, bool isPositive) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: isPositive ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        '${margin.toStringAsFixed(0)}%',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: isPositive ? const Color(0xFF065F46) : const Color(0xFF991B1B),
+        ),
+      ),
+    );
+  }
+
+  Widget _phoneRow(BuildContext context, Map<String, dynamic> p, NumberFormat currency) {
+    final String name = p['name'] ?? 'Unknown Project';
+    final double revenue = (p['revenue'] as num?)?.toDouble() ?? 0.0;
+    final double cost = (p['cost'] as num?)?.toDouble() ?? 0.0;
+    final double profit = revenue - cost;
+    final double margin = revenue > 0 ? (profit / revenue) * 100 : (cost > 0 ? -100.0 : 0.0);
+    final bool isPositive = margin >= 0;
+
+    return EntityListTile(
+      leadingIcon: Icons.assignment_outlined,
+      title: name,
+      subtitle: p['status'] ?? 'Active',
+      onTap: () => HomeShellController.of(context)?.selectModule('projects'),
+      trailing: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _marginChip(margin, isPositive),
+          const SizedBox(height: 4),
+          Text(currency.format(revenue), style: TextStyle(fontSize: 12, color: AppTheme.muted)),
         ],
       ),
     );
@@ -1195,8 +1812,11 @@ class _DocumentActivityRowState extends State<_DocumentActivityRow> {
             ),
             Text(
               widget.amountString,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 14,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
             const SizedBox(width: 16),
             ElevatedButton(
@@ -1244,8 +1864,8 @@ class _DashboardStatusBadge extends StatelessWidget {
         fg = const Color(0xFF065F46);
         break;
       case 'draft':
-        bg = const Color(0xFFF3F4F6);
-        fg = const Color(0xFF374151);
+        bg = const Color(0xFFF1F5F9);
+        fg = const Color(0xFF475569);
         break;
       case 'overdue':
         bg = const Color(0xFFFEE2E2);
@@ -1260,19 +1880,34 @@ class _DashboardStatusBadge extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: fg.withOpacity(0.2), width: 1),
       ),
-      child: Text(
-        statusLabel.toUpperCase(),
-        style: TextStyle(
-          color: fg,
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.5,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: fg,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            statusLabel.toUpperCase(),
+            style: TextStyle(
+              color: fg,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
       ),
     );
   }

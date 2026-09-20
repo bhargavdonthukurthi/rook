@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
 import 'invoice_list_screen.dart' show StatusBadge;
 import 'quote_detail_screen.dart';
 import 'quote_screen.dart'; // Contains QuoteFormScreen
@@ -22,6 +24,8 @@ class QuoteListScreen extends StatefulWidget {
   State<QuoteListScreen> createState() => _QuoteListScreenState();
 }
 
+enum QuoteMobileFilter { all, pending, approved, draft }
+
 class _QuoteListScreenState extends State<QuoteListScreen> {
   List<Document> _all = [];
   List<Document> _filtered = [];
@@ -29,6 +33,7 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
   bool _loading = true;
   String? _error;
   String _search = '';
+  QuoteMobileFilter _filter = QuoteMobileFilter.all;
 
   Organization? _org;
 
@@ -73,16 +78,30 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
   }
 
   void _applySearch() {
-    if (_search.isEmpty) {
-      _filtered = List.from(_all);
-    } else {
+    List<Document> list = _all;
+    switch (_filter) {
+      case QuoteMobileFilter.all:
+        break;
+      case QuoteMobileFilter.pending:
+        list = list.where((d) => d.status == DocumentStatus.open || d.status == DocumentStatus.pendingApproval).toList();
+        break;
+      case QuoteMobileFilter.approved:
+        list = list.where((d) => d.status == DocumentStatus.approved || d.status == DocumentStatus.paid).toList();
+        break;
+      case QuoteMobileFilter.draft:
+        list = list.where((d) => d.status == DocumentStatus.draft).toList();
+        break;
+    }
+
+    if (_search.isNotEmpty) {
       final q = _search.toLowerCase();
-      _filtered = _all
+      list = list
           .where((d) =>
               d.reference.toLowerCase().contains(q) ||
               d.clientName.toLowerCase().contains(q))
           .toList();
     }
+    _filtered = list;
   }
 
   Future<void> _openNew() async {
@@ -105,9 +124,18 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
     return ModulePage(
       title: 'Quotes',
       subtitle: 'Create, track, and manage client quotes.',
+      mobileBody: _buildMobileQuotes(context),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openNew,
+        backgroundColor: AppTheme.accent,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add, size: 20),
+        label: const Text('New Quote', style: TextStyle(fontWeight: FontWeight.bold)),
+      ),
       actions: [
         SizedBox(
           width: 220,
@@ -152,23 +180,203 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
                     SectionCard(
                       padding: EdgeInsets.zero,
                       child: Column(children: [
-                        const _TableHeader(),
+                        if (isWide) const _TableHeader(),
                         if (_filtered.isEmpty)
                           _emptyState()
                         else
                           for (int i = 0; i < _filtered.length; i++) ...[
-                            _QuoteRow(
-                              doc: _filtered[i],
-                              onTap: () => _openDetail(_filtered[i]),
-                              currencySymbol: _org?.currency ?? '₹',
-                            ),
+                            isWide
+                                ? _QuoteRow(
+                                    doc: _filtered[i],
+                                    onTap: () => _openDetail(_filtered[i]),
+                                    currencySymbol: _org?.currency ?? '₹',
+                                  )
+                                : _QuoteListTile(
+                                    doc: _filtered[i],
+                                    onTap: () => _openDetail(_filtered[i]),
+                                    currencySymbol: _org?.currency ?? '₹',
+                                  ),
                             if (i < _filtered.length - 1)
-                              const Divider(height: 1),
+                              isWide ? const Divider(height: 1) : entityListDivider(),
                           ],
                       ]),
                     ),
                   ],
                 ),
+    );
+  }
+
+  Widget _buildMobileQuotes(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_error != null) {
+      return _ErrorBanner(error: _error!, onRetry: _load);
+    }
+
+    final currency = _org?.currency ?? '₹';
+    final fmt = NumberFormat.compactCurrency(symbol: currency, decimalDigits: 1);
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      color: AppTheme.accent,
+      child: Column(
+        children: [
+          // Sticky Search & Filter Header
+          Container(
+            color: AppTheme.surface,
+            padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.sm),
+            child: Column(
+              children: [
+                // Search Input
+                TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search quotes or clients…',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _search.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              setState(() {
+                                _search = '';
+                                _applySearch();
+                              });
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: AppTheme.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: AppTheme.border),
+                    ),
+                  ),
+                  onChanged: (v) {
+                    setState(() {
+                      _search = v;
+                      _applySearch();
+                    });
+                  },
+                ),
+                const SizedBox(height: AppSpace.sm),
+
+                // Horizontal Filter Chips
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _filterChip(QuoteMobileFilter.all, 'All (${_all.length})'),
+                      const SizedBox(width: 8),
+                      _filterChip(
+                        QuoteMobileFilter.pending,
+                        'Pending (${_all.where((d) => d.status == DocumentStatus.open || d.status == DocumentStatus.pendingApproval).length})',
+                      ),
+                      const SizedBox(width: 8),
+                      _filterChip(
+                        QuoteMobileFilter.approved,
+                        'Approved (${_all.where((d) => d.status == DocumentStatus.approved || d.status == DocumentStatus.paid).length})',
+                      ),
+                      const SizedBox(width: 8),
+                      _filterChip(
+                        QuoteMobileFilter.draft,
+                        'Drafts (${_all.where((d) => d.status == DocumentStatus.draft).length})',
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+
+          // Mobile Summary Glance Strip
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.sm),
+            color: AppTheme.subtle,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Text('TOTAL VALUE: ',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                      Text(fmt.format(_summary.total),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.successSoft,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    'APPROVED: ${fmt.format(_summary.approved)}',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.success),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+
+          // Quote Feed
+          Expanded(
+            child: _filtered.isEmpty
+                ? _emptyState()
+                : ListView.separated(
+                    padding: const EdgeInsets.only(bottom: AppMobile.scrollBottomClearanceWithFab),
+                    itemCount: _filtered.length,
+                    separatorBuilder: (_, __) => entityListDivider(),
+                    itemBuilder: (context, i) {
+                      final doc = _filtered[i];
+                      return _QuoteListTile(
+                        doc: doc,
+                        onTap: () => _openDetail(doc),
+                        currencySymbol: currency,
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip(QuoteMobileFilter filter, String label) {
+    final isSelected = _filter == filter;
+    return InkWell(
+      onTap: () {
+        setState(() {
+          _filter = filter;
+          _applySearch();
+        });
+      },
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? AppTheme.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? AppTheme.accent : AppTheme.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            color: isSelected ? Colors.white : AppTheme.text,
+          ),
+        ),
+      ),
     );
   }
 
@@ -254,13 +462,15 @@ class _SummaryTile extends StatelessWidget {
               style: TextStyle(
                   fontSize: 11,
                   color: AppTheme.muted,
-                  fontWeight: FontWeight.w500)),
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.2)),
           const SizedBox(height: 6),
           Text(value,
               style: TextStyle(
                 fontSize: 16,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w800,
                 color: valueColor ?? AppTheme.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis),
@@ -354,14 +564,43 @@ class _QuoteRow extends StatelessWidget {
               style: const TextStyle(fontSize: 13),
               overflow: TextOverflow.ellipsis),
         ),
-        Expanded(flex: 2, child: StatusBadge(status: doc.status)),
+        Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: StatusBadge(status: doc.status))),
         Expanded(
           flex: 2,
           child: Text(numFmt.format(doc.total),
               style: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600)),
+                  fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
         ),
       ]),
+    );
+  }
+}
+
+class _QuoteListTile extends StatelessWidget {
+  final Document doc;
+  final VoidCallback onTap;
+  final String currencySymbol;
+  const _QuoteListTile({required this.doc, required this.onTap, required this.currencySymbol});
+
+  @override
+  Widget build(BuildContext context) {
+    final dateFmt = DateFormat('MMM d, yyyy');
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    return EntityListTile(
+      leadingIcon: Icons.request_quote_outlined,
+      title: doc.reference.isEmpty ? '—' : doc.reference,
+      subtitle: '${doc.clientName} · ${dateFmt.format(doc.issueDate)}',
+      onTap: onTap,
+      trailing: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusBadge(status: doc.status),
+          const SizedBox(height: 4),
+          Text(numFmt.format(doc.total),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+        ],
+      ),
     );
   }
 }

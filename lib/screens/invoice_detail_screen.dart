@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/database.dart';
 import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import 'invoice_form_screen.dart';
 import 'invoice_list_screen.dart' show StatusBadge;
@@ -16,12 +17,10 @@ const _editableStatuses = {DocumentStatus.draft, DocumentStatus.open};
 
 const _invoiceStatuses = [
   DocumentStatus.draft,
+  DocumentStatus.open,
   DocumentStatus.pendingApproval,
   DocumentStatus.approved,
   DocumentStatus.overdue,
-  DocumentStatus.partiallyPaid,
-  DocumentStatus.paid,
-  DocumentStatus.paidRetention,
 ];
 
 class InvoiceDetailScreen extends StatefulWidget {
@@ -36,11 +35,13 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   late Document _doc;
   bool _didChange = false;
   bool _statusBusy = false;
+  int _selectedTab = 0;
   List<InvoicePayment> _payments = [];
 
   bool get _canEdit => _editableStatuses.contains(_doc.status);
 
   Organization? _org;
+  bool? _preferCustomTableGrid;
 
   @override
   void initState() {
@@ -85,8 +86,77 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   }
 
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
-    final org = await Database.getOrganization() ?? Organization();
-    return PdfService.invoice(org, _doc.toInvoice());
+    try {
+      final org = await Database.getOrganization() ?? Organization();
+      return await PdfService.invoice(org, _doc.toInvoice());
+    } catch (e, st) {
+      debugPrint('[PDF Error] _buildPdf failed: $e\n$st');
+      rethrow;
+    }
+  }
+
+  // A method, not a build()-local variable -- it's needed from two places
+  // that don't share a scope: the wide-screen side panel, and the phone-width
+  // FAB's separate full-screen route.
+  Widget _pdfPreviewWidget() {
+    return PdfPreview(
+      // Includes updatedAt (bumped server-side on every save) so editing a
+      // document's content -- not just its id or status -- actually
+      // invalidates the cached preview. Without it, reopening this screen
+      // after an edit kept showing whatever PDF was last rendered for this
+      // id/status pair.
+      key: ValueKey('${_doc.id}-${_doc.status.dbValue}-${_doc.updatedAt.millisecondsSinceEpoch}'),
+      build: _buildPdf,
+      scrollViewDecoration: BoxDecoration(
+        color: themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+      ),
+      pdfPreviewPageDecoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      useActions: false,
+      allowPrinting: true,
+      allowSharing: true,
+      canChangePageFormat: false,
+      canChangeOrientation: false,
+      pdfFileName: '${_doc.reference.isNotEmpty ? _doc.reference : "invoice"}.pdf',
+      loadingWidget: const Center(child: CircularProgressIndicator()),
+      onError: (context, error) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline, size: 40, color: AppTheme.danger),
+              const SizedBox(height: 12),
+              Text(
+                'Failed to generate PDF preview',
+                style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.danger),
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                error.toString(),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.muted, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () => setState(() {}),
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openEdit() async {
@@ -302,6 +372,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     final dateFmt = DateFormat('MMM d, yyyy');
     final numFmt = NumberFormat.currency(symbol: _org?.currency ?? '₹', decimalDigits: 2);
     final valFmt = NumberFormat.currency(symbol: '', decimalDigits: 2);
+    // Matches home_shell.dart's own wide/narrow convention (MediaQuery, not
+    // LayoutBuilder) for a top-level screen split.
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -313,22 +386,47 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           icon: const Icon(Icons.arrow_back, size: 20),
           onPressed: () => Navigator.pop(context, _didChange),
         ),
-        title: Row(children: [
-          Text(
-            _doc.reference,
-            style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.text),
-          ),
-          const SizedBox(width: 12),
-          StatusBadge(status: _doc.status),
-        ]),
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1),
+        title: Text(
+          _doc.reference,
+          style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.text),
         ),
-        actions: [
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(isWide ? 1 : 46),
+          child: Column(
+            children: [
+              if (!isWide)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 0,
+                        label: Text('Invoice Details'),
+                        icon: Icon(Icons.receipt_outlined, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: 1,
+                        label: Text('PDF Preview'),
+                        icon: Icon(Icons.picture_as_pdf_outlined, size: 16),
+                      ),
+                    ],
+                    selected: {_selectedTab},
+                    onSelectionChanged: (val) => setState(() => _selectedTab = val.first),
+                  ),
+                ),
+              const Divider(height: 1),
+            ],
+          ),
+        ),
+        // Below phone width these move into a DocumentActionBar instead --
+        // StatusMenu + Edit/Lock + Record Payment all in one AppBar Row
+        // overflowed the moment the screen got narrow.
+        actions: !isWide
+            ? null
+            : [
           // Status changer — always available
           _statusBusy
               ? const Padding(
@@ -378,14 +476,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           const SizedBox(width: 16),
         ],
       ),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── Left panel: invoice meta + line items ──────────────────
-          SizedBox(
-            width: 500,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
+      body: Builder(builder: (context) {
+        final leftPanel = SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, isWide ? 20 : AppMobile.scrollBottomClearanceWithFab),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -395,7 +488,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
                   // Client info
                   SectionCard(
-                    title: 'Invoice details',
+                    title: 'Invoice Details',
+                    icon: Icons.receipt_long_outlined,
+                    subtitle: 'Identifier, issuance, and billing recipient',
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -416,7 +511,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
                   // Line items
                   SectionCard(
-                    title: 'Line items',
+                    title: 'Line Items',
+                    icon: Icons.format_list_bulleted_outlined,
+                    subtitle: 'Deliverables and financial totals',
                     child: Builder(builder: (context) {
                       final isMultiTable = _doc.isCustomTable && _doc.customTable != null;
                       final allTables = isMultiTable
@@ -453,117 +550,37 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                       return Column(
                       children: [
                         if (isMultiTable) ...[
-                          for (int blockIdx = 0; blockIdx < allTables.length; blockIdx++) ...[
-                            if ((allTables[blockIdx].label ?? '').isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
-                                child: Text(allTables[blockIdx].label!,
-                                    style: Theme.of(context).textTheme.titleMedium),
+                          // View Switcher (Cards vs Table)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                (_preferCustomTableGrid ?? isWide) ? 'Table View' : 'Card View',
+                                style: TextStyle(fontSize: 12, color: AppTheme.muted, fontWeight: FontWeight.w600),
                               ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 10),
-                              color: AppTheme.subtle,
-                              child: Row(
-                                children: [
-                                  for (int i = 0; i < allTables[blockIdx].headers.length; i++)
-                                    Expanded(
-                                      flex: i == 0 ? 4 : 2,
-                                      child: _TH(allTables[blockIdx].headers[i].toUpperCase()),
-                                    ),
+                              SegmentedButton<bool>(
+                                segments: const [
+                                  ButtonSegment(
+                                    value: false,
+                                    icon: Icon(Icons.view_agenda_outlined, size: 16),
+                                    label: Text('Cards', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                  ButtonSegment(
+                                    value: true,
+                                    icon: Icon(Icons.table_chart_outlined, size: 16),
+                                    label: Text('Table', style: TextStyle(fontSize: 11.5)),
+                                  ),
                                 ],
+                                selected: {_preferCustomTableGrid ?? isWide},
+                                onSelectionChanged: (val) => setState(() => _preferCustomTableGrid = val.first),
                               ),
-                            ),
-                            for (int rowIdx = 0; rowIdx < allTables[blockIdx].rows.length; rowIdx++)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 16),
-                                child: Builder(
-                                  builder: (context) {
-                                    final table = allTables[blockIdx];
-                                    final row = table.rows[rowIdx];
-                                    final List<({String text, int columnIndex, int colSpan})> mergedCells = [];
-                                    int i = 0;
-                                    while (i < row.length) {
-                                      final text = row[i];
-                                      int span = 1;
-                                      int start = i;
-                                      while (i + 1 < row.length && row[i + 1] == '<<') {
-                                        span++;
-                                        i++;
-                                      }
-                                      mergedCells.add((text: text, columnIndex: start, colSpan: span));
-                                      i++;
-                                    }
-
-                                    int getFlexForSpan(int startIndex, int colSpan) {
-                                      final widths = table.columnWidths;
-                                      final useCustomWidths = widths != null && widths.length == table.headers.length;
-                                      int totalFlex = 0;
-                                      for (int i = startIndex; i < startIndex + colSpan; i++) {
-                                        totalFlex += useCustomWidths ? widths[i].round().clamp(1, 100000) : (i == 0 ? 4 : 2);
-                                      }
-                                      return totalFlex;
-                                    }
-
-                                    bool isCellMergedAbove(int rIdx, int cIdx) {
-                                      if (rIdx <= 0 || rIdx >= table.rows.length) return false;
-                                      final prevRow = table.rows[rIdx - 1];
-                                      final currentRow = table.rows[rIdx];
-                                      return cIdx < prevRow.length && cIdx < currentRow.length && currentRow[cIdx] == '^^';
-                                    }
-
-                                    final rowHeights = table.rowHeights;
-                                    final minRowHeight = (rowHeights != null && rowIdx < rowHeights.length) ? rowHeights[rowIdx] : 0.0;
-
-                                    return ConstrainedBox(
-                                      constraints: BoxConstraints(minHeight: minRowHeight),
-                                      child: IntrinsicHeight(
-                                        child: Row(
-                                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                                          children: [
-                                            for (final cell in mergedCells)
-                                              Expanded(
-                                                flex: getFlexForSpan(cell.columnIndex, cell.colSpan),
-                                                child: Container(
-                                                  padding: const EdgeInsets.symmetric(vertical: 10),
-                                                  decoration: BoxDecoration(
-                                                    border: Border(
-                                                      top: isCellMergedAbove(rowIdx, cell.columnIndex)
-                                                          ? BorderSide.none
-                                                          : BorderSide(color: AppTheme.border),
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    table.hasAutoAmount && cell.columnIndex == table.amountColumnIndex
-                                                        ? table.computedAmountForRow(rowIdx).toStringAsFixed(2)
-                                                        : (cell.text == '^^' ? '' : cell.text),
-                                                    style: TextStyle(
-                                                      fontSize: 13,
-                                                      fontWeight: cell.columnIndex == table.amountColumnIndex
-                                                          ? FontWeight.w600
-                                                          : FontWeight.normal,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            if (allTables[blockIdx].showSubtotal &&
-                                !(blockIdx == allTables.length - 1 && allTables[blockIdx].showTotal))
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                alignment: Alignment.centerRight,
-                                decoration: BoxDecoration(border: Border(top: BorderSide(color: AppTheme.border))),
-                                child: Text(
-                                  'Subtotal: ${numFmt.format(allTables[blockIdx].subtotal)}',
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.muted),
-                                ),
-                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          for (int blockIdx = 0; blockIdx < allTables.length; blockIdx++) ...[
+                            (_preferCustomTableGrid ?? isWide)
+                                ? _buildCustomTableGridView(allTables[blockIdx], blockIdx, numFmt)
+                                : _buildCustomTableCardView(allTables[blockIdx], blockIdx, numFmt),
                           ],
                         ] else ...[
                           // Header
@@ -627,23 +644,20 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                         // way stays full-width, as it always has.
                         if (showGrandTotal)
                           useBoxedTotal
-                              ? Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Expanded(child: SizedBox()),
-                                    SizedBox(
-                                      width: 300,
-                                      child: Container(
-                                        padding: const EdgeInsets.all(16),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.subtle,
-                                          border: Border.all(color: AppTheme.border),
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: totalsColumn,
+                              ? Align(
+                                  alignment: Alignment.centerRight,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 300),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.subtle,
+                                        border: Border.all(color: AppTheme.border),
+                                        borderRadius: BorderRadius.circular(8),
                                       ),
+                                      child: totalsColumn,
                                     ),
-                                  ],
+                                  ),
                                 )
                               : Container(
                                   padding: const EdgeInsets.all(16),
@@ -661,6 +675,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     const SizedBox(height: 12),
                     SectionCard(
                       title: 'Notes',
+                      icon: Icons.notes_outlined,
                       child: Text(_doc.notes,
                           style: TextStyle(
                               fontSize: 13, color: AppTheme.muted)),
@@ -670,6 +685,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     const SizedBox(height: 12),
                     SectionCard(
                       title: 'Payment History',
+                      icon: Icons.payments_outlined,
+                      subtitle: 'Recorded transactions and settlements',
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -708,46 +725,377 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   ],
                 ],
               ),
+            );
+
+        if (!isWide) {
+          if (_selectedTab == 1) {
+            return Container(
+              width: double.infinity,
+              height: double.infinity,
+              margin: const EdgeInsets.all(12),
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
+              child: _pdfPreviewWidget(),
+            );
+          }
+          return leftPanel;
+        }
+
+        // ── Right panel: live PDF preview (wide screens only) ────────
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: 500, child: leftPanel),
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                height: double.infinity,
+                margin: const EdgeInsets.all(20),
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
+                child: _pdfPreviewWidget(),
+              ),
+            ),
+          ],
+        );
+      }),
+      // Phone width: the PDF lives behind a FAB instead of a permanent
+      // side-by-side panel there's no room for.
+      floatingActionButton: isWide || _selectedTab == 1
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  fullscreenDialog: true,
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(
+                      leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+                      title: const Text('PDF preview'),
+                    ),
+                    body: SizedBox.expand(child: _pdfPreviewWidget()),
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('View PDF'),
+            ),
+      bottomNavigationBar: isWide
+          ? null
+          : DocumentActionBar(
+              leading: _statusBusy
+                  ? const SizedBox(
+                      width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : _StatusMenu(current: _doc.status, onChanged: _changeStatus),
+              actions: [
+                if (_canEdit)
+                  IconButton(
+                    tooltip: 'Edit',
+                    onPressed: _openEdit,
+                    icon: const Icon(Icons.edit_outlined),
+                  )
+                else
+                  IconButton(
+                    tooltip: 'This invoice is ${_doc.status.label} and cannot be edited.',
+                    onPressed: null,
+                    icon: const Icon(Icons.lock_outline),
+                  ),
+                if (_doc.status == DocumentStatus.approved ||
+                    _doc.status == DocumentStatus.partiallyPaid ||
+                    _doc.status == DocumentStatus.overdue ||
+                    _doc.status == DocumentStatus.paidRetention)
+                  IconButton(
+                    tooltip: 'Record Payment',
+                    onPressed: _showRecordPaymentDialog,
+                    icon: Icon(Icons.payments_outlined, color: AppTheme.success),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  bool get _isOverdue {
+    if (_doc.dueDate == null) return false;
+    return _doc.dueDate!.isBefore(DateTime.now()) &&
+        _doc.status != DocumentStatus.paid;
+  }
+
+  Widget _buildCustomTableCardView(CustomTable table, int blockIdx, NumberFormat numFmt) {
+    final hasLabel = (table.label ?? '').isNotEmpty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Table Header Banner
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.table_chart_outlined, size: 16, color: AppTheme.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    hasLabel ? table.label! : 'Table #${blockIdx + 1}',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  '${table.rows.length} ${table.rows.length == 1 ? "item" : "items"}',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.muted, fontWeight: FontWeight.w500),
+                ),
+              ],
             ),
           ),
-          // ── Right panel: live PDF preview ──────────────────────────
-          Expanded(
-            child: Container(
-              margin: const EdgeInsets.all(20),
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
+
+          // Rows as clean touch-friendly cards
+          if (table.rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: Text('No items in this table', style: TextStyle(fontSize: 12, color: AppTheme.muted)),
               ),
-              child: PdfPreview(
-                // Includes updatedAt (bumped server-side on every save) so
-                // editing a document's content -- not just its id or status
-                // -- actually invalidates the cached preview. Without it,
-                // reopening this screen after an edit kept showing whatever
-                // PDF was last rendered for this id/status pair.
-                key: ValueKey('${_doc.id}-${_doc.status.dbValue}-${_doc.updatedAt.millisecondsSinceEpoch}'),
-                build: _buildPdf,
-                scrollViewDecoration: BoxDecoration(
-                  color: themeNotifier.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
-                ),
-                pdfPreviewPageDecoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(4),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: table.rows.length,
+              separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
+              itemBuilder: (context, rIdx) {
+                final row = table.rows[rIdx];
+
+                String rowNum = '${rIdx + 1}';
+                String description = '';
+                final details = <({String label, String value})>[];
+                double amount = table.hasAutoAmount
+                    ? table.computedAmountForRow(rIdx)
+                    : (table.amountColumnIndex != null && table.amountColumnIndex! < row.length
+                        ? (double.tryParse(row[table.amountColumnIndex!].replaceAll(RegExp(r'[^0-9.-]'), '')) ?? 0)
+                        : 0);
+
+                for (int cIdx = 0; cIdx < row.length && cIdx < table.headers.length; cIdx++) {
+                  final header = table.headers[cIdx];
+                  final val = row[cIdx].trim();
+                  if (val.isEmpty || val == '^^' || val == '<<') continue;
+
+                  if (cIdx == 0 && header.trim() == '#') {
+                    rowNum = val;
+                  } else if (description.isEmpty && (header.toLowerCase().contains('desc') || header.toLowerCase().contains('item'))) {
+                    description = val;
+                  } else if (cIdx == table.amountColumnIndex) {
+                    // Handled as amount
+                  } else {
+                    details.add((label: header, value: val));
+                  }
+                }
+
+                if (description.isEmpty) {
+                  for (int cIdx = 0; cIdx < row.length; cIdx++) {
+                    if (cIdx != 0 && row[cIdx].trim().isNotEmpty) {
+                      description = row[cIdx].trim();
+                      break;
+                    }
+                  }
+                }
+
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.accent.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '#$rowNum',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              description.isNotEmpty ? description : 'Item #${rIdx + 1}',
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (details.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: details.map((d) => Text(
+                            '${d.label}: ${d.value}',
+                            style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                          )).toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          numFmt.format(amount),
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppTheme.text),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+
+          // Subtotal row
+          if (table.showSubtotal)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.subtle,
+                border: Border(top: BorderSide(color: AppTheme.border)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Table Subtotal',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.muted),
+                  ),
+                  Text(
+                    numFmt.format(table.subtotal),
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCustomTableGridView(CustomTable table, int blockIdx, NumberFormat numFmt) {
+    final hasLabel = (table.label ?? '').isNotEmpty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (hasLabel)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              color: AppTheme.subtle,
+              child: Row(
+                children: [
+                  Icon(Icons.table_chart_outlined, size: 16, color: AppTheme.accent),
+                  const SizedBox(width: 8),
+                  Text(
+                    table.label!,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+            ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 550),
+              child: IntrinsicWidth(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Header Row
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.subtle,
+                        border: Border(bottom: BorderSide(color: AppTheme.border)),
+                      ),
+                      child: Row(
+                        children: [
+                          for (int i = 0; i < table.headers.length; i++)
+                            Expanded(
+                              flex: _getSmartFlex(table.headers[i], i),
+                              child: Text(
+                                table.headers[i].toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                  color: AppTheme.muted,
+                                ),
+                                textAlign: _isNumericColumn(table, i) ? TextAlign.right : TextAlign.left,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
+
+                    // Data Rows
+                    for (int rIdx = 0; rIdx < table.rows.length; rIdx++) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          border: Border(top: BorderSide(color: AppTheme.border)),
+                        ),
+                        child: Row(
+                          children: [
+                            for (int cIdx = 0; cIdx < table.headers.length; cIdx++) ...[
+                              Expanded(
+                                flex: _getSmartFlex(table.headers[cIdx], cIdx),
+                                child: Text(
+                                  _getCellDisplayValue(table, rIdx, cIdx, numFmt),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: cIdx == table.amountColumnIndex ? FontWeight.w600 : FontWeight.normal,
+                                  ),
+                                  textAlign: _isNumericColumn(table, cIdx) ? TextAlign.right : TextAlign.left,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // Subtotal
+                    if (table.showSubtotal)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: AppTheme.subtle,
+                          border: Border(top: BorderSide(color: AppTheme.border)),
+                        ),
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          'Subtotal: ${numFmt.format(table.subtotal)}',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                        ),
+                      ),
                   ],
                 ),
-                useActions: false,
-                allowPrinting: true,
-                allowSharing: true,
-                canChangePageFormat: false,
-                canChangeOrientation: false,
-                pdfFileName: '${_doc.reference}.pdf',
-                loadingWidget: const Center(
-                    child: CircularProgressIndicator()),
               ),
             ),
           ),
@@ -756,10 +1104,42 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     );
   }
 
-  bool get _isOverdue {
-    if (_doc.dueDate == null) return false;
-    return _doc.dueDate!.isBefore(DateTime.now()) &&
-        _doc.status != DocumentStatus.paid;
+  int _getSmartFlex(String header, int index) {
+    final h = header.toLowerCase().trim();
+    if (h == '#' || h == 'sl' || h == 'sr' || h == 'no') return 1;
+    if (h.contains('desc') || h.contains('item') || h.contains('particular')) return 5;
+    if (h.contains('unit')) return 2;
+    if (h.contains('qty') || h.contains('quantity')) return 2;
+    if (h.contains('rate') || h.contains('price')) return 2;
+    if (h.contains('amount') || h.contains('total')) return 3;
+    return 2;
+  }
+
+  bool _isNumericColumn(CustomTable table, int colIndex) {
+    if (colIndex == table.amountColumnIndex ||
+        colIndex == table.quantityColumnIndex ||
+        colIndex == table.rateColumnIndex) {
+      return true;
+    }
+    if (colIndex < table.headers.length) {
+      final h = table.headers[colIndex].toLowerCase();
+      return h.contains('qty') || h.contains('rate') || h.contains('price') || h.contains('amount');
+    }
+    return false;
+  }
+
+  String _getCellDisplayValue(CustomTable table, int rIdx, int cIdx, NumberFormat numFmt) {
+    if (rIdx >= table.rows.length) return '';
+    final row = table.rows[rIdx];
+    if (cIdx >= row.length) return '';
+
+    if (table.hasAutoAmount && cIdx == table.amountColumnIndex) {
+      return numFmt.format(table.computedAmountForRow(rIdx));
+    }
+
+    final raw = row[cIdx];
+    if (raw == '^^' || raw == '<<') return '';
+    return raw;
   }
 }
 
@@ -774,9 +1154,16 @@ class _StatusMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isPaymentDriven = current == DocumentStatus.paid ||
+        current == DocumentStatus.partiallyPaid ||
+        current == DocumentStatus.paidRetention;
+
     return PopupMenuButton<DocumentStatus>(
-      tooltip: 'Change status',
+      tooltip: isPaymentDriven
+          ? 'Status is updated automatically by recording payments'
+          : 'Change status',
       initialValue: current,
+      enabled: !isPaymentDriven,
       itemBuilder: (_) => _invoiceStatuses
           .where((s) => s != current)
           .map((s) => PopupMenuItem(
@@ -792,10 +1179,11 @@ class _StatusMenu extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('Change status',
+          Text(isPaymentDriven ? 'Managed by payments' : 'Change status',
               style: TextStyle(fontSize: 13, color: AppTheme.muted)),
           const SizedBox(width: 4),
-          Icon(Icons.expand_more, size: 16, color: AppTheme.muted),
+          Icon(isPaymentDriven ? Icons.lock_outline : Icons.expand_more,
+              size: 16, color: AppTheme.muted),
         ]),
       ),
     );
@@ -911,6 +1299,7 @@ class _TotalRow extends StatelessWidget {
                   fontSize: bold ? 14 : 12.5,
                   fontWeight:
                       bold ? FontWeight.w700 : FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                   color: color ?? AppTheme.text)),
         ],
       ),

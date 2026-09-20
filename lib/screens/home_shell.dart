@@ -81,10 +81,30 @@ class _HomeShellState extends State<HomeShell> {
   List<String> _enabledModuleIds = _allItems.map((i) => i.moduleId).toList();
   List<_NavItem> get _items => _allItems.where((i) => _enabledModuleIds.contains(i.moduleId)).toList();
 
+  int? _lastOrgId;
+
   @override
   void initState() {
     super.initState();
+    _lastOrgId = Session.orgId;
+    auth.addListener(_onAuthChanged);
+    modulesNotifier.addListener(_loadModules);
     _loadModules();
+  }
+
+  @override
+  void dispose() {
+    auth.removeListener(_onAuthChanged);
+    modulesNotifier.removeListener(_loadModules);
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (_lastOrgId != Session.orgId) {
+      _lastOrgId = Session.orgId;
+      _loadModules();
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _loadModules() async {
@@ -164,7 +184,15 @@ class _HomeShellState extends State<HomeShell> {
         Expanded(
           child: Column(children: [
             const _GlobalAppBar(),
-            Expanded(child: items[index].screen),
+            Expanded(
+              child: KeyedSubtree(
+                key: ValueKey(Session.orgId),
+                child: IndexedStack(
+                  index: index,
+                  children: [for (final item in items) item.screen],
+                ),
+              ),
+            ),
           ]),
         ),
       ]),
@@ -183,7 +211,13 @@ class _HomeShellState extends State<HomeShell> {
             style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w700, fontSize: 17)),
         actions: const [Padding(padding: EdgeInsets.only(right: 16), child: _AvatarMenuButton())],
       ),
-      body: items[index].screen,
+      body: KeyedSubtree(
+        key: ValueKey(Session.orgId),
+        child: IndexedStack(
+          index: index,
+          children: [for (final item in items) item.screen],
+        ),
+      ),
       bottomNavigationBar: _MobileBottomBar(
         items: items,
         primaryModuleIds: _mobilePrimaryIds.toSet(),

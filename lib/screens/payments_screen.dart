@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
 import 'invoice_detail_screen.dart';
 
 class PaymentsScreen extends StatefulWidget {
@@ -137,6 +139,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     final symbol = _org?.currency ?? '₹';
     final numFmt = NumberFormat.currency(symbol: symbol, decimalDigits: 2);
     final dateFmt = DateFormat('MMM d, yyyy');
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
 
     return ModulePage(
       title: 'Payments Ledger',
@@ -296,7 +299,16 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             ),
                           ),
                         )
-                      : Column(
+                      : !isWide
+                          ? Column(
+                              children: [
+                                for (int idx = 0; idx < _filtered.length; idx++) ...[
+                                  _buildPaymentTile(_filtered[idx], numFmt, dateFmt),
+                                  if (idx < _filtered.length - 1) entityListDivider(),
+                                ],
+                              ],
+                            )
+                          : Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             // Table Header Row
@@ -398,6 +410,38 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildPaymentTile(Map<String, dynamic> p, NumberFormat numFmt, DateFormat dateFmt) {
+    final id = p['id'] as int;
+    final invoiceId = p['invoice_id'] as int;
+    final amount = (p['amount'] as num?)?.toDouble() ?? 0.0;
+    final date = DateTime.parse(p['payment_date'] as String);
+    final method = p['method'] as String;
+    final clientName = p['client_name'] as String? ?? 'Unknown Client';
+    final invoiceRef = p['invoice_ref'] as String? ?? '#';
+
+    return EntityListTile(
+      leadingIcon: Icons.payments_outlined,
+      title: clientName,
+      subtitle: '$invoiceRef  •  $method  •  ${dateFmt.format(date)}',
+      onTap: () => _viewInvoice(invoiceId),
+      trailing: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(numFmt.format(amount), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold)),
+          IconButton(
+            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+            onPressed: () => _deletePayment(id),
+            tooltip: 'Delete Payment',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
+      ),
     );
   }
 }

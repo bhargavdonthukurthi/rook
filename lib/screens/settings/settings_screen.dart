@@ -1,240 +1,595 @@
 import 'package:flutter/material.dart';
+import '../../services/session.dart';
 import '../../theme/app_theme.dart';
 import '../team_screen.dart';
 import 'branding_section.dart';
 import 'general_preferences_section.dart';
+import 'modules_section.dart';
 import 'org_profile_section.dart';
 import 'placeholder_section.dart';
 import 'security_section.dart';
 import 'taxes_section.dart';
 
-/// One entry in the settings sidebar. Adding a section later is appending one
-/// entry here -- nothing else about SettingsScreen needs to change shape.
+/// Single section entry in settings
 class SettingsSection {
   final String id;
   final String label;
+  final String description;
   final IconData icon;
   final WidgetBuilder builder;
+  final String? badge;
+
   const SettingsSection({
     required this.id,
     required this.label,
+    required this.description,
     required this.icon,
     required this.builder,
+    this.badge,
+  });
+}
+
+/// Category group in settings
+class SettingsCategory {
+  final String title;
+  final List<SettingsSection> sections;
+
+  const SettingsCategory({
+    required this.title,
+    required this.sections,
   });
 }
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final String? initialSectionId;
+  const SettingsScreen({super.key, this.initialSectionId});
+
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static final List<SettingsSection> _sections = [
-    SettingsSection(
-      id: 'org_profile',
-      label: 'Organization Profile',
-      icon: Icons.business_outlined,
-      builder: (_) => const OrgProfileSection(),
+  static final List<SettingsCategory> _categories = [
+    SettingsCategory(
+      title: 'ORGANIZATION & WORKSPACE',
+      sections: [
+        SettingsSection(
+          id: 'org_profile',
+          label: 'Organization Profile',
+          description: 'Company name, address, industry, and registration numbers.',
+          icon: Icons.business_outlined,
+          builder: (_) => const OrgProfileSection(),
+        ),
+        SettingsSection(
+          id: 'branding',
+          label: 'Branding & Assets',
+          description: 'Official company logo, brand color, stamp, and letterhead.',
+          icon: Icons.palette_outlined,
+          builder: (_) => const BrandingSection(),
+        ),
+        SettingsSection(
+          id: 'modules',
+          label: 'Modules & Features',
+          description: 'Configure active business tools and industry presets.',
+          icon: Icons.view_module_outlined,
+          badge: 'Active',
+          builder: (_) => const ModulesSection(),
+        ),
+      ],
     ),
-    SettingsSection(
-      id: 'branding',
-      label: 'Branding',
-      icon: Icons.palette_outlined,
-      builder: (_) => const BrandingSection(),
+    SettingsCategory(
+      title: 'FINANCIAL & COMMERCIAL',
+      sections: [
+        SettingsSection(
+          id: 'general',
+          label: 'General Preferences',
+          description: 'Invoice/quote numbering prefixes, payment terms, and currency defaults.',
+          icon: Icons.tune_outlined,
+          builder: (_) => const GeneralPreferencesSection(),
+        ),
+        SettingsSection(
+          id: 'taxes',
+          label: 'Taxes & VAT',
+          description: 'Manage tax rates, GST/VAT percentages, and default tax rules.',
+          icon: Icons.percent_outlined,
+          builder: (_) => const TaxesSection(),
+        ),
+      ],
     ),
-    SettingsSection(
-      id: 'general',
-      label: 'General Preferences',
-      icon: Icons.tune_outlined,
-      builder: (_) => const GeneralPreferencesSection(),
+    SettingsCategory(
+      title: 'TEAM & SECURITY',
+      sections: [
+        SettingsSection(
+          id: 'users',
+          label: 'Team & Accounts',
+          description: 'Manage app logins, invite members, and configure role access.',
+          icon: Icons.group_outlined,
+          builder: (_) => const TeamScreen(),
+        ),
+        SettingsSection(
+          id: 'security',
+          label: 'Security & Access',
+          description: 'Session activity, password management, and security credentials.',
+          icon: Icons.shield_outlined,
+          builder: (_) => const SecuritySection(),
+        ),
+      ],
     ),
-    SettingsSection(
-      id: 'taxes',
-      label: 'Taxes',
-      icon: Icons.percent_outlined,
-      builder: (_) => const TaxesSection(),
-    ),
-    SettingsSection(
-      id: 'users',
-      label: 'Users',
-      icon: Icons.group_outlined,
-      builder: (_) => const TeamScreen(),
-    ),
-    SettingsSection(
-      id: 'notifications',
-      label: 'Notifications',
-      icon: Icons.notifications_outlined,
-      builder: (_) => const PlaceholderSection(
-        title: 'Notifications',
-        description:
-            'Notification preferences are coming soon. Every business and security '
-            'event is already being recorded — this section will let you choose who '
-            'gets notified about what, without needing to re-instrument anything.',
-      ),
-    ),
-    SettingsSection(
-      id: 'security',
-      label: 'Security',
-      icon: Icons.shield_outlined,
-      builder: (_) => const SecuritySection(),
-    ),
-    SettingsSection(
-      id: 'billing',
-      label: 'Billing & Subscription',
-      icon: Icons.credit_card_outlined,
-      builder: (_) => const PlaceholderSection(
-        title: 'Billing & Subscription',
-        description:
-            'Per-module subscription billing is coming soon. This will manage which '
-            'modules are enabled for your organization and reflect your active plan.',
-      ),
-    ),
-    SettingsSection(
-      id: 'integrations',
-      label: 'Integrations & API',
-      icon: Icons.extension_outlined,
-      builder: (_) => const PlaceholderSection(
-        title: 'Integrations & API',
-        description: 'API keys, webhooks, and third-party integrations are coming soon.',
-      ),
-    ),
-    SettingsSection(
-      id: 'data_export',
-      label: 'Data & Export',
-      icon: Icons.cloud_download_outlined,
-      builder: (_) => const PlaceholderSection(
-        title: 'Data & Export',
-        description: 'Organization data export and backup tools are coming soon.',
-      ),
+    SettingsCategory(
+      title: 'SYSTEM & DATA',
+      sections: [
+        SettingsSection(
+          id: 'notifications',
+          label: 'Notifications',
+          description: 'Configure payment alerts, overdue reminders, and activity emails.',
+          icon: Icons.notifications_outlined,
+          builder: (_) => const PlaceholderSection(
+            title: 'Notifications',
+            description:
+                'Notification preferences are coming soon. Every business and security '
+                'event is already recorded in the event stream — this section will let you choose '
+                'who receives real-time alerts via email or WhatsApp.',
+          ),
+        ),
+        SettingsSection(
+          id: 'integrations',
+          label: 'Integrations & API',
+          description: 'API keys, webhooks, and third-party accounting connections.',
+          icon: Icons.extension_outlined,
+          builder: (_) => const PlaceholderSection(
+            title: 'Integrations & API',
+            description:
+                'API keys, webhooks, and automated integrations are coming soon. Connect '
+                'Rook directly to your payment gateways, accounting software, and external services.',
+          ),
+        ),
+        SettingsSection(
+          id: 'data_export',
+          label: 'Data & Export',
+          description: 'Download full organization backups in CSV or JSON format.',
+          icon: Icons.cloud_download_outlined,
+          builder: (_) => const PlaceholderSection(
+            title: 'Data & Export',
+            description:
+                'Full workspace data export and automated backup tools are coming soon. '
+                'Export all quotes, invoices, payments, and client records whenever you need them.',
+          ),
+        ),
+      ],
     ),
   ];
 
-  late String _selected = _sections.first.id;
+  late String _selected;
+
+  List<SettingsSection> get _allSections =>
+      _categories.expand((c) => c.sections).toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.initialSectionId ?? _allSections.first.id;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 900;
+    final wide = MediaQuery.of(context).size.width >= 960;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return Scaffold(
-      backgroundColor: AppTheme.bg,
-      appBar: AppBar(
-        title: const Text('Settings'),
-        backgroundColor: AppTheme.surface,
-        elevation: 0,
-        foregroundColor: AppTheme.text,
-      ),
-      body: wide ? _buildWide() : _buildNarrow(),
+      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      body: wide ? _buildWide(context) : _buildNarrow(context),
     );
   }
 
-  Widget _buildWide() {
-    final section = _sections.firstWhere((s) => s.id == _selected);
+  // --------------------------------------------------------------------------
+  // Wide Desktop & Tablet Layout (Master-Detail Split)
+  // --------------------------------------------------------------------------
+  Widget _buildWide(BuildContext context) {
+    final currentSection = _allSections.firstWhere(
+      (s) => s.id == _selected,
+      orElse: () => _allSections.first,
+    );
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SettingsSidebar(
-          sections: _sections,
-          selected: _selected,
-          onSelect: (id) => setState(() => _selected = id),
+        // Sidebar Navigation
+        Container(
+          width: 290,
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : Colors.white,
+            border: Border(
+              right: BorderSide(
+                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+              ),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Sidebar Header / Tenant Card
+              _buildSidebarHeader(context),
+              Divider(
+                height: 1,
+                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+              ),
+
+              // Scrollable Navigation Categories
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+                  children: [
+                    for (final category in _categories) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(left: 10, top: 12, bottom: 6),
+                        child: Text(
+                          category.title,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.1,
+                            color: theme.colorScheme.onSurfaceVariant.withOpacity(0.8),
+                          ),
+                        ),
+                      ),
+                      for (final section in category.sections)
+                        _buildSidebarTile(context, section),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-        VerticalDivider(width: 1, color: AppTheme.border),
+
+        // Detail Content Pane
         Expanded(
-          key: ValueKey(section.id),
-          child: section.builder(context),
+          key: ValueKey(currentSection.id),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Top Breadcrumb Bar
+              Container(
+                height: 52,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      'Settings',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 16,
+                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      currentSection.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    if (currentSection.badge != null) ...[
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.accent.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          currentSection.badge!,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.accent,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Section Body
+              Expanded(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 960),
+                    child: currentSection.builder(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildNarrow() {
-    return ListView.separated(
-      padding: EdgeInsets.zero,
-      itemCount: _sections.length,
-      separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
-      itemBuilder: (context, i) {
-        final s = _sections[i];
-        return ListTile(
-          leading: Icon(s.icon, color: AppTheme.muted),
-          title: Text(s.label, style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w500)),
-          trailing: Icon(Icons.chevron_right, size: 18, color: AppTheme.muted),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => Scaffold(
-                backgroundColor: AppTheme.bg,
-                appBar: AppBar(
-                  title: Text(s.label),
-                  backgroundColor: AppTheme.surface,
-                  elevation: 0,
-                  foregroundColor: AppTheme.text,
+  // --------------------------------------------------------------------------
+  // Sidebar Header Widget
+  // --------------------------------------------------------------------------
+  Widget _buildSidebarHeader(BuildContext context) {
+    final user = Session.user;
+    final role = Session.role?.toUpperCase() ?? 'MEMBER';
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.all(18),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: AppTheme.accent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Center(
+              child: Icon(Icons.tune_outlined, size: 20, color: Colors.white),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Workspace Settings',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: theme.colorScheme.onSurface,
+                  ),
                 ),
-                body: s.builder(context),
+                const SizedBox(height: 2),
+                Text(
+                  user?.email ?? 'Organization Admin',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceVariant,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              role,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
-        );
-      },
-    );
-  }
-}
-
-class _SettingsSidebar extends StatelessWidget {
-  final List<SettingsSection> sections;
-  final String selected;
-  final ValueChanged<String> onSelect;
-  const _SettingsSidebar({required this.sections, required this.selected, required this.onSelect});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 260,
-      color: AppTheme.surface,
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-      child: ListView(
-        children: [
-          for (final s in sections)
-            _SettingsSidebarTile(section: s, active: s.id == selected, onTap: () => onSelect(s.id)),
         ],
       ),
     );
   }
-}
 
-class _SettingsSidebarTile extends StatelessWidget {
-  final SettingsSection section;
-  final bool active;
-  final VoidCallback onTap;
-  const _SettingsSidebarTile({required this.section, required this.active, required this.onTap});
+  // --------------------------------------------------------------------------
+  // Sidebar Tile Widget
+  // --------------------------------------------------------------------------
+  Widget _buildSidebarTile(BuildContext context, SettingsSection section) {
+    final isSelected = section.id == _selected;
+    final theme = Theme.of(context);
 
-  @override
-  Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-            decoration: BoxDecoration(
-              color: active ? AppTheme.accentSoft : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(children: [
-              Icon(section.icon, size: 18, color: active ? AppTheme.accent : AppTheme.muted),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(section.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                      color: active ? AppTheme.accent : AppTheme.text,
-                    )),
+      child: InkWell(
+        onTap: () => setState(() => _selected = section.id),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            color: isSelected ? AppTheme.accent.withOpacity(0.08) : Colors.transparent,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                section.icon,
+                size: 18,
+                color: isSelected ? AppTheme.accent : theme.colorScheme.onSurfaceVariant,
               ),
-            ]),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  section.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    color: isSelected ? AppTheme.accent : theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              if (section.badge != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? AppTheme.accent.withOpacity(0.15)
+                        : theme.colorScheme.surfaceVariant,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    section.badge!,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: isSelected ? AppTheme.accent : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // Narrow Mobile Layout (Grouped Inset Cards)
+  // --------------------------------------------------------------------------
+  Widget _buildNarrow(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Scaffold(
+      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      appBar: AppBar(
+        title: const Text('Settings'),
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+        elevation: 0,
+        foregroundColor: theme.colorScheme.onSurface,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        children: [
+          for (final category in _categories) ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8, top: 12),
+              child: Text(
+                category.title,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                ),
+              ),
+              child: Column(
+                children: [
+                  for (int i = 0; i < category.sections.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        indent: 52,
+                        color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                      ),
+                    _buildMobileTile(context, category.sections[i]),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileTile(BuildContext context, SettingsSection section) {
+    final theme = Theme.of(context);
+
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      leading: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: AppTheme.accent.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(section.icon, size: 18, color: AppTheme.accent),
+      ),
+      title: Row(
+        children: [
+          Text(
+            section.label,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          if (section.badge != null) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: AppTheme.accent.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                section.badge!,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.accent,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      subtitle: Text(
+        section.description,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      trailing: Icon(
+        Icons.chevron_right,
+        size: 18,
+        color: theme.colorScheme.onSurfaceVariant.withOpacity(0.6),
+      ),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            backgroundColor: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF0F172A)
+                : const Color(0xFFF8FAFC),
+            appBar: AppBar(
+              title: Text(section.label),
+              backgroundColor: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFF1E293B)
+                  : Colors.white,
+              elevation: 0,
+              foregroundColor: Theme.of(context).colorScheme.onSurface,
+            ),
+            body: section.builder(context),
           ),
         ),
       ),

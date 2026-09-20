@@ -327,6 +327,8 @@ class Organization {
   // General preferences
   String quoteNumberPrefix, invoiceNumberPrefix, defaultPaymentTerms;
   int nextQuoteNumber, nextInvoiceNumber, defaultDueDays, fiscalYearStartMonth;
+  String businessType;
+  Map<String, dynamic> metaJson;
 
   Organization({
     this.id, this.slug = '',
@@ -340,6 +342,8 @@ class Organization {
     this.quoteNumberPrefix = 'Q-', this.invoiceNumberPrefix = 'INV-',
     this.defaultPaymentTerms = '', this.nextQuoteNumber = 1, this.nextInvoiceNumber = 1,
     this.defaultDueDays = 15, this.fiscalYearStartMonth = 1,
+    this.businessType = 'general',
+    this.metaJson = const {},
   });
 
   factory Organization.fromRow(Map<String, dynamic> r) => Organization(
@@ -373,6 +377,12 @@ class Organization {
         nextInvoiceNumber: parseIntOrNull(r['next_invoice_number']) ?? 1,
         defaultDueDays: parseIntOrNull(r['default_due_days']) ?? 15,
         fiscalYearStartMonth: parseIntOrNull(r['fiscal_year_start_month']) ?? 1,
+        businessType: (r['business_type'] ?? 'general') as String,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
       );
 
   bool get isSetup => name.trim().isNotEmpty;
@@ -384,12 +394,17 @@ class Organization {
         companySize: companySize, logoUrl: logoUrl,
         stampUrl: stampUrl, signatureUrl: signatureUrl,
         bankDetails: bankDetails, currency: currency,
-        letterheadUrl: letterheadUrl, nameArabic: nameArabic, brandColor: brandColor,
-        defaultPdfTemplate: defaultPdfTemplate,
-        quoteNumberPrefix: quoteNumberPrefix, invoiceNumberPrefix: invoiceNumberPrefix,
-        defaultPaymentTerms: defaultPaymentTerms, nextQuoteNumber: nextQuoteNumber,
-        nextInvoiceNumber: nextInvoiceNumber, defaultDueDays: defaultDueDays,
+        letterheadUrl: letterheadUrl, nameArabic: nameArabic,
+        brandColor: brandColor, defaultPdfTemplate: defaultPdfTemplate,
+        quoteNumberPrefix: quoteNumberPrefix,
+        invoiceNumberPrefix: invoiceNumberPrefix,
+        defaultPaymentTerms: defaultPaymentTerms,
+        nextQuoteNumber: nextQuoteNumber,
+        nextInvoiceNumber: nextInvoiceNumber,
+        defaultDueDays: defaultDueDays,
         fiscalYearStartMonth: fiscalYearStartMonth,
+        businessType: businessType,
+        metaJson: Map<String, dynamic>.from(metaJson),
       );
 }
 

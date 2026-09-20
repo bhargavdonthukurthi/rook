@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
 
 class TeamScreen extends StatefulWidget {
   const TeamScreen({super.key});
@@ -82,8 +83,8 @@ class _TeamScreenState extends State<TeamScreen> {
               ],
             ),
             content: SingleChildScrollView(
-              child: SizedBox(
-                width: 480,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -326,6 +327,76 @@ class _TeamScreenState extends State<TeamScreen> {
     }
   }
 
+  Widget _buildMemberTile(OrgMember m) {
+    final initials = m.displayName.isNotEmpty
+        ? m.displayName.trim().split(' ').map((e) => e[0]).take(2).join('').toUpperCase()
+        : 'U';
+    final roleColor = _roleColor(m.role);
+
+    return EntityListTile(
+      avatarText: initials,
+      title: m.displayName,
+      subtitle: '${m.email}  •  Joined: ${DateFormat.yMMMd().format(m.joinedAt)}',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: roleColor.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: roleColor.withValues(alpha: 0.4)),
+            ),
+            child: Text(
+              m.role.toUpperCase(),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: roleColor),
+            ),
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: (val) {
+              if (val == 'role') _changeRole(m);
+              if (val == 'reset_password') _resetPassword(m);
+              if (val == 'remove') _removeMember(m);
+            },
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'role',
+                child: Row(
+                  children: [
+                    Icon(Icons.admin_panel_settings_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Text('Change Role'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'reset_password',
+                child: Row(
+                  children: [
+                    Icon(Icons.password_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Text('Reset Password'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'remove',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
+                    const SizedBox(width: 8),
+                    Text('Remove Member', style: TextStyle(color: AppTheme.danger)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ModulePage(
@@ -422,95 +493,13 @@ class _TeamScreenState extends State<TeamScreen> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: AppTheme.border),
                             ),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: _filtered.length,
-                              separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
-                              itemBuilder: (context, index) {
-                                final m = _filtered[index];
-                                final initials = m.displayName.isNotEmpty
-                                    ? m.displayName.trim().split(' ').map((e) => e[0]).take(2).join('').toUpperCase()
-                                    : 'U';
-                                return ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                                  leading: CircleAvatar(
-                                    backgroundColor: AppTheme.accentSoft,
-                                    foregroundColor: AppTheme.accent,
-                                    radius: 20,
-                                    child: Text(initials, style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      Text(
-                                        m.displayName,
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.text),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: _roleColor(m.role).withValues(alpha: 0.1),
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(color: _roleColor(m.role).withValues(alpha: 0.4)),
-                                        ),
-                                        child: Text(
-                                          m.role.toUpperCase(),
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: _roleColor(m.role),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  subtitle: Text(
-                                    '${m.email}  •  Joined: ${DateFormat.yMMMd().format(m.joinedAt)}',
-                                    style: TextStyle(color: AppTheme.muted, fontSize: 13),
-                                  ),
-                                  trailing: PopupMenuButton<String>(
-                                    icon: const Icon(Icons.more_vert),
-                                    onSelected: (val) {
-                                      if (val == 'role') _changeRole(m);
-                                      if (val == 'reset_password') _resetPassword(m);
-                                      if (val == 'remove') _removeMember(m);
-                                    },
-                                    itemBuilder: (ctx) => [
-                                      const PopupMenuItem(
-                                        value: 'role',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.admin_panel_settings_outlined, size: 18),
-                                            SizedBox(width: 8),
-                                            Text('Change Role'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'reset_password',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.password_outlined, size: 18),
-                                            SizedBox(width: 8),
-                                            Text('Reset Password'),
-                                          ],
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'remove',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
-                                            const SizedBox(width: 8),
-                                            Text('Remove Member', style: TextStyle(color: AppTheme.danger)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                            child: Column(
+                              children: [
+                                for (int index = 0; index < _filtered.length; index++) ...[
+                                  _buildMemberTile(_filtered[index]),
+                                  if (index < _filtered.length - 1) entityListDivider(),
+                                ],
+                              ],
                             ),
                           ),
                   ],

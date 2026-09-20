@@ -63,7 +63,7 @@ class PdfService {
   }
 
   static Future<Uint8List> offerLetter(Organization org, OfferLetter o) {
-    final money = NumberFormat.currency(symbol: org.currency);
+    final money = NumberFormat.currency(symbol: _safeCurrencySymbol(org.currency));
     final df = DateFormat.yMMMd();
     return _letterDoc(
       org: org,
@@ -113,7 +113,8 @@ class PdfService {
     
     // Format helpers
     final df = DateFormat('MMM d, yyyy');
-    final money = NumberFormat.currency(symbol: org.currency.isEmpty ? '' : '${org.currency} ', decimalDigits: 2);
+    final safeCurrency = _safeCurrencySymbol(org.currency);
+    final money = NumberFormat.currency(symbol: safeCurrency.isEmpty ? '' : '$safeCurrency ', decimalDigits: 2);
     final font = pw.Font.helvetica();
     final fontBold = pw.Font.helveticaBold();
 
@@ -354,7 +355,8 @@ class PdfService {
     
     // Format helpers
     final df = DateFormat('MMMM d, yyyy');
-    final money = NumberFormat.currency(symbol: org.currency.isEmpty ? '' : '${org.currency} ', decimalDigits: 2);
+    final safeCurrency = _safeCurrencySymbol(org.currency);
+    final money = NumberFormat.currency(symbol: safeCurrency.isEmpty ? '' : '$safeCurrency ', decimalDigits: 2);
 
     // Font Styles -- Helvetica for both document kinds, per user preference
     // (invoices previously used Times/serif here, which read as dated).
@@ -515,12 +517,12 @@ class PdfService {
         ),
         pw.SizedBox(height: 5),
         pw.Text(
-          recipientName,
+          _safeText(recipientName),
           style: pw.TextStyle(font: fontBold, fontSize: 11),
         ),
         if (recipientAddress.isNotEmpty)
           pw.Text(
-            recipientAddress.replaceAll('\n', ', '),
+            _safeText(recipientAddress.replaceAll('\n', ', ')),
             style: pw.TextStyle(font: font, fontSize: 11),
           ),
         pw.SizedBox(height: 15),
@@ -528,7 +530,7 @@ class PdfService {
         // --- Project ---
         if (project.isNotEmpty) ...[
           pw.Text(
-            'Project: $project',
+            'Project: ${_safeText(project)}',
             style: pw.TextStyle(font: fontBold, fontSize: 11),
           ),
           pw.SizedBox(height: 15),
@@ -587,7 +589,7 @@ class PdfService {
             // rather than let it split mid-box. freeSpace is a generous
             // estimate of the block's own height (intro line + one row per
             // bank-details line + padding/border).
-            pw.NewPage(freeSpace: 60 + bankDetails.split('\n').length * 22),
+            pw.NewPage(freeSpace: 60.0 + bankDetails.split('\n').length * 22.0),
             pw.Container(
               padding: const pw.EdgeInsets.all(16.0),
               decoration: pw.BoxDecoration(
@@ -633,6 +635,31 @@ class PdfService {
     ));
 
     return doc.save();
+  }
+
+  static String _safeCurrencySymbol(String currency) {
+    if (currency.isEmpty) return '';
+    return currency
+        .replaceAll('₹', 'Rs.')
+        .replaceAll('₽', 'RUB')
+        .replaceAll('₺', 'TRY')
+        .replaceAll('₴', 'UAH')
+        .replaceAll('₸', 'KZT');
+  }
+
+  static String _safeText(String text) {
+    if (text.isEmpty) return text;
+    return text
+        .replaceAll('₹', 'Rs.')
+        .replaceAll('•', '·')
+        .replaceAll('–', '-')
+        .replaceAll('—', '--')
+        .replaceAll('‘', "'")
+        .replaceAll('’', "'")
+        .replaceAll('“', '"')
+        .replaceAll('”', '"')
+        .replaceAll('…', '...')
+        .replaceAll('\u00A0', ' ');
   }
 
   static Future<pw.MemoryImage?> _fetchBrandingImage(String url) async {
@@ -934,7 +961,7 @@ class PdfService {
   static List<String> _letterBody(
       LetterType t, Organization org, Map<String, dynamic> d) {
     final df = DateFormat.yMMMd();
-    final money = NumberFormat.currency(symbol: org.currency);
+    final money = NumberFormat.currency(symbol: _safeCurrencySymbol(org.currency));
     final name = (d['employee_name'] as String?) ?? 'the employee';
     final position = (d['position'] as String?) ?? '';
     final company = org.name.isEmpty ? (d['company_name'] as String? ?? 'the Company') : org.name;
@@ -1756,7 +1783,7 @@ class PdfService {
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
                   alignment: pw.Alignment.centerLeft,
-                  child: pw.Text(items[idx].description, style: pw.TextStyle(font: font, fontSize: 10)),
+                  child: pw.Text(_safeText(items[idx].description), style: pw.TextStyle(font: font, fontSize: 10)),
                 ),
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
@@ -1829,7 +1856,7 @@ class PdfService {
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
                   alignment: pw.Alignment.centerLeft,
-                  child: pw.Text(items[idx].description, style: pw.TextStyle(font: font, fontSize: 10)),
+                  child: pw.Text(_safeText(items[idx].description), style: pw.TextStyle(font: font, fontSize: 10)),
                 ),
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
@@ -1891,7 +1918,7 @@ class PdfService {
                 child: pw.Text('·', style: pw.TextStyle(font: font, fontSize: fontSize + 9)),
               ),
               pw.Expanded(
-                child: pw.Text(line, style: pw.TextStyle(font: font, fontSize: fontSize)),
+                child: pw.Text(_safeText(line), style: pw.TextStyle(font: font, fontSize: fontSize)),
               ),
             ],
           ),
@@ -1905,8 +1932,8 @@ class PdfService {
     for (final line in lines) {
       final parts = line.split(':');
       if (parts.length >= 2) {
-        final label = parts[0].trim();
-        final val = parts.sublist(1).join(':').trim();
+        final label = _safeText(parts[0].trim());
+        final val = _safeText(parts.sublist(1).join(':').trim());
         rows.add(
           pw.TableRow(
             children: [
@@ -1931,7 +1958,7 @@ class PdfService {
             children: [
               pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(vertical: 2),
-                child: pw.Text(line, style: pw.TextStyle(font: font, fontSize: 10)),
+                child: pw.Text(_safeText(line), style: pw.TextStyle(font: font, fontSize: 10)),
               ),
               pw.SizedBox(),
               pw.SizedBox(),

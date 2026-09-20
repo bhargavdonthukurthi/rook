@@ -11,6 +11,7 @@ import '../models/models.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
 class DocStamperScreen extends StatefulWidget {
@@ -286,53 +287,85 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
+    final uploadButton = ElevatedButton.icon(
+      onPressed: _pickDocument,
+      icon: const Icon(Icons.upload_file, size: 18),
+      label: Text(_docBytes == null ? 'Upload Document' : 'Change Document'),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
+    final exportButton = ElevatedButton.icon(
+      onPressed: _isExporting ? null : _exportStampedPdf,
+      icon: _isExporting
+          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+          : const Icon(Icons.download, size: 18),
+      label: Text(_isExporting ? 'Stamping…' : 'Export PDF'),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.green,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
+
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
         title: const Text('Document Stamper & Signer', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: AppTheme.surface,
         elevation: 0,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: ElevatedButton.icon(
-              onPressed: _pickDocument,
-              icon: const Icon(Icons.upload_file, size: 18),
-              label: Text(_docBytes == null ? 'Upload Document' : 'Change Document'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-          ),
-          if (_docBytes != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(0, 8, 16, 8),
-              child: ElevatedButton.icon(
-                onPressed: _isExporting ? null : _exportStampedPdf,
-                icon: _isExporting
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.download, size: 18),
-                label: Text(_isExporting ? 'Stamping…' : 'Export PDF'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.green,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-            ),
-        ],
+        actions: !isWide
+            ? null
+            : [
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: uploadButton),
+                if (_docBytes != null) Padding(padding: const EdgeInsets.fromLTRB(0, 8, 16, 8), child: exportButton),
+              ],
       ),
       body: _docBytes == null
           ? _buildEmptyState()
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Left Control Panel
-                SizedBox(
-                  width: 320,
-                  child: Card(
+          : isWide
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(width: 320, child: _buildControlPanel()),
+                    Expanded(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: _loadingDoc
+                              ? const CircularProgressIndicator()
+                              : SingleChildScrollView(child: _buildInteractiveCanvas()),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : SingleChildScrollView(
+                  padding: const EdgeInsets.all(AppSpace.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _loadingDoc
+                          ? const Padding(
+                              padding: EdgeInsets.all(40),
+                              child: Center(child: CircularProgressIndicator()))
+                          : Center(child: _buildInteractiveCanvas()),
+                      const SizedBox(height: AppSpace.lg),
+                      _buildControlPanel(),
+                    ],
+                  ),
+                ),
+      bottomNavigationBar: (!isWide && _docBytes != null)
+          ? DocumentActionBar(actions: [uploadButton, exportButton])
+          : null,
+    );
+  }
+
+  Widget _buildControlPanel() {
+    return Card(
                     margin: const EdgeInsets.all(16),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     elevation: 1,
@@ -496,24 +529,6 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                         ],
                       ),
                     ),
-                  ),
-                ),
-
-                // Right Interactive Canvas Preview
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: _loadingDoc
-                          ? const CircularProgressIndicator()
-                          : SingleChildScrollView(
-                              child: _buildInteractiveCanvas(),
-                            ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
     );
   }
 
@@ -524,7 +539,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         elevation: 2,
         child: Container(
-          width: 480,
+          constraints: const BoxConstraints(maxWidth: 480),
           padding: const EdgeInsets.all(36),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -603,9 +618,13 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: IntrinsicWidth(
-          child: IntrinsicHeight(
-            child: Stack(
+        // No IntrinsicWidth/IntrinsicHeight here -- those force the Stack to
+        // the PDF page image's native pixel size (often ~1000px for an A4
+        // page), ignoring the bounded width this canvas is actually given.
+        // A plain Image with BoxFit.contain already scales itself correctly
+        // to whatever width its ancestor (SingleChildScrollView, here)
+        // provides, deriving height from the image's own aspect ratio.
+        child: Stack(
               clipBehavior: Clip.none,
               children: [
                 bgWidget,
@@ -780,8 +799,6 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                 ),
               ],
             ),
-          ),
-        ),
       ),
     );
   }

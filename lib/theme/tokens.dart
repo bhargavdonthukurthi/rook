@@ -1,0 +1,46 @@
+/// Spacing scale, 4dp base unit. Curated stops, not "any multiple of 4" --
+/// use these instead of ad hoc SizedBox/EdgeInsets values so screens stop
+/// drifting to their own one-off numbers.
+class AppSpace {
+  AppSpace._();
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 20;
+  static const double xxl = 24;
+  static const double xxxl = 32;
+  static const double huge = 48;
+}
+
+/// Corner radius scale.
+class AppRadius {
+  AppRadius._();
+  static const double sm = 8; // inputs, buttons, small chips
+  static const double md = 12; // legacy SectionCard / desktop surfaces
+  static const double lg = 16; // mobile card standard
+  static const double pill = 999; // status chips, fully-rounded pills
+}
+
+/// Phone-specific layout constants.
+class AppMobile {
+  AppMobile._();
+  /// Minimum touch target size (Material accessibility guidance).
+  static const double minTouchTarget = 48;
+  /// Standard two-line list row height (avatar + title + subtitle).
+  static const double listRowHeight = 72;
+  /// Height of [_MobileBottomBar] in home_shell.dart -- kept in sync manually
+  /// since the bottom bar isn't itself built from this token file.
+  static const double bottomNavHeight = 62;
+  /// Trailing scroll padding so content isn't hidden behind the bottom nav.
+  static const double scrollBottomClearance = bottomNavHeight + AppSpace.lg;
+  /// Additional trailing clearance when a screen also has a FAB.
+  static const double scrollBottomClearanceWithFab = scrollBottomClearance + 56 + AppSpace.lg;
+
+  /// Material 3 window-size-class lines. New responsive logic should key off
+  /// these two numbers -- existing ad hoc breakpoints elsewhere in the app
+  /// (500/650/700/750/800/900/1080/1100/1200) are left alone rather than
+  /// churned to match.
+  static const double compactMax = 600; // phone
+  static const double mediumMax = 840; // tablet/small-desktop
+}

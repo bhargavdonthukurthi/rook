@@ -18,7 +18,7 @@ from . import auth, domain
 from .migrations import migrate
 from .schemas import (
     ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
-    LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload,
+    LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
     OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, ResetPasswordPayload, StatusPayload,
     TaxRatePayload, UpdateMemberRolePayload,
 )
@@ -85,8 +85,10 @@ async def current_user(request: Request, credentials: HTTPAuthorizationCredentia
 
 
 def object_key(org_id: int, kind: str, reference: str, suffix: str = "pdf") -> str:
+    clean_suffix = "".join(char if char.isalnum() else "" for char in suffix.lstrip(".")).lower() or "bin"
+    clean_kind = "".join(char if char.isalnum() or char in "_-" else "_" for char in kind).strip("_") or "files"
     safe = "".join(char if char.isalnum() or char in "_-" else "_" for char in reference).strip("_") or "document"
-    return f"{org_id}/{kind}/{safe}_{secrets.token_hex(6)}.{suffix}"
+    return f"{org_id}/{clean_kind}/{safe}_{secrets.token_hex(6)}.{clean_suffix}"
 
 
 def client_info(request: Request) -> tuple[str | None, str | None]:
@@ -283,6 +285,18 @@ async def org_modules(org_id: int, request: Request, user: dict[str, Any] = Depe
     return await domain.list_org_modules(db_for(request), org_id)
 
 
+@app.put("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
+async def update_org_modules(org_id: int, payload: ModuleUpdatePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[str]:
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    result = await domain.update_org_modules(db, org_id, payload.enabled_modules)
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=org_id, event_type="org.modules_updated", entity_type="org_modules",
+        entity_id=org_id, payload={"enabled_modules": result}, created_by_user_id=int(user["id"]),
+        ip_address=ip_address, user_agent=user_agent)
+    return result
+
+
 # ----- Tax rates -------------------------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/tax-rates", tags=["settings"])
@@ -397,31 +411,55 @@ async def attachments(org_id: int, employee_id: int, request: Request, user: dic
 
 @app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/attachments", tags=["attachments"])
 async def upload_attachment(org_id: int, employee_id: int, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db, settings = db_for(request), settings_for(request)
+    db, storage, settings = db_for(request), storage_for(request), settings_for(request)
     await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
     await domain.verify_child(db, org_id, "employees", employee_id)
     content = await file.read(settings.max_attachment_bytes + 1)
     if len(content) > settings.max_attachment_bytes:
         raise HTTPException(status_code=413, detail="Attachments are limited to 5 MB")
-    result = await db.execute("INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes) VALUES (?, 'employee', ?, ?, ?, ?, ?)",
-                              [org_id, employee_id, file.filename or "attachment", file.content_type or "application/octet-stream", len(content), content])
+    
+    storage_key = None
+    stored_bytes = None
+    if storage.configured:
+        suffix = (file.filename or "bin").rsplit(".", 1)[-1]
+        storage_key = object_key(org_id, "attachments", f"emp_{employee_id}_{file.filename}", suffix=suffix)
+        await storage.upload(storage_key, content, file.content_type or "application/octet-stream")
+    else:
+        stored_bytes = content
+
+    result = await db.execute(
+        "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes, storage_key) VALUES (?, 'employee', ?, ?, ?, ?, ?, ?)",
+        [org_id, employee_id, file.filename or "attachment", file.content_type or "application/octet-stream", len(content), stored_bytes, storage_key],
+    )
     return (await db.one("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id=?", [result.last_insert_id])) or {}
 
 
 @app.get("/api/v1/organizations/{org_id}/attachments/{attachment_id}/content", tags=["attachments"])
 async def attachment_content(org_id: int, attachment_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
+    db, storage = db_for(request), storage_for(request)
     await domain.require_org(db, user, org_id)
     row = await domain.verify_child(db, org_id, "attachments", attachment_id)
+    storage_key = row.get("storage_key")
+    if storage_key and storage.configured:
+        data, mime = await storage.download(str(storage_key))
+        return Response(content=data, media_type=mime or row.get("mime_type") or "application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{row.get("filename") or "attachment"}"'})
     data = await db.one("SELECT bytes FROM attachments WHERE id=? AND org_id=?", [attachment_id, org_id])
-    return Response(content=(data or {}).get("bytes") or b"", media_type=row.get("mime_type") or "application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{row.get("filename") or "attachment"}"'})
+    return Response(content=(data or {}).get("bytes") or b"", media_type=row.get("mime_type") or "application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{row.get("filename") or "attachment"}"'})
 
 
 @app.delete("/api/v1/organizations/{org_id}/attachments/{attachment_id}", status_code=204, tags=["attachments"])
 async def delete_attachment(org_id: int, attachment_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
+    db, storage = db_for(request), storage_for(request)
     await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.verify_child(db, org_id, "attachments", attachment_id)
+    row = await domain.verify_child(db, org_id, "attachments", attachment_id)
+    storage_key = row.get("storage_key")
+    if storage_key and storage.configured:
+        try:
+            await storage.delete(str(storage_key))
+        except Exception:
+            pass
     await db.execute("DELETE FROM attachments WHERE id=? AND org_id=?", [attachment_id, org_id])
     return Response(status_code=204)
 
@@ -772,8 +810,10 @@ async def upload_letter(org_id: int, request: Request, metadata: str = Form(...)
     try:
         letter = await domain.create_letter(db, org_id, int(user["id"]), payload, key)
         if payload.employee_id is not None and len(content) <= settings_for(request).max_attachment_bytes:
-            await db.execute("INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes) VALUES (?, 'employee', ?, ?, ?, ?, ?)",
-                             [org_id, payload.employee_id, f"{payload.letter_type}.pdf", file.content_type or "application/pdf", len(content), content])
+            await db.execute(
+                "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes, storage_key) VALUES (?, 'employee', ?, ?, ?, ?, ?, ?)",
+                [org_id, payload.employee_id, f"{payload.letter_type}.pdf", file.content_type or "application/pdf", len(content), None if key else content, key],
+            )
         return letter
     except Exception:
         if key:

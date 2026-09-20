@@ -7,6 +7,7 @@ import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
 class LettersScreen extends StatefulWidget {
@@ -113,6 +114,7 @@ class _LettersScreenState extends State<LettersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
     return ModulePage(
       title: 'Letter Generator',
       subtitle: 'Generate any common business letter as a PDF.',
@@ -254,41 +256,29 @@ class _LettersScreenState extends State<LettersScreen> {
                     controller: _clientName,
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Project Name',
-                          controller: _project,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'P.O. Box No',
-                          controller: _poBox,
-                        ),
-                      ),
-                    ],
+                  pairedFields(
+                    isWide,
+                    TField(
+                      label: 'Project Name',
+                      controller: _project,
+                    ),
+                    TField(
+                      label: 'P.O. Box No',
+                      controller: _poBox,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Attention (e.g. Safety Manager)',
-                          controller: _attn,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DateField(
-                          label: 'Letter Date',
-                          value: _issueDate,
-                          onChanged: (d) => setState(() => _issueDate = d),
-                        ),
-                      ),
-                    ],
+                  pairedFields(
+                    isWide,
+                    TField(
+                      label: 'Attention (e.g. Safety Manager)',
+                      controller: _attn,
+                    ),
+                    DateField(
+                      label: 'Letter Date',
+                      value: _issueDate,
+                      onChanged: (d) => setState(() => _issueDate = d),
+                    ),
                   ),
                 ],
               ),
@@ -385,52 +375,40 @@ class _LettersScreenState extends State<LettersScreen> {
                     },
                   ),
                   const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TField(
-                            label: 'Employee name',
-                            controller: _employee,
-                            onChanged: (v) {
-                              if (_selectedEmployee != null && _selectedEmployee!.name != v) {
-                                setState(() => _selectedEmployee = null);
-                              }
-                            }),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                            label: 'Position',
-                            controller: _position,
-                            onChanged: (v) {
-                              if (_selectedEmployee != null && _selectedEmployee!.role != v) {
-                                setState(() => _selectedEmployee = null);
-                              }
-                            }),
-                      ),
-                    ],
+                  pairedFields(
+                    isWide,
+                    TField(
+                        label: 'Employee name',
+                        controller: _employee,
+                        onChanged: (v) {
+                          if (_selectedEmployee != null && _selectedEmployee!.name != v) {
+                            setState(() => _selectedEmployee = null);
+                          }
+                        }),
+                    TField(
+                        label: 'Position',
+                        controller: _position,
+                        onChanged: (v) {
+                          if (_selectedEmployee != null && _selectedEmployee!.role != v) {
+                            setState(() => _selectedEmployee = null);
+                          }
+                        }),
                   ),
                   if (_showEmploymentDates) ...[
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DateField(
-                            label: 'Joining date',
-                            value: _joiningDate,
-                            onChanged: (d) =>
-                                setState(() => _joiningDate = d),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: DateField(
-                            label: 'Last working day',
-                            value: _lastDay,
-                            onChanged: (d) => setState(() => _lastDay = d),
-                          ),
-                        ),
-                      ],
+                    pairedFields(
+                      isWide,
+                      DateField(
+                        label: 'Joining date',
+                        value: _joiningDate,
+                        onChanged: (d) =>
+                            setState(() => _joiningDate = d),
+                      ),
+                      DateField(
+                        label: 'Last working day',
+                        value: _lastDay,
+                        onChanged: (d) => setState(() => _lastDay = d),
+                      ),
                     ),
                   ],
                   if (_showNewRole) ...[
@@ -457,22 +435,16 @@ class _LettersScreenState extends State<LettersScreen> {
                       controller: _details,
                       lines: 4),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DateField(
-                          label: 'Issue date',
-                          value: _issueDate,
-                          onChanged: (d) =>
-                              setState(() => _issueDate = d),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                            label: 'Company name', controller: _company),
-                      ),
-                    ],
+                  pairedFields(
+                    isWide,
+                    DateField(
+                      label: 'Issue date',
+                      value: _issueDate,
+                      onChanged: (d) =>
+                          setState(() => _issueDate = d),
+                    ),
+                    TField(
+                        label: 'Company name', controller: _company),
                   ),
                   const SizedBox(height: 12),
                   TField(
@@ -482,21 +454,18 @@ class _LettersScreenState extends State<LettersScreen> {
             ),
           ],
           const SizedBox(height: 24),
-          Align(
-            alignment: Alignment.centerRight,
-            child: SizedBox(
-              width: 220,
-              child: ElevatedButton.icon(
-                onPressed: _busy ? null : _generate,
-                icon: _busy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                label: Text(_busy ? 'Generating…' : 'Generate PDF'),
-              ),
+          primaryActionButton(
+            isWide,
+            ElevatedButton.icon(
+              onPressed: _busy ? null : _generate,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+              label: Text(_busy ? 'Generating…' : 'Generate PDF'),
             ),
           ),
           ]

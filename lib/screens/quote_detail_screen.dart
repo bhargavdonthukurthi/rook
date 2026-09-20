@@ -147,24 +147,17 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
       ),
     );
 
-    if (ok == true) {
-      final p = Project(
-        orgId: _doc.orgId,
-        clientId: _doc.clientId,
-        name: _doc.project.isNotEmpty ? _doc.project : '${_doc.clientName} Project',
-        tagline: 'Created from Quote ${_doc.reference}',
-        contractValue: _doc.total,
-        status: 'Active',
-        startDate: DateTime.now(),
-      );
-      final saved = await Database.saveProject(p);
-      
-      _doc.projectId = saved.id;
-      await Database.updateDocument(_doc);
-      
-      if (mounted) {
-        showSnack(context, 'Project Profile created successfully!');
-        setState(() {});
+    if (ok == true && _doc.id != null) {
+      try {
+        final res = await Database.convertQuoteToProject(_doc.id!);
+        final projectData = Map<String, dynamic>.from(res['project'] as Map);
+        _doc.projectId = (projectData['id'] as num).toInt();
+        if (mounted) {
+          showSnack(context, 'Project "${projectData['name']}" created!');
+          setState(() {});
+        }
+      } catch (e) {
+        if (mounted) showSnack(context, 'Error: $e');
       }
     }
   }
@@ -206,26 +199,32 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               color: Colors.white,
               border: Border(bottom: BorderSide(color: AppTheme.border)),
             ),
-            child: Row(
+            child: Wrap(
+              // Was a Row with a Spacer pushing the status menu to the far
+              // right -- five buttons plus that menu in one unwrapped Row
+              // overflowed well before phone width. Wrap reflows instead;
+              // the status menu just wraps onto the same line-group as
+              // everything else on a narrow screen rather than staying
+              // pinned right, which is fine once there's no room to spare.
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 OutlinedButton.icon(
                   onPressed: _openEdit,
                   icon: const Icon(Icons.edit_outlined, size: 14),
                   label: const Text('Edit', style: TextStyle(fontSize: 12)),
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: () => showSnack(context, 'Send email feature coming soon!'),
                   icon: const Icon(Icons.mail_outline, size: 14),
                   label: const Text('Send', style: TextStyle(fontSize: 12)),
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: () => showSnack(context, 'Share link feature coming soon!'),
                   icon: const Icon(Icons.share_outlined, size: 14),
                   label: const Text('Share', style: TextStyle(fontSize: 12)),
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: () async {
                     final org = await Database.getOrganization() ?? Organization();
@@ -235,13 +234,11 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                   icon: const Icon(Icons.print_outlined, size: 14),
                   label: const Text('PDF/Print', style: TextStyle(fontSize: 12)),
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: _convertToInvoice,
                   icon: const Icon(Icons.receipt_long_outlined, size: 14),
                   label: const Text('Convert to Invoice', style: TextStyle(fontSize: 12)),
                 ),
-                const Spacer(),
                 if (_statusBusy)
                   const SizedBox(
                     width: 16,

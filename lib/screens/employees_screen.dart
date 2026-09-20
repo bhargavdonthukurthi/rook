@@ -157,6 +157,23 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                   final width = constraints.maxWidth;
                   final cols = width >= 1100 ? 3 : width >= 700 ? 2 : 1;
 
+                  if (cols == 1) {
+                    return Column(
+                      children: [
+                        for (int i = 0; i < items.length; i++) ...[
+                          _EmployeeCard(
+                            employee: items[i],
+                            canDelete: auth.isAdmin,
+                            onView: () => _viewEmployee(items[i]),
+                            onDelete: () => _deleteEmployee(items[i]),
+                            intrinsicHeight: true,
+                          ),
+                          if (i < items.length - 1) const SizedBox(height: 12),
+                        ],
+                      ],
+                    );
+                  }
+
                   return GridView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
@@ -165,7 +182,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                       crossAxisCount: cols,
                       crossAxisSpacing: 18,
                       mainAxisSpacing: 18,
-                      childAspectRatio: cols == 1 ? 2.3 : cols == 2 ? 1.5 : 1.55,
+                      childAspectRatio: cols == 2 ? 1.5 : 1.55,
                     ),
                     itemBuilder: (context, index) {
                       final employee = items[index];
@@ -241,7 +258,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   }
 
   Future<void> _addEmployee() async {
-    final saved = await showDialog<Employee>(context: context, builder: (_) => _EmployeeDialog());
+    final saved = await showResponsiveDialog<Employee>(context, (_) => _EmployeeDialog());
     if (saved != null) {
       try {
         await Database.createEmployee(saved);
@@ -253,9 +270,9 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   }
 
   Future<void> _viewEmployee(Employee e) async {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (_) => _EmployeeOverviewDialog(
+    final action = await showResponsiveDialog<String>(
+      context,
+      (_) => _EmployeeOverviewDialog(
         employee: e,
         canEdit: Session.canEdit,
       ),
@@ -266,7 +283,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   }
 
   Future<void> _editEmployee(Employee e) async {
-    final saved = await showDialog<Employee>(context: context, builder: (_) => _EmployeeDialog(existing: e));
+    final saved = await showResponsiveDialog<Employee>(context, (_) => _EmployeeDialog(existing: e));
     if (saved != null) {
       try {
         await Database.updateEmployee(saved);
@@ -317,12 +334,18 @@ class _EmployeeCard extends StatelessWidget {
   final bool canDelete;
   final VoidCallback onView;
   final VoidCallback onDelete;
+  /// True when this card sizes itself to its content instead of filling a
+  /// fixed-aspect-ratio grid cell (the single-column phone layout) -- the
+  /// info-rows block below can't use `Expanded` in that case since its
+  /// height is then unbounded.
+  final bool intrinsicHeight;
 
   const _EmployeeCard({
     required this.employee,
     required this.canDelete,
     required this.onView,
     required this.onDelete,
+    this.intrinsicHeight = false,
   });
 
   @override
@@ -412,17 +435,7 @@ class _EmployeeCard extends StatelessWidget {
           const SizedBox(height: 16),
           const Divider(height: 1),
           const SizedBox(height: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _infoRow(Icons.phone_outlined, employee.phone.isNotEmpty ? employee.phone : '—'),
-                _infoRow(Icons.mail_outline, employee.email.isNotEmpty ? employee.email : '—'),
-                _infoRow(Icons.calendar_today_outlined, 'Joined: ${DateFormat.yMMMd().format(employee.joiningDate)}'),
-              ],
-            ),
-          ),
+          _infoRows(),
           const SizedBox(height: 12),
           const Divider(height: 1),
           const SizedBox(height: 8),
@@ -450,6 +463,32 @@ class _EmployeeCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _infoRows() {
+    final rows = [
+      _infoRow(Icons.phone_outlined, employee.phone.isNotEmpty ? employee.phone : '—'),
+      _infoRow(Icons.mail_outline, employee.email.isNotEmpty ? employee.email : '—'),
+      _infoRow(Icons.calendar_today_outlined, 'Joined: ${DateFormat.yMMMd().format(employee.joiningDate)}'),
+    ];
+    if (!intrinsicHeight) {
+      return Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: rows,
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (int i = 0; i < rows.length; i++) ...[
+          rows[i],
+          if (i < rows.length - 1) const SizedBox(height: 10),
+        ],
+      ],
     );
   }
 
@@ -482,53 +521,50 @@ class _EmployeeOverviewDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final df = DateFormat.yMMMd();
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 760),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-              child: Row(children: [
-                Container(
-                  width: 44, height: 44,
-                  decoration: BoxDecoration(
-                    color: AppTheme.subtle,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.person_outline,
-                      size: 22, color: AppTheme.accent),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(employee.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 4),
-                      _StatusChip(employee.status),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close, size: 20),
-                  color: AppTheme.muted,
-                ),
-              ]),
+    return ResponsiveDialogShell(
+      title: Row(children: [
+        Container(
+          width: 44, height: 44,
+          decoration: BoxDecoration(
+            color: AppTheme.subtle,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(Icons.person_outline,
+              size: 22, color: AppTheme.accent),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(employee.name,
+                  style: Theme.of(context).textTheme.titleMedium,
+                  overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 4),
+              _StatusChip(employee.status),
+            ],
+          ),
+        ),
+      ]),
+      footer: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+          if (canEdit) ...[
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.pop(context, 'edit'),
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('Edit'),
             ),
-            const Divider(height: 1),
-            // body
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-                child: Column(
+          ],
+        ],
+      ),
+      body: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _section('Basics'),
@@ -585,32 +621,6 @@ class _EmployeeOverviewDialog extends StatelessWidget {
                       ),
                     ],
                   ],
-                ),
-              ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Close'),
-                  ),
-                  if (canEdit) ...[
-                    const SizedBox(width: 12),
-                    ElevatedButton.icon(
-                      onPressed: () => Navigator.pop(context, 'edit'),
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      label: const Text('Edit'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1071,28 +1081,24 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 760),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-              child: Row(children: [
-                Expanded(child: Text(isEdit ? 'Edit employee' : 'Add employee',
-                    style: Theme.of(context).textTheme.titleMedium)),
-                IconButton(onPressed: () => Navigator.pop(context),
-                    icon: Icon(Icons.close, size: 20), color: AppTheme.muted),
-              ]),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-                child: Column(
+    return ResponsiveDialogShell(
+      title: Text(isEdit ? 'Edit employee' : 'Add employee',
+          style: Theme.of(context).textTheme.titleMedium),
+      footer: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        const SizedBox(width: 12),
+        ElevatedButton(
+          onPressed: () {
+            if (_e.name.trim().isEmpty) {
+              showSnack(context, 'Name is required');
+              return;
+            }
+            Navigator.pop(context, _e);
+          },
+          child: Text(isEdit ? 'Save changes' : 'Add employee'),
+        ),
+      ]),
+      body: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _section('Basics'),
@@ -1221,29 +1227,6 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                     else
                       _AttachmentsList(ownerType: 'employee', ownerId: _e.id!),
                   ],
-                ),
-              ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-                const SizedBox(width: 12),
-                ElevatedButton(
-                  onPressed: () {
-                    if (_e.name.trim().isEmpty) {
-                      showSnack(context, 'Name is required');
-                      return;
-                    }
-                    Navigator.pop(context, _e);
-                  },
-                  child: Text(isEdit ? 'Save changes' : 'Add employee'),
-                ),
-              ]),
-            ),
-          ],
-        ),
       ),
     );
   }

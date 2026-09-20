@@ -2,15 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../screens/line_item_edit_screen.dart';
+import '../screens/custom_row_edit_screen.dart';
+import '../screens/custom_table_config_screen.dart';
 
 /// Rounded white card with subtle border — the main container for form groups.
 class SectionCard extends StatelessWidget {
   final String? title;
+  final String? subtitle;
+  final IconData? icon;
+  final Widget? trailing;
   final Widget child;
   final EdgeInsets padding;
+
   const SectionCard({
     super.key,
     this.title,
+    this.subtitle,
+    this.icon,
+    this.trailing,
     required this.child,
     this.padding = const EdgeInsets.all(20),
   });
@@ -23,15 +34,58 @@ class SectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.border),
       ),
-      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title != null) ...[
-            Text(title!, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
+              child: Row(
+                children: [
+                  if (icon != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.accent.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Icon(icon, size: 16, color: AppTheme.accent),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title!,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.text,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle!,
+                            style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailing != null) trailing!,
+                ],
+              ),
+            ),
+            const Divider(height: 1),
           ],
-          child,
+          Padding(
+            padding: padding,
+            child: child,
+          ),
         ],
       ),
     );
@@ -39,50 +93,103 @@ class SectionCard extends StatelessWidget {
 }
 
 /// Standard page layout — title, subtitle, optional actions, and scrollable body.
+/// Supports a dedicated [mobileBody] and [floatingActionButton] for responsive mobile views.
 class ModulePage extends StatelessWidget {
   final String title;
   final String? subtitle;
   final List<Widget>? actions;
   final Widget body;
+  final Widget? mobileBody;
+  final Widget? floatingActionButton;
+  final bool showMobileHeader;
+
   const ModulePage({
     super.key,
     required this.title,
     this.subtitle,
     this.actions,
     required this.body,
+    this.mobileBody,
+    this.floatingActionButton,
+    this.showMobileHeader = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(32),
-      child: Column(
+    return LayoutBuilder(builder: (context, constraints) {
+      final isPhone = constraints.maxWidth < AppMobile.compactMax;
+
+      if (isPhone && mobileBody != null) {
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          floatingActionButton: floatingActionButton,
+          body: mobileBody!,
+        );
+      }
+
+      final titleBlock = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
+          Text(title, style: Theme.of(context).textTheme.headlineSmall),
+          if (subtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ],
+      );
+
+      final validActions = actions?.where((w) {
+        if (w is SizedBox && (w.height == null || w.height == 0)) return false;
+        return true;
+      }).toList();
+
+      final header = isPhone
+          ? (showMobileHeader
+              ? Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
-                        style: Theme.of(context).textTheme.headlineSmall),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 4),
-                      Text(subtitle!,
-                          style: Theme.of(context).textTheme.bodySmall),
+                    titleBlock,
+                    if (validActions != null && validActions.isNotEmpty) ...[
+                      const SizedBox(height: AppSpace.md),
+                      for (final action in validActions) ...[
+                        SizedBox(width: double.infinity, child: action),
+                        if (action != validActions.last) const SizedBox(height: AppSpace.sm),
+                      ],
                     ],
                   ],
-                ),
-              ),
-              if (actions != null) ...actions!,
-            ],
-          ),
-          const SizedBox(height: 24),
-          body,
-        ],
-      ),
-    );
+                )
+              : const SizedBox.shrink())
+          : Row(
+              children: [
+                Expanded(child: titleBlock),
+                if (actions != null) ...actions!,
+              ],
+            );
+
+      final content = SingleChildScrollView(
+        padding: EdgeInsets.all(isPhone ? AppSpace.lg : 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            header,
+            if (!isPhone || showMobileHeader) const SizedBox(height: 24),
+            body,
+            if (isPhone) const SizedBox(height: AppMobile.scrollBottomClearanceWithFab),
+          ],
+        ),
+      );
+
+      if (isPhone && floatingActionButton != null) {
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          floatingActionButton: floatingActionButton,
+          body: content,
+        );
+      }
+
+      return content;
+    });
   }
 }
 
@@ -96,11 +203,14 @@ class Labeled extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label,
-            style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: AppTheme.muted)),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.muted,
+          ),
+        ),
         const SizedBox(height: 6),
         child,
       ],
@@ -117,6 +227,11 @@ class TField extends StatelessWidget {
   final String? hint;
   final ValueChanged<String>? onChanged;
   final FormFieldValidator<String>? validator;
+  final Widget? prefix;
+  final Widget? suffix;
+  final bool readOnly;
+  final VoidCallback? onTap;
+
   const TField({
     super.key,
     required this.label,
@@ -126,6 +241,10 @@ class TField extends StatelessWidget {
     this.hint,
     this.onChanged,
     this.validator,
+    this.prefix,
+    this.suffix,
+    this.readOnly = false,
+    this.onTap,
   });
 
   @override
@@ -134,13 +253,18 @@ class TField extends StatelessWidget {
       label: label,
       child: TextFormField(
         controller: controller,
-        // Auto-grows past `lines` instead of scrolling internally at a fixed
-        // height -- `lines` still sets the initial/minimum size, so a
-        // single-line field (the default) is unaffected.
+        readOnly: readOnly,
+        onTap: onTap,
         maxLines: lines > 1 ? null : lines,
         minLines: lines,
         keyboardType: lines > 1 ? TextInputType.multiline : keyboard,
-        decoration: InputDecoration(hintText: hint),
+        decoration: InputDecoration(
+          hintText: hint,
+          prefixIcon: prefix,
+          suffixIcon: suffix,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        ),
         onChanged: onChanged,
         validator: validator,
       ),
@@ -176,17 +300,71 @@ class DateField extends StatelessWidget {
           if (picked != null) onChanged(picked);
         },
         child: InputDecorator(
-          decoration: const InputDecoration(),
+          decoration: const InputDecoration(
+            contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            isDense: true,
+          ),
           child: Row(
             children: [
               Expanded(
-                child: Text(DateFormat.yMMMd().format(value),
-                    style: const TextStyle(fontSize: 14)),
+                child: Text(
+                  DateFormat.yMMMd().format(value),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.text,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
-              Icon(Icons.calendar_today_outlined,
-                  size: 16, color: AppTheme.muted),
+              Icon(Icons.calendar_today_outlined, size: 16, color: AppTheme.muted),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Modern dropdown field that matches [TField] and [DateField] styling.
+class AppDropdownField<T> extends StatelessWidget {
+  final String label;
+  final T? value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+  final String? hint;
+  final Widget? prefixIcon;
+  final FormFieldValidator<T>? validator;
+
+  const AppDropdownField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.items,
+    this.onChanged,
+    this.hint,
+    this.prefixIcon,
+    this.validator,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Labeled(
+      label: label,
+      child: DropdownButtonFormField<T>(
+        value: value,
+        items: items,
+        onChanged: onChanged,
+        validator: validator,
+        isExpanded: true,
+        icon: Icon(Icons.keyboard_arrow_down, size: 18, color: AppTheme.muted),
+        dropdownColor: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        decoration: InputDecoration(
+          hintText: hint,
+          prefixIcon: prefixIcon,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          isDense: true,
         ),
       ),
     );
@@ -601,6 +779,165 @@ class StatusDropdown extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shared bottom bar for invoice/quote form and detail screens on phone
+/// width, where their previous single AppBar Row (Total/Status text +
+/// Preview/Save/Generate-PDF or Edit/Record-Payment buttons) overflowed.
+/// Deliberately generic -- a leading info widget plus a row of actions --
+/// since the form and detail screens put different things in each slot;
+/// callers decide what's a full button vs. an icon-only one.
+class DocumentActionBar extends StatelessWidget {
+  final Widget? leading;
+  final List<Widget> actions;
+  const DocumentActionBar({super.key, this.leading, required this.actions});
+
+  @override
+  Widget build(BuildContext context) {
+    return BottomAppBar(
+      color: AppTheme.surface,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.sm),
+      child: Row(
+        children: [
+          if (leading != null) Expanded(child: leading!) else const Spacer(),
+          for (final action in actions) ...[
+            action,
+            if (action != actions.last) const SizedBox(width: AppSpace.sm),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Chrome for a form/detail dialog that's too tall or field-heavy for a
+/// phone-width `AlertDialog`: a centered [Dialog] on screens >=
+/// [AppMobile.mediumMax], or a full-screen [Scaffold] route below it (so the
+/// keyboard and bottom nav don't fight a floating card for space). The
+/// close/back affordance is owned here, not by [title], so it can move from
+/// an inline button (dialog) to the AppBar's leading slot (phone) without
+/// [title] knowing which chrome it ended up in. Pair with
+/// [showResponsiveDialog].
+class ResponsiveDialogShell extends StatelessWidget {
+  final Widget title;
+  /// Shown directly under the header in both chrome variants (as the
+  /// [AppBar.bottom] on phone). Only needed by dialogs with a `TabBarView`
+  /// body -- omit for a plain scrolling form/detail body.
+  final PreferredSizeWidget? tabBar;
+  final Widget body;
+  /// False when [body] manages its own scrolling/flex (a `TabBarView`, a
+  /// `ListView`) and must not be nested inside a [SingleChildScrollView],
+  /// which would hand it an unbounded height.
+  final bool scrollableBody;
+  final Widget footer;
+  const ResponsiveDialogShell({
+    super.key,
+    required this.title,
+    this.tabBar,
+    required this.body,
+    this.scrollableBody = true,
+    required this.footer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
+    final content = scrollableBody
+        ? SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+            child: body,
+          )
+        : body;
+    if (isWide) {
+      return Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600, maxHeight: 760),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+                child: Row(children: [
+                  Expanded(child: title),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, size: 20),
+                    color: AppTheme.muted,
+                  ),
+                ]),
+              ),
+              const Divider(height: 1),
+              if (tabBar != null) tabBar!,
+              if (tabBar != null) const Divider(height: 1),
+              Flexible(child: content),
+              const Divider(height: 1),
+              Padding(padding: const EdgeInsets.all(20), child: footer),
+            ],
+          ),
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          onPressed: () => Navigator.pop(context),
+          icon: const Icon(Icons.close),
+        ),
+        title: title,
+        bottom: tabBar,
+      ),
+      body: content,
+      bottomNavigationBar: DocumentActionBar(actions: [footer]),
+    );
+  }
+}
+
+/// Side by side on wide screens; stacked full-width on phone. A `Row` of two
+/// `Expanded` fields never overflows, but it does cram two labeled inputs
+/// into a width neither can comfortably use once the row goes below phone
+/// width -- this is the fix for that, not for a crash.
+Widget pairedFields(bool isWide, Widget left, Widget right, {double gap = 12}) {
+  if (isWide) {
+    return Row(children: [
+      Expanded(child: left),
+      SizedBox(width: gap),
+      Expanded(child: right),
+    ]);
+  }
+  return Column(children: [
+    left,
+    SizedBox(height: gap),
+    right,
+  ]);
+}
+
+/// Wraps a primary-action button: right-aligned at a fixed width on wide
+/// screens (matching the desktop convention of not stretching buttons to
+/// fill the page), full-width on phone (the standard mobile CTA shape).
+Widget primaryActionButton(bool isWide, Widget button, {double wideWidth = 220}) {
+  if (isWide) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: SizedBox(width: wideWidth, child: button),
+    );
+  }
+  return SizedBox(width: double.infinity, child: button);
+}
+
+/// Presents [builder] via [ResponsiveDialogShell]'s own rule: `showDialog` on
+/// wide screens, a full-screen route on phone width. [builder] must return a
+/// [ResponsiveDialogShell] (or something that also branches on the same
+/// breakpoint) since the presentation mechanism alone doesn't change how the
+/// content is framed.
+Future<T?> showResponsiveDialog<T>(BuildContext context, WidgetBuilder builder) {
+  final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
+  if (isWide) return showDialog<T>(context: context, builder: builder);
+  return Navigator.push<T>(
+    context,
+    MaterialPageRoute(fullscreenDialog: true, builder: builder),
+  );
 }
 
 /// Structured bank-details editor -- freeform label/value rows serialized as
@@ -1033,7 +1370,10 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
           ],
         ),
         const SizedBox(height: 4),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text('Quantity Column: ', style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
             DropdownButton<int?>(
@@ -1084,11 +1424,16 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
         Row(children: [
           Icon(Icons.open_with, size: 13, color: AppTheme.muted),
           const SizedBox(width: 5),
-          Text('Drag the thin lines between columns or rows to resize them',
-              style: TextStyle(fontSize: 11.5, color: AppTheme.muted)),
+          Expanded(
+            child: Text('Drag the thin lines between columns or rows to resize them',
+                style: TextStyle(fontSize: 11.5, color: AppTheme.muted)),
+          ),
         ]),
         const SizedBox(height: 6),
-        Row(
+        Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _buildToggleCheckbox(
               label: 'Show subtotal',
@@ -1099,7 +1444,6 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
               },
             ),
             if (widget.isLastTable) ...[
-              const SizedBox(width: 16),
               _buildToggleCheckbox(
                 label: 'Show total (sums all tables)',
                 value: widget.table.showTotal,
@@ -1109,7 +1453,6 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                 },
               ),
               if (widget.table.showTotal) ...[
-                const SizedBox(width: 16),
                 _buildToggleCheckbox(
                   label: 'Show total in a box',
                   value: widget.table.boxedTotal,
@@ -1227,6 +1570,11 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                         controller: _headerControllers[i],
                         style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                         decoration: _cellDecoration.copyWith(hintText: 'Col Header'),
+                        // Touch has no hover -- tapping into a header field
+                        // (which a touch user must do anyway to rename it)
+                        // is the touch-equivalent reveal trigger for the
+                        // remove-column icon, alongside mouse hover.
+                        onTap: () => setState(() => _hoveredHeaderCol = i),
                         onChanged: (v) {
                           widget.table.headers[i] = v;
                           widget.onChanged();
@@ -1343,10 +1691,21 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
       child: Row(
       children: [
         Expanded(
+          // Touch has no hover -- tapping the cell (a merged-cell label, or
+          // the cell itself before editing) is the touch-equivalent reveal
+          // trigger for the merge/split icons, alongside mouse hover.
           child: isMergedLeft
-              ? Text('Merged with left', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: AppTheme.muted))
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _hoveredCell = (rowIdx, colIdx)),
+                  child: Text('Merged with left', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: AppTheme.muted)),
+                )
               : isMergedTop
-                  ? Text('Merged with top', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: AppTheme.muted))
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _hoveredCell = (rowIdx, colIdx)),
+                      child: Text('Merged with top', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: AppTheme.muted)),
+                    )
                   : isAutoAmount
                       ? Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -1366,6 +1725,7 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                           maxLines: null,
                           minLines: 1,
                           keyboardType: TextInputType.multiline,
+                          onTap: () => setState(() => _hoveredCell = (rowIdx, colIdx)),
                           onChanged: (v) {
                             widget.table.rows[rowIdx][colIdx] = v;
                             widget.onChanged();
@@ -1464,19 +1824,17 @@ class _ResizeHandleState extends State<_ResizeHandle> {
   }
 }
 
-/// Shared "Line items" card for the invoice/quote editors -- the Standard
-/// Items / Custom Table toggle plus whichever editor is active. Replaces the
-/// same ~30-line block that used to be pasted separately into each screen.
+/// Shared "Line items" card for the invoice/quote editors -- supports both
+/// Standard Items (with a dedicated full-screen/modal editor per item) and
+/// Custom Tables (with a dedicated vertical row editor per row).
 class LineItemsSection extends StatelessWidget {
   final bool isCustomTable;
   final ValueChanged<bool> onModeChanged;
-  // Returns the document's tables in order (table 1 first). The caller owns
-  // whatever storage split backs this list -- LineItemsSection only ever
-  // works with a plain ordered list.
   final List<CustomTable> Function() getAllTables;
   final ValueChanged<List<CustomTable>> onTablesChanged;
   final List<LineItem> items;
   final VoidCallback onChanged;
+  final String currencySymbol;
 
   const LineItemsSection({
     super.key,
@@ -1486,76 +1844,632 @@ class LineItemsSection extends StatelessWidget {
     required this.onTablesChanged,
     required this.items,
     required this.onChanged,
+    this.currencySymbol = '₹',
   });
 
   @override
   Widget build(BuildContext context) {
     final tables = isCustomTable ? getAllTables() : const <CustomTable>[];
+    final hasRealItems = items.any((it) => it.description.trim().isNotEmpty || it.unitPrice > 0);
+
     return SectionCard(
       title: 'Line items',
-      child: Column(children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Standard Items')),
-                ButtonSegment(value: true, label: Text('Custom Table')),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 440;
+              final segmented = SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    label: Text('Standard', style: TextStyle(fontSize: 12)),
+                    icon: Icon(Icons.format_list_bulleted, size: 16),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    label: Text('Custom Table', style: TextStyle(fontSize: 12)),
+                    icon: Icon(Icons.table_chart_outlined, size: 16),
+                  ),
+                ],
+                selected: {isCustomTable},
+                onSelectionChanged: (val) => onModeChanged(val.first),
+              );
+
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    segmented,
+                    const SizedBox(height: 8),
+                    Text(
+                      isCustomTable ? 'Custom Multi-Column Table' : 'Standard Itemized List',
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.muted, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    isCustomTable ? 'Custom Multi-Column Table' : 'Standard Itemized List',
+                    style: TextStyle(fontSize: 12, color: AppTheme.muted, fontWeight: FontWeight.w500),
+                  ),
+                  segmented,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+
+          if (isCustomTable) ...[
+            for (int tIdx = 0; tIdx < tables.length; tIdx++) ...[
+              if (tIdx > 0) const SizedBox(height: 20),
+              _CustomTableCard(
+                table: tables[tIdx],
+                tableIndex: tIdx + 1,
+                currencySymbol: currencySymbol,
+                onChanged: onChanged,
+                onRemoveTable: tables.length > 1
+                    ? () => onTablesChanged([...tables]..removeAt(tIdx))
+                    : null,
+              ),
+            ],
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
+                icon: const Icon(Icons.add_circle_outline, size: 18),
+                label: const Text('Add Another Table'),
+              ),
+            ),
+          ] else ...[
+            if (!hasRealItems)
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+                decoration: BoxDecoration(
+                  color: AppTheme.subtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Center(
+                  child: Column(
+                    children: [
+                      Icon(Icons.playlist_add, size: 32, color: AppTheme.muted),
+                      const SizedBox(height: 8),
+                      Text('No line items added yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text)),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Tap "Add Line Item" below to add standard, flat fee, or text items.',
+                        style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              for (int i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(height: 10),
+                _LineItemCard(
+                  index: i + 1,
+                  item: items[i],
+                  currencySymbol: currencySymbol,
+                  onTap: () async {
+                    final updated = await showResponsiveDialog<LineItem>(
+                      context,
+                      (_) => LineItemEditScreen(
+                        item: items[i],
+                        currencySymbol: currencySymbol,
+                        isNew: false,
+                      ),
+                    );
+                    if (updated != null) {
+                      items[i] = updated;
+                      onChanged();
+                    }
+                  },
+                  onDelete: () {
+                    items.removeAt(i);
+                    onChanged();
+                  },
+                ),
               ],
-              selected: {isCustomTable},
-              onSelectionChanged: (val) => onModeChanged(val.first),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final isSinglePlaceholder = items.length == 1 &&
+                      items.first.description.trim().isEmpty &&
+                      items.first.unitPrice == 0;
+
+                  final newItem = await showResponsiveDialog<LineItem>(
+                    context,
+                    (_) => LineItemEditScreen(
+                      item: isSinglePlaceholder ? items.first : null,
+                      currencySymbol: currencySymbol,
+                      isNew: true,
+                    ),
+                  );
+                  if (newItem != null) {
+                    if (isSinglePlaceholder) {
+                      items[0] = newItem;
+                    } else {
+                      items.add(newItem);
+                    }
+                    onChanged();
+                  }
+                },
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add Line Item', style: TextStyle(fontWeight: FontWeight.w600)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LineItemCard extends StatelessWidget {
+  final int index;
+  final LineItem item;
+  final String currencySymbol;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+
+  const _LineItemCard({
+    required this.index,
+    required this.item,
+    required this.currencySymbol,
+    required this.onTap,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    final isTextOnly = item.type == LineItemType.descriptionOnly;
+    final isFlatFee = item.type == LineItemType.flatFee;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.accent.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      '#$index',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.accent,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      item.description.isNotEmpty ? item.description : 'Untitled Item',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.text,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    tooltip: 'Delete item',
+                    onPressed: onDelete,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  if (isTextOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.subtle,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text('Text Only', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: AppTheme.muted)),
+                    )
+                  else if (isFlatFee)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.subtle,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text('Flat Fee', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: AppTheme.muted)),
+                    )
+                  else
+                    Text(
+                      'Qty: ${item.quantity == item.quantity.roundToDouble() ? item.quantity.toInt() : item.quantity} × ${numFmt.format(item.unitPrice)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.muted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  if (!isTextOnly)
+                    Text(
+                      numFmt.format(item.total),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.text,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomTableCard extends StatelessWidget {
+  final CustomTable table;
+  final int tableIndex;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+  final VoidCallback? onRemoveTable;
+
+  const _CustomTableCard({
+    required this.table,
+    required this.tableIndex,
+    required this.currencySymbol,
+    required this.onChanged,
+    this.onRemoveTable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    final hasLabel = table.label != null && table.label!.isNotEmpty;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(Icons.table_chart_outlined, size: 16, color: AppTheme.accent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hasLabel ? table.label! : 'Table #$tableIndex',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${table.headers.length} columns (${table.headers.join(", ")})',
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                icon: const Icon(Icons.tune, size: 18),
+                tooltip: 'Table title & columns',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: () async {
+                  final updated = await showResponsiveDialog<CustomTable>(
+                    context,
+                    (_) => CustomTableConfigScreen(
+                      table: table,
+                      tableIndex: tableIndex,
+                    ),
+                  );
+                  if (updated != null) {
+                    onChanged();
+                  }
+                },
+              ),
+              if (onRemoveTable != null) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: 'Remove table',
+                  onPressed: onRemoveTable,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          if (table.rows.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              alignment: Alignment.center,
+              child: Text('No rows added yet', style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
+            )
+          else
+            for (int rIdx = 0; rIdx < table.rows.length; rIdx++) ...[
+              if (rIdx > 0) const SizedBox(height: 8),
+              _CustomTableRowCard(
+                table: table,
+                rowIndex: rIdx,
+                currencySymbol: currencySymbol,
+                onTap: () async {
+                  final updatedRow = await showResponsiveDialog<List<String>>(
+                    context,
+                    (_) => CustomRowEditScreen(
+                      table: table,
+                      rowIndex: rIdx,
+                      initialValues: table.rows[rIdx],
+                      currencySymbol: currencySymbol,
+                    ),
+                  );
+                  if (updatedRow != null) {
+                    table.rows[rIdx] = updatedRow;
+                    onChanged();
+                  }
+                },
+                onDelete: () {
+                  table.rows.removeAt(rIdx);
+                  onChanged();
+                },
+              ),
+            ],
+
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isCompact = constraints.maxWidth < 480;
+              final addRowBtn = OutlinedButton.icon(
+                onPressed: () async {
+                  final newRow = await showResponsiveDialog<List<String>>(
+                    context,
+                    (_) => CustomRowEditScreen(
+                      table: table,
+                      currencySymbol: currencySymbol,
+                    ),
+                  );
+                  if (newRow != null) {
+                    table.rows.add(newRow);
+                    onChanged();
+                  }
+                },
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('Add Row'),
+                style: OutlinedButton.styleFrom(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              );
+
+              final configBtn = TextButton.icon(
+                onPressed: () async {
+                  final updated = await showResponsiveDialog<CustomTable>(
+                    context,
+                    (_) => CustomTableConfigScreen(
+                      table: table,
+                      tableIndex: tableIndex,
+                    ),
+                  );
+                  if (updated != null) {
+                    onChanged();
+                  }
+                },
+                icon: const Icon(Icons.tune, size: 16),
+                label: const Text('Columns & Title', style: TextStyle(fontSize: 12.5)),
+              );
+
+              final subtotalCol = Column(
+                crossAxisAlignment: isCompact ? CrossAxisAlignment.end : CrossAxisAlignment.end,
+                children: [
+                  Text('Table Subtotal', style: TextStyle(fontSize: 11, color: AppTheme.muted)),
+                  Text(
+                    numFmt.format(table.subtotal),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.accent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              );
+
+              if (isCompact) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        addRowBtn,
+                        subtotalCol,
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: configBtn,
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      addRowBtn,
+                      configBtn,
+                    ],
+                  ),
+                  subtotalCol,
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomTableRowCard extends StatelessWidget {
+  final CustomTable table;
+  final int rowIndex;
+  final String currencySymbol;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+
+  const _CustomTableRowCard({
+    required this.table,
+    required this.rowIndex,
+    required this.currencySymbol,
+    required this.onTap,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final row = table.rows[rowIndex];
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+
+    String summary = '';
+    for (int i = 0; i < row.length; i++) {
+      if (i != 0 && row[i].trim().isNotEmpty) {
+        summary = row[i].trim();
+        break;
+      }
+    }
+    if (summary.isEmpty && row.isNotEmpty) summary = row[0];
+
+    final computedAmt = table.computedAmountForRow(rowIndex);
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppTheme.subtle,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppTheme.accent.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                '#${rowIndex + 1}',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.accent,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                summary.isNotEmpty ? summary : 'Row #${rowIndex + 1}',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.text,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              numFmt.format(computedAmt),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              icon: Icon(Icons.delete_outline, size: 16, color: AppTheme.danger),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              tooltip: 'Delete row',
+              onPressed: onDelete,
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        if (isCustomTable) ...[
-          for (int i = 0; i < tables.length; i++) ...[
-            if (i > 0) const SizedBox(height: 20),
-            CustomTableEditor(
-              key: ValueKey(tables[i]),
-              table: tables[i],
-              isLastTable: i == tables.length - 1,
-              onChanged: onChanged,
-              onRemoveTable: tables.length > 1
-                  ? () => onTablesChanged([...tables]..removeAt(i))
-                  : null,
-            ),
-          ],
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add table'),
-            ),
-          ),
-        ] else ...[
-          for (int i = 0; i < items.length; i++)
-            LineItemRow(
-              key: ValueKey(items[i]),
-              item: items[i],
-              onChanged: onChanged,
-              onRemove: items.length > 1
-                  ? () {
-                      items.removeAt(i);
-                      onChanged();
-                    }
-                  : null,
-            ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () {
-                items.add(LineItem());
-                onChanged();
-              },
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add item'),
-            ),
-          ),
-        ],
-      ]),
+      ),
     );
   }
 }

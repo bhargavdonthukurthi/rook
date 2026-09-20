@@ -7,6 +7,7 @@ import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
 const _quoteStatuses = [
@@ -156,7 +157,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         issueDate: widget.doc?.issueDate ?? DateTime.now(),
         notes: _notes.text.trim(),
         taxPercent: _quote.taxPercent,
-        items: _quote.items,
+        items: _quote.items.where((it) => it.description.trim().isNotEmpty || it.unitPrice > 0).toList(),
         total: _quote.total,
         balanceDue: 0,
         storageKey: _storageKey,
@@ -263,17 +264,33 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
             ],
           ),
           contentPadding: const EdgeInsets.all(8),
-          content: SizedBox(
-            width: 900,
-            height: 700,
-            child: PdfPreview(
-              build: (format) async => bytes,
-              allowPrinting: true,
-              allowSharing: true,
-              canChangePageFormat: false,
-              canChangeOrientation: false,
-              pdfFileName: '${_number.text.trim()}.pdf',
-            ),
+          content: Builder(
+            builder: (ctx) {
+              final size = MediaQuery.of(ctx).size;
+              final dialogWidth = (size.width * 0.9).clamp(320.0, 900.0);
+              final dialogHeight = (size.height * 0.85).clamp(400.0, 750.0);
+              return SizedBox(
+                width: dialogWidth,
+                height: dialogHeight,
+                child: PdfPreview(
+                  build: (format) async => bytes,
+                  allowPrinting: true,
+                  allowSharing: true,
+                  canChangePageFormat: false,
+                  canChangeOrientation: false,
+                  pdfFileName: '${_number.text.trim().isEmpty ? "quote" : _number.text.trim()}.pdf',
+                  onError: (context, error) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: SelectableText(
+                        'Preview error: $error',
+                        style: TextStyle(color: AppTheme.danger),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       );
@@ -287,6 +304,11 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   @override
   Widget build(BuildContext context) {
     final titleText = widget.doc != null ? 'Edit Quote' : 'New Quote';
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
+    final totalText = Text(
+      'Total: ${_org?.currency ?? '₹'}${_quote.total.toStringAsFixed(2)}',
+      style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.text, fontSize: 13),
+    );
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -302,23 +324,15 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                 color: AppTheme.text,
                 fontSize: 16,
                 fontWeight: FontWeight.w600)),
-        actions: [
+        // Below phone width, Total/Status/Preview/Save/Generate-PDF all in
+        // one AppBar Row overflowed -- they move into a DocumentActionBar
+        // (+ the status dropdown into the scrolling body) instead.
+        actions: !isWide
+            ? null
+            : [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  'Total: ${_org?.currency ?? '₹'}${_quote.total.toStringAsFixed(2)}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.text,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
+            child: totalText,
           ),
           const SizedBox(width: 8),
           if (_existingId != null && auth.isAdmin)
@@ -356,33 +370,61 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           child: Divider(height: 1),
         ),
       ),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 3,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
+      bottomNavigationBar: isWide
+          ? null
+          : DocumentActionBar(
+              leading: totalText,
+              actions: [
+                IconButton(
+                  tooltip: 'Preview',
+                  onPressed: _busy ? null : _previewPdf,
+                  icon: const Icon(Icons.remove_red_eye_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Save draft',
+                  onPressed: _busy ? null : _saveOnly,
+                  icon: const Icon(Icons.save_outlined),
+                ),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _generate,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                  label: const Text('Generate PDF'),
+                ),
+              ],
+            ),
+      body: Builder(builder: (context) {
+        final formPanel = SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, isWide ? 20 : AppMobile.scrollBottomClearance),
               child: Column(
                 children: [
                   SectionCard(
                     title: 'Quote Details',
+                    icon: Icons.request_quote_outlined,
+                    subtitle: 'Client information, quotation number, and project association',
                     child: Column(
                       children: [
-                        DropdownButtonFormField<Client?>(
-                          initialValue: _selectedClient,
-                          decoration: const InputDecoration(
-                            labelText: 'Select client profile (optional)',
-                            isDense: true,
-                          ),
+                        AppDropdownField<Client?>(
+                          label: 'Select client profile (optional)',
+                          value: _selectedClient,
                           items: [
                             const DropdownMenuItem<Client?>(
                               value: null,
-                              child: Text('Custom client / Enter details manually'),
+                              child: Text(
+                                'Custom client / Enter details manually',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                             ..._clients.map((c) => DropdownMenuItem<Client?>(
                                   value: c,
-                                  child: Text('${c.name} (${c.contactName})'),
+                                  child: Text(
+                                    '${c.name} (${c.contactName})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 )),
                           ],
                           onChanged: (c) {
@@ -456,12 +498,9 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        DropdownButtonFormField<int?>(
-                          initialValue: _quote.projectId,
-                          decoration: const InputDecoration(
-                            labelText: 'Link to Project Profile (optional)',
-                            isDense: true,
-                          ),
+                        AppDropdownField<int?>(
+                          label: 'Link to Project Profile (optional)',
+                          value: _quote.projectId,
                           items: [
                             const DropdownMenuItem<int?>(
                               value: null,
@@ -496,6 +535,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   ),
                   const SizedBox(height: 16),
                   LineItemsSection(
+                    currencySymbol: _org?.currency ?? '₹',
                     isCustomTable: _quote.isCustomTable,
                     onModeChanged: (val) => setState(() {
                       _quote.isCustomTable = val;
@@ -514,6 +554,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   ),
                   SectionCard(
                     title: 'Notes (optional)',
+                    icon: Icons.notes_outlined,
+                    subtitle: 'Customer-facing notes and remarks',
                     child: TField(
                       label: 'Notes',
                       controller: _notes,
@@ -523,6 +565,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   ),
                   SectionCard(
                     title: 'Payment Terms (optional)',
+                    icon: Icons.schedule_outlined,
+                    subtitle: 'Milestones and schedule stipulations',
                     child: TField(
                       label: 'Payment Terms',
                       controller: _paymentTerms,
@@ -532,26 +576,42 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   ),
                 ],
               ),
-            ),
+            );
+
+        final totalsPanel = Container(
+          padding: const EdgeInsets.all(20),
+          child: TotalsPanel(
+            subtotal: _quote.subtotal,
+            tax: _quote.tax,
+            total: _quote.total,
+            taxPercent: _quote.taxPercent,
+            busy: _busy,
+            onGenerate: _generate,
+            currencySymbol: _org?.currency ?? '₹',
           ),
-          const SizedBox(width: 20),
-          Expanded(
-            flex: 2,
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              child: TotalsPanel(
-                subtotal: _quote.subtotal,
-                tax: _quote.tax,
-                total: _quote.total,
-                taxPercent: _quote.taxPercent,
-                busy: _busy,
-                onGenerate: _generate,
-                currencySymbol: _org?.currency ?? '₹',
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+
+        if (!isWide) {
+          // Stacked: formPanel keeps its own independent scrolling (it's
+          // already a full SingleChildScrollView); totalsPanel sits below
+          // it as a fixed summary, above the DocumentActionBar.
+          return Column(
+            children: [
+              Expanded(child: formPanel),
+              totalsPanel,
+            ],
+          );
+        }
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 3, child: formPanel),
+            const SizedBox(width: 20),
+            Expanded(flex: 2, child: totalsPanel),
+          ],
+        );
+      }),
     );
   }
 }

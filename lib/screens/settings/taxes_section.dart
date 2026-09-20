@@ -193,8 +193,8 @@ class _TaxRateDialogState extends State<_TaxRateDialog> {
     final isEdit = widget.existing != null;
     return AlertDialog(
       title: Text(isEdit ? 'Edit tax rate' : 'Add tax rate'),
-      content: SizedBox(
-        width: 380,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
         child: Form(
           key: _formKey,
           child: Column(

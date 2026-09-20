@@ -89,7 +89,7 @@ CURRENT_SCHEMA = [
     )''',
     '''CREATE TABLE IF NOT EXISTS attachments (
         id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, owner_type TEXT NOT NULL, owner_id INTEGER NOT NULL,
-        filename TEXT, mime_type TEXT, size_bytes INTEGER, bytes BLOB,
+        filename TEXT, mime_type TEXT, size_bytes INTEGER, bytes BLOB, storage_key TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )''',
     "CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id)",
@@ -211,5 +211,36 @@ async def migrate(db: TursoPipelineClient) -> None:
             except Exception:
                 pass
         await db.execute("INSERT INTO schema_migrations (version) VALUES (7)")
+    if 8 not in versions:
+        try:
+            await db.execute("ALTER TABLE attachments ADD COLUMN storage_key TEXT")
+        except Exception:
+            pass
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (8)")
+    if 9 not in versions:
+        # Business-type presets, module entitlement, and the meta_json
+        # extensibility envelope. `ADD COLUMN ... DEFAULT` backfills every
+        # existing row with that literal on its own -- no separate UPDATE
+        # loop needed, unlike migration 6's org_modules backfill (that one
+        # inserted new rows into a different table). business_type defaults
+        # to 'custom', not 'general': every archetype below is a real,
+        # defined preset, and 'custom' (all modules, no preset applied) is
+        # the correct landing spot for an org that predates this column.
+        # org_modules itself is deliberately untouched -- every existing org
+        # already has its rows, and this migration must not disturb them.
+        for statement in (
+            "ALTER TABLE orgs ADD COLUMN business_type TEXT NOT NULL DEFAULT 'custom'",
+            "ALTER TABLE orgs ADD COLUMN plan_id TEXT NOT NULL DEFAULT 'trial'",
+            "ALTER TABLE orgs ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE clients ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE projects ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE documents ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE invoice_payments ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception:
+                pass
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (9)")
 
 
