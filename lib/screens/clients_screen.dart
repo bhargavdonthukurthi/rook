@@ -8,7 +8,10 @@ import '../services/database.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
+import '../widgets/mobile/app_card.dart';
 
 class ClientsScreen extends StatefulWidget {
   const ClientsScreen({super.key});
@@ -35,21 +38,29 @@ class _ClientsScreenState extends State<ClientsScreen> {
     return ModulePage(
       title: 'Clients',
       subtitle: 'Manage your client profiles, contact points, and activity.',
+      mobileBody: _buildMobileClients(context),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addClient,
+        backgroundColor: AppTheme.accent,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded, size: 20),
+        label: const Text('Add Client', style: TextStyle(fontWeight: FontWeight.bold)),
+      ),
       actions: [
         SizedBox(
           width: 240,
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search by name, contact, email…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -59,7 +70,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
         const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addClient,
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('Add Client'),
         ),
       ],
@@ -94,6 +105,23 @@ class _ClientsScreenState extends State<ClientsScreen> {
                 final width = constraints.maxWidth;
                 final cols = width >= 1100 ? 3 : width >= 700 ? 2 : 1;
 
+                if (cols == 1) {
+                  return Column(
+                    children: [
+                      for (int i = 0; i < items.length; i++) ...[
+                        _ClientCard(
+                          client: items[i],
+                          canDelete: auth.isAdmin,
+                          onView: () => _viewClient(items[i]),
+                          onDelete: () => _deleteClient(items[i]),
+                          intrinsicHeight: true,
+                        ),
+                        if (i < items.length - 1) const SizedBox(height: 12),
+                      ],
+                    ],
+                  );
+                }
+
                 return GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -102,7 +130,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
                     crossAxisCount: cols,
                     crossAxisSpacing: 18,
                     mainAxisSpacing: 18,
-                    childAspectRatio: cols == 1 ? 2.5 : cols == 2 ? 1.6 : 1.7,
+                    childAspectRatio: cols == 2 ? 1.6 : 1.7,
                   ),
                   itemBuilder: (context, index) {
                     final client = items[index];
@@ -122,12 +150,128 @@ class _ClientsScreenState extends State<ClientsScreen> {
     );
   }
 
+  Widget _buildMobileClients(BuildContext context) {
+    return FutureBuilder<List<Client>>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) return _errorState(snap.error.toString());
+
+        final all = snap.data ?? [];
+        final items = _search.isEmpty
+            ? all
+            : all.where((c) {
+                return c.name.toLowerCase().contains(_search) ||
+                    c.contactName.toLowerCase().contains(_search) ||
+                    c.email.toLowerCase().contains(_search) ||
+                    c.industry.toLowerCase().contains(_search);
+              }).toList();
+
+        return RefreshIndicator(
+          onRefresh: () async => _reload(),
+          color: AppTheme.accent,
+          child: Column(
+            children: [
+              // Sticky Search Header
+              Container(
+                color: AppTheme.surface,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.sm),
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search by name, contact, email…',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _search.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () => setState(() => _search = ''),
+                          )
+                        : null,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: AppTheme.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: AppTheme.border),
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _search = v.toLowerCase()),
+                ),
+              ),
+              const Divider(height: 1),
+
+              // Summary Count Strip
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.sm),
+                color: AppTheme.subtle,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'TOTAL CLIENTS',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                        color: AppTheme.muted,
+                      ),
+                    ),
+                    Text(
+                      '${items.length} ${items.length == 1 ? 'Client' : 'Clients'}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+
+              // Feed
+              Expanded(
+                child: all.isEmpty
+                    ? _emptyState()
+                    : items.isEmpty
+                        ? _noResultsState()
+                        : ListView.separated(
+                            padding: const EdgeInsets.only(bottom: AppMobile.scrollBottomClearanceWithFab),
+                            itemCount: items.length,
+                            separatorBuilder: (_, __) => entityListDivider(),
+                            itemBuilder: (context, index) {
+                              final client = items[index];
+                              final initials = client.name.isNotEmpty
+                                  ? (client.name.trim().split(' ').length > 1
+                                      ? '${client.name.trim().split(' ')[0][0]}${client.name.trim().split(' ')[1][0]}'.toUpperCase()
+                                      : client.name.substring(0, client.name.length >= 2 ? 2 : 1).toUpperCase())
+                                  : 'CL';
+
+                              return EntityListTile(
+                                avatarText: initials,
+                                title: client.name,
+                                subtitle: client.contactName.isNotEmpty
+                                    ? '${client.contactName} • ${client.phone.isNotEmpty ? client.phone : client.email}'
+                                    : (client.phone.isNotEmpty ? client.phone : client.email),
+                                trailing: const Icon(Icons.chevron_right_rounded, size: 20, color: Colors.grey),
+                                onTap: () => _viewClient(client),
+                              );
+                            },
+                          ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   // ── Empty / Error States ──────────────────────────────────────────────────
 
   Widget _emptyState() => Padding(
         padding: const EdgeInsets.all(64),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.business_outlined, size: 48, color: AppTheme.muted),
+          Icon(Icons.corporate_fare_rounded, size: 48, color: AppTheme.muted),
           const SizedBox(height: 16),
           Text('No clients yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
@@ -139,7 +283,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
   Widget _noResultsState() => Padding(
         padding: const EdgeInsets.all(60),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.search_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.search_off_rounded, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('No clients match "$_search"',
               style: Theme.of(context).textTheme.titleMedium),
@@ -149,7 +293,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
   Widget _errorState(String msg) => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.cloud_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.cloud_off_rounded, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('Couldn\'t load clients',
               style: Theme.of(context).textTheme.titleMedium),
@@ -165,8 +309,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
   // ── Actions ───────────────────────────────────────────────────────────────
 
   Future<void> _addClient() async {
-    final saved = await showDialog<Client>(
-        context: context, builder: (_) => const _ClientDialog());
+    final saved = await showResponsiveDialog<Client>(
+        context, (_) => const _ClientDialog());
     if (saved != null) {
       try {
         await Database.createClient(saved);
@@ -178,9 +322,9 @@ class _ClientsScreenState extends State<ClientsScreen> {
   }
 
   Future<void> _viewClient(Client c) async {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (_) => _ClientOverviewDialog(client: c, canEdit: Session.canEdit),
+    final action = await showResponsiveDialog<String>(
+      context,
+      (_) => _ClientOverviewDialog(client: c, canEdit: Session.canEdit),
     );
     if (action == 'edit') {
       await _editClient(c);
@@ -188,8 +332,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
   }
 
   Future<void> _editClient(Client c) async {
-    final saved = await showDialog<Client>(
-        context: context, builder: (_) => _ClientDialog(existing: c));
+    final saved = await showResponsiveDialog<Client>(
+        context, (_) => _ClientDialog(existing: c));
     if (saved != null) {
       try {
         await Database.updateClient(saved);
@@ -242,12 +386,16 @@ class _ClientCard extends StatelessWidget {
   final bool canDelete;
   final VoidCallback onView;
   final VoidCallback onDelete;
+  /// True when this card sizes itself to its content instead of filling a
+  /// fixed-aspect-ratio grid cell (the single-column phone layout).
+  final bool intrinsicHeight;
 
   const _ClientCard({
     required this.client,
     required this.canDelete,
     required this.onView,
     required this.onDelete,
+    this.intrinsicHeight = false,
   });
 
   @override
@@ -313,17 +461,7 @@ class _ClientCard extends StatelessWidget {
           const SizedBox(height: 16),
           const Divider(height: 1),
           const SizedBox(height: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _infoRow(Icons.person_outline, client.contactName.isNotEmpty ? client.contactName : '—'),
-                _infoRow(Icons.mail_outline, client.email.isNotEmpty ? client.email : '—'),
-                _infoRow(Icons.phone_outlined, client.phone.isNotEmpty ? client.phone : '—'),
-              ],
-            ),
-          ),
+          _infoRows(),
           const SizedBox(height: 12),
           const Divider(height: 1),
           const SizedBox(height: 8),
@@ -351,6 +489,32 @@ class _ClientCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _infoRows() {
+    final rows = [
+      _infoRow(Icons.person_outline, client.contactName.isNotEmpty ? client.contactName : '—'),
+      _infoRow(Icons.mail_outline, client.email.isNotEmpty ? client.email : '—'),
+      _infoRow(Icons.phone_outlined, client.phone.isNotEmpty ? client.phone : '—'),
+    ];
+    if (!intrinsicHeight) {
+      return Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: rows,
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (int i = 0; i < rows.length; i++) ...[
+          rows[i],
+          if (i < rows.length - 1) const SizedBox(height: 10),
+        ],
+      ],
     );
   }
 
@@ -442,113 +606,83 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
 
     return DefaultTabController(
       length: 3,
-      child: Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // ── Header ──
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: AppTheme.subtle,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(Icons.business_outlined, size: 22, color: AppTheme.accent),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(widget.client.name,
-                              style: Theme.of(context).textTheme.titleMedium,
-                              overflow: TextOverflow.ellipsis),
-                          const SizedBox(height: 4),
-                          _StatusChip(widget.client.status),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, size: 20),
-                      color: AppTheme.muted,
-                    ),
-                  ],
-                ),
+      child: ResponsiveDialogShell(
+        title: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: AppTheme.subtle,
+                borderRadius: BorderRadius.circular(10),
               ),
-              
-              // ── Tab Bar ──
-              TabBar(
-                labelColor: AppTheme.accent,
-                unselectedLabelColor: AppTheme.muted,
-                indicatorColor: AppTheme.accent,
-                tabs: const [
-                  Tab(text: 'Profile'),
-                  Tab(text: 'Projects'),
-                  Tab(text: 'Statement'),
+              child: Icon(Icons.business_outlined, size: 22, color: AppTheme.accent),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(widget.client.name,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 4),
+                  _StatusChip(widget.client.status),
                 ],
               ),
-              const Divider(height: 1),
+            ),
+          ],
+        ),
+        tabBar: TabBar(
+          labelColor: AppTheme.accent,
+          unselectedLabelColor: AppTheme.muted,
+          indicatorColor: AppTheme.accent,
+          tabs: const [
+            Tab(text: 'Profile'),
+            Tab(text: 'Projects'),
+            Tab(text: 'Statement'),
+          ],
+        ),
+        scrollableBody: false,
+        body: TabBarView(
+          children: [
+            // Tab 1: Profile details
+            _buildProfileTab(),
 
-              // ── Tab View Content ──
-              Flexible(
-                child: TabBarView(
-                  children: [
-                    // Tab 1: Profile details
-                    _buildProfileTab(),
-                    
-                    // Tab 2: Projects listing
-                    _loading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _buildProjectsTab(currencyFmt),
-                        
-                    // Tab 3: Statement and rollups
-                    _loading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _buildStatementTab(
-                            currencyFmt,
-                            totalContracted,
-                            totalBilled,
-                            totalRetentionHeld,
-                            totalOutstanding,
-                          ),
-                  ],
-                ),
-              ),
-              
-              // ── Footer ──
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Close'),
-                    ),
-                    if (widget.canEdit) ...[
-                      const SizedBox(width: 12),
-                      ElevatedButton.icon(
-                        onPressed: () => Navigator.pop(context, 'edit'),
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text('Edit Details'),
-                      ),
-                    ],
-                  ],
-                ),
+            // Tab 2: Projects listing
+            _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _buildProjectsTab(currencyFmt),
+
+            // Tab 3: Statement and rollups
+            _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _buildStatementTab(
+                    currencyFmt,
+                    totalContracted,
+                    totalBilled,
+                    totalRetentionHeld,
+                    totalOutstanding,
+                  ),
+          ],
+        ),
+        footer: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+            if (widget.canEdit) ...[
+              const SizedBox(width: 12),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pop(context, 'edit'),
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Edit Details'),
               ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -963,38 +1097,26 @@ class _ClientDialogState extends State<_ClientDialog> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // ── header ──
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-              child: Row(children: [
-                Expanded(
-                  child: Text(
-                    isEdit ? 'Edit client' : 'Add client',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close, size: 20),
-                  color: AppTheme.muted,
-                ),
-              ]),
-            ),
-            const Divider(height: 1),
-
-            // ── body ──
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-                child: Column(
+    return ResponsiveDialogShell(
+      title: Text(
+        isEdit ? 'Edit client' : 'Add client',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      footer: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          const SizedBox(width: 12),
+          ElevatedButton(
+            onPressed: _save,
+            child: Text(isEdit ? 'Save changes' : 'Add client'),
+          ),
+        ],
+      ),
+      body: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _section('Company info'),
@@ -1086,31 +1208,6 @@ class _ClientDialogState extends State<_ClientDialog> {
                       onChanged: (v) => _c.notes = v,
                     ),
                   ],
-                ),
-              ),
-            ),
-
-            // ── footer ──
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 12),
-                  ElevatedButton(
-                    onPressed: _save,
-                    child: Text(isEdit ? 'Save changes' : 'Add client'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
 import 'invoice_detail_screen.dart';
 
 class PaymentsScreen extends StatefulWidget {
@@ -137,6 +139,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     final symbol = _org?.currency ?? '₹';
     final numFmt = NumberFormat.currency(symbol: symbol, decimalDigits: 2);
     final dateFmt = DateFormat('MMM d, yyyy');
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
 
     return ModulePage(
       title: 'Payments Ledger',
@@ -160,10 +163,10 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.error_outline, color: AppTheme.danger),
+                        Icon(Icons.error_outline_rounded, color: AppTheme.danger),
                         const SizedBox(width: 12),
                         Expanded(child: Text(_error!, style: TextStyle(color: AppTheme.danger))),
-                        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+                        IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load),
                       ],
                     ),
                   ),
@@ -224,15 +227,15 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     Expanded(
                       child: TextField(
                         decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search, size: 20),
+                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
                           hintText: 'Search by client or invoice #...',
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             borderSide: BorderSide(color: AppTheme.border),
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             borderSide: BorderSide(color: AppTheme.border),
                           ),
                           focusedBorder: OutlineInputBorder(
@@ -286,7 +289,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           child: Center(
                             child: Column(
                               children: [
-                                Icon(Icons.payments_outlined, size: 40, color: AppTheme.muted),
+                                Icon(Icons.payments_rounded, size: 40, color: AppTheme.muted),
                                 const SizedBox(height: 12),
                                 Text(
                                   _all.isEmpty ? 'No payments recorded yet.' : 'No records match search filters.',
@@ -296,7 +299,16 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             ),
                           ),
                         )
-                      : Column(
+                      : !isWide
+                          ? Column(
+                              children: [
+                                for (int idx = 0; idx < _filtered.length; idx++) ...[
+                                  _buildPaymentTile(_filtered[idx], numFmt, dateFmt),
+                                  if (idx < _filtered.length - 1) entityListDivider(),
+                                ],
+                              ],
+                            )
+                          : Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             // Table Header Row
@@ -384,7 +396,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                       ),
                                       const SizedBox(width: 8),
                                       IconButton(
-                                        icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
                                         onPressed: () => _deletePayment(id),
                                         tooltip: 'Delete Payment',
                                       ),
@@ -398,6 +410,38 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildPaymentTile(Map<String, dynamic> p, NumberFormat numFmt, DateFormat dateFmt) {
+    final id = p['id'] as int;
+    final invoiceId = p['invoice_id'] as int;
+    final amount = (p['amount'] as num?)?.toDouble() ?? 0.0;
+    final date = DateTime.parse(p['payment_date'] as String);
+    final method = p['method'] as String;
+    final clientName = p['client_name'] as String? ?? 'Unknown Client';
+    final invoiceRef = p['invoice_ref'] as String? ?? '#';
+
+    return EntityListTile(
+      leadingIcon: Icons.payments_rounded,
+      title: clientName,
+      subtitle: '$invoiceRef  •  $method  •  ${dateFmt.format(date)}',
+      onTap: () => _viewInvoice(invoiceId),
+      trailing: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(numFmt.format(amount), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold)),
+          IconButton(
+            icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
+            onPressed: () => _deletePayment(id),
+            tooltip: 'Delete Payment',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
+      ),
     );
   }
 }

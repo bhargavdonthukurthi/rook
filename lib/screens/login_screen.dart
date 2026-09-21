@@ -57,189 +57,148 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
-      body: Stack(
-        children: [
-          // Dynamic Glowing Orbs Background
-          Positioned(
-            top: -100,
-            right: -100,
+      backgroundColor: const Color(0xFF090D16),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
             child: Container(
-              width: 350,
-              height: 350,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFF0EA5E9).withOpacity(0.25),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: -120,
-            left: -120,
-            child: Container(
-              width: 400,
-              height: 400,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFF6366F1).withOpacity(0.20),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // Main Center Glass Card
-          Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 450),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xEE1E293B),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: const Color(0x3338BDF8), width: 1.5),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.4),
-                        blurRadius: 32,
-                        offset: const Offset(0, 16),
-                      ),
-                    ],
+                color: const Color(0xFF111827),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF1F2937)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.4),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
                   ),
-                  padding: const EdgeInsets.all(36),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Brand Logo & Header
-                      Center(
-                        child: Container(
-                          width: 64,
-                          height: 64,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF38BDF8), Color(0xFF0284C7)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF38BDF8).withOpacity(0.35),
-                                blurRadius: 16,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
+                ],
+              ),
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Brand Logo & Header
+                  Center(
+                    child: Container(
+                      width: 68,
+                      height: 68,
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.06),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.white.withOpacity(0.1)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.2),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
                           ),
-                          child: const Center(
+                        ],
+                      ),
+                      child: Image.asset(
+                        'assets/logo.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Welcome back',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0xFFF8FAFC),
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Sign in to access your business workspace',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0xFF94A3B8),
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+
+                  // Error Alert Box
+                  if (_error != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0x20EF4444),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0x60EF4444)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline_rounded, color: Color(0xFFFCA5A5), size: 18),
+                          const SizedBox(width: 10),
+                          Expanded(
                             child: Text(
-                              'R',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 32,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1,
-                              ),
+                              _error!,
+                              style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13, height: 1.3),
                             ),
                           ),
-                        ),
+                        ],
                       ),
-                      const SizedBox(height: 20),
-                      const Text(
-                        'Rook SaaS',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 26,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Welcome back. Sign in to your workspace.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 28),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
 
-                      // Error Alert Box
-                      if (_error != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0x33EF4444),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFF87171)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.error_outline, color: Color(0xFFFCA5A5), size: 20),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _error!,
-                                  style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13, height: 1.3),
-                                ),
-                              ),
-                            ],
+                  _buildPasswordForm(),
+
+                  if (Config.firebaseAuthSupported) ...[
+                    const SizedBox(height: 20),
+                    const Row(
+                      children: [
+                        Expanded(child: Divider(color: Color(0xFF1F2937))),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            'OR',
+                            style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5),
                           ),
                         ),
-                        const SizedBox(height: 20),
+                        Expanded(child: Divider(color: Color(0xFF1F2937))),
                       ],
-
-                      _buildPasswordForm(),
-
-                      if (Config.firebaseAuthSupported) ...[
-                        const SizedBox(height: 24),
-                        const Row(
-                          children: [
-                            Expanded(child: Divider(color: Color(0xFF334155))),
-                            Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 12),
-                              child: Text(
-                                'OR',
-                                style: TextStyle(color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            Expanded(child: Divider(color: Color(0xFF334155))),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _signInWithGoogle,
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            side: const BorderSide(color: Color(0xFF334155)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            foregroundColor: const Color(0xFFE2E8F0),
+                    ),
+                    const SizedBox(height: 20),
+                    OutlinedButton(
+                      onPressed: _busy ? null : _signInWithGoogle,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        side: const BorderSide(color: Color(0xFF1F2937)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        foregroundColor: const Color(0xFFF8FAFC),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            'G',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF38BDF8)),
                           ),
-                          icon: const Icon(Icons.g_mobiledata, size: 24, color: Color(0xFF38BDF8)),
-                          label: const Text(
-                            'Sign in with Google',
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                          SizedBox(width: 10),
+                          Text(
+                            'Continue with Google',
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                           ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -253,13 +212,13 @@ class _LoginScreenState extends State<LoginScreen> {
           TextFormField(
             controller: _userCtrl,
             enabled: !_busy,
-            style: const TextStyle(color: Colors.white),
+            style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.5),
             textInputAction: TextInputAction.next,
             autofillHints: const [AutofillHints.email],
             decoration: _inputDecoration(
-              labelText: 'Email',
+              labelText: 'Email Address',
               hintText: 'name@company.com',
-              prefixIcon: Icons.person_outline,
+              prefixIcon: Icons.mail_rounded,
             ),
             validator: (val) => val == null || val.trim().isEmpty ? 'Enter your email' : null,
           ),
@@ -268,38 +227,38 @@ class _LoginScreenState extends State<LoginScreen> {
             controller: _passCtrl,
             enabled: !_busy,
             obscureText: _obscure,
-            style: const TextStyle(color: Colors.white),
+            style: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.5),
             textInputAction: TextInputAction.done,
             autofillHints: const [AutofillHints.password],
             onFieldSubmitted: (_) => _signInWithPassword(),
             decoration: _inputDecoration(
               labelText: 'Password',
               hintText: '••••••••',
-              prefixIcon: Icons.lock_outline,
+              prefixIcon: Icons.lock_rounded,
               suffixIcon: IconButton(
                 icon: Icon(
-                  _obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                  _obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded,
                   color: const Color(0xFF94A3B8),
-                  size: 20,
+                  size: 18,
                 ),
                 onPressed: () => setState(() => _obscure = !_obscure),
               ),
             ),
             validator: (val) => val == null || val.isEmpty ? 'Enter password' : null,
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
           ElevatedButton(
             onPressed: _busy ? null : _signInWithPassword,
             style: _buttonStyle(),
             child: _busy
                 ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
                 : const Text(
                     'Sign In',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0.1),
                   ),
           ),
         ],
@@ -316,28 +275,28 @@ class _LoginScreenState extends State<LoginScreen> {
     return InputDecoration(
       labelText: labelText,
       hintText: hintText,
-      hintStyle: const TextStyle(color: Color(0xFF475569), fontSize: 14),
-      labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-      prefixIcon: Icon(prefixIcon, color: const Color(0xFF38BDF8), size: 20),
+      hintStyle: const TextStyle(color: Color(0xFF475569), fontSize: 13.5),
+      labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+      prefixIcon: Icon(prefixIcon, color: const Color(0xFF64748B), size: 18),
       suffixIcon: suffixIcon,
       filled: true,
-      fillColor: const Color(0xFF0F172A),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      fillColor: const Color(0xFF090D16),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF334155)),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFF1F2937)),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF334155)),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFF1F2937)),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF38BDF8), width: 2),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFFF87171)),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFFEF4444)),
       ),
     );
   }
@@ -346,9 +305,9 @@ class _LoginScreenState extends State<LoginScreen> {
     return ElevatedButton.styleFrom(
       backgroundColor: const Color(0xFF0284C7),
       foregroundColor: Colors.white,
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     );
   }
 }

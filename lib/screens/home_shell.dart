@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../main.dart' show auth;
 import '../services/database.dart';
 import '../services/session.dart';
@@ -63,16 +64,16 @@ class _HomeShellState extends State<HomeShell> {
   /// CURRENT_MODULE_IDS (backend/app/migrations.py) so entitlement filtering
   /// lines up -- keep the two in sync when adding a module.
   static final _allItems = <_NavItem>[
-    const _NavItem('dashboard', 'Dashboard', Icons.dashboard_outlined, DashboardScreen()),
-    const _NavItem('projects', 'Projects', Icons.assignment_outlined, ProjectsScreen()),
-    const _NavItem('clients', 'Clients', Icons.handshake_outlined, ClientsScreen()),
-    const _NavItem('quotes', 'Quotes', Icons.request_quote_outlined, QuoteListScreen()),
-    const _NavItem('invoices', 'Invoices', Icons.receipt_long_outlined, InvoiceListScreen()),
-    const _NavItem('payments', 'Payments Received', Icons.payments_outlined, PaymentsScreen()),
-    const _NavItem('employees', 'Employees', Icons.people_alt_outlined, EmployeesScreen()),
-    const _NavItem('team', 'Team & Accounts', Icons.manage_accounts_outlined, TeamScreen()),
-    const _NavItem('letters', 'Letters', Icons.description_outlined, LettersScreen()),
-    const _NavItem('doc_stamper', 'Doc Stamper', Icons.approval_outlined, DocStamperScreen()),
+    const _NavItem('dashboard', 'Dashboard', LucideIcons.layoutDashboard, DashboardScreen()),
+    const _NavItem('projects', 'Projects', LucideIcons.folderKanban, ProjectsScreen()),
+    const _NavItem('clients', 'Clients', LucideIcons.building2, ClientsScreen()),
+    const _NavItem('quotes', 'Quotes', LucideIcons.fileSpreadsheet, QuoteListScreen()),
+    const _NavItem('invoices', 'Invoices', LucideIcons.receipt, InvoiceListScreen()),
+    const _NavItem('payments', 'Payments Received', LucideIcons.wallet, PaymentsScreen()),
+    const _NavItem('employees', 'Employees', LucideIcons.contact, EmployeesScreen()),
+    const _NavItem('team', 'Team & Accounts', LucideIcons.users, TeamScreen()),
+    const _NavItem('letters', 'Letters', LucideIcons.fileText, LettersScreen()),
+    const _NavItem('doc_stamper', 'Doc Stamper', LucideIcons.stamp, DocStamperScreen()),
   ];
 
   /// Entitled module ids for the active org. Defaults to "everything" so the
@@ -81,10 +82,30 @@ class _HomeShellState extends State<HomeShell> {
   List<String> _enabledModuleIds = _allItems.map((i) => i.moduleId).toList();
   List<_NavItem> get _items => _allItems.where((i) => _enabledModuleIds.contains(i.moduleId)).toList();
 
+  int? _lastOrgId;
+
   @override
   void initState() {
     super.initState();
+    _lastOrgId = Session.orgId;
+    auth.addListener(_onAuthChanged);
+    modulesNotifier.addListener(_loadModules);
     _loadModules();
+  }
+
+  @override
+  void dispose() {
+    auth.removeListener(_onAuthChanged);
+    modulesNotifier.removeListener(_loadModules);
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (_lastOrgId != Session.orgId) {
+      _lastOrgId = Session.orgId;
+      _loadModules();
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _loadModules() async {
@@ -164,7 +185,15 @@ class _HomeShellState extends State<HomeShell> {
         Expanded(
           child: Column(children: [
             const _GlobalAppBar(),
-            Expanded(child: items[index].screen),
+            Expanded(
+              child: KeyedSubtree(
+                key: ValueKey(Session.orgId),
+                child: IndexedStack(
+                  index: index,
+                  children: [for (final item in items) item.screen],
+                ),
+              ),
+            ),
           ]),
         ),
       ]),
@@ -183,7 +212,13 @@ class _HomeShellState extends State<HomeShell> {
             style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w700, fontSize: 17)),
         actions: const [Padding(padding: EdgeInsets.only(right: 16), child: _AvatarMenuButton())],
       ),
-      body: items[index].screen,
+      body: KeyedSubtree(
+        key: ValueKey(Session.orgId),
+        child: IndexedStack(
+          index: index,
+          children: [for (final item in items) item.screen],
+        ),
+      ),
       bottomNavigationBar: _MobileBottomBar(
         items: items,
         primaryModuleIds: _mobilePrimaryIds.toSet(),
@@ -209,24 +244,38 @@ class _Rail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 220,
+      width: 232,
       color: AppTheme.railBg,
-      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 22),
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 24),
             child: Row(children: [
               Container(
-                width: 28, height: 28,
-                decoration: BoxDecoration(color: AppTheme.accent, borderRadius: BorderRadius.circular(8)),
-                child: const Center(
-                  child: Text('R', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                width: 34,
+                height: 34,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: Colors.white.withOpacity(0.12)),
+                ),
+                child: Image.asset(
+                  'assets/logo.png',
+                  fit: BoxFit.contain,
                 ),
               ),
-              const SizedBox(width: 10),
-              Text('Rook', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: AppTheme.railInk)),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Rook', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.railInk, letterSpacing: -0.3)),
+                  Text('Enterprise Suite', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: AppTheme.railInkSoft, letterSpacing: 0.2)),
+                ],
+              ),
             ]),
           ),
           for (int i = 0; i < items.length; i++)
@@ -246,29 +295,40 @@ class _RailTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(10),
           onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: active ? AppTheme.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: active
+                  ? [
+                      BoxShadow(
+                        color: AppTheme.accent.withOpacity(0.3),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
             ),
             child: Row(children: [
-              Icon(item.icon, size: 18, color: active ? Colors.white : AppTheme.railInkSoft),
-              const SizedBox(width: 11),
+              Icon(item.icon, size: 19, color: active ? Colors.white : AppTheme.railInkSoft),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(item.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 13.5,
                       fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                       color: active ? Colors.white : AppTheme.railInkSoft,
+                      letterSpacing: -0.1,
                     )),
               ),
             ]),
@@ -341,28 +401,32 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
       ),
       child: Row(children: [
         InkWell(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           onTap: () => showSnack(context, 'Global search is coming soon'),
           child: Container(
-            width: 300,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            width: 320,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             decoration: BoxDecoration(
               color: AppTheme.subtle,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: AppTheme.border),
             ),
             child: Row(children: [
-              Icon(Icons.search, size: 16, color: AppTheme.muted),
-              const SizedBox(width: 8),
+              Icon(LucideIcons.search, size: 16, color: AppTheme.muted),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text('Search clients, invoices, quotes…',
                     maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
+                    style: TextStyle(fontSize: 13, color: AppTheme.muted)),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(border: Border.all(color: AppTheme.border), borderRadius: BorderRadius.circular(4)),
-                child: Text('/', style: TextStyle(fontSize: 10.5, color: AppTheme.muted)),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  border: Border.all(color: AppTheme.border),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text('/', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.muted)),
               ),
             ]),
           ),
@@ -378,7 +442,7 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
                 PopupMenuItem(
                   value: o.id,
                   child: Row(children: [
-                    if (o.id == Session.orgId) const Icon(Icons.check, size: 16) else const SizedBox(width: 16),
+                    if (o.id == Session.orgId) const Icon(LucideIcons.check, size: 16) else const SizedBox(width: 16),
                     const SizedBox(width: 8),
                     Text(o.name),
                   ]),
@@ -388,7 +452,7 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 border: Border.all(color: AppTheme.border),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
               ),
               constraints: const BoxConstraints(maxWidth: 220),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -397,11 +461,11 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
                 Flexible(
                   child: Text(currentOrg.name,
                       maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.text)),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text)),
                 ),
                 if (Session.orgs.length > 1) ...[
                   const SizedBox(width: 6),
-                  Icon(Icons.expand_more, size: 16, color: AppTheme.muted),
+                  Icon(LucideIcons.chevronDown, size: 16, color: AppTheme.muted),
                 ],
               ]),
             ),
@@ -419,11 +483,21 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
           ],
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(color: AppTheme.accent, borderRadius: BorderRadius.circular(8)),
+            decoration: BoxDecoration(
+              color: AppTheme.accent,
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.accent.withOpacity(0.3),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
             child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.add, size: 16, color: Colors.white),
+              Icon(LucideIcons.plus, size: 16, color: Colors.white),
               SizedBox(width: 6),
-              Text('Create', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
+              Text('Create', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
             ]),
           ),
         ),
@@ -431,19 +505,18 @@ class _GlobalAppBarState extends State<_GlobalAppBar> {
         IconButton(
           tooltip: 'Notifications',
           onPressed: () => showSnack(context, 'No new notifications'),
-          icon: Icon(Icons.notifications_outlined, color: AppTheme.muted),
+          icon: Icon(LucideIcons.bell, color: AppTheme.muted, size: 18),
         ),
         IconButton(
           tooltip: 'Settings',
           onPressed: _openSettings,
-          icon: Icon(Icons.settings_outlined, color: AppTheme.muted),
+          icon: Icon(LucideIcons.slidersHorizontal, color: AppTheme.muted, size: 18),
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: 6),
         const _AvatarMenuButton(),
       ]),
     );
   }
-
 }
 
 // ─────────────────────────────────────────────────────────
@@ -509,7 +582,7 @@ class _AvatarMenuButtonState extends State<_AvatarMenuButton> {
         PopupMenuItem(
           value: 'theme',
           child: Row(children: [
-            Icon(themeNotifier.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 18),
+            Icon(themeNotifier.isDark ? LucideIcons.sun : LucideIcons.moon, size: 16),
             const SizedBox(width: 10),
             Text(themeNotifier.isDark ? 'Switch to light mode' : 'Switch to dark mode'),
           ]),
@@ -517,7 +590,7 @@ class _AvatarMenuButtonState extends State<_AvatarMenuButton> {
         const PopupMenuItem(
           value: 'signOut',
           child: Row(children: [
-            Icon(Icons.logout, size: 18),
+            Icon(LucideIcons.logOut, size: 16),
             SizedBox(width: 10),
             Text('Sign out'),
           ]),
@@ -527,10 +600,16 @@ class _AvatarMenuButtonState extends State<_AvatarMenuButton> {
         if (value == 'theme') themeNotifier.toggle();
         if (value == 'signOut') _confirmSignOut();
       },
-      child: CircleAvatar(
-        radius: 16,
-        backgroundColor: AppTheme.accentSoft,
-        child: Text(initial, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.accent)),
+      child: Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: AppTheme.border, width: 1.5),
+        ),
+        child: CircleAvatar(
+          radius: 16,
+          backgroundColor: AppTheme.accentSoft,
+          child: Text(initial, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.accent)),
+        ),
       ),
     );
   }
@@ -565,28 +644,30 @@ class _MobileBottomBar extends StatelessWidget {
     ];
     final onMoreScreen = !primaryEntries.contains(selected);
     return Container(
-      height: 62,
       decoration: BoxDecoration(
         color: AppTheme.railBg,
         border: Border(top: BorderSide(color: AppTheme.railLine)),
       ),
       child: SafeArea(
         top: false,
-        child: Row(children: [
-          for (final i in primaryEntries)
+        child: SizedBox(
+          height: 58,
+          child: Row(children: [
+            for (final i in primaryEntries)
+              _BottomBarTile(
+                icon: items[i].icon,
+                label: items[i].label,
+                active: selected == i,
+                onTap: () => onSelect(i),
+              ),
             _BottomBarTile(
-              icon: items[i].icon,
-              label: items[i].label,
-              active: selected == i,
-              onTap: () => onSelect(i),
+              icon: LucideIcons.moreHorizontal,
+              label: 'More',
+              active: onMoreScreen,
+              onTap: onMore,
             ),
-          _BottomBarTile(
-            icon: Icons.more_horiz,
-            label: 'More',
-            active: onMoreScreen,
-            onTap: onMore,
-          ),
-        ]),
+          ]),
+        ),
       ),
     );
   }
@@ -608,10 +689,23 @@ class _BottomBarTile extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 21, color: color),
-            const SizedBox(height: 3),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              decoration: BoxDecoration(
+                color: active ? AppTheme.accent.withOpacity(0.3) : Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(icon, size: 21, color: active ? Colors.white : AppTheme.railInkSoft),
+            ),
+            const SizedBox(height: 2),
             Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color)),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: color,
+                  letterSpacing: -0.1,
+                )),
           ],
         ),
       ),

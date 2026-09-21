@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
 
 class TeamScreen extends StatefulWidget {
   const TeamScreen({super.key});
@@ -76,14 +77,14 @@ class _TeamScreenState extends State<TeamScreen> {
           return AlertDialog(
             title: const Row(
               children: [
-                Icon(Icons.person_add_alt_1_outlined, color: Color(0xFF0EA5E9)),
+                Icon(Icons.person_add_rounded, color: Color(0xFF0EA5E9)),
                 SizedBox(width: 10),
                 Text('Add Team Member'),
               ],
             ),
             content: SingleChildScrollView(
-              child: SizedBox(
-                width: 480,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,7 +94,7 @@ class _TeamScreenState extends State<TeamScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Full Name *',
                         hintText: 'e.g. Bala Murali krishna',
-                        prefixIcon: Icon(Icons.person_outline),
+                        prefixIcon: Icon(Icons.person_rounded),
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -102,7 +103,7 @@ class _TeamScreenState extends State<TeamScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Work Email *',
                         hintText: 'e.g. name@company.com',
-                        prefixIcon: Icon(Icons.email_outlined),
+                        prefixIcon: Icon(Icons.mail_rounded),
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -131,7 +132,7 @@ class _TeamScreenState extends State<TeamScreen> {
                 child: const Text('Cancel'),
               ),
               ElevatedButton.icon(
-                icon: const Icon(Icons.check, size: 18),
+                icon: const Icon(Icons.check_rounded, size: 18),
                 label: const Text('Add Member'),
                 onPressed: () async {
                   if (nameCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) {
@@ -326,6 +327,76 @@ class _TeamScreenState extends State<TeamScreen> {
     }
   }
 
+  Widget _buildMemberTile(OrgMember m) {
+    final initials = m.displayName.isNotEmpty
+        ? m.displayName.trim().split(' ').map((e) => e[0]).take(2).join('').toUpperCase()
+        : 'U';
+    final roleColor = _roleColor(m.role);
+
+    return EntityListTile(
+      avatarText: initials,
+      title: m.displayName,
+      subtitle: '${m.email}  •  Joined: ${DateFormat.yMMMd().format(m.joinedAt)}',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: roleColor.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: roleColor.withValues(alpha: 0.4)),
+            ),
+            child: Text(
+              m.role.toUpperCase(),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: roleColor),
+            ),
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (val) {
+              if (val == 'role') _changeRole(m);
+              if (val == 'reset_password') _resetPassword(m);
+              if (val == 'remove') _removeMember(m);
+            },
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'role',
+                child: Row(
+                  children: [
+                    Icon(Icons.admin_panel_settings_rounded, size: 18),
+                    SizedBox(width: 8),
+                    Text('Change Role'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'reset_password',
+                child: Row(
+                  children: [
+                    Icon(Icons.password_rounded, size: 18),
+                    SizedBox(width: 8),
+                    Text('Reset Password'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'remove',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.danger),
+                    const SizedBox(width: 8),
+                    Text('Remove Member', style: TextStyle(color: AppTheme.danger)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ModulePage(
@@ -337,15 +408,15 @@ class _TeamScreenState extends State<TeamScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search by name, email, role…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -359,7 +430,7 @@ class _TeamScreenState extends State<TeamScreen> {
         ),
         const SizedBox(width: 12),
         ElevatedButton.icon(
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('Add Member'),
           onPressed: () => _showAddMemberDialog('Bala Murali krishna'),
         ),
@@ -391,7 +462,7 @@ class _TeamScreenState extends State<TeamScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.people_outline, size: 18, color: AppTheme.accent),
+                            Icon(Icons.badge_rounded, size: 18, color: AppTheme.accent),
                             const SizedBox(width: 8),
                             Text(
                               'Total Members: ${_members.length}',
@@ -409,7 +480,7 @@ class _TeamScreenState extends State<TeamScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.group_off_outlined, size: 48, color: AppTheme.muted),
+                                  Icon(Icons.group_off_rounded, size: 48, color: AppTheme.muted),
                                   const SizedBox(height: 12),
                                   Text('No members found', style: TextStyle(fontSize: 16, color: AppTheme.muted)),
                                 ],
@@ -422,95 +493,13 @@ class _TeamScreenState extends State<TeamScreen> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: AppTheme.border),
                             ),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: _filtered.length,
-                              separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
-                              itemBuilder: (context, index) {
-                                final m = _filtered[index];
-                                final initials = m.displayName.isNotEmpty
-                                    ? m.displayName.trim().split(' ').map((e) => e[0]).take(2).join('').toUpperCase()
-                                    : 'U';
-                                return ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                                  leading: CircleAvatar(
-                                    backgroundColor: AppTheme.accentSoft,
-                                    foregroundColor: AppTheme.accent,
-                                    radius: 20,
-                                    child: Text(initials, style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      Text(
-                                        m.displayName,
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.text),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: _roleColor(m.role).withValues(alpha: 0.1),
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(color: _roleColor(m.role).withValues(alpha: 0.4)),
-                                        ),
-                                        child: Text(
-                                          m.role.toUpperCase(),
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: _roleColor(m.role),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  subtitle: Text(
-                                    '${m.email}  •  Joined: ${DateFormat.yMMMd().format(m.joinedAt)}',
-                                    style: TextStyle(color: AppTheme.muted, fontSize: 13),
-                                  ),
-                                  trailing: PopupMenuButton<String>(
-                                    icon: const Icon(Icons.more_vert),
-                                    onSelected: (val) {
-                                      if (val == 'role') _changeRole(m);
-                                      if (val == 'reset_password') _resetPassword(m);
-                                      if (val == 'remove') _removeMember(m);
-                                    },
-                                    itemBuilder: (ctx) => [
-                                      const PopupMenuItem(
-                                        value: 'role',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.admin_panel_settings_outlined, size: 18),
-                                            SizedBox(width: 8),
-                                            Text('Change Role'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'reset_password',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.password_outlined, size: 18),
-                                            SizedBox(width: 8),
-                                            Text('Reset Password'),
-                                          ],
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'remove',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
-                                            const SizedBox(width: 8),
-                                            Text('Remove Member', style: TextStyle(color: AppTheme.danger)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                            child: Column(
+                              children: [
+                                for (int index = 0; index < _filtered.length; index++) ...[
+                                  _buildMemberTile(_filtered[index]),
+                                  if (index < _filtered.length - 1) entityListDivider(),
+                                ],
+                              ],
                             ),
                           ),
                   ],

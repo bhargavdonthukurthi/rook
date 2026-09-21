@@ -1,46 +1,119 @@
 # CLAUDE.md
+## Guidance for Claude Code (claude.ai/code)
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+### Role & Division of Labor
+* **Claude's Primary Role**: **Backend Engineering (FastAPI, Turso libSQL, Storage, Migrations, AI Tool Schemas)**.
+* **Frontend Companion**: **Gemini (Antigravity CLI)** owns the Flutter client (`lib/`).
+* **Master Architectural Authority**: Always adhere to [`ARCHITECTURE.md`](./ARCHITECTURE.md). Do not introduce ad-hoc schema changes or break client contracts without consulting it.
 
-## Commands
+---
 
-```bash
-flutter pub get          # Install dependencies
-flutter run              # Run on connected device/emulator
-flutter analyze          # Lint and static analysis
-flutter test             # Run tests
-flutter build apk        # Build Android
-flutter build web        # Build web
-flutter build windows    # Build Windows
+## 1. Core Backend Responsibilities & Phase 1 Execution
+
+### A. Database Migration 9 (`backend/app/migrations.py`)
+Implement sequential migration 9 in `migrate(db)`:
+```python
+if 9 not in versions:
+    # 1. Add business_type and meta_json to orgs
+    for stmt in (
+        "ALTER TABLE orgs ADD COLUMN business_type TEXT NOT NULL DEFAULT 'general'",
+        "ALTER TABLE orgs ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE clients ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE projects ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE documents ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE invoice_payments ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+    ):
+        try:
+            await db.execute(stmt)
+        except Exception:
+            pass
+    await db.execute("INSERT INTO schema_migrations (version) VALUES (9)")
 ```
 
-## Architecture
+### B. Pydantic Schemas (`backend/app/schemas.py`)
+1. In `OrganizationPayload`:
+   * Add `business_type: str | None = "general"`
+   * Add `meta_json: dict[str, Any] = Field(default_factory=dict)`
+   * Add `enabled_modules: list[str] | None = None`
+2. In `ClientPayload`, `ProjectPayload`, `DocumentPayload`, `PaymentPayload`:
+   * Add `meta_json: dict[str, Any] = Field(default_factory=dict)`
+3. Add `ModuleUpdatePayload`:
+   ```python
+   class ModuleUpdatePayload(BaseModel):
+       enabled_modules: list[str]
+   ```
 
-This is a Flutter multi-platform business SaaS app (Android, iOS, Web, Windows) with a layered architecture:
+### C. Business Presets Engine (`backend/app/domain.py`)
+In `create_organization`:
+Define the default module sets and terms based on `payload.business_type`:
+* **`subcontractor`**:
+  * Modules: `["dashboard", "projects", "clients", "quotes", "invoices", "payments", "doc_stamper"]`
+  * `default_due_days`: 30
+  * `default_payment_terms`: `"Net 30 Days. 5% Retention withheld until practical completion."`
+  * `meta_json`: `{"default_retention_percent": 5.0}`
+* **`agency`**:
+  * Modules: `["dashboard", "projects", "clients", "quotes", "invoices", "payments", "team", "employees"]`
+  * `default_due_days`: 15
+  * `default_payment_terms`: `"50% Advance on project kickoff, 50% upon final delivery."`
+* **`professional`**:
+  * Modules: `["dashboard", "clients", "quotes", "invoices", "payments", "letters", "doc_stamper", "team"]`
+  * `default_due_days`: 14
+  * `default_payment_terms`: `"Payment due within 14 days of invoice date."`
+* **`retail`**:
+  * Modules: `["dashboard", "clients", "invoices", "payments"]`
+  * `default_due_days`: 0
+  * `default_payment_terms`: `"Due upon receipt."`
+* **`custom`**:
+  * Use `payload.enabled_modules` if provided, otherwise fallback to `CURRENT_MODULE_IDS`.
 
-**Entry & Auth**
-- `lib/main.dart` — initializes `AuthService`, mounts `MaterialApp` with `AuthGate`
-- `lib/screens/auth_gate.dart` — routes to `LoginScreen` or `HomeShell` based on auth state
-- `lib/services/auth_service.dart` — Google Sign-In with email whitelist + admin role check; extends `ChangeNotifier`
+Insert the enabled modules into `org_modules` (`enabled = 1` for selected, `enabled = 0` for others) so all rows exist and can be soft-toggled.
 
-**Navigation**
-- `lib/screens/home_shell.dart` — sidebar shell that index-switches between 6 modules: Dashboard, Quotes, Invoices, Employees, Offer Letters, Letters
+### D. Module Management Endpoints (`backend/app/main.py`)
+Add `PUT /api/v1/organizations/{org_id}/modules`:
+```python
+@app.put("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
+async def update_org_modules(
+    org_id: int, 
+    payload: ModuleUpdatePayload, 
+    request: Request, 
+    user: dict[str, Any] = Depends(current_user)
+) -> list[str]:
+    db = db_for(request)
+    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
+    return await domain.update_org_modules(db, org_id, payload.enabled_modules)
+```
+In `domain.update_org_modules`:
+* Mark modules in `payload.enabled_modules` as `enabled = 1`.
+* Mark modules in `CURRENT_MODULE_IDS` not in the list as `enabled = 0`.
+* Record event `org.modules_updated` in the `events` table.
+* Return list of currently enabled module IDs.
 
-**Data Layer**
-- `lib/config.dart` — hardcoded Turso DB URL/token, Google OAuth client ID, allowed/admin email lists
-- `lib/services/turso_client.dart` — thin HTTP wrapper around the Turso (serverless SQLite) REST API
-- `lib/services/database.dart` — static CRUD methods for `employees`, `organization`, `documents`, `attachments` tables
-- `lib/models/models.dart` — all data models: `Employee`, `Quote`, `Invoice`, `OfferLetter`, `Organization`, `DashboardStats`, `LineItem`, `Attachment`, `LetterType`
+---
 
-**PDF Generation**
-- `lib/services/pdf_service.dart` — generates PDFs for quotes, invoices, offer letters, and employee letters (experience, relieving, promotion, warning, termination, etc.)
-- `lib/services/pdf_saver.dart` — handles file I/O for saving/opening PDFs
+## 2. Development Commands
 
-**UI Patterns**
-- State management: `ChangeNotifier` (AuthService) + `setState` in screens — no external state management library
-- `lib/widgets/common.dart` — `SectionCard` (bordered card) and `ModulePage` (standard page layout) used across all screens
-- `lib/theme/app_theme.dart` — Material 3 theme with custom palette, consistent `TextTheme`, `InputDecoration`, and button styles
+```bash
+# Navigate to backend
+cd backend
 
-## Configuration
+# Create & activate virtual environment
+python3 -m venv .venv && source .venv/bin/activate
 
-All secrets live in `lib/config.dart` (Turso token, Google OAuth client ID, email whitelists). Role-based access is enforced by comparing the signed-in user's email against `adminEmails` and `allowedEmails` lists in that file.
+# Install dependencies
+pip install -r requirements.txt
+
+# Run local API server (hot reload on port 8000)
+uvicorn app.main:app --reload --port 8000
+
+# Run test suite
+pytest
+```
+
+---
+
+## 3. Configuration & Security
+
+* Environment variables reside in `backend/.env`:
+  `TURSO_URL`, `TURSO_AUTH_TOKEN`, `OCI_PAR_URL`, `JWT_SECRET`, `FIREBASE_PROJECT_ID`.
+* Multi-tenancy is enforced per request via `require_org` and `verify_child` against the authenticated session user.
+* Cross-tenant leakage is a P0 security bug: Never query tenant data without `WHERE org_id = ?`.

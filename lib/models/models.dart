@@ -94,7 +94,7 @@ class CustomTable {
     this.boxedTotal = false,
   });
 
-  factory CustomTable.defaultTable({bool boxedTotal = false}) => CustomTable(
+  factory CustomTable.defaultTable({bool boxedTotal = true}) => CustomTable(
         headers: ['#', 'Item description', 'Quantity', 'Rate', 'Amount'],
         rows: [['', '', '', '', '']],
         amountColumnIndex: 4,
@@ -138,6 +138,7 @@ class Quote {
   int? projectId;
   String clientName, clientEmail, clientAddress, notes;
   String project, paymentTerms, bankDetails, pdfLayout;
+  String subject;
   double taxPercent;
   List<LineItem> items;
   bool isCustomTable;
@@ -154,6 +155,7 @@ class Quote {
     this.clientName = '', this.clientEmail = '', this.clientAddress = '',
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
+    this.subject = '',
     this.isCustomTable = false, this.customTable, this.additionalTables,
     this.discountValue = 0, this.discountIsPercent = true, this.shippingCharges = 0,
     this.adjustment = 0, this.roundOff = 0,
@@ -327,6 +329,8 @@ class Organization {
   // General preferences
   String quoteNumberPrefix, invoiceNumberPrefix, defaultPaymentTerms;
   int nextQuoteNumber, nextInvoiceNumber, defaultDueDays, fiscalYearStartMonth;
+  String businessType;
+  Map<String, dynamic> metaJson;
 
   Organization({
     this.id, this.slug = '',
@@ -340,6 +344,8 @@ class Organization {
     this.quoteNumberPrefix = 'Q-', this.invoiceNumberPrefix = 'INV-',
     this.defaultPaymentTerms = '', this.nextQuoteNumber = 1, this.nextInvoiceNumber = 1,
     this.defaultDueDays = 15, this.fiscalYearStartMonth = 1,
+    this.businessType = 'general',
+    this.metaJson = const {},
   });
 
   factory Organization.fromRow(Map<String, dynamic> r) => Organization(
@@ -373,6 +379,12 @@ class Organization {
         nextInvoiceNumber: parseIntOrNull(r['next_invoice_number']) ?? 1,
         defaultDueDays: parseIntOrNull(r['default_due_days']) ?? 15,
         fiscalYearStartMonth: parseIntOrNull(r['fiscal_year_start_month']) ?? 1,
+        businessType: (r['business_type'] ?? 'general') as String,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
       );
 
   bool get isSetup => name.trim().isNotEmpty;
@@ -384,12 +396,17 @@ class Organization {
         companySize: companySize, logoUrl: logoUrl,
         stampUrl: stampUrl, signatureUrl: signatureUrl,
         bankDetails: bankDetails, currency: currency,
-        letterheadUrl: letterheadUrl, nameArabic: nameArabic, brandColor: brandColor,
-        defaultPdfTemplate: defaultPdfTemplate,
-        quoteNumberPrefix: quoteNumberPrefix, invoiceNumberPrefix: invoiceNumberPrefix,
-        defaultPaymentTerms: defaultPaymentTerms, nextQuoteNumber: nextQuoteNumber,
-        nextInvoiceNumber: nextInvoiceNumber, defaultDueDays: defaultDueDays,
+        letterheadUrl: letterheadUrl, nameArabic: nameArabic,
+        brandColor: brandColor, defaultPdfTemplate: defaultPdfTemplate,
+        quoteNumberPrefix: quoteNumberPrefix,
+        invoiceNumberPrefix: invoiceNumberPrefix,
+        defaultPaymentTerms: defaultPaymentTerms,
+        nextQuoteNumber: nextQuoteNumber,
+        nextInvoiceNumber: nextInvoiceNumber,
+        defaultDueDays: defaultDueDays,
         fiscalYearStartMonth: fiscalYearStartMonth,
+        businessType: businessType,
+        metaJson: Map<String, dynamic>.from(metaJson),
       );
 }
 
@@ -609,6 +626,8 @@ class Document {
   DateTime createdAt;
   DateTime updatedAt;
   String project, paymentTerms, bankDetails, pdfLayout;
+  String subject;
+  Map<String, dynamic> metaJson;
   bool isCustomTable;
   CustomTable? customTable;
   List<CustomTable>? additionalTables;
@@ -648,6 +667,8 @@ class Document {
     this.paymentTerms = '',
     this.bankDetails = '',
     this.pdfLayout = 'letterhead',
+    this.subject = '',
+    this.metaJson = const {},
     this.isCustomTable = false,
     this.customTable,
     this.additionalTables,
@@ -753,6 +774,16 @@ class Document {
   factory Document.fromRow(Map<String, dynamic> r) {
     final (items, isCustomTable, customTable, additionalTables) =
         Document._parseItemsOrTable(r['items_json'] as String?);
+    Map<String, dynamic> meta = {};
+    final rawMeta = r['meta_json'];
+    if (rawMeta is String && rawMeta.isNotEmpty) {
+      try {
+        meta = jsonDecode(rawMeta) as Map<String, dynamic>;
+      } catch (_) {}
+    } else if (rawMeta is Map) {
+      meta = Map<String, dynamic>.from(rawMeta);
+    }
+    final subject = (meta['subject'] ?? r['subject'] ?? '') as String;
     return Document(
       id: parseIntOrNull(r['id']),
       orgId: parseIntOrNull(r['org_id']) ?? 0,
@@ -786,6 +817,8 @@ class Document {
       paymentTerms: (r['payment_terms'] ?? '') as String,
       bankDetails: (r['bank_details'] ?? '') as String,
       pdfLayout: (r['pdf_layout'] ?? 'letterhead') as String,
+      subject: subject,
+      metaJson: meta,
       retentionPercent: (r['retention_percent'] as num?)?.toDouble() ?? 0,
       retentionAmount: (r['retention_amount'] as num?)?.toDouble() ?? 0,
       retentionReleaseDate: DateTime.tryParse(r['retention_release_date']?.toString() ?? ''),
@@ -840,6 +873,7 @@ class Document {
         paymentTerms: paymentTerms,
         bankDetails: bankDetails,
         pdfLayout: pdfLayout,
+        subject: subject,
         isCustomTable: isCustomTable,
         customTable: customTable,
         additionalTables: additionalTables,

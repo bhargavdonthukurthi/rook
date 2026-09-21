@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Any, Literal
 
@@ -8,6 +9,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 class APIModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+META_JSON_MAX_BYTES = 16 * 1024  # size cap only -- shape stays open-ended by design
+
+
+class MetaJsonMixin(APIModel):
+    meta_json: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("meta_json")
+    @classmethod
+    def _cap_meta_json_size(cls, value: dict[str, Any]) -> dict[str, Any]:
+        size = len(json.dumps(value, separators=(",", ":")).encode("utf-8"))
+        if size > META_JSON_MAX_BYTES:
+            raise ValueError(f"meta_json must be at most {META_JSON_MAX_BYTES} bytes when serialized (got {size})")
+        return value
 
 
 class LoginRequest(APIModel):
@@ -28,8 +44,10 @@ class FirebaseExchangeRequest(APIModel):
     id_token: str
 
 
-class OrganizationPayload(APIModel):
+class OrganizationPayload(MetaJsonMixin):
     name: str = Field(min_length=1, max_length=255)
+    business_type: Literal["subcontractor", "agency", "professional", "retail", "custom"] = "custom"
+    enabled_modules: list[str] | None = None
     tagline: str = ""
     industry: str = ""
     address: str = ""
@@ -82,7 +100,7 @@ class EmployeePayload(APIModel):
     passport_expiry: str | None = None
 
 
-class ClientPayload(APIModel):
+class ClientPayload(MetaJsonMixin):
     name: str = Field(min_length=1)
     contact_name: str = ""
     email: str = ""
@@ -94,7 +112,7 @@ class ClientPayload(APIModel):
     status: str = "Active"
 
 
-class ProjectPayload(APIModel):
+class ProjectPayload(MetaJsonMixin):
     client_id: int | None = None
     name: str = Field(min_length=1)
     tagline: str = ""
@@ -140,7 +158,7 @@ class CustomTablePayload(APIModel):
     boxed_total: bool = False
 
 
-class DocumentPayload(APIModel):
+class DocumentPayload(MetaJsonMixin):
     client_id: int | None = None
     project_id: int | None = None
     kind: Literal["quote", "invoice"]
@@ -170,14 +188,14 @@ class DocumentPayload(APIModel):
     round_off: float = 0
 
 
-class PaymentPayload(APIModel):
+class PaymentPayload(MetaJsonMixin):
     amount: float = Field(gt=0)
     payment_date: str
     method: str = "Bank Transfer"
     notes: str = ""
 
 
-class LetterPayload(APIModel):
+class LetterPayload(MetaJsonMixin):
     employee_id: int | None = None
     candidate_name: str = ""
     letter_type: str = Field(min_length=1)
@@ -186,7 +204,6 @@ class LetterPayload(APIModel):
     signatory_name: str = ""
     signatory_title: str = ""
     details: str = ""
-    meta_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class MemberInvitePayload(APIModel):
@@ -225,4 +242,8 @@ class ResetPasswordPayload(APIModel):
 
 class StatusPayload(APIModel):
     status: Literal["draft", "open", "pending_approval", "overdue", "partially_paid", "approved", "paid", "paid_retention"]
+
+
+class ModuleUpdatePayload(APIModel):
+    enabled_modules: list[str]
 

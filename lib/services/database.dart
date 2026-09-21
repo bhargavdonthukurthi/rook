@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
+import '../theme/org_theme_controller.dart';
 import 'api_client.dart';
 import 'session.dart';
+
+final modulesNotifier = ValueNotifier<int>(0);
 
 /// Screen-facing repository backed exclusively by the Rook API.
 ///
@@ -45,6 +49,8 @@ class Database {
         'default_payment_terms': value.defaultPaymentTerms,
         'default_due_days': value.defaultDueDays,
         'fiscal_year_start_month': value.fiscalYearStartMonth,
+        'business_type': value.businessType,
+        'meta_json': value.metaJson,
       };
 
   static Map<String, dynamic> _taxRatePayload(TaxRate value) => {
@@ -163,23 +169,42 @@ class Database {
       'shipping_charges': value.shippingCharges,
       'adjustment': value.adjustment,
       'round_off': value.roundOff,
+      'meta_json': {
+        'subject': value.subject,
+        ...value.metaJson,
+      },
     };
   }
 
   // -------------------- Organizations -------------------------------------
 
-  static Future<Organization> createOrg({required int ownerUserId, required Organization o}) async {
-    final saved = _row(await ApiClient.post('/organizations', body: _organizationPayload(o)));
+  static Future<Organization> createOrg({
+    required int ownerUserId,
+    required Organization o,
+    String? businessType,
+    Map<String, dynamic>? metaJson,
+    List<String>? enabledModules,
+  }) async {
+    final payload = _organizationPayload(o);
+    if (businessType != null) payload['business_type'] = businessType;
+    if (metaJson != null) payload['meta_json'] = metaJson;
+    if (enabledModules != null) payload['enabled_modules'] = enabledModules;
+    final saved = _row(await ApiClient.post('/organizations', body: payload));
     return Organization.fromRow(saved);
   }
 
   static Future<Organization?> getOrganization() async {
     if (Session.orgId == null) return null;
-    return Organization.fromRow(_row(await ApiClient.get(_orgPath())));
+    final org = Organization.fromRow(_row(await ApiClient.get(_orgPath())));
+    orgThemeController.setBrandColorHex(org.brandColor);
+    return org;
   }
 
-  static Future<Organization> saveOrganization(Organization value) async =>
-      Organization.fromRow(_row(await ApiClient.put(_orgPath(), body: _organizationPayload(value))));
+  static Future<Organization> saveOrganization(Organization value) async {
+    final saved = Organization.fromRow(_row(await ApiClient.put(_orgPath(), body: _organizationPayload(value))));
+    orgThemeController.setBrandColorHex(saved.brandColor);
+    return saved;
+  }
 
   static Future<List<OrgRef>> listOrgsForUser(int _) async =>
       _rows(await ApiClient.get('/organizations')).map(OrgRef.fromRow).toList();
@@ -195,6 +220,14 @@ class Database {
 
   static Future<List<String>> getEnabledModules() async =>
       (await ApiClient.get('${_orgPath()}/modules') as List<dynamic>).map((e) => e as String).toList();
+
+  static Future<List<String>> updateEnabledModules(List<String> moduleIds) async {
+    final res = (await ApiClient.put('${_orgPath()}/modules', body: {'enabled_modules': moduleIds}) as List<dynamic>)
+        .map((e) => e as String)
+        .toList();
+    modulesNotifier.value++;
+    return res;
+  }
 
   // -------------------- Tax rates ------------------------------------------
 
@@ -343,13 +376,44 @@ class Database {
 
   static Future<List<OrgMember>> listMembers() async =>
       _rows(await ApiClient.get('${_orgPath()}/members')).map(OrgMember.fromRow).toList();
-  static Future<int> inviteUser({required int orgId, required String username, required String email, required String displayName, required String password, required String role, required int invitedBy}) async {
+  // -------------------- Atomic Workflows ----------------------------------
 
-    final row = _row(await ApiClient.post('/organizations/$orgId/members', body: {
-      'username': username, 'email': email, 'display_name': displayName, 'password': password, 'role': role,
-    }));
-    return (row['id'] as num).toInt();
+  static Future<Map<String, dynamic>> createMilestoneInvoice({
+    required int projectId,
+    required int milestoneId,
+    required Document invoice,
+  }) async {
+    final payload = _documentPayload(invoice);
+    return _row(await ApiClient.post(
+      '${_orgPath()}/projects/$projectId/milestones/$milestoneId/invoice',
+      body: payload,
+    ));
   }
+
+  static Future<Map<String, dynamic>> claimRetentionRelease({
+    required int invoiceId,
+    required Document releaseInvoice,
+  }) async {
+    final payload = _documentPayload(releaseInvoice);
+    return _row(await ApiClient.post(
+      '${_orgPath()}/invoices/$invoiceId/retention-release',
+      body: payload,
+    ));
+  }
+
+  static Future<Map<String, dynamic>> convertQuoteToInvoice({
+    required int quoteId,
+    required Document invoice,
+  }) async {
+    final payload = _documentPayload(invoice);
+    return _row(await ApiClient.post(
+      '${_orgPath()}/quotes/$quoteId/convert-to-invoice',
+      body: payload,
+    ));
+  }
+
+  static Future<Map<String, dynamic>> convertQuoteToProject(int quoteId) async =>
+      _row(await ApiClient.post('${_orgPath()}/quotes/$quoteId/create-project'));
   static Future<List<LetterRecord>> listLetters() async => _rows(await ApiClient.get('${_orgPath()}/letters')).map(LetterRecord.fromRow).toList();
   static Future<void> deleteLetter(int id) => ApiClient.delete('${_orgPath()}/letters/$id');
   static Future<Uint8List> downloadLetterPdf(int id) => ApiClient.download('${_orgPath()}/letters/$id/pdf');
@@ -389,6 +453,7 @@ class Database {
     final row = _row(await ApiClient.get('${_orgPath()}/projects/$projectId/profitability'));
     return row.map((key, value) => MapEntry(key, (value as num).toDouble()));
   }
+  static Future<Map<String, dynamic>> getDashboard() async => _row(await ApiClient.get('${_orgPath()}/dashboard'));
   static Future<double> getTotalExpenses() async => ((_row(await ApiClient.get('${_orgPath()}/dashboard'))['total_expenses'] as num?) ?? 0).toDouble();
   static Future<List<Document>> getUpcomingRetentions() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['upcoming_retentions']).map(Document.fromRow).toList();
   static Future<List<Map<String, dynamic>>> getProjectsProfitabilitySummary() async => _rows(_row(await ApiClient.get('${_orgPath()}/dashboard'))['projects_profitability']);

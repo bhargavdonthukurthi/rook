@@ -30,8 +30,13 @@ class Settings(BaseSettings):
 
 
 def ensure_safe_jwt_secret(settings: Settings) -> None:
-    if settings.environment != "development" and (not settings.jwt_secret or settings.jwt_secret == "change-me-before-production"):
-        raise RuntimeError("JWT_SECRET must be set to a strong random value outside development")
+    env = settings.environment.strip().lower()
+    is_insecure = not settings.jwt_secret or settings.jwt_secret == "change-me-before-production" or len(settings.jwt_secret) < 16
+    if env != "development" and is_insecure:
+        raise RuntimeError(
+            f"In environment '{settings.environment}', JWT_SECRET must be set to a strong random value (at least 16 characters). "
+            "Please set a secure JWT_SECRET in your environment or backend/.env file."
+        )
 
 
 @lru_cache

@@ -8,6 +8,7 @@ import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
 class InvoiceFormScreen extends StatefulWidget {
@@ -174,7 +175,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         dueDate: _inv.dueDate,
         notes: _notes.text.trim(),
         taxPercent: _inv.taxPercent,
-        items: List.from(_inv.items),
+        items: _inv.items.where((it) => it.description.trim().isNotEmpty || it.unitPrice > 0).toList(),
         storageKey: _storageKey,
         project: _project.text.trim(),
         paymentTerms: _paymentTerms.text.trim(),
@@ -205,6 +206,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       if (_existingId == null) {
         final saved = await Database.createDocument(doc);
         _existingId = saved.id;
+        if (widget.doc != null) widget.doc!.id = saved.id;
       } else {
         await Database.updateDocument(doc);
       }
@@ -254,6 +256,15 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     }
   }
 
+  /// [_invoiceStatuses] plus the current status if it's payment-driven --
+  /// `DropdownButton` (which `StatusDropdown` wraps) asserts that its
+  /// `value` is one of its `items`, so an already-paid invoice being edited
+  /// (this dropdown shows for any admin editing, not just editable statuses)
+  /// would crash on build if the current status weren't included here too.
+  List<DocumentStatus> get _statusDropdownOptions => _isPaymentDrivenStatus(_status)
+      ? [..._invoiceStatuses, _status]
+      : _invoiceStatuses;
+
   Future<void> _changeStatus(DocumentStatus s) async {
     if (_existingId == null) {
       showSnack(context, 'Save the invoice first before changing status');
@@ -292,17 +303,33 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
             ],
           ),
           contentPadding: const EdgeInsets.all(8),
-          content: SizedBox(
-            width: 900,
-            height: 700,
-            child: PdfPreview(
-              build: (format) async => bytes,
-              allowPrinting: true,
-              allowSharing: true,
-              canChangePageFormat: false,
-              canChangeOrientation: false,
-              pdfFileName: '${_inv.invoiceNumber}.pdf',
-            ),
+          content: Builder(
+            builder: (ctx) {
+              final size = MediaQuery.of(ctx).size;
+              final dialogWidth = (size.width * 0.9).clamp(320.0, 900.0);
+              final dialogHeight = (size.height * 0.85).clamp(400.0, 750.0);
+              return SizedBox(
+                width: dialogWidth,
+                height: dialogHeight,
+                child: PdfPreview(
+                  build: (format) async => bytes,
+                  allowPrinting: true,
+                  allowSharing: true,
+                  canChangePageFormat: false,
+                  canChangeOrientation: false,
+                  pdfFileName: '${_inv.invoiceNumber.isEmpty ? "invoice" : _inv.invoiceNumber}.pdf',
+                  onError: (context, error) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: SelectableText(
+                        'Preview error: $error',
+                        style: TextStyle(color: AppTheme.danger),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       );
@@ -316,6 +343,31 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isEdit = _existingId != null;
+    final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
+    final totalText = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: isWide ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Total: ${_org?.currency ?? '₹'}${_inv.total.toStringAsFixed(2)}',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: AppTheme.text,
+            fontSize: 13,
+          ),
+        ),
+        if (_inv.retentionPercent > 0)
+          Text(
+            'Net Due: ${_org?.currency ?? '₹'}${(_inv.total - _inv.retentionAmount).toStringAsFixed(2)}',
+            style: const TextStyle(
+              color: Colors.green,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+      ],
+    );
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
@@ -337,39 +389,22 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1),
         ),
-        actions: [
+        // Below phone width, Total/Status/Preview/Save/Generate-PDF all in
+        // one AppBar Row overflowed -- they move into a DocumentActionBar
+        // (+ the status dropdown into the scrolling body) instead.
+        actions: !isWide
+            ? null
+            : [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  'Total: ${_org?.currency ?? '₹'}${_inv.total.toStringAsFixed(2)}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.text,
-                    fontSize: 13,
-                  ),
-                ),
-                if (_inv.retentionPercent > 0)
-                  Text(
-                    'Net Due: ${_org?.currency ?? '₹'}${(_inv.total - _inv.retentionAmount).toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      color: Colors.green,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-              ],
-            ),
+            child: totalText,
           ),
           const SizedBox(width: 8),
           if (isEdit && auth.isAdmin)
             StatusDropdown(
               value: _status,
-              statuses: _invoiceStatuses,
-              onChanged: _busy ? null : _changeStatus,
+              statuses: _statusDropdownOptions,
+              onChanged: (_busy || _isPaymentDrivenStatus(_status)) ? null : _changeStatus,
             ),
           const SizedBox(width: 8),
           OutlinedButton.icon(
@@ -397,159 +432,193 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
           const SizedBox(width: 16),
         ],
       ),
+      bottomNavigationBar: isWide
+          ? null
+          : DocumentActionBar(
+              leading: totalText,
+              actions: [
+                IconButton(
+                  tooltip: 'Preview',
+                  onPressed: _busy ? null : _previewPdf,
+                  icon: const Icon(Icons.remove_red_eye_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Save',
+                  onPressed: _busy ? null : _save,
+                  icon: const Icon(Icons.save_outlined),
+                ),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _generatePdf,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                  label: const Text('Generate PDF'),
+                ),
+              ],
+            ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.fromLTRB(24, 24, 24, isWide ? 24 : AppMobile.scrollBottomClearance),
         child: Column(
           children: [
+                  if (!isWide && isEdit && auth.isAdmin) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: StatusDropdown(
+                        value: _status,
+                        statuses: _statusDropdownOptions,
+                        onChanged: (_busy || _isPaymentDrivenStatus(_status)) ? null : _changeStatus,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpace.sm),
+                  ],
                   LayoutBuilder(builder: (context, constraints) {
                     final isWide = constraints.maxWidth > 650;
                     final invoiceDetailsCard = SectionCard(
-                    title: 'Invoice details',
-                    child: Column(children: [
-                      TField(
-                        label: 'Invoice number',
-                        controller: _number,
-                        onChanged: (v) => _inv.invoiceNumber = v,
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<int?>(
-                        initialValue: _inv.projectId,
-                        decoration: const InputDecoration(
-                          labelText: 'Link to Project Profile (optional)',
-                          isDense: true,
+                      title: 'Invoice Details',
+                      icon: Icons.receipt_long_outlined,
+                      subtitle: 'Reference, dates, and project association',
+                      child: Column(children: [
+                        TField(
+                          label: 'Invoice number',
+                          controller: _number,
+                          onChanged: (v) => _inv.invoiceNumber = v,
                         ),
-                        items: [
-                          const DropdownMenuItem<int?>(
-                            value: null,
-                            child: Text('Not linked to any project profile'),
-                          ),
-                          ..._projects.map((p) => DropdownMenuItem<int?>(
-                                value: p.id,
-                                child: Text(p.name),
-                              )),
-                          if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
-                            DropdownMenuItem<int?>(
-                              value: _inv.projectId,
-                              child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project Profile (Loading...)'),
+                        const SizedBox(height: 12),
+                        AppDropdownField<int?>(
+                          label: 'Link to Project Profile (optional)',
+                          value: _inv.projectId,
+                          items: [
+                            const DropdownMenuItem<int?>(
+                              value: null,
+                              child: Text('Not linked to any project profile'),
                             ),
-                        ],
-                        onChanged: (pId) {
-                          setState(() {
-                            _inv.projectId = pId;
-                            if (pId != null) {
-                              final match = _projects.where((proj) => proj.id == pId);
-                              if (match.isNotEmpty) {
-                                _project.text = match.first.name;
-                                _inv.project = match.first.name;
+                            ..._projects.map((p) => DropdownMenuItem<int?>(
+                                  value: p.id,
+                                  child: Text(p.name),
+                                )),
+                            if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
+                              DropdownMenuItem<int?>(
+                                value: _inv.projectId,
+                                child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project Profile (Loading...)'),
+                              ),
+                          ],
+                          onChanged: (pId) {
+                            setState(() {
+                              _inv.projectId = pId;
+                              if (pId != null) {
+                                final match = _projects.where((proj) => proj.id == pId);
+                                if (match.isNotEmpty) {
+                                  _project.text = match.first.name;
+                                  _inv.project = match.first.name;
+                                }
                               }
-                            }
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TField(
-                        label: 'Project Name',
-                        controller: _project,
-                        onChanged: (v) => _inv.project = v,
-                      ),
-                      const SizedBox(height: 12),
-                      Row(children: [
-                        Expanded(
-                          child: DateField(
-                            label: 'Issue date',
-                            value: _inv.issueDate,
-                            onChanged: (d) =>
-                                setState(() => _inv.issueDate = d),
-                          ),
+                            });
+                          },
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: DateField(
-                            label: 'Due date',
-                            // Invoice.dueDate defaults to issueDate+15d in constructor
-                            value: _inv.dueDate,
-                            onChanged: (d) =>
-                                setState(() => _inv.dueDate = d),
+                        const SizedBox(height: 12),
+                        TField(
+                          label: 'Project Name',
+                          controller: _project,
+                          onChanged: (v) => _inv.project = v,
+                        ),
+                        const SizedBox(height: 12),
+                        Row(children: [
+                          Expanded(
+                            child: DateField(
+                              label: 'Issue date',
+                              value: _inv.issueDate,
+                              onChanged: (d) =>
+                                  setState(() => _inv.issueDate = d),
+                            ),
                           ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: DateField(
+                              label: 'Due date',
+                              // Invoice.dueDate defaults to issueDate+15d in constructor
+                              value: _inv.dueDate,
+                              onChanged: (d) =>
+                                  setState(() => _inv.dueDate = d),
+                            ),
+                          ),
+                        ]),
+                      ]),
+                    );
+                    final billToCard = SectionCard(
+                      title: 'Bill To',
+                      icon: Icons.business_outlined,
+                      subtitle: 'Recipient contact and billing address',
+                      child: Column(children: [
+                        AppDropdownField<Client?>(
+                          label: 'Select client profile (optional)',
+                          value: _selectedClient,
+                          items: [
+                            const DropdownMenuItem<Client?>(
+                              value: null,
+                              child: Text(
+                                'Custom client / Enter details manually',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            ..._clients.map((c) => DropdownMenuItem<Client?>(
+                                  value: c,
+                                  child: Text(
+                                    '${c.name} (${c.contactName})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                )),
+                            if (_selectedClient != null && !_clients.any((c) => c.id == _selectedClient!.id))
+                              DropdownMenuItem<Client?>(
+                                value: _selectedClient,
+                                child: Text(
+                                  '${_selectedClient!.name} (Loading...)',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (c) {
+                            setState(() {
+                              _selectedClient = c;
+                              if (c != null) {
+                                _clientName.text = c.name;
+                                _clientEmail.text = c.email;
+                                _clientAddr.text = c.address;
+                                _inv.clientName = c.name;
+                                _inv.clientEmail = c.email;
+                                _inv.clientAddress = c.address;
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        TField(
+                          label: 'Client name',
+                          controller: _clientName,
+                          onChanged: (v) {
+                            _inv.clientName = v;
+                            if (_selectedClient != null && _selectedClient!.name != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TField(
+                          label: 'Address',
+                          controller: _clientAddr,
+                          lines: 3,
+                          keyboard: TextInputType.multiline,
+                          onChanged: (v) {
+                            _inv.clientAddress = v;
+                            if (_selectedClient != null && _selectedClient!.address != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
                         ),
                       ]),
-                    ]),
-                  );
-                    final billToCard = SectionCard(
-                    title: 'Bill to',
-                    child: Column(children: [
-                      DropdownButtonFormField<Client?>(
-                        initialValue: _selectedClient,
-                        decoration: const InputDecoration(
-                          labelText: 'Select client profile (optional)',
-                          isDense: true,
-                        ),
-                        items: [
-                          const DropdownMenuItem<Client?>(
-                            value: null,
-                            child: Text('Custom client / Enter details manually'),
-                          ),
-                          ..._clients.map((c) => DropdownMenuItem<Client?>(
-                                value: c,
-                                child: Text('${c.name} (${c.contactName})'),
-                              )),
-                          if (_selectedClient != null && !_clients.any((c) => c.id == _selectedClient!.id))
-                            DropdownMenuItem<Client?>(
-                              value: _selectedClient,
-                              child: Text('${_selectedClient!.name} (Loading...)'),
-                            ),
-                        ],
-                        onChanged: (c) {
-                          setState(() {
-                            _selectedClient = c;
-                            if (c != null) {
-                              _clientName.text = c.name;
-                              _clientEmail.text = c.email;
-                              _clientAddr.text = c.address;
-                              _inv.clientName = c.name;
-                              _inv.clientEmail = c.email;
-                              _inv.clientAddress = c.address;
-                            }
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      TField(
-                        label: 'Client name',
-                        controller: _clientName,
-                        onChanged: (v) {
-                          _inv.clientName = v;
-                          if (_selectedClient != null && _selectedClient!.name != v) {
-                            setState(() => _selectedClient = null);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TField(
-                        label: 'Email',
-                        controller: _clientEmail,
-                        keyboard: TextInputType.emailAddress,
-                        onChanged: (v) {
-                          _inv.clientEmail = v;
-                          if (_selectedClient != null && _selectedClient!.email != v) {
-                            setState(() => _selectedClient = null);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TField(
-                        label: 'Address',
-                        controller: _clientAddr,
-                        lines: 2,
-                        onChanged: (v) {
-                          _inv.clientAddress = v;
-                          if (_selectedClient != null && _selectedClient!.address != v) {
-                            setState(() => _selectedClient = null);
-                          }
-                        },
-                      ),
-                    ]),
-                  );
+                    );
                     return isWide
                         ? Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -569,6 +638,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                   }),
                   const SizedBox(height: 16),
                   LineItemsSection(
+                    currencySymbol: _org?.currency ?? '₹',
                     isCustomTable: _inv.isCustomTable,
                     onModeChanged: (val) => setState(() {
                       _inv.isCustomTable = val;
@@ -587,7 +657,9 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                   ),
                   const SizedBox(height: 16),
                   SectionCard(
-                    title: 'Notes, terms & tax',
+                    title: 'Notes, Terms & Tax',
+                    icon: Icons.calculate_outlined,
+                    subtitle: 'Payment schedule, taxes, discounts, and retention',
                     child: Column(children: [
                       TField(
                         label: 'Payment terms',
@@ -595,7 +667,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                         lines: 3,
                         onChanged: (v) => _inv.paymentTerms = v,
                       ),
-
                       const SizedBox(height: 12),
                       TField(
                         label: 'General notes',
@@ -651,14 +722,9 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: DropdownButtonFormField<bool>(
-                            initialValue: _inv.discountIsPercent,
-                            decoration: const InputDecoration(
-                              labelText: 'Type',
-                              isDense: true,
-                              border: OutlineInputBorder(),
-                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            ),
+                          child: AppDropdownField<bool>(
+                            label: 'Type',
+                            value: _inv.discountIsPercent,
                             items: [
                               const DropdownMenuItem(value: true, child: Text('%')),
                               DropdownMenuItem(value: false, child: Text(_org?.currency ?? '₹')),
@@ -707,13 +773,9 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                       ]),
                       const SizedBox(height: 16),
                       // Retention Configuration Panel
-                      DropdownButtonFormField<double>(
-                        initialValue: _inv.retentionPercent,
-                        decoration: const InputDecoration(
-                          labelText: 'Retention Deduct %',
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        ),
+                      AppDropdownField<double>(
+                        label: 'Retention Deduct %',
+                        value: _inv.retentionPercent,
                         items: () {
                           final List<double> opts = [0.0, 5.0, 10.0, 15.0];
                           if (!opts.contains(_inv.retentionPercent)) {
@@ -740,34 +802,60 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                       ),
                       if (_inv.retentionPercent > 0) ...[
                         const SizedBox(height: 12),
-                        InkWell(
-                          onTap: () async {
-                            final d = await showDatePicker(
-                              context: context,
-                              initialDate: _inv.retentionReleaseDate ?? DateTime.now().add(const Duration(days: 365)),
-                              firstDate: DateTime.now().subtract(const Duration(days: 365)),
-                              lastDate: DateTime.now().add(const Duration(days: 1825)),
-                            );
-                            if (d != null) {
-                              setState(() {
-                                _inv.retentionReleaseDate = d;
-                              });
-                            }
-                          },
-                          child: InputDecorator(
-                            decoration: const InputDecoration(
-                              labelText: 'Retention Release Date',
-                              border: OutlineInputBorder(),
-                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            ),
-                            child: Text(
-                              _inv.retentionReleaseDate == null
-                                  ? 'Pick Date'
-                                  : DateFormat('yyyy-MM-dd').format(_inv.retentionReleaseDate!),
-                            ),
-                          ),
+                        DateField(
+                          label: 'Retention Release Date',
+                          value: _inv.retentionReleaseDate ?? DateTime.now().add(const Duration(days: 365)),
+                          onChanged: (d) => setState(() => _inv.retentionReleaseDate = d),
                         ),
                       ],
+                      const SizedBox(height: 18),
+                      // Live Calculation Summary Card
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppTheme.subtle,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        child: Column(
+                          children: [
+                            _calcRow('Subtotal', '${_org?.currency ?? '₹'}${_inv.subtotal.toStringAsFixed(2)}'),
+                            if (_inv.discountValue > 0)
+                              _calcRow(
+                                'Discount (${_inv.discountIsPercent ? "${_inv.discountValue.toStringAsFixed(0)}%" : "${_org?.currency ?? '₹'}${_inv.discountValue.toStringAsFixed(2)}"})',
+                                '-${_org?.currency ?? '₹'}${_inv.discountAmount.toStringAsFixed(2)}',
+                                isNegative: true,
+                              ),
+                            if (_inv.taxPercent > 0)
+                              _calcRow('Tax (${_inv.taxPercent.toStringAsFixed(1)}%)', '+${_org?.currency ?? '₹'}${_inv.tax.toStringAsFixed(2)}'),
+                            if (_inv.shippingCharges > 0)
+                              _calcRow('Shipping Charges', '+${_org?.currency ?? '₹'}${_inv.shippingCharges.toStringAsFixed(2)}'),
+                            if (_inv.adjustment != 0)
+                              _calcRow('Adjustment', '${_inv.adjustment > 0 ? "+" : ""}${_org?.currency ?? '₹'}${_inv.adjustment.toStringAsFixed(2)}'),
+                            if (_inv.roundOff != 0)
+                              _calcRow('Round Off', '${_inv.roundOff > 0 ? "+" : ""}${_org?.currency ?? '₹'}${_inv.roundOff.toStringAsFixed(2)}'),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6),
+                              child: Divider(height: 1),
+                            ),
+                            _calcRow('Grand Total', '${_org?.currency ?? '₹'}${_inv.total.toStringAsFixed(2)}', isBold: true),
+                            if (_inv.retentionPercent > 0) ...[
+                              const SizedBox(height: 4),
+                              _calcRow(
+                                'Retention Held (${_inv.retentionPercent.toStringAsFixed(1)}%)',
+                                '-${_org?.currency ?? '₹'}${_inv.retentionAmount.toStringAsFixed(2)}',
+                                color: const Color(0xFF8B5CF6),
+                              ),
+                              _calcRow(
+                                'Net Due',
+                                '${_org?.currency ?? '₹'}${(_inv.total - _inv.retentionAmount).toStringAsFixed(2)}',
+                                isBold: true,
+                                color: AppTheme.success,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ]),
                   ),
                   if (_storageKey != null) ...[
@@ -778,18 +866,50 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
               ),
             ),
           );
-        }
+  }
+
+  Widget _calcRow(String label, String value, {bool isBold = false, bool isNegative = false, Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
+              color: color ?? (isBold ? AppTheme.text : AppTheme.muted),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+              color: color ?? (isNegative ? AppTheme.danger : (isBold ? AppTheme.text : AppTheme.text)),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
+// Paid/partiallyPaid/paidRetention are excluded here: they're calculated
+// from recorded payments (see backend main.py's update_document_status,
+// which 422s a direct change to any of these for an invoice), not something
+// this dropdown should let a user set directly.
 const _invoiceStatuses = [
   DocumentStatus.draft,
   DocumentStatus.pendingApproval,
   DocumentStatus.approved,
   DocumentStatus.overdue,
-  DocumentStatus.partiallyPaid,
-  DocumentStatus.paid,
-  DocumentStatus.paidRetention,
 ];
+
+bool _isPaymentDrivenStatus(DocumentStatus s) =>
+    s == DocumentStatus.paid || s == DocumentStatus.partiallyPaid || s == DocumentStatus.paidRetention;
 
 class _StorageInfo extends StatelessWidget {
   final String storageKey;
