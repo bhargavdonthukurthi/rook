@@ -36,6 +36,7 @@ class _LettersScreenState extends State<LettersScreen> {
   DateTime _lastDay = DateTime.now();
   DateTime _issueDate = DateTime.now();
   Organization? _org;
+  String _pdfLayout = 'letterhead';
   bool _busy = false;
 
   List<Employee> _employees = [];
@@ -67,6 +68,9 @@ class _LettersScreenState extends State<LettersScreen> {
       if (!mounted || org == null) return;
       setState(() {
         _org = org;
+        if (org.defaultPdfTemplate.isNotEmpty) {
+          _pdfLayout = org.defaultPdfTemplate;
+        }
         if (_company.text.isEmpty) _company.text = org.name;
       });
     } catch (_) {
@@ -177,8 +181,8 @@ class _LettersScreenState extends State<LettersScreen> {
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(
                             item.letterType == 'offer'
-                                ? Icons.mail_outline
-                                : Icons.description_outlined,
+                                ? Icons.mail_rounded
+                                : Icons.article_rounded,
                             size: 20,
                           ),
                           title: Text('${item.candidateName} — ${item.subject}'),
@@ -189,7 +193,7 @@ class _LettersScreenState extends State<LettersScreen> {
                             children: [
                               if (item.storageKey != null)
                                 IconButton(
-                                  icon: const Icon(Icons.download_outlined, size: 18),
+                                  icon: const Icon(Icons.download_rounded, size: 18),
                                   tooltip: 'Download / View PDF',
                                   onPressed: () async {
                                     try {
@@ -207,7 +211,7 @@ class _LettersScreenState extends State<LettersScreen> {
                                   },
                                 ),
                               IconButton(
-                                icon: Icon(Icons.delete_outline, color: AppTheme.danger, size: 18),
+                                icon: Icon(Icons.delete_outline_rounded, color: AppTheme.danger, size: 18),
                                 onPressed: () async {
                                   try {
                                     await Database.deleteLetter(item.id!);
@@ -234,17 +238,50 @@ class _LettersScreenState extends State<LettersScreen> {
           else ...[
             SectionCard(
               title: 'Letter type',
-            child: DropdownButtonFormField<LetterType>(
-              initialValue: _type,
-              isExpanded: true,
-              items: [
-                for (final t in LetterType.values)
-                  DropdownMenuItem(value: t, child: Text(t.label)),
-              ],
-              onChanged: (v) => setState(() => _type = v ?? _type),
+              child: DropdownButtonFormField<LetterType>(
+                initialValue: _type,
+                isExpanded: true,
+                items: [
+                  for (final t in LetterType.values)
+                    DropdownMenuItem(value: t, child: Text(t.label)),
+                ],
+                onChanged: (v) => setState(() => _type = v ?? _type),
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
+            SectionCard(
+              title: 'Template / Letterhead',
+              subtitle: 'Select company letterhead or modern minimal layout',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'letterhead',
+                        icon: Icon(Icons.branding_watermark_outlined, size: 16),
+                        label: Text('Official Letterhead'),
+                      ),
+                      ButtonSegment(
+                        value: 'modern',
+                        icon: Icon(Icons.article_outlined, size: 16),
+                        label: Text('Modern Clean'),
+                      ),
+                    ],
+                    selected: {_pdfLayout},
+                    onSelectionChanged: (val) => setState(() => _pdfLayout = val.first),
+                  ),
+                  if (_pdfLayout == 'letterhead' && (_org?.letterheadUrl.isEmpty ?? true)) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'No letterhead image uploaded in Organization Settings. It will use the company branding header.',
+                      style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
           if (_type == LetterType.undertaking) ...[
             const SizedBox(height: 16),
             SectionCard(
@@ -464,7 +501,7 @@ class _LettersScreenState extends State<LettersScreen> {
                       height: 16,
                       child: CircularProgressIndicator(
                           strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  : const Icon(Icons.picture_as_pdf_rounded, size: 18),
               label: Text(_busy ? 'Generating…' : 'Generate PDF'),
             ),
           ),
@@ -499,7 +536,7 @@ class _LettersScreenState extends State<LettersScreen> {
           hrName: _hr.text,
         );
 
-        final bytes = await PdfService.undertakingLetter(org, undertaking);
+        final bytes = await PdfService.undertakingLetter(org, undertaking, pdfLayout: _pdfLayout);
         final safe = _clientName.text.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
         final letter = LetterRecord(
           orgId: Session.requireOrgId(),
@@ -516,6 +553,7 @@ class _LettersScreenState extends State<LettersScreen> {
             'po_box': _poBox.text,
             'attn': _attn.text,
             'worker_count': selectedList.length,
+            'pdf_layout': _pdfLayout,
           }),
         );
         await Database.uploadLetter(
@@ -545,6 +583,7 @@ class _LettersScreenState extends State<LettersScreen> {
         'hr_name': _hr.text,
         'details': _details.text,
         'issue_date': _issueDate.toIso8601String(),
+        'pdf_layout': _pdfLayout,
         if (_showEmploymentDates) ...{
           'joining_date': _joiningDate.toIso8601String(),
           'last_working_day': _lastDay.toIso8601String(),
@@ -555,7 +594,7 @@ class _LettersScreenState extends State<LettersScreen> {
       };
       // 1. Generate PDF bytes
       final org = _org ?? Organization(name: _company.text);
-      final bytes = await PdfService.letter(org, _type, data);
+      final bytes = await PdfService.letter(org, _type, data, pdfLayout: _pdfLayout);
       
       // 2. Archive the rendered PDF through the authenticated API.
       final safe = _employee.text.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');

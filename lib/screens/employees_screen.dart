@@ -37,15 +37,15 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search by name, role, department…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -55,7 +55,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
         const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addEmployee,
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('Add Employee'),
         ),
       ],
@@ -205,7 +205,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   Widget _emptyState() => Padding(
         padding: const EdgeInsets.all(48),
         child: Column(children: [
-          Icon(Icons.people_outline, size: 48, color: AppTheme.muted),
+          Icon(Icons.badge_rounded, size: 48, color: AppTheme.muted),
           const SizedBox(height: 16),
           Text('No employees registered yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
@@ -217,7 +217,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   Widget _noResultsState() => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(children: [
-          Icon(Icons.search_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.search_off_rounded, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('No employees match the active filters', style: Theme.of(context).textTheme.titleMedium),
         ]),
@@ -226,7 +226,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   Widget _errorState(String msg) => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(children: [
-          Icon(Icons.cloud_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.cloud_off_rounded, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('Couldn\'t load employees', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),

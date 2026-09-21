@@ -169,6 +169,10 @@ class Database {
       'shipping_charges': value.shippingCharges,
       'adjustment': value.adjustment,
       'round_off': value.roundOff,
+      'meta_json': {
+        'subject': value.subject,
+        ...value.metaJson,
+      },
     };
   }
 

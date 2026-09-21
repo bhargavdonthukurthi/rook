@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -342,19 +343,17 @@ class _BrandingSectionState extends State<BrandingSection> {
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
-      child: Image.network(
-        url,
+      child: CachedNetworkImage(
+        imageUrl: url,
         width: 88,
         height: 88,
         fit: BoxFit.contain,
-        loadingBuilder: (context, child, progress) => progress == null
-            ? child
-            : SizedBox(
-                width: 88,
-                height: 88,
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              ),
-        errorBuilder: (context, error, stack) => Container(
+        placeholder: (context, url) => const SizedBox(
+          width: 88,
+          height: 88,
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        ),
+        errorWidget: (context, url, error) => Container(
           width: 88,
           height: 88,
           decoration: BoxDecoration(

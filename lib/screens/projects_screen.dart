@@ -102,7 +102,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         onPressed: _addProject,
         backgroundColor: AppTheme.accent,
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.add, size: 20),
+        icon: const Icon(Icons.add_rounded, size: 20),
         label: const Text('New Project', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       actions: [
@@ -111,15 +111,15 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search by project or client…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -129,7 +129,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addProject,
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('New Project'),
         ),
       ],
@@ -422,7 +422,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
           actions: [
             IconButton(
-              icon: const Icon(Icons.edit_outlined),
+              icon: const Icon(Icons.edit_rounded),
               onPressed: () => _editProject(p),
             ),
           ],
@@ -435,9 +435,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             unselectedLabelColor: AppTheme.muted,
             indicatorColor: AppTheme.accent,
             tabs: [
-              _tab(Icons.flag_outlined, 'Milestones & Invoicing'),
-              _tab(Icons.payments_outlined, 'Expenses & Costs'),
-              _tab(Icons.history_toggle_off_outlined, 'Retention Ledger'),
+              _tab(Icons.flag_rounded, 'Milestones & Invoicing'),
+              _tab(Icons.payments_rounded, 'Expenses & Costs'),
+              _tab(Icons.lock_clock_rounded, 'Retention Ledger'),
             ],
           ),
         ),
@@ -1017,10 +1017,10 @@ class _ProjectSummaryCard extends StatelessWidget {
         final profit = data['profit'] ?? 0.0;
 
         final stats = [
-          _stat('Contract Value', '$currencySymbol${contractValue.toStringAsFixed(2)}', Icons.assignment_outlined),
-          _stat('Invoiced (Revenue)', '$currencySymbol${revenue.toStringAsFixed(2)}', Icons.receipt_long_outlined),
-          _stat('Logged Cost', '$currencySymbol${cost.toStringAsFixed(2)}', Icons.trending_up_outlined),
-          _stat('Project Margin', '$currencySymbol${profit.toStringAsFixed(2)}', Icons.savings_outlined, color: profit >= 0 ? Colors.green : Colors.red),
+          _stat('Contract Value', '$currencySymbol${contractValue.toStringAsFixed(2)}', Icons.folder_open_rounded),
+          _stat('Invoiced (Revenue)', '$currencySymbol${revenue.toStringAsFixed(2)}', Icons.receipt_long_rounded),
+          _stat('Logged Cost', '$currencySymbol${cost.toStringAsFixed(2)}', Icons.trending_up_rounded),
+          _stat('Project Margin', '$currencySymbol${profit.toStringAsFixed(2)}', Icons.savings_rounded, color: profit >= 0 ? Colors.green : Colors.red),
         ];
 
         return Card(

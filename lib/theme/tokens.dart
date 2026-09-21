@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 /// Spacing scale, 4dp base unit. Curated stops, not "any multiple of 4" --
 /// use these instead of ad hoc SizedBox/EdgeInsets values so screens stop
 /// drifting to their own one-off numbers.
@@ -16,10 +18,41 @@ class AppSpace {
 /// Corner radius scale.
 class AppRadius {
   AppRadius._();
-  static const double sm = 8; // inputs, buttons, small chips
-  static const double md = 12; // legacy SectionCard / desktop surfaces
-  static const double lg = 16; // mobile card standard
+  static const double xs = 6; // micro tags, icon containers
+  static const double sm = 8; // small chips, badges
+  static const double md = 10; // modern inputs, buttons, list rows
+  static const double card = 14; // modern card standard
+  static const double lg = 16; // mobile cards, modal dialogs
+  static const double xl = 20; // large popups, bottom sheets
   static const double pill = 999; // status chips, fully-rounded pills
+}
+
+/// Elevation and depth tokens with subtle, crisp shadows.
+class AppShadows {
+  AppShadows._();
+  static List<BoxShadow> subtle(bool isDark) => [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ];
+
+  static List<BoxShadow> card(bool isDark) => [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.05),
+          blurRadius: 12,
+          offset: const Offset(0, 4),
+        ),
+      ];
+
+  static List<BoxShadow> elevated(bool isDark) => [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
+          blurRadius: 20,
+          offset: const Offset(0, 8),
+        ),
+      ];
 }
 
 /// Phone-specific layout constants.

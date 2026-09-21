@@ -30,6 +30,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   late final TextEditingController _clientName;
   late final TextEditingController _clientEmail;
   late final TextEditingController _clientAddr;
+  late final TextEditingController _subject;
   late final TextEditingController _notes;
   late final TextEditingController _paymentTerms;
   late final TextEditingController _tax;
@@ -64,6 +65,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     _clientName = TextEditingController(text: _quote.clientName);
     _clientEmail = TextEditingController(text: _quote.clientEmail);
     _clientAddr = TextEditingController(text: _quote.clientAddress);
+    _subject = TextEditingController(text: _quote.subject);
     _notes = TextEditingController(text: _quote.notes);
     _paymentTerms = TextEditingController(text: _quote.paymentTerms);
     _tax = TextEditingController(
@@ -136,6 +138,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     _clientName.dispose();
     _clientEmail.dispose();
     _clientAddr.dispose();
+    _subject.dispose();
     _notes.dispose();
     _paymentTerms.dispose();
     _tax.dispose();
@@ -153,6 +156,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         clientName: _clientName.text.trim(),
         clientEmail: _clientEmail.text.trim(),
         clientAddress: _clientAddr.text.trim(),
+        subject: _subject.text.trim(),
         status: _status,
         issueDate: widget.doc?.issueDate ?? DateTime.now(),
         notes: _notes.text.trim(),
@@ -177,6 +181,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
     setState(() => _busy = true);
     try {
+      _quote.subject = _subject.text.trim();
       final doc = _buildDoc();
       if (_existingId != null) {
         await Database.updateDocument(doc);
@@ -200,6 +205,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
     setState(() => _busy = true);
     try {
+      _quote.subject = _subject.text.trim();
       final org = await Database.getOrganization() ?? Organization();
       final bytes = await PdfService.quote(org, _quote);
       final ref = _number.text.trim().isEmpty
@@ -466,36 +472,35 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TField(
-                                label: 'Email',
-                                controller: _clientEmail,
-                                keyboard: TextInputType.emailAddress,
-                                onChanged: (v) {
-                                  _quote.clientEmail = v;
-                                  if (_selectedClient != null && _selectedClient!.email != v) {
-                                    setState(() => _selectedClient = null);
-                                  }
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TField(
-                                label: 'Address',
-                                controller: _clientAddr,
-                                lines: 1,
-                                onChanged: (v) {
-                                  _quote.clientAddress = v;
-                                  if (_selectedClient != null && _selectedClient!.address != v) {
-                                    setState(() => _selectedClient = null);
-                                  }
-                                },
-                              ),
-                            ),
-                          ],
+                        TField(
+                          label: 'Email',
+                          controller: _clientEmail,
+                          keyboard: TextInputType.emailAddress,
+                          onChanged: (v) {
+                            _quote.clientEmail = v;
+                            if (_selectedClient != null && _selectedClient!.email != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TField(
+                          label: 'Address',
+                          controller: _clientAddr,
+                          lines: 3,
+                          keyboard: TextInputType.multiline,
+                          onChanged: (v) {
+                            _quote.clientAddress = v;
+                            if (_selectedClient != null && _selectedClient!.address != v) {
+                              setState(() => _selectedClient = null);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TField(
+                          label: 'Subject (optional)',
+                          controller: _subject,
+                          onChanged: (v) => _quote.subject = v,
                         ),
                         const SizedBox(height: 12),
                         AppDropdownField<int?>(
@@ -574,43 +579,21 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                       onChanged: (v) => _quote.paymentTerms = v,
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  TotalsPanel(
+                    subtotal: _quote.subtotal,
+                    tax: _quote.tax,
+                    total: _quote.total,
+                    taxPercent: _quote.taxPercent,
+                    busy: _busy,
+                    onGenerate: _generate,
+                    currencySymbol: _org?.currency ?? '₹',
+                  ),
                 ],
               ),
             );
 
-        final totalsPanel = Container(
-          padding: const EdgeInsets.all(20),
-          child: TotalsPanel(
-            subtotal: _quote.subtotal,
-            tax: _quote.tax,
-            total: _quote.total,
-            taxPercent: _quote.taxPercent,
-            busy: _busy,
-            onGenerate: _generate,
-            currencySymbol: _org?.currency ?? '₹',
-          ),
-        );
-
-        if (!isWide) {
-          // Stacked: formPanel keeps its own independent scrolling (it's
-          // already a full SingleChildScrollView); totalsPanel sits below
-          // it as a fixed summary, above the DocumentActionBar.
-          return Column(
-            children: [
-              Expanded(child: formPanel),
-              totalsPanel,
-            ],
-          );
-        }
-
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: 3, child: formPanel),
-            const SizedBox(width: 20),
-            Expanded(flex: 2, child: totalsPanel),
-          ],
-        );
+        return formPanel;
       }),
     );
   }

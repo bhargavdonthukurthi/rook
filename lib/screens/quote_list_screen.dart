@@ -133,7 +133,7 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
         onPressed: _openNew,
         backgroundColor: AppTheme.accent,
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.add, size: 20),
+        icon: const Icon(Icons.add_rounded, size: 20),
         label: const Text('New Quote', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       actions: [
@@ -142,16 +142,16 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search quotes…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding:
                   const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -162,7 +162,7 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
         const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _openNew,
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('New Quote'),
         ),
       ],

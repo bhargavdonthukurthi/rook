@@ -48,6 +48,18 @@ dependencies:
   firebase_auth: ^5.3.3
   google_sign_in: ^6.2.2
 
+  # Modern SaaS UI, Icons & Animations
+  lucide_icons_flutter: ^3.1.20
+  flutter_svg: ^2.0.17
+  shimmer: ^3.0.0
+  flutter_animate: ^4.5.2
+
+  # Data Visualization & Charts
+  fl_chart: ^0.70.2
+
+  # Media & Caching
+  cached_network_image: ^3.4.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -76,8 +88,12 @@ flutter:
     - assets/nnt-stamp.svg
     - assets/sign.svg
     - assets/NotoNaskhArabic-Regular.ttf
+    - assets/fonts/Inter.ttf
 
   fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
     - family: ArabicNoto
       fonts:
         - asset: assets/NotoNaskhArabic-Regular.ttf

@@ -163,10 +163,10 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.error_outline, color: AppTheme.danger),
+                        Icon(Icons.error_outline_rounded, color: AppTheme.danger),
                         const SizedBox(width: 12),
                         Expanded(child: Text(_error!, style: TextStyle(color: AppTheme.danger))),
-                        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+                        IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load),
                       ],
                     ),
                   ),
@@ -227,15 +227,15 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     Expanded(
                       child: TextField(
                         decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search, size: 20),
+                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
                           hintText: 'Search by client or invoice #...',
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             borderSide: BorderSide(color: AppTheme.border),
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             borderSide: BorderSide(color: AppTheme.border),
                           ),
                           focusedBorder: OutlineInputBorder(
@@ -289,7 +289,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           child: Center(
                             child: Column(
                               children: [
-                                Icon(Icons.payments_outlined, size: 40, color: AppTheme.muted),
+                                Icon(Icons.payments_rounded, size: 40, color: AppTheme.muted),
                                 const SizedBox(height: 12),
                                 Text(
                                   _all.isEmpty ? 'No payments recorded yet.' : 'No records match search filters.',
@@ -396,7 +396,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                       ),
                                       const SizedBox(width: 8),
                                       IconButton(
-                                        icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
                                         onPressed: () => _deletePayment(id),
                                         tooltip: 'Delete Payment',
                                       ),
@@ -423,7 +423,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     final invoiceRef = p['invoice_ref'] as String? ?? '#';
 
     return EntityListTile(
-      leadingIcon: Icons.payments_outlined,
+      leadingIcon: Icons.payments_rounded,
       title: clientName,
       subtitle: '$invoiceRef  •  $method  •  ${dateFmt.format(date)}',
       onTap: () => _viewInvoice(invoiceId),
@@ -433,7 +433,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
         children: [
           Text(numFmt.format(amount), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold)),
           IconButton(
-            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+            icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
             onPressed: () => _deletePayment(id),
             tooltip: 'Delete Payment',
             padding: EdgeInsets.zero,

@@ -31,8 +31,9 @@ class SectionCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: AppTheme.border),
+        boxShadow: AppShadows.subtle(themeNotifier.isDark),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1905,99 +1906,95 @@ class LineItemsSection extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          if (isCustomTable) ...[
-            for (int tIdx = 0; tIdx < tables.length; tIdx++) ...[
-              if (tIdx > 0) const SizedBox(height: 20),
-              _CustomTableCard(
-                table: tables[tIdx],
-                tableIndex: tIdx + 1,
-                currencySymbol: currencySymbol,
-                onChanged: onChanged,
-                onRemoveTable: tables.length > 1
-                    ? () => onTablesChanged([...tables]..removeAt(tIdx))
-                    : null,
-              ),
-            ],
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
-                icon: const Icon(Icons.add_circle_outline, size: 18),
-                label: const Text('Add Another Table'),
-              ),
-            ),
-          ] else ...[
-            if (!hasRealItems)
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-                decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(Icons.playlist_add, size: 32, color: AppTheme.muted),
-                      const SizedBox(height: 8),
-                      Text('No line items added yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text)),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Tap "Add Line Item" below to add standard, flat fee, or text items.',
-                        style: TextStyle(fontSize: 12, color: AppTheme.muted),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              for (int i = 0; i < items.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _LineItemCard(
-                  index: i + 1,
-                  item: items[i],
-                  currencySymbol: currencySymbol,
-                  onTap: () async {
-                    final updated = await showResponsiveDialog<LineItem>(
-                      context,
-                      (_) => LineItemEditScreen(
-                        item: items[i],
-                        currencySymbol: currencySymbol,
-                        isNew: false,
-                      ),
-                    );
-                    if (updated != null) {
-                      items[i] = updated;
-                      onChanged();
-                    }
-                  },
-                  onDelete: () {
-                    items.removeAt(i);
-                    onChanged();
-                  },
-                ),
-              ],
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  final isSinglePlaceholder = items.length == 1 &&
-                      items.first.description.trim().isEmpty &&
-                      items.first.unitPrice == 0;
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isDesktop = constraints.maxWidth >= 640;
 
+              if (isCustomTable) {
+                if (isDesktop) {
+                  return _WebCustomTablesView(
+                    tables: tables,
+                    currencySymbol: currencySymbol,
+                    onChanged: onChanged,
+                    onTablesChanged: onTablesChanged,
+                  );
+                }
+                return _MobileCustomTablesView(
+                  tables: tables,
+                  currencySymbol: currencySymbol,
+                  onChanged: onChanged,
+                  onTablesChanged: onTablesChanged,
+                );
+              } else {
+                if (isDesktop) {
+                  return _WebLineItemsTable(
+                    items: items,
+                    currencySymbol: currencySymbol,
+                    onChanged: onChanged,
+                  );
+                }
+                return _MobileLineItemsView(
+                  items: items,
+                  currencySymbol: currencySymbol,
+                  onChanged: onChanged,
+                );
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileLineItemsView extends StatelessWidget {
+  final List<LineItem> items;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+
+  const _MobileLineItemsView({
+    required this.items,
+    required this.currencySymbol,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasRealItems = items.any((it) => it.description.trim().isNotEmpty || it.unitPrice > 0);
+
+    if (!hasRealItems) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+        decoration: BoxDecoration(
+          color: AppTheme.subtle,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Center(
+          child: Column(
+            children: [
+              Icon(Icons.playlist_add, size: 32, color: AppTheme.muted),
+              const SizedBox(height: 8),
+              Text('No line items added yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text)),
+              const SizedBox(height: 4),
+              Text(
+                'Tap "Add Line Item" below to add standard, flat fee, or text items.',
+                style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
                   final newItem = await showResponsiveDialog<LineItem>(
                     context,
                     (_) => LineItemEditScreen(
-                      item: isSinglePlaceholder ? items.first : null,
+                      item: null,
                       currencySymbol: currencySymbol,
                       isNew: true,
                     ),
                   );
                   if (newItem != null) {
-                    if (isSinglePlaceholder) {
+                    if (items.isNotEmpty && items.first.description.trim().isEmpty && items.first.unitPrice == 0) {
                       items[0] = newItem;
                     } else {
                       items.add(newItem);
@@ -2005,15 +2002,948 @@ class LineItemsSection extends StatelessWidget {
                     onChanged();
                   }
                 },
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add Line Item', style: TextStyle(fontWeight: FontWeight.w600)),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('Add Line Item'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        for (int i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _LineItemCard(
+            index: i + 1,
+            item: items[i],
+            currencySymbol: currencySymbol,
+            onTap: () async {
+              final updated = await showResponsiveDialog<LineItem>(
+                context,
+                (_) => LineItemEditScreen(
+                  item: items[i],
+                  currencySymbol: currencySymbol,
+                  isNew: false,
+                ),
+              );
+              if (updated != null) {
+                items[i] = updated;
+                onChanged();
+              }
+            },
+            onDelete: () {
+              items.removeAt(i);
+              onChanged();
+            },
+          ),
+        ],
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () async {
+              final isSinglePlaceholder = items.length == 1 &&
+                  items.first.description.trim().isEmpty &&
+                  items.first.unitPrice == 0;
+
+              final newItem = await showResponsiveDialog<LineItem>(
+                context,
+                (_) => LineItemEditScreen(
+                  item: isSinglePlaceholder ? items.first : null,
+                  currencySymbol: currencySymbol,
+                  isNew: true,
+                ),
+              );
+              if (newItem != null) {
+                if (isSinglePlaceholder) {
+                  items[0] = newItem;
+                } else {
+                  items.add(newItem);
+                }
+                onChanged();
+              }
+            },
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add Line Item', style: TextStyle(fontWeight: FontWeight.w600)),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WebLineItemsTable extends StatelessWidget {
+  final List<LineItem> items;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+
+  const _WebLineItemsTable({
+    required this.items,
+    required this.currencySymbol,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    final subtotal = items.fold(0.0, (s, it) => s + it.total);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Table Header
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 36,
+                  child: Text('#', textAlign: TextAlign.center, style: _headerStyle),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 5,
+                  child: Text('ITEM / DESCRIPTION', style: _headerStyle),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 90,
+                  child: Text('TYPE', style: _headerStyle),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 75,
+                  child: Text('QTY', textAlign: TextAlign.right, style: _headerStyle),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 100,
+                  child: Text('RATE', textAlign: TextAlign.right, style: _headerStyle),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 105,
+                  child: Text('AMOUNT', textAlign: TextAlign.right, style: _headerStyle),
+                ),
+                const SizedBox(width: 8),
+                const SizedBox(width: 36),
+              ],
+            ),
+          ),
+
+          // Data Rows
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: Text('No line items yet. Click "+ Add Line Item" below to begin.',
+                    style: TextStyle(fontSize: 13, color: AppTheme.muted)),
+              ),
+            )
+          else
+            for (int i = 0; i < items.length; i++) ...[
+              if (i > 0) Divider(height: 1, thickness: 0.8, color: AppTheme.border.withOpacity(0.5)),
+              _WebLineItemRow(
+                key: ObjectKey(items[i]),
+                index: i + 1,
+                item: items[i],
+                currencySymbol: currencySymbol,
+                onChanged: onChanged,
+                onDelete: () {
+                  items.removeAt(i);
+                  onChanged();
+                },
+              ),
+            ],
+
+          // Footer / Actions Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              border: Border(top: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () {
+                        items.add(LineItem(description: '', quantity: 1, unitPrice: 0));
+                        onChanged();
+                      },
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('Add Line Item', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.accent,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () {
+                        items.add(LineItem(description: '', type: LineItemType.descriptionOnly));
+                        onChanged();
+                      },
+                      icon: const Icon(Icons.title, size: 16),
+                      label: const Text('Add Section Line', style: TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.muted,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Items Subtotal: ', style: TextStyle(fontSize: 12.5, color: AppTheme.muted, fontWeight: FontWeight.w500)),
+                    Text(
+                      numFmt.format(subtotal),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.accent,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static TextStyle get _headerStyle => TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: AppTheme.muted,
+        letterSpacing: 0.8,
+      );
+}
+
+class _WebLineItemRow extends StatefulWidget {
+  final int index;
+  final LineItem item;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+  final VoidCallback onDelete;
+
+  const _WebLineItemRow({
+    super.key,
+    required this.index,
+    required this.item,
+    required this.currencySymbol,
+    required this.onChanged,
+    required this.onDelete,
+  });
+
+  @override
+  State<_WebLineItemRow> createState() => _WebLineItemRowState();
+}
+
+class _WebLineItemRowState extends State<_WebLineItemRow> {
+  late final TextEditingController _descController;
+  late final TextEditingController _qtyController;
+  late final TextEditingController _rateController;
+
+  @override
+  void initState() {
+    super.initState();
+    _descController = TextEditingController(text: widget.item.description);
+    _qtyController = TextEditingController(
+      text: widget.item.quantity == 0
+          ? ''
+          : (widget.item.quantity % 1 == 0
+              ? widget.item.quantity.toInt().toString()
+              : widget.item.quantity.toString()),
+    );
+    _rateController = TextEditingController(
+      text: widget.item.unitPrice == 0
+          ? ''
+          : (widget.item.unitPrice % 1 == 0
+              ? widget.item.unitPrice.toInt().toString()
+              : widget.item.unitPrice.toStringAsFixed(2)),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebLineItemRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.item != oldWidget.item) {
+      if (_descController.text != widget.item.description) {
+        _descController.text = widget.item.description;
+      }
+      final qtyStr = widget.item.quantity == 0
+          ? ''
+          : (widget.item.quantity % 1 == 0
+              ? widget.item.quantity.toInt().toString()
+              : widget.item.quantity.toString());
+      if (_qtyController.text != qtyStr) {
+        _qtyController.text = qtyStr;
+      }
+      final rateStr = widget.item.unitPrice == 0
+          ? ''
+          : (widget.item.unitPrice % 1 == 0
+              ? widget.item.unitPrice.toInt().toString()
+              : widget.item.unitPrice.toStringAsFixed(2));
+      if (_rateController.text != rateStr) {
+        _rateController.text = rateStr;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _descController.dispose();
+    _qtyController.dispose();
+    _rateController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
+    final isTextOnly = widget.item.type == LineItemType.descriptionOnly;
+    final isFlatFee = widget.item.type == LineItemType.flatFee;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // S.No
+          SizedBox(
+            width: 36,
+            child: Center(
+              child: Text(
+                '${widget.index}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.muted,
                 ),
               ),
             ),
+          ),
+          const SizedBox(width: 8),
+
+          // Description
+          Expanded(
+            flex: 5,
+            child: TextField(
+              controller: _descController,
+              decoration: InputDecoration(
+                hintText: 'Enter item description...',
+                hintStyle: TextStyle(fontSize: 13, color: AppTheme.muted.withOpacity(0.7)),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+              style: TextStyle(fontSize: 13, color: AppTheme.text),
+              onChanged: (v) {
+                widget.item.description = v;
+                widget.onChanged();
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Type dropdown
+          SizedBox(
+            width: 90,
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<LineItemType>(
+                value: widget.item.type,
+                isDense: true,
+                isExpanded: true,
+                style: TextStyle(fontSize: 11.5, color: AppTheme.text),
+                items: const [
+                  DropdownMenuItem(
+                    value: LineItemType.standard,
+                    child: Text('Standard', style: TextStyle(fontSize: 11.5)),
+                  ),
+                  DropdownMenuItem(
+                    value: LineItemType.flatFee,
+                    child: Text('Flat Fee', style: TextStyle(fontSize: 11.5)),
+                  ),
+                  DropdownMenuItem(
+                    value: LineItemType.descriptionOnly,
+                    child: Text('Text Only', style: TextStyle(fontSize: 11.5)),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) {
+                    setState(() => widget.item.type = v);
+                    widget.onChanged();
+                  }
+                },
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Qty
+          SizedBox(
+            width: 75,
+            child: isTextOnly || isFlatFee
+                ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
+                : TextField(
+                    controller: _qtyController,
+                    textAlign: TextAlign.right,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      hintText: '1',
+                      hintStyle: TextStyle(fontSize: 13, color: AppTheme.muted.withOpacity(0.7)),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    onChanged: (v) {
+                      widget.item.quantity = double.tryParse(v) ?? 0;
+                      setState(() {});
+                      widget.onChanged();
+                    },
+                  ),
+          ),
+          const SizedBox(width: 8),
+
+          // Rate
+          SizedBox(
+            width: 100,
+            child: isTextOnly
+                ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
+                : TextField(
+                    controller: _rateController,
+                    textAlign: TextAlign.right,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      hintText: '0.00',
+                      hintStyle: TextStyle(fontSize: 13, color: AppTheme.muted.withOpacity(0.7)),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    onChanged: (v) {
+                      widget.item.unitPrice = double.tryParse(v) ?? 0;
+                      setState(() {});
+                      widget.onChanged();
+                    },
+                  ),
+          ),
+          const SizedBox(width: 8),
+
+          // Amount
+          SizedBox(
+            width: 105,
+            child: isTextOnly
+                ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
+                : Text(
+                    numFmt.format(widget.item.total),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 8),
+
+          // Delete Action
+          SizedBox(
+            width: 36,
+            child: IconButton(
+              icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              tooltip: 'Delete item',
+              onPressed: widget.onDelete,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileCustomTablesView extends StatelessWidget {
+  final List<CustomTable> tables;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+  final ValueChanged<List<CustomTable>> onTablesChanged;
+
+  const _MobileCustomTablesView({
+    required this.tables,
+    required this.currencySymbol,
+    required this.onChanged,
+    required this.onTablesChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (int tIdx = 0; tIdx < tables.length; tIdx++) ...[
+          if (tIdx > 0) const SizedBox(height: 20),
+          _CustomTableCard(
+            table: tables[tIdx],
+            tableIndex: tIdx + 1,
+            currencySymbol: currencySymbol,
+            onChanged: onChanged,
+            onRemoveTable: tables.length > 1
+                ? () => onTablesChanged([...tables]..removeAt(tIdx))
+                : null,
+          ),
+        ],
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
+            icon: const Icon(Icons.add_circle_outline, size: 18),
+            label: const Text('Add Another Table'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WebCustomTablesView extends StatelessWidget {
+  final List<CustomTable> tables;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+  final ValueChanged<List<CustomTable>> onTablesChanged;
+
+  const _WebCustomTablesView({
+    required this.tables,
+    required this.currencySymbol,
+    required this.onChanged,
+    required this.onTablesChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (int tIdx = 0; tIdx < tables.length; tIdx++) ...[
+          if (tIdx > 0) const SizedBox(height: 20),
+          _WebCustomTableCard(
+            table: tables[tIdx],
+            tableIndex: tIdx + 1,
+            currencySymbol: currencySymbol,
+            onChanged: onChanged,
+            onRemoveTable: tables.length > 1
+                ? () => onTablesChanged([...tables]..removeAt(tIdx))
+                : null,
+          ),
+        ],
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
+            icon: const Icon(Icons.add_circle_outline, size: 18),
+            label: const Text('Add Another Table'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WebCustomTableCard extends StatefulWidget {
+  final CustomTable table;
+  final int tableIndex;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+  final VoidCallback? onRemoveTable;
+
+  const _WebCustomTableCard({
+    super.key,
+    required this.table,
+    required this.tableIndex,
+    required this.currencySymbol,
+    required this.onChanged,
+    this.onRemoveTable,
+  });
+
+  static int columnFlex(String header) {
+    final h = header.trim().toLowerCase();
+    if (h == '#' || h == 's.n' || h == 's.no') return 1;
+    if (h == 'qty' || h == 'quantity') return 2;
+    if (h.contains('rate') || h.contains('price')) return 2;
+    if (h.contains('total') || h.contains('amount')) return 2;
+    if (h.contains('desc') || h.contains('item') || h.contains('scope')) return 5;
+    return 3;
+  }
+
+  static TextAlign columnAlignment(CustomTable table, int colIdx) {
+    if (table.amountColumnIndex == colIdx || table.rateColumnIndex == colIdx) {
+      return TextAlign.right;
+    }
+    final h = table.headers[colIdx].trim().toLowerCase();
+    if (h == '#' || h == 's.n' || h == 's.no' || h == 'qty' || h == 'quantity') {
+      return TextAlign.center;
+    }
+    return TextAlign.left;
+  }
+
+  @override
+  State<_WebCustomTableCard> createState() => _WebCustomTableCardState();
+}
+
+class _WebCustomTableCardState extends State<_WebCustomTableCard> {
+  late final TextEditingController _titleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.table.label ?? '');
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebCustomTableCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.table.label != _titleController.text) {
+      _titleController.text = widget.table.label ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Table Title Bar (editable line before table)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.table_chart_outlined, size: 16, color: AppTheme.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _titleController,
+                    decoration: InputDecoration(
+                      hintText: 'Table title / section header (optional, e.g. Scope of Work, Phase #${widget.tableIndex})',
+                      hintStyle: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.muted.withOpacity(0.7),
+                      ),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                    ),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    onChanged: (v) {
+                      widget.table.label = v.trim().isEmpty ? null : v.trim();
+                      widget.onChanged();
+                    },
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final updated = await showResponsiveDialog<CustomTable>(
+                      context,
+                      (_) => CustomTableConfigScreen(
+                        table: widget.table,
+                        tableIndex: widget.tableIndex,
+                      ),
+                    );
+                    if (updated != null) {
+                      _titleController.text = widget.table.label ?? '';
+                      widget.onChanged();
+                    }
+                  },
+                  icon: const Icon(Icons.tune, size: 16),
+                  label: const Text('Columns & Settings', style: TextStyle(fontSize: 12.5)),
+                ),
+                if (widget.onRemoveTable != null) ...[
+                  const SizedBox(width: 6),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                    tooltip: 'Remove table',
+                    onPressed: widget.onRemoveTable,
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // Headers Row
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                for (int cIdx = 0; cIdx < widget.table.headers.length; cIdx++)
+                  Expanded(
+                    flex: _WebCustomTableCard.columnFlex(widget.table.headers[cIdx]),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(
+                        widget.table.headers[cIdx].toUpperCase(),
+                        textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.muted,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 36),
+              ],
+            ),
+          ),
+
+          // Data Rows
+          if (widget.table.rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text('No rows added yet. Click "+ Add Row" below.',
+                    style: TextStyle(fontSize: 13, color: AppTheme.muted)),
+              ),
+            )
+          else
+            for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++) ...[
+              if (rIdx > 0) Divider(height: 1, thickness: 0.8, color: AppTheme.border.withOpacity(0.5)),
+              _WebCustomTableRow(
+                key: ObjectKey(widget.table.rows[rIdx]),
+                rowIndex: rIdx,
+                table: widget.table,
+                currencySymbol: widget.currencySymbol,
+                onChanged: widget.onChanged,
+                onDelete: () {
+                  widget.table.rows.removeAt(rIdx);
+                  widget.onChanged();
+                },
+              ),
+            ],
+
+          // Footer
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              border: Border(top: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                TextButton.icon(
+                  onPressed: () {
+                    widget.table.rows.add(List.filled(widget.table.headers.length, ''));
+                    widget.onChanged();
+                  },
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Add Row', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  style: TextButton.styleFrom(foregroundColor: AppTheme.accent),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Table Subtotal: ', style: TextStyle(fontSize: 12.5, color: AppTheme.muted, fontWeight: FontWeight.w500)),
+                    Text(
+                      numFmt.format(widget.table.subtotal),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.accent,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WebCustomTableRow extends StatefulWidget {
+  final int rowIndex;
+  final CustomTable table;
+  final String currencySymbol;
+  final VoidCallback onChanged;
+  final VoidCallback onDelete;
+
+  const _WebCustomTableRow({
+    super.key,
+    required this.rowIndex,
+    required this.table,
+    required this.currencySymbol,
+    required this.onChanged,
+    required this.onDelete,
+  });
+
+  @override
+  State<_WebCustomTableRow> createState() => _WebCustomTableRowState();
+}
+
+class _WebCustomTableRowState extends State<_WebCustomTableRow> {
+  late final List<TextEditingController> _controllers;
+
+  @override
+  void initState() {
+    super.initState();
+    final row = widget.table.rows[widget.rowIndex];
+    _controllers = List.generate(
+      widget.table.headers.length,
+      (cIdx) => TextEditingController(text: cIdx < row.length ? row[cIdx] : ''),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebCustomTableRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final row = widget.table.rows[widget.rowIndex];
+    for (int i = 0; i < widget.table.headers.length; i++) {
+      final val = i < row.length ? row[i] : '';
+      if (i < _controllers.length) {
+        if (_controllers[i].text != val) {
+          _controllers[i].text = val;
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = widget.table.rows[widget.rowIndex];
+    final hasAuto = widget.table.hasAutoAmount;
+    final autoAmtCol = widget.table.amountColumnIndex;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          for (int cIdx = 0; cIdx < widget.table.headers.length; cIdx++) ...[
+            Expanded(
+              flex: _WebCustomTableCard.columnFlex(widget.table.headers[cIdx]),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: (hasAuto && cIdx == autoAmtCol)
+                    ? Text(
+                        widget.table.computedAmountForRow(widget.rowIndex).toStringAsFixed(2),
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.text,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      )
+                    : TextField(
+                        controller: cIdx < _controllers.length ? _controllers[cIdx] : null,
+                        textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
+                        decoration: InputDecoration(
+                          hintText: widget.table.headers[cIdx],
+                          hintStyle: TextStyle(fontSize: 12, color: AppTheme.muted.withOpacity(0.5)),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.text,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        onChanged: (v) {
+                          while (row.length <= cIdx) {
+                            row.add('');
+                          }
+                          row[cIdx] = v;
+                          setState(() {});
+                          widget.onChanged();
+                        },
+                      ),
+              ),
+            ),
           ],
+          SizedBox(
+            width: 36,
+            child: IconButton(
+              icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              tooltip: 'Delete row',
+              onPressed: widget.onDelete,
+            ),
+          ),
         ],
       ),
     );
@@ -2147,7 +3077,7 @@ class _LineItemCard extends StatelessWidget {
   }
 }
 
-class _CustomTableCard extends StatelessWidget {
+class _CustomTableCard extends StatefulWidget {
   final CustomTable table;
   final int tableIndex;
   final String currencySymbol;
@@ -2155,6 +3085,7 @@ class _CustomTableCard extends StatelessWidget {
   final VoidCallback? onRemoveTable;
 
   const _CustomTableCard({
+    super.key,
     required this.table,
     required this.tableIndex,
     required this.currencySymbol,
@@ -2163,9 +3094,35 @@ class _CustomTableCard extends StatelessWidget {
   });
 
   @override
+  State<_CustomTableCard> createState() => _CustomTableCardState();
+}
+
+class _CustomTableCardState extends State<_CustomTableCard> {
+  late final TextEditingController _titleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.table.label ?? '');
+  }
+
+  @override
+  void didUpdateWidget(covariant _CustomTableCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.table.label != _titleController.text) {
+      _titleController.text = widget.table.label ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
-    final hasLabel = table.label != null && table.label!.isNotEmpty;
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
 
     return Container(
       decoration: BoxDecoration(
@@ -2178,7 +3135,7 @@ class _CustomTableCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
                 padding: const EdgeInsets.all(6),
@@ -2193,15 +3150,24 @@ class _CustomTableCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      hasLabel ? table.label! : 'Table #$tableIndex',
+                    TextField(
+                      controller: _titleController,
+                      decoration: InputDecoration(
+                        hintText: 'Table title if required (e.g. Scope, Phase #${widget.tableIndex})',
+                        hintStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.muted.withOpacity(0.7)),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      onChanged: (v) {
+                        widget.table.label = v.trim().isEmpty ? null : v.trim();
+                        widget.onChanged();
+                      },
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${table.headers.length} columns (${table.headers.join(", ")})',
+                      '${widget.table.headers.length} columns (${widget.table.headers.join(", ")})',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -2219,60 +3185,61 @@ class _CustomTableCard extends StatelessWidget {
                   final updated = await showResponsiveDialog<CustomTable>(
                     context,
                     (_) => CustomTableConfigScreen(
-                      table: table,
-                      tableIndex: tableIndex,
+                      table: widget.table,
+                      tableIndex: widget.tableIndex,
                     ),
                   );
                   if (updated != null) {
-                    onChanged();
+                    _titleController.text = widget.table.label ?? '';
+                    widget.onChanged();
                   }
                 },
               ),
-              if (onRemoveTable != null) ...[
+              if (widget.onRemoveTable != null) ...[
                 const SizedBox(width: 4),
                 IconButton(
                   icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   tooltip: 'Remove table',
-                  onPressed: onRemoveTable,
+                  onPressed: widget.onRemoveTable,
                 ),
               ],
             ],
           ),
           const SizedBox(height: 10),
 
-          if (table.rows.isEmpty)
+          if (widget.table.rows.isEmpty)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 16),
               alignment: Alignment.center,
               child: Text('No rows added yet', style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
             )
           else
-            for (int rIdx = 0; rIdx < table.rows.length; rIdx++) ...[
+            for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++) ...[
               if (rIdx > 0) const SizedBox(height: 8),
               _CustomTableRowCard(
-                table: table,
+                table: widget.table,
                 rowIndex: rIdx,
-                currencySymbol: currencySymbol,
+                currencySymbol: widget.currencySymbol,
                 onTap: () async {
                   final updatedRow = await showResponsiveDialog<List<String>>(
                     context,
                     (_) => CustomRowEditScreen(
-                      table: table,
+                      table: widget.table,
                       rowIndex: rIdx,
-                      initialValues: table.rows[rIdx],
-                      currencySymbol: currencySymbol,
+                      initialValues: widget.table.rows[rIdx],
+                      currencySymbol: widget.currencySymbol,
                     ),
                   );
                   if (updatedRow != null) {
-                    table.rows[rIdx] = updatedRow;
-                    onChanged();
+                    widget.table.rows[rIdx] = updatedRow;
+                    widget.onChanged();
                   }
                 },
                 onDelete: () {
-                  table.rows.removeAt(rIdx);
-                  onChanged();
+                  widget.table.rows.removeAt(rIdx);
+                  widget.onChanged();
                 },
               ),
             ],
@@ -2286,13 +3253,13 @@ class _CustomTableCard extends StatelessWidget {
                   final newRow = await showResponsiveDialog<List<String>>(
                     context,
                     (_) => CustomRowEditScreen(
-                      table: table,
-                      currencySymbol: currencySymbol,
+                      table: widget.table,
+                      currencySymbol: widget.currencySymbol,
                     ),
                   );
                   if (newRow != null) {
-                    table.rows.add(newRow);
-                    onChanged();
+                    widget.table.rows.add(newRow);
+                    widget.onChanged();
                   }
                 },
                 icon: const Icon(Icons.add, size: 16),
@@ -2307,12 +3274,12 @@ class _CustomTableCard extends StatelessWidget {
                   final updated = await showResponsiveDialog<CustomTable>(
                     context,
                     (_) => CustomTableConfigScreen(
-                      table: table,
-                      tableIndex: tableIndex,
+                      table: widget.table,
+                      tableIndex: widget.tableIndex,
                     ),
                   );
                   if (updated != null) {
-                    onChanged();
+                    widget.onChanged();
                   }
                 },
                 icon: const Icon(Icons.tune, size: 16),
@@ -2324,7 +3291,7 @@ class _CustomTableCard extends StatelessWidget {
                 children: [
                   Text('Table Subtotal', style: TextStyle(fontSize: 11, color: AppTheme.muted)),
                   Text(
-                    numFmt.format(table.subtotal),
+                    numFmt.format(widget.table.subtotal),
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,

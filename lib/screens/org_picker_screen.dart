@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../main.dart' show auth;
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 
 class OrgPickerScreen extends StatelessWidget {
   const OrgPickerScreen({super.key});
@@ -17,9 +18,10 @@ class OrgPickerScreen extends StatelessWidget {
             margin: const EdgeInsets.all(24),
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: AppTheme.surface,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppTheme.border),
+              boxShadow: AppShadows.card(themeNotifier.isDark),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -36,22 +38,22 @@ class OrgPickerScreen extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: InkWell(
                       onTap: () => auth.selectOrg(o.id),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12),
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           border: Border.all(color: AppTheme.border),
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(children: [
                           Container(
-                            width: 36, height: 36,
+                            width: 38, height: 38,
                             decoration: BoxDecoration(
-                              color: AppTheme.subtle,
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppTheme.accent.withOpacity(0.08),
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Icon(Icons.business_outlined,
-                                size: 18, color: AppTheme.accent),
+                            child: Icon(Icons.corporate_fare_rounded,
+                                size: 19, color: AppTheme.accent),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -60,6 +62,7 @@ class OrgPickerScreen extends StatelessWidget {
                               children: [
                                 Text(o.name,
                                     style: const TextStyle(
+                                        fontSize: 14,
                                         fontWeight: FontWeight.w600)),
                                 Text(o.role,
                                     style: Theme.of(context)
@@ -68,8 +71,8 @@ class OrgPickerScreen extends StatelessWidget {
                               ],
                             ),
                           ),
-                          Icon(Icons.chevron_right,
-                              color: AppTheme.muted),
+                          Icon(Icons.chevron_right_rounded,
+                              color: AppTheme.muted, size: 20),
                         ]),
                       ),
                     ),

@@ -2,6 +2,8 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -88,22 +90,14 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
   Future<void> _loadDefaultAssets() async {
     try {
       final stampSvg = await rootBundle.loadString('assets/nnt-stamp.svg');
-      _stampSvgText = stampSvg;
-      final stampPng = await _convertSvgToPngBytes(stampSvg);
-      if (mounted && stampPng != null) {
-        setState(() => _stampPreviewBytes = stampPng);
-      }
+      if (mounted) setState(() => _stampSvgText = stampSvg);
     } catch (e) {
       debugPrint('Error loading default stamp asset: $e');
     }
 
     try {
       final signSvg = await rootBundle.loadString('assets/sign.svg');
-      _signSvgText = signSvg;
-      final signPng = await _convertSvgToPngBytes(signSvg);
-      if (mounted && signPng != null) {
-        setState(() => _signPreviewBytes = signPng);
-      }
+      if (mounted) setState(() => _signSvgText = signSvg);
     } catch (e) {
       debugPrint('Error loading default sign asset: $e');
     }
@@ -290,24 +284,24 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
     final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
     final uploadButton = ElevatedButton.icon(
       onPressed: _pickDocument,
-      icon: const Icon(Icons.upload_file, size: 18),
+      icon: const Icon(Icons.upload_file_rounded, size: 18),
       label: Text(_docBytes == null ? 'Upload Document' : 'Change Document'),
       style: ElevatedButton.styleFrom(
         backgroundColor: AppTheme.primary,
         foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
     final exportButton = ElevatedButton.icon(
       onPressed: _isExporting ? null : _exportStampedPdf,
       icon: _isExporting
           ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-          : const Icon(Icons.download, size: 18),
+          : const Icon(Icons.download_rounded, size: 18),
       label: Text(_isExporting ? 'Stamping…' : 'Export PDF'),
       style: ElevatedButton.styleFrom(
         backgroundColor: AppTheme.green,
         foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
 
@@ -384,7 +378,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                             ),
                             child: Row(
                               children: [
-                                Icon(_isPdf ? Icons.picture_as_pdf : Icons.image, color: AppTheme.primary, size: 24),
+                                Icon(_isPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded, color: AppTheme.primary, size: 24),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
@@ -407,7 +401,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                 Row(
                                   children: [
                                     IconButton(
-                                      icon: const Icon(Icons.chevron_left),
+                                      icon: const Icon(Icons.chevron_left_rounded),
                                       onPressed: _currentPageIndex > 0
                                           ? () => setState(() {
                                                 _currentPageIndex--;
@@ -416,7 +410,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                           : null,
                                     ),
                                     IconButton(
-                                      icon: const Icon(Icons.chevron_right),
+                                      icon: const Icon(Icons.chevron_right_rounded),
                                       onPressed: _currentPageIndex < _pdfPageImages.length - 1
                                           ? () => setState(() {
                                                 _currentPageIndex++;
@@ -550,7 +544,7 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                   color: AppTheme.primary.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.approval, size: 56, color: AppTheme.primary),
+                child: Icon(Icons.verified_rounded, size: 56, color: AppTheme.primary),
               ),
               const SizedBox(height: 20),
               const Text(
@@ -566,13 +560,13 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
               const SizedBox(height: 24),
               ElevatedButton.icon(
                 onPressed: _pickDocument,
-                icon: const Icon(Icons.upload_file),
+                icon: const Icon(Icons.upload_file_rounded),
                 label: const Text('Select Document File'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
               ),
             ],
@@ -667,28 +661,38 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                   child: Stack(
                                     children: [
                                       Center(
-                                        child: _stampPreviewBytes != null
+                                        child: _stampSvgText != null
                                             ? Padding(
                                                 padding: const EdgeInsets.all(4),
-                                                child: Image.memory(
-                                                  _stampPreviewBytes!,
+                                                child: SvgPicture.string(
+                                                  _stampSvgText!,
                                                   width: _placement.stampSize * 0.90,
                                                   height: _placement.stampSize * 0.90,
                                                   fit: BoxFit.contain,
                                                 ),
                                               )
-                                            : Column(
-                                                mainAxisAlignment: MainAxisAlignment.center,
-                                                children: [
-                                                  const Icon(Icons.verified, color: Colors.redAccent, size: 28),
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    'STAMP',
-                                                    textAlign: TextAlign.center,
-                                                    style: TextStyle(color: Colors.redAccent.shade700, fontSize: 9, fontWeight: FontWeight.w900),
-                                                  ),
-                                                ],
-                                              ),
+                                            : (_stampPreviewBytes != null
+                                                ? Padding(
+                                                    padding: const EdgeInsets.all(4),
+                                                    child: Image.memory(
+                                                      _stampPreviewBytes!,
+                                                      width: _placement.stampSize * 0.90,
+                                                      height: _placement.stampSize * 0.90,
+                                                      fit: BoxFit.contain,
+                                                    ),
+                                                  )
+                                                : Column(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    children: [
+                                                      const Icon(LucideIcons.stamp, color: Colors.redAccent, size: 28),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        'STAMP',
+                                                        textAlign: TextAlign.center,
+                                                        style: TextStyle(color: Colors.redAccent.shade700, fontSize: 9, fontWeight: FontWeight.w900),
+                                                      ),
+                                                    ],
+                                                  )),
                                       ),
                                       Positioned(
                                         top: 0,
@@ -745,28 +749,38 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                                   child: Stack(
                                     children: [
                                       Center(
-                                        child: _signPreviewBytes != null
+                                        child: _signSvgText != null
                                             ? Padding(
                                                 padding: const EdgeInsets.all(4),
-                                                child: Image.memory(
-                                                  _signPreviewBytes!,
+                                                child: SvgPicture.string(
+                                                  _signSvgText!,
                                                   width: _placement.signSize * 0.90,
                                                   height: _placement.signSize * 0.90,
                                                   fit: BoxFit.contain,
                                                 ),
                                               )
-                                            : Column(
-                                                mainAxisAlignment: MainAxisAlignment.center,
-                                                children: [
-                                                  Icon(Icons.draw, color: AppTheme.green, size: 28),
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    'SIGNATURE',
-                                                    textAlign: TextAlign.center,
-                                                    style: TextStyle(color: AppTheme.green, fontSize: 8, fontWeight: FontWeight.w900),
-                                                  ),
-                                                ],
-                                              ),
+                                            : (_signPreviewBytes != null
+                                                ? Padding(
+                                                    padding: const EdgeInsets.all(4),
+                                                    child: Image.memory(
+                                                      _signPreviewBytes!,
+                                                      width: _placement.signSize * 0.90,
+                                                      height: _placement.signSize * 0.90,
+                                                      fit: BoxFit.contain,
+                                                    ),
+                                                  )
+                                                : Column(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    children: [
+                                                      Icon(LucideIcons.pencil, color: AppTheme.green, size: 28),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        'SIGNATURE',
+                                                        textAlign: TextAlign.center,
+                                                        style: TextStyle(color: AppTheme.green, fontSize: 8, fontWeight: FontWeight.w900),
+                                                      ),
+                                                    ],
+                                                  )),
                                       ),
                                       Positioned(
                                         top: 0,

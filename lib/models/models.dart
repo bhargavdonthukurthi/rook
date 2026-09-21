@@ -94,7 +94,7 @@ class CustomTable {
     this.boxedTotal = false,
   });
 
-  factory CustomTable.defaultTable({bool boxedTotal = false}) => CustomTable(
+  factory CustomTable.defaultTable({bool boxedTotal = true}) => CustomTable(
         headers: ['#', 'Item description', 'Quantity', 'Rate', 'Amount'],
         rows: [['', '', '', '', '']],
         amountColumnIndex: 4,
@@ -138,6 +138,7 @@ class Quote {
   int? projectId;
   String clientName, clientEmail, clientAddress, notes;
   String project, paymentTerms, bankDetails, pdfLayout;
+  String subject;
   double taxPercent;
   List<LineItem> items;
   bool isCustomTable;
@@ -154,6 +155,7 @@ class Quote {
     this.clientName = '', this.clientEmail = '', this.clientAddress = '',
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
+    this.subject = '',
     this.isCustomTable = false, this.customTable, this.additionalTables,
     this.discountValue = 0, this.discountIsPercent = true, this.shippingCharges = 0,
     this.adjustment = 0, this.roundOff = 0,
@@ -624,6 +626,8 @@ class Document {
   DateTime createdAt;
   DateTime updatedAt;
   String project, paymentTerms, bankDetails, pdfLayout;
+  String subject;
+  Map<String, dynamic> metaJson;
   bool isCustomTable;
   CustomTable? customTable;
   List<CustomTable>? additionalTables;
@@ -663,6 +667,8 @@ class Document {
     this.paymentTerms = '',
     this.bankDetails = '',
     this.pdfLayout = 'letterhead',
+    this.subject = '',
+    this.metaJson = const {},
     this.isCustomTable = false,
     this.customTable,
     this.additionalTables,
@@ -768,6 +774,16 @@ class Document {
   factory Document.fromRow(Map<String, dynamic> r) {
     final (items, isCustomTable, customTable, additionalTables) =
         Document._parseItemsOrTable(r['items_json'] as String?);
+    Map<String, dynamic> meta = {};
+    final rawMeta = r['meta_json'];
+    if (rawMeta is String && rawMeta.isNotEmpty) {
+      try {
+        meta = jsonDecode(rawMeta) as Map<String, dynamic>;
+      } catch (_) {}
+    } else if (rawMeta is Map) {
+      meta = Map<String, dynamic>.from(rawMeta);
+    }
+    final subject = (meta['subject'] ?? r['subject'] ?? '') as String;
     return Document(
       id: parseIntOrNull(r['id']),
       orgId: parseIntOrNull(r['org_id']) ?? 0,
@@ -801,6 +817,8 @@ class Document {
       paymentTerms: (r['payment_terms'] ?? '') as String,
       bankDetails: (r['bank_details'] ?? '') as String,
       pdfLayout: (r['pdf_layout'] ?? 'letterhead') as String,
+      subject: subject,
+      metaJson: meta,
       retentionPercent: (r['retention_percent'] as num?)?.toDouble() ?? 0,
       retentionAmount: (r['retention_amount'] as num?)?.toDouble() ?? 0,
       retentionReleaseDate: DateTime.tryParse(r['retention_release_date']?.toString() ?? ''),
@@ -855,6 +873,7 @@ class Document {
         paymentTerms: paymentTerms,
         bankDetails: bankDetails,
         pdfLayout: pdfLayout,
+        subject: subject,
         isCustomTable: isCustomTable,
         customTable: customTable,
         additionalTables: additionalTables,

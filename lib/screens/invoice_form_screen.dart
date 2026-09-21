@@ -606,21 +606,10 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                         ),
                         const SizedBox(height: 12),
                         TField(
-                          label: 'Email',
-                          controller: _clientEmail,
-                          keyboard: TextInputType.emailAddress,
-                          onChanged: (v) {
-                            _inv.clientEmail = v;
-                            if (_selectedClient != null && _selectedClient!.email != v) {
-                              setState(() => _selectedClient = null);
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        TField(
                           label: 'Address',
                           controller: _clientAddr,
-                          lines: 2,
+                          lines: 3,
+                          keyboard: TextInputType.multiline,
                           onChanged: (v) {
                             _inv.clientAddress = v;
                             if (_selectedClient != null && _selectedClient!.address != v) {

@@ -58,10 +58,22 @@ class AppTheme {
       onSurface: const Color(0xFF0F172A),
       primary: seeded.primary,
       outline: const Color(0xFFE2E8F0),
+      outlineVariant: const Color(0xFFF1F5F9),
     );
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'Inter',
+      fontFamilyFallback: const [
+        'Inter',
+        '-apple-system',
+        'BlinkMacSystemFont',
+        'Segoe UI',
+        'Roboto',
+        'Helvetica Neue',
+        'Arial',
+        'sans-serif',
+      ],
       colorScheme: scheme,
       scaffoldBackgroundColor: const Color(0xFFF8FAFC),
       textTheme: _textTheme(const Color(0xFF0F172A), const Color(0xFF64748B)),
@@ -69,7 +81,7 @@ class AppTheme {
         filled: true,
         fillColor: Colors.white,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         border: _border(const Color(0xFFE2E8F0)),
         enabledBorder: _border(const Color(0xFFE2E8F0)),
         focusedBorder: _border(scheme.primary, width: 1.5),
@@ -84,8 +96,8 @@ class AppTheme {
         color: Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: Color(0xFFE2E8F0)),
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFE2E8F0), width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -93,8 +105,8 @@ class AppTheme {
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, letterSpacing: 0.1),
         ),
       ),
@@ -102,16 +114,24 @@ class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, letterSpacing: 0.1),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: const Color(0xFF0F172A),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          side: const BorderSide(color: Color(0xFFE2E8F0)),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          side: const BorderSide(color: Color(0xFFE2E8F0), width: 1),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, letterSpacing: 0.1),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: scheme.primary,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
         ),
@@ -123,15 +143,27 @@ class AppTheme {
           selectedBackgroundColor: scheme.primary.withOpacity(0.08),
           selectedForegroundColor: scheme.primary,
           side: const BorderSide(color: Color(0xFFE2E8F0)),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
         ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: Colors.white,
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        titleTextStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF0F172A), letterSpacing: -0.3),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: Colors.white,
+        elevation: 6,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFFE2E8F0))),
+        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: Color(0xFF0F172A)),
       ),
       dividerTheme: const DividerThemeData(color: Color(0xFFE2E8F0), thickness: 1, space: 1),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: const Color(0xFF0F172A),
-        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13.5),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w500),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -144,10 +176,22 @@ class AppTheme {
       onSurface: const Color(0xFFF8FAFC),
       primary: seeded.primary,
       outline: const Color(0xFF1F2937),
+      outlineVariant: const Color(0xFF1E293B),
     );
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'Inter',
+      fontFamilyFallback: const [
+        'Inter',
+        '-apple-system',
+        'BlinkMacSystemFont',
+        'Segoe UI',
+        'Roboto',
+        'Helvetica Neue',
+        'Arial',
+        'sans-serif',
+      ],
       colorScheme: scheme,
       scaffoldBackgroundColor: const Color(0xFF0B0F19),
       textTheme: _textTheme(const Color(0xFFF8FAFC), const Color(0xFF94A3B8)),
@@ -155,7 +199,7 @@ class AppTheme {
         filled: true,
         fillColor: const Color(0xFF111827),
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         border: _border(const Color(0xFF1F2937)),
         enabledBorder: _border(const Color(0xFF1F2937)),
         focusedBorder: _border(scheme.primary, width: 1.5),
@@ -170,8 +214,8 @@ class AppTheme {
         color: const Color(0xFF111827),
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: Color(0xFF1F2937)),
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFF1F2937), width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -179,8 +223,8 @@ class AppTheme {
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, letterSpacing: 0.1),
         ),
       ),
@@ -188,16 +232,24 @@ class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: scheme.primary,
           foregroundColor: scheme.onPrimary,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, letterSpacing: 0.1),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: const Color(0xFFF8FAFC),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          side: const BorderSide(color: Color(0xFF1F2937)),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          side: const BorderSide(color: Color(0xFF1F2937), width: 1),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, letterSpacing: 0.1),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: scheme.primary,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
         ),
@@ -209,77 +261,125 @@ class AppTheme {
           selectedBackgroundColor: scheme.primary.withOpacity(0.12),
           selectedForegroundColor: scheme.primary,
           side: const BorderSide(color: Color(0xFF1F2937)),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
         ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: const Color(0xFF111827),
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        titleTextStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFFF8FAFC), letterSpacing: -0.3),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: const Color(0xFF111827),
+        elevation: 6,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFF1F2937))),
+        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: Color(0xFFF8FAFC)),
       ),
       dividerTheme: const DividerThemeData(color: Color(0xFF1F2937), thickness: 1, space: 1),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: const Color(0xFF111827),
-        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13.5),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w500),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
-  // Refined 9-level Material 3 type scale with tabular numerals enabled on
-  // numerical/monetary text styles for professional alignment.
+  // Refined 12-level Material 3 type scale using Inter font pairing with tabular
+  // numerals enabled on numerical/monetary text styles for professional alignment.
   static TextTheme _textTheme(Color ink, Color mutedInk) => TextTheme(
         headlineLarge: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 28,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.8,
+          height: 1.25,
           color: ink,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+        headlineMedium: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.6,
+          height: 1.3,
+          color: ink,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
         headlineSmall: TextStyle(
-          fontSize: 22,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
+          fontFamily: 'Inter',
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.4,
+          height: 1.3,
           color: ink,
         ),
         titleLarge: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 18,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.2,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.25,
+          height: 1.35,
           color: ink,
         ),
         titleMedium: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 15,
           fontWeight: FontWeight.w600,
-          letterSpacing: -0.1,
+          letterSpacing: -0.15,
+          height: 1.4,
           color: ink,
         ),
         titleSmall: TextStyle(
-          fontSize: 13,
+          fontFamily: 'Inter',
+          fontSize: 13.5,
           fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+          height: 1.4,
           color: mutedInk,
         ),
         bodyLarge: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 14.5,
           fontWeight: FontWeight.w400,
+          letterSpacing: -0.05,
+          height: 1.5,
           color: ink,
-          height: 1.45,
         ),
         bodyMedium: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 13.5,
           fontWeight: FontWeight.w400,
+          letterSpacing: 0,
+          height: 1.45,
           color: ink,
-          height: 1.4,
         ),
         bodySmall: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 12,
-          fontWeight: FontWeight.w500,
+          fontWeight: FontWeight.w400,
+          letterSpacing: 0.1,
+          height: 1.4,
           color: mutedInk,
-          height: 1.35,
         ),
         labelLarge: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.5,
+          fontFamily: 'Inter',
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.3,
           color: ink,
         ),
+        labelMedium: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
+          color: mutedInk,
+        ),
         labelSmall: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.6,
@@ -289,7 +389,7 @@ class AppTheme {
 
   static OutlineInputBorder _border(Color c, {double width = 1}) =>
       OutlineInputBorder(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: c, width: width),
       );
 }
@@ -298,21 +398,25 @@ class AppTheme {
 class AppTextStyles {
   AppTextStyles._();
   static TextStyle metric(Color color) => TextStyle(
-        fontSize: 24,
-        fontWeight: FontWeight.w800,
+        fontFamily: 'Inter',
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
         color: color,
-        letterSpacing: -0.5,
+        letterSpacing: -0.7,
         fontFeatures: const [FontFeature.tabularFigures()],
       );
 
   static TextStyle tabular(Color color, {double fontSize = 13.5, FontWeight fontWeight = FontWeight.w600}) => TextStyle(
+        fontFamily: 'Inter',
         fontSize: fontSize,
         fontWeight: fontWeight,
         color: color,
+        letterSpacing: -0.1,
         fontFeatures: const [FontFeature.tabularFigures()],
       );
 
   static TextStyle overline(Color color) => TextStyle(
+        fontFamily: 'Inter',
         fontSize: 11,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.8,

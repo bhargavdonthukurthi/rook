@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shimmer/shimmer.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:fl_chart/fl_chart.dart';
 import '../models/models.dart';
 import '../services/database.dart';
 import '../theme/app_theme.dart';
@@ -130,24 +134,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (hasOrg)
           OutlinedButton.icon(
             onPressed: _editOrg,
-            icon: const Icon(Icons.edit_outlined, size: 16),
+            icon: const Icon(LucideIcons.pencil, size: 15),
             label: const Text('Edit Org Details'),
           ),
       ],
       body: _loading
           ? const Padding(
-              padding: EdgeInsets.all(80),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(strokeWidth: 3),
-                    SizedBox(height: 16),
-                    Text('Analyzing workspace data...',
-                        style: TextStyle(color: Colors.grey, fontSize: 13)),
-                  ],
-                ),
-              ),
+              padding: EdgeInsets.all(AppSpace.xl),
+              child: _DashboardSkeleton(),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -182,6 +176,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   final mainColumn = Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      _FinancialOverviewChart(
+                        totalInvoiced: _totalInvoiced,
+                        totalExpenses: _totalExpenses,
+                        totalOutstanding: _totalOutstanding,
+                        totalRetentionLocked: _totalRetentionLocked,
+                        currencySymbol: _org?.currency ?? '₹',
+                      ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.04, end: 0),
+                      const SizedBox(height: 24),
+
                       // Goals Widget
                       _GoalTracker(
                           monthBilling: _monthBilling, target: _billingTarget, currencySymbol: _org?.currency ?? '₹'),
@@ -218,21 +221,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(flex: 7, child: mainColumn),
-                        const SizedBox(width: 28),
-                        Expanded(flex: 4, child: sidebarColumn),
-                      ],
-                    );
-                  } else {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        mainColumn,
-                        const SizedBox(height: 24),
-                        sidebarColumn,
+                        Expanded(flex: 3, child: mainColumn),
+                        const SizedBox(width: 24),
+                        Expanded(flex: 2, child: sidebarColumn),
                       ],
                     );
                   }
+                  return Column(
+                    children: [
+                      mainColumn,
+                      const SizedBox(height: 24),
+                      sidebarColumn,
+                    ],
+                  );
                 }),
               ],
             ),
@@ -241,9 +242,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildMobileDashboard(BuildContext context) {
     if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 3),
-      );
+      return const _DashboardSkeleton(isMobile: true);
     }
 
     final currency = _org?.currency ?? '₹';
@@ -278,6 +277,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             totalRetentionLocked: _totalRetentionLocked,
             currencySymbol: currency,
           ),
+          const SizedBox(height: AppSpace.xl),
+
+          _FinancialOverviewChart(
+            totalInvoiced: _totalInvoiced,
+            totalExpenses: _totalExpenses,
+            totalOutstanding: _totalOutstanding,
+            totalRetentionLocked: _totalRetentionLocked,
+            currencySymbol: currency,
+          ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.04, end: 0),
           const SizedBox(height: AppSpace.xl),
 
           _MobileQuickActions(
@@ -390,7 +398,7 @@ class _MobileOrgHeader extends StatelessWidget {
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 20),
+            icon: const Icon(LucideIcons.pencil, size: 18),
             tooltip: 'Edit Org Details',
             onPressed: onEdit,
             color: AppTheme.muted,
@@ -431,27 +439,27 @@ class _MobileMetricGrid extends StatelessWidget {
         _MobileMetricCard(
           label: 'Total Invoiced',
           value: numFmt.format(totalInvoiced),
-          icon: Icons.receipt_long_outlined,
+          icon: LucideIcons.receipt,
           color: AppTheme.accent,
-        ),
+        ).animate().fadeIn(duration: 250.ms).slideY(begin: 0.05, end: 0),
         _MobileMetricCard(
           label: 'Outstanding',
           value: numFmt.format(totalOutstanding),
-          icon: Icons.pending_actions_outlined,
+          icon: LucideIcons.clock,
           color: totalOutstanding > 0 ? AppTheme.warning : AppTheme.success,
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 50.ms).slideY(begin: 0.05, end: 0),
         _MobileMetricCard(
           label: 'This Month',
           value: numFmt.format(monthBilling),
-          icon: Icons.trending_up_outlined,
+          icon: LucideIcons.trendingUp,
           color: AppTheme.success,
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 100.ms).slideY(begin: 0.05, end: 0),
         _MobileMetricCard(
           label: 'Retention Locked',
           value: numFmt.format(totalRetentionLocked),
-          icon: Icons.lock_clock_outlined,
+          icon: LucideIcons.shieldCheck,
           color: const Color(0xFF8B5CF6),
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 150.ms).slideY(begin: 0.05, end: 0),
       ],
     );
   }
@@ -541,25 +549,25 @@ class _MobileQuickActions extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           _QuickActionButton(
-            icon: Icons.add_circle_outline,
+            icon: LucideIcons.filePlus,
             label: '+ Invoice',
             color: AppTheme.accent,
             onTap: onNewInvoice,
           ),
           _QuickActionButton(
-            icon: Icons.request_quote_outlined,
+            icon: LucideIcons.fileSpreadsheet,
             label: '+ Quote',
             color: const Color(0xFF0284C7),
             onTap: onNewQuote,
           ),
           _QuickActionButton(
-            icon: Icons.payments_outlined,
+            icon: LucideIcons.wallet,
             label: 'Payments',
             color: AppTheme.success,
             onTap: onOpenPayments,
           ),
           _QuickActionButton(
-            icon: Icons.handshake_outlined,
+            icon: LucideIcons.building2,
             label: 'Clients',
             color: const Color(0xFF7C3AED),
             onTap: onOpenClients,
@@ -1122,62 +1130,62 @@ class _MetricsRow extends StatelessWidget {
           context,
           label: 'Gross Billing',
           value: currency.format(totalInvoiced),
-          icon: Icons.receipt_long_outlined,
+          icon: LucideIcons.receipt,
           lightBg: const Color(0xFFECFDF5),
           lightIcon: const Color(0xFF059669),
           darkBg: const Color(0xFF064E3B),
           darkIcon: const Color(0xFF34D399),
           trendText: 'Finalized invoices',
           trendColor: const Color(0xFF10B981),
-        ),
+        ).animate().fadeIn(duration: 250.ms).slideY(begin: 0.04, end: 0),
         _metricTile(
           context,
           label: 'Project Expenses',
           value: currency.format(totalExpenses),
-          icon: Icons.trending_up_outlined,
+          icon: LucideIcons.trendingDown,
           lightBg: const Color(0xFFFEF2F2),
           lightIcon: const Color(0xFFDC2626),
           darkBg: const Color(0xFF7F1D1D),
           darkIcon: const Color(0xFFF87171),
           trendText: 'Total logged costs',
           trendColor: const Color(0xFFEF4444),
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 50.ms).slideY(begin: 0.04, end: 0),
         _metricTile(
           context,
           label: 'Operating Income',
           value: currency.format(profit),
-          icon: Icons.savings_outlined,
+          icon: LucideIcons.wallet,
           lightBg: const Color(0xFFEEF2FF),
           lightIcon: const Color(0xFF4F46E5),
           darkBg: const Color(0xFF1E1B4B),
           darkIcon: const Color(0xFF818CF8),
           trendText: 'Margin: ${margin.toStringAsFixed(1)}%',
           trendColor: const Color(0xFF6366F1),
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 100.ms).slideY(begin: 0.04, end: 0),
         _metricTile(
           context,
           label: 'Accounts Receivable',
           value: currency.format(totalOutstanding),
-          icon: Icons.pending_actions_outlined,
+          icon: LucideIcons.clock,
           lightBg: const Color(0xFFFFFBEB),
           lightIcon: const Color(0xFFD97706),
           darkBg: const Color(0xFF451A03),
           darkIcon: const Color(0xFFFBBF24),
           trendText: 'Unpaid balance',
           trendColor: const Color(0xFFF59E0B),
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 150.ms).slideY(begin: 0.04, end: 0),
         _metricTile(
           context,
           label: 'Retention Held',
           value: currency.format(totalRetentionLocked),
-          icon: Icons.lock_clock_outlined,
+          icon: LucideIcons.shieldCheck,
           lightBg: const Color(0xFFF0F9FF),
           lightIcon: const Color(0xFF0284C7),
           darkBg: const Color(0xFF0C4A6E),
           darkIcon: const Color(0xFF38BDF8),
           trendText: 'Locked contractor funds',
           trendColor: const Color(0xFF0EA5E9),
-        ),
+        ).animate().fadeIn(duration: 250.ms, delay: 200.ms).slideY(begin: 0.04, end: 0),
       ];
 
       if (width > 1200) {
@@ -1919,11 +1927,11 @@ class _DashboardStatusBadge extends StatelessWidget {
 
 class _QuickActionsPanel extends StatelessWidget {
   static const _actions = [
-    (label: 'New invoice', icon: Icons.receipt_long_outlined, color: Color(0xFF7C3AED), bg: Color(0xFFF5F3FF), moduleId: 'invoices'),
-    (label: 'New quote', icon: Icons.request_quote_outlined, color: Color(0xFFD97706), bg: Color(0xFFFFFBEB), moduleId: 'quotes'),
-    (label: 'Add employee', icon: Icons.person_add_alt_1_outlined, color: Color(0xFF4F46E5), bg: Color(0xFFEEF2FF), moduleId: 'employees'),
-    (label: 'Generate letter', icon: Icons.description_outlined, color: Color(0xFF2563EB), bg: Color(0xFFEFF6FF), moduleId: 'letters'),
-    (label: 'Stamp & sign', icon: Icons.approval_outlined, color: Color(0xFF059669), bg: Color(0xFFECFDF5), moduleId: 'doc_stamper'),
+    (label: 'New invoice', icon: Icons.receipt_long_rounded, color: Color(0xFF7C3AED), bg: Color(0xFFF5F3FF), moduleId: 'invoices'),
+    (label: 'New quote', icon: Icons.request_quote_rounded, color: Color(0xFFD97706), bg: Color(0xFFFFFBEB), moduleId: 'quotes'),
+    (label: 'Add employee', icon: Icons.person_add_rounded, color: Color(0xFF4F46E5), bg: Color(0xFFEEF2FF), moduleId: 'employees'),
+    (label: 'Generate letter', icon: Icons.article_rounded, color: Color(0xFF2563EB), bg: Color(0xFFEFF6FF), moduleId: 'letters'),
+    (label: 'Stamp & sign', icon: Icons.verified_rounded, color: Color(0xFF059669), bg: Color(0xFFECFDF5), moduleId: 'doc_stamper'),
   ];
 
   @override
@@ -2257,3 +2265,335 @@ class _OrgEditDialogState extends State<OrgEditDialog> {
                 color: AppTheme.muted)),
       );
 }
+
+// ─────────────────────────────────────────────────────────
+//  Dashboard Shimmer Skeleton Loading State
+// ─────────────────────────────────────────────────────────
+
+class _DashboardSkeleton extends StatelessWidget {
+  final bool isMobile;
+  const _DashboardSkeleton({this.isMobile = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final baseColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final highlightColor = isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9);
+
+    if (isMobile) {
+      return Shimmer.fromColors(
+        baseColor: baseColor,
+        highlightColor: highlightColor,
+        child: ListView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+          children: [
+            Container(
+              height: 64,
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+            ),
+            const SizedBox(height: 16),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: 1.35,
+              children: List.generate(
+                4,
+                (_) => Container(
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Container(
+              height: 240,
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+            ),
+            const SizedBox(height: 20),
+            Container(
+              height: 140,
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Shimmer.fromColors(
+      baseColor: baseColor,
+      highlightColor: highlightColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: List.generate(
+              4,
+              (index) => Expanded(
+                child: Container(
+                  margin: EdgeInsets.only(right: index < 3 ? 12 : 0),
+                  height: 105,
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 3,
+                child: Column(
+                  children: [
+                    Container(
+                      height: 260,
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                    ),
+                    const SizedBox(height: 20),
+                    Container(
+                      height: 160,
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 24),
+              Expanded(
+                flex: 2,
+                child: Container(
+                  height: 440,
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+//  Interactive Financial Health Overview Bar Chart (fl_chart)
+// ─────────────────────────────────────────────────────────
+
+class _FinancialOverviewChart extends StatelessWidget {
+  final double totalInvoiced;
+  final double totalExpenses;
+  final double totalOutstanding;
+  final double totalRetentionLocked;
+  final String currencySymbol;
+
+  const _FinancialOverviewChart({
+    required this.totalInvoiced,
+    required this.totalExpenses,
+    required this.totalOutstanding,
+    required this.totalRetentionLocked,
+    required this.currencySymbol,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final compact = NumberFormat.compactCurrency(symbol: currencySymbol, decimalDigits: 1);
+
+    final values = [totalInvoiced, totalExpenses, totalOutstanding, totalRetentionLocked];
+    final maxVal = values.fold<double>(0.0, (prev, elem) => elem > prev ? elem : prev);
+    final effectiveMaxY = maxVal <= 0 ? 1000.0 : maxVal * 1.25;
+
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 540;
+              final legend = Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  _legendItem('Invoiced', const Color(0xFF3B82F6)),
+                  _legendItem('Expenses', const Color(0xFFEF4444)),
+                  _legendItem('Receivable', const Color(0xFFF59E0B)),
+                  _legendItem('Retention', const Color(0xFF06B6D4)),
+                ],
+              );
+
+              final headerTitle = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'FINANCIAL HEALTH OVERVIEW',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: AppTheme.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Cashflow & Obligations',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.text,
+                    ),
+                  ),
+                ],
+              );
+
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    headerTitle,
+                    const SizedBox(height: 12),
+                    legend,
+                  ],
+                );
+              }
+
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  headerTitle,
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: legend,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 28),
+          SizedBox(
+            height: 220,
+            child: BarChart(
+              BarChartData(
+                maxY: effectiveMaxY,
+                barTouchData: BarTouchData(
+                  touchTooltipData: BarTouchTooltipData(
+                    getTooltipColor: (group) => isDark ? const Color(0xFF1E293B) : const Color(0xFF0F172A),
+                    tooltipRoundedRadius: 8,
+                    getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                      final titles = ['Invoiced', 'Expenses', 'Receivable', 'Retention'];
+                      return BarTooltipItem(
+                        '${titles[groupIndex]}\n',
+                        const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w500),
+                        children: [
+                          TextSpan(
+                            text: compact.format(rod.toY),
+                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                titlesData: FlTitlesData(
+                  show: true,
+                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 48,
+                      getTitlesWidget: (value, meta) {
+                        if (value == 0 || value == meta.max) return const SizedBox.shrink();
+                        return Text(
+                          compact.format(value),
+                          style: TextStyle(fontSize: 10, color: AppTheme.muted, fontWeight: FontWeight.w500),
+                        );
+                      },
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      getTitlesWidget: (value, meta) {
+                        final labels = ['Invoiced', 'Expenses', 'Receivable', 'Retention'];
+                        final idx = value.toInt();
+                        if (idx < 0 || idx >= labels.length) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            labels[idx],
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.muted,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  horizontalInterval: effectiveMaxY / 4 > 0 ? effectiveMaxY / 4 : 250,
+                  getDrawingHorizontalLine: (value) => FlLine(
+                    color: AppTheme.border.withOpacity(0.5),
+                    strokeWidth: 1,
+                    dashArray: [4, 4],
+                  ),
+                ),
+                borderData: FlBorderData(show: false),
+                barGroups: [
+                  _barGroup(0, totalInvoiced, const Color(0xFF3B82F6)),
+                  _barGroup(1, totalExpenses, const Color(0xFFEF4444)),
+                  _barGroup(2, totalOutstanding, const Color(0xFFF59E0B)),
+                  _barGroup(3, totalRetentionLocked, const Color(0xFF06B6D4)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static BarChartGroupData _barGroup(int x, double y, Color color) {
+    return BarChartGroupData(
+      x: x,
+      barRods: [
+        BarChartRodData(
+          toY: y < 0 ? 0 : y,
+          color: color,
+          width: 28,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+          backDrawRodData: BackgroundBarChartRodData(
+            show: true,
+            toY: 0,
+            color: Colors.transparent,
+          ),
+        ),
+      ],
+    );
+  }
+
+  static Widget _legendItem(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: TextStyle(fontSize: 11.5, color: AppTheme.muted, fontWeight: FontWeight.w500)),
+      ],
+    );
+  }
+}
+

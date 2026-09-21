@@ -77,7 +77,7 @@ class _TeamScreenState extends State<TeamScreen> {
           return AlertDialog(
             title: const Row(
               children: [
-                Icon(Icons.person_add_alt_1_outlined, color: Color(0xFF0EA5E9)),
+                Icon(Icons.person_add_rounded, color: Color(0xFF0EA5E9)),
                 SizedBox(width: 10),
                 Text('Add Team Member'),
               ],
@@ -94,7 +94,7 @@ class _TeamScreenState extends State<TeamScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Full Name *',
                         hintText: 'e.g. Bala Murali krishna',
-                        prefixIcon: Icon(Icons.person_outline),
+                        prefixIcon: Icon(Icons.person_rounded),
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -103,7 +103,7 @@ class _TeamScreenState extends State<TeamScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Work Email *',
                         hintText: 'e.g. name@company.com',
-                        prefixIcon: Icon(Icons.email_outlined),
+                        prefixIcon: Icon(Icons.mail_rounded),
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -132,7 +132,7 @@ class _TeamScreenState extends State<TeamScreen> {
                 child: const Text('Cancel'),
               ),
               ElevatedButton.icon(
-                icon: const Icon(Icons.check, size: 18),
+                icon: const Icon(Icons.check_rounded, size: 18),
                 label: const Text('Add Member'),
                 onPressed: () async {
                   if (nameCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) {
@@ -353,7 +353,7 @@ class _TeamScreenState extends State<TeamScreen> {
             ),
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
+            icon: const Icon(Icons.more_vert_rounded),
             onSelected: (val) {
               if (val == 'role') _changeRole(m);
               if (val == 'reset_password') _resetPassword(m);
@@ -364,7 +364,7 @@ class _TeamScreenState extends State<TeamScreen> {
                 value: 'role',
                 child: Row(
                   children: [
-                    Icon(Icons.admin_panel_settings_outlined, size: 18),
+                    Icon(Icons.admin_panel_settings_rounded, size: 18),
                     SizedBox(width: 8),
                     Text('Change Role'),
                   ],
@@ -374,7 +374,7 @@ class _TeamScreenState extends State<TeamScreen> {
                 value: 'reset_password',
                 child: Row(
                   children: [
-                    Icon(Icons.password_outlined, size: 18),
+                    Icon(Icons.password_rounded, size: 18),
                     SizedBox(width: 8),
                     Text('Reset Password'),
                   ],
@@ -384,7 +384,7 @@ class _TeamScreenState extends State<TeamScreen> {
                 value: 'remove',
                 child: Row(
                   children: [
-                    Icon(Icons.delete_outline, size: 18, color: AppTheme.danger),
+                    Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.danger),
                     const SizedBox(width: 8),
                     Text('Remove Member', style: TextStyle(color: AppTheme.danger)),
                   ],
@@ -408,15 +408,15 @@ class _TeamScreenState extends State<TeamScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search by name, email, role…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -430,7 +430,7 @@ class _TeamScreenState extends State<TeamScreen> {
         ),
         const SizedBox(width: 12),
         ElevatedButton.icon(
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('Add Member'),
           onPressed: () => _showAddMemberDialog('Bala Murali krishna'),
         ),
@@ -462,7 +462,7 @@ class _TeamScreenState extends State<TeamScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.people_outline, size: 18, color: AppTheme.accent),
+                            Icon(Icons.badge_rounded, size: 18, color: AppTheme.accent),
                             const SizedBox(width: 8),
                             Text(
                               'Total Members: ${_members.length}',
@@ -480,7 +480,7 @@ class _TeamScreenState extends State<TeamScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.group_off_outlined, size: 48, color: AppTheme.muted),
+                                  Icon(Icons.group_off_rounded, size: 48, color: AppTheme.muted),
                                   const SizedBox(height: 12),
                                   Text('No members found', style: TextStyle(fontSize: 16, color: AppTheme.muted)),
                                 ],

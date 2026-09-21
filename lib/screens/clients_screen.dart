@@ -43,7 +43,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
         onPressed: _addClient,
         backgroundColor: AppTheme.accent,
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.add, size: 20),
+        icon: const Icon(Icons.add_rounded, size: 20),
         label: const Text('Add Client', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       actions: [
@@ -52,15 +52,15 @@ class _ClientsScreenState extends State<ClientsScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search by name, contact, email…',
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -70,7 +70,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
         const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: _addClient,
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(Icons.add_rounded, size: 18),
           label: const Text('Add Client'),
         ),
       ],
@@ -253,7 +253,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
                                 subtitle: client.contactName.isNotEmpty
                                     ? '${client.contactName} • ${client.phone.isNotEmpty ? client.phone : client.email}'
                                     : (client.phone.isNotEmpty ? client.phone : client.email),
-                                trailing: const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
+                                trailing: const Icon(Icons.chevron_right_rounded, size: 20, color: Colors.grey),
                                 onTap: () => _viewClient(client),
                               );
                             },
@@ -271,7 +271,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
   Widget _emptyState() => Padding(
         padding: const EdgeInsets.all(64),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.business_outlined, size: 48, color: AppTheme.muted),
+          Icon(Icons.corporate_fare_rounded, size: 48, color: AppTheme.muted),
           const SizedBox(height: 16),
           Text('No clients yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
@@ -283,7 +283,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
   Widget _noResultsState() => Padding(
         padding: const EdgeInsets.all(60),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.search_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.search_off_rounded, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('No clients match "$_search"',
               style: Theme.of(context).textTheme.titleMedium),
@@ -293,7 +293,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
   Widget _errorState(String msg) => Padding(
         padding: const EdgeInsets.all(40),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.cloud_off_outlined, size: 40, color: AppTheme.muted),
+          Icon(Icons.cloud_off_rounded, size: 40, color: AppTheme.muted),
           const SizedBox(height: 12),
           Text('Couldn\'t load clients',
               style: Theme.of(context).textTheme.titleMedium),

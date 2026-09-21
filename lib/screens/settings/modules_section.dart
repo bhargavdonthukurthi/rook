@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../services/database.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
@@ -32,62 +33,62 @@ class _ModulesSectionState extends State<ModulesSection> {
       id: 'dashboard',
       name: 'Dashboard & Overview',
       description: 'Centralized KPIs, cashflow aggregates, and billing target progress.',
-      icon: Icons.dashboard_outlined,
+      icon: LucideIcons.layoutDashboard,
       isCore: true,
     ),
     ModuleItem(
       id: 'projects',
       name: 'Projects & Milestones',
       description: 'Contract tracking, milestone billing, site costs, and job profitability.',
-      icon: Icons.assignment_outlined,
+      icon: LucideIcons.folderKanban,
     ),
     ModuleItem(
       id: 'clients',
       name: 'Client Directory (CRM)',
       description: 'Customer contact records, billing addresses, and payment histories.',
-      icon: Icons.handshake_outlined,
+      icon: LucideIcons.building2,
     ),
     ModuleItem(
       id: 'quotes',
       name: 'Quotes & Proposals',
       description: 'Cost estimates, client proposals, and 1-click quote conversion.',
-      icon: Icons.request_quote_outlined,
+      icon: LucideIcons.fileSpreadsheet,
     ),
     ModuleItem(
       id: 'invoices',
       name: 'Invoices & Billing',
       description: 'Progress claims, retention withholding, tax math, and PDF generation.',
-      icon: Icons.receipt_long_outlined,
+      icon: LucideIcons.receipt,
     ),
     ModuleItem(
       id: 'payments',
       name: 'Payments Received',
       description: 'Settlement recording, partial payment allocations, and balance tracking.',
-      icon: Icons.payments_outlined,
+      icon: LucideIcons.wallet,
     ),
     ModuleItem(
       id: 'doc_stamper',
       name: 'Doc Stamper & Signer',
       description: 'Apply official digital company stamps and authorized signatures to PDFs.',
-      icon: Icons.approval_outlined,
+      icon: LucideIcons.stamp,
     ),
     ModuleItem(
       id: 'team',
       name: 'Team & Accounts',
       description: 'App user logins and role-based permissions (Admin, Member, Viewer).',
-      icon: Icons.manage_accounts_outlined,
+      icon: LucideIcons.users,
     ),
     ModuleItem(
       id: 'employees',
       name: 'Staff & Employees (HR)',
       description: 'Staff directory, salary records, passport details, and ID tracking.',
-      icon: Icons.people_alt_outlined,
+      icon: LucideIcons.contact,
     ),
     ModuleItem(
       id: 'letters',
       name: 'HR Letter Generator',
       description: 'Generate Offer Letters, Experience Certificates, and Relieving Letters.',
-      icon: Icons.description_outlined,
+      icon: LucideIcons.fileText,
     ),
   ];
 
