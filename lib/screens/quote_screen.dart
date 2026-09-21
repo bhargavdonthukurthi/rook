@@ -169,6 +169,10 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         project: _project.text.trim(),
         pdfLayout: _quote.pdfLayout,
         bankDetails: _quote.bankDetails,
+        metaJson: {
+          ...?widget.doc?.metaJson,
+          'table_label': _quote.tableLabel,
+        },
         isCustomTable: _quote.isCustomTable,
         customTable: _quote.customTable,
         additionalTables: _quote.additionalTables,
@@ -542,6 +546,10 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   LineItemsSection(
                     currencySymbol: _org?.currency ?? '₹',
                     isCustomTable: _quote.isCustomTable,
+                    standardTableLabel: _quote.tableLabel,
+                    onStandardTableLabelChanged: (val) => setState(() {
+                      _quote.tableLabel = val;
+                    }),
                     onModeChanged: (val) => setState(() {
                       _quote.isCustomTable = val;
                       if (val) _quote.customTable ??= CustomTable.defaultTable();

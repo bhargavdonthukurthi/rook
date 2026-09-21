@@ -181,6 +181,10 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         paymentTerms: _paymentTerms.text.trim(),
         bankDetails: _inv.bankDetails,
         pdfLayout: _inv.pdfLayout,
+        metaJson: {
+          ...?widget.doc?.metaJson,
+          'table_label': _inv.tableLabel,
+        },
         isCustomTable: _inv.isCustomTable,
         customTable: _inv.customTable,
         additionalTables: _inv.additionalTables,
@@ -640,6 +644,10 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                   LineItemsSection(
                     currencySymbol: _org?.currency ?? '₹',
                     isCustomTable: _inv.isCustomTable,
+                    standardTableLabel: _inv.tableLabel,
+                    onStandardTableLabelChanged: (val) => setState(() {
+                      _inv.tableLabel = val;
+                    }),
                     onModeChanged: (val) => setState(() {
                       _inv.isCustomTable = val;
                       if (val) _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true);
