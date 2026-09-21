@@ -139,6 +139,7 @@ class Quote {
   String clientName, clientEmail, clientAddress, notes;
   String project, paymentTerms, bankDetails, pdfLayout;
   String subject;
+  String tableLabel;
   double taxPercent;
   List<LineItem> items;
   bool isCustomTable;
@@ -156,6 +157,7 @@ class Quote {
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
     this.subject = '',
+    this.tableLabel = '',
     this.isCustomTable = false, this.customTable, this.additionalTables,
     this.discountValue = 0, this.discountIsPercent = true, this.shippingCharges = 0,
     this.adjustment = 0, this.roundOff = 0,
@@ -177,6 +179,7 @@ class Invoice {
   int? projectId;
   String invoiceNumber, clientName, clientEmail, clientAddress, notes;
   String project, paymentTerms, bankDetails, pdfLayout;
+  String tableLabel;
   DateTime issueDate, dueDate;
   double taxPercent;
   List<LineItem> items;
@@ -200,6 +203,7 @@ class Invoice {
     this.clientAddress = '', DateTime? issueDate, DateTime? dueDate,
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
+    this.tableLabel = '',
     this.isCustomTable = false, this.customTable, this.additionalTables,
     this.retentionPercent = 0, this.retentionAmount = 0, this.retentionReleaseDate,
     this.retentionStatus = 'held', this.balanceDue = 0,
@@ -846,6 +850,7 @@ class Document {
         paymentTerms: paymentTerms,
         bankDetails: bankDetails,
         pdfLayout: pdfLayout,
+        tableLabel: (metaJson['table_label'] as String?) ?? '',
         isCustomTable: isCustomTable,
         customTable: customTable,
         additionalTables: additionalTables,
@@ -874,6 +879,7 @@ class Document {
         bankDetails: bankDetails,
         pdfLayout: pdfLayout,
         subject: subject,
+        tableLabel: (metaJson['table_label'] as String?) ?? '',
         isCustomTable: isCustomTable,
         customTable: customTable,
         additionalTables: additionalTables,

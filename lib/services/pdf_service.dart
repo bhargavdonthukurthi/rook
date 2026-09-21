@@ -33,7 +33,7 @@ class PdfService {
       shippingCharges: q.shippingCharges,
       adjustment: q.adjustment,
       roundOff: q.roundOff,
-      standardTableLabel: (q.metaJson['table_label'] ?? '') as String,
+      standardTableLabel: q.tableLabel,
     );
   }
 
@@ -62,7 +62,7 @@ class PdfService {
       retentionPercent: inv.retentionPercent,
       retentionAmount: inv.retentionAmount,
       retentionReleaseDate: inv.retentionReleaseDate,
-      standardTableLabel: (inv.metaJson['table_label'] ?? '') as String,
+      standardTableLabel: inv.tableLabel,
     );
   }
 

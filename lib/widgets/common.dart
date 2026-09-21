@@ -2290,7 +2290,7 @@ class _WebLineItemsTableState extends State<_WebLineItemsTable> {
           ),
 
           // Data Rows
-          if (items.isEmpty)
+          if (widget.items.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(
@@ -2299,17 +2299,17 @@ class _WebLineItemsTableState extends State<_WebLineItemsTable> {
               ),
             )
           else
-            for (int i = 0; i < items.length; i++) ...[
+            for (int i = 0; i < widget.items.length; i++) ...[
               if (i > 0) Divider(height: 1, thickness: 0.8, color: AppTheme.border.withOpacity(0.5)),
               _WebLineItemRow(
-                key: ObjectKey(items[i]),
+                key: ObjectKey(widget.items[i]),
                 index: i + 1,
-                item: items[i],
-                currencySymbol: currencySymbol,
-                onChanged: onChanged,
+                item: widget.items[i],
+                currencySymbol: widget.currencySymbol,
+                onChanged: widget.onChanged,
                 onDelete: () {
-                  items.removeAt(i);
-                  onChanged();
+                  widget.items.removeAt(i);
+                  widget.onChanged();
                 },
               ),
             ],
@@ -2329,8 +2329,8 @@ class _WebLineItemsTableState extends State<_WebLineItemsTable> {
                   children: [
                     TextButton.icon(
                       onPressed: () {
-                        items.add(LineItem(description: '', quantity: 1, unitPrice: 0));
-                        onChanged();
+                        widget.items.add(LineItem(description: '', quantity: 1, unitPrice: 0));
+                        widget.onChanged();
                       },
                       icon: const Icon(Icons.add, size: 16),
                       label: const Text('Add Line Item', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
@@ -2341,8 +2341,8 @@ class _WebLineItemsTableState extends State<_WebLineItemsTable> {
                     ),
                     TextButton.icon(
                       onPressed: () {
-                        items.add(LineItem(description: '', type: LineItemType.descriptionOnly));
-                        onChanged();
+                        widget.items.add(LineItem(description: '', type: LineItemType.descriptionOnly));
+                        widget.onChanged();
                       },
                       icon: const Icon(Icons.title, size: 16),
                       label: const Text('Add Section Line', style: TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
