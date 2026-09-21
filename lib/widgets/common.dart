@@ -1836,6 +1836,8 @@ class LineItemsSection extends StatelessWidget {
   final List<LineItem> items;
   final VoidCallback onChanged;
   final String currencySymbol;
+  final String? standardTableLabel;
+  final ValueChanged<String>? onStandardTableLabelChanged;
 
   const LineItemsSection({
     super.key,
@@ -1846,6 +1848,8 @@ class LineItemsSection extends StatelessWidget {
     required this.items,
     required this.onChanged,
     this.currencySymbol = '₹',
+    this.standardTableLabel,
+    this.onStandardTableLabelChanged,
   });
 
   @override
@@ -1931,12 +1935,16 @@ class LineItemsSection extends StatelessWidget {
                     items: items,
                     currencySymbol: currencySymbol,
                     onChanged: onChanged,
+                    tableLabel: standardTableLabel,
+                    onTableLabelChanged: onStandardTableLabelChanged,
                   );
                 }
                 return _MobileLineItemsView(
                   items: items,
                   currencySymbol: currencySymbol,
                   onChanged: onChanged,
+                  tableLabel: standardTableLabel,
+                  onTableLabelChanged: onStandardTableLabelChanged,
                 );
               }
             },
@@ -1947,95 +1955,164 @@ class LineItemsSection extends StatelessWidget {
   }
 }
 
-class _MobileLineItemsView extends StatelessWidget {
+class _MobileLineItemsView extends StatefulWidget {
   final List<LineItem> items;
   final String currencySymbol;
   final VoidCallback onChanged;
+  final String? tableLabel;
+  final ValueChanged<String>? onTableLabelChanged;
 
   const _MobileLineItemsView({
     required this.items,
     required this.currencySymbol,
     required this.onChanged,
+    this.tableLabel,
+    this.onTableLabelChanged,
   });
 
   @override
+  State<_MobileLineItemsView> createState() => _MobileLineItemsViewState();
+}
+
+class _MobileLineItemsViewState extends State<_MobileLineItemsView> {
+  late final TextEditingController _titleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.tableLabel ?? '');
+  }
+
+  @override
+  void didUpdateWidget(covariant _MobileLineItemsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tableLabel != _titleController.text) {
+      _titleController.text = widget.tableLabel ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final hasRealItems = items.any((it) => it.description.trim().isNotEmpty || it.unitPrice > 0);
+    final hasRealItems = widget.items.any((it) => it.description.trim().isNotEmpty || it.unitPrice > 0);
+
+    final titleBar = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.subtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.edit_note_outlined, size: 18, color: AppTheme.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: _titleController,
+              decoration: InputDecoration(
+                hintText: 'Line if required (e.g. Scope of Work, Deliverables)',
+                hintStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppTheme.muted.withOpacity(0.7)),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              onChanged: (v) => widget.onTableLabelChanged?.call(v.trim()),
+            ),
+          ),
+        ],
+      ),
+    );
 
     if (!hasRealItems) {
-      return Container(
-        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-        decoration: BoxDecoration(
-          color: AppTheme.subtle,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Center(
-          child: Column(
-            children: [
-              Icon(Icons.playlist_add, size: 32, color: AppTheme.muted),
-              const SizedBox(height: 8),
-              Text('No line items added yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text)),
-              const SizedBox(height: 4),
-              Text(
-                'Tap "Add Line Item" below to add standard, flat fee, or text items.',
-                style: TextStyle(fontSize: 12, color: AppTheme.muted),
-                textAlign: TextAlign.center,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          titleBar,
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Center(
+              child: Column(
+                children: [
+                  Icon(Icons.playlist_add, size: 32, color: AppTheme.muted),
+                  const SizedBox(height: 8),
+                  Text('No line items added yet', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Tap "Add Line Item" below to add standard, flat fee, or text items.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final newItem = await showResponsiveDialog<LineItem>(
+                        context,
+                        (_) => LineItemEditScreen(
+                          item: null,
+                          currencySymbol: widget.currencySymbol,
+                          isNew: true,
+                        ),
+                      );
+                      if (newItem != null) {
+                        if (widget.items.isNotEmpty && widget.items.first.description.trim().isEmpty && widget.items.first.unitPrice == 0) {
+                          widget.items[0] = newItem;
+                        } else {
+                          widget.items.add(newItem);
+                        }
+                        widget.onChanged();
+                      }
+                    },
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Add Line Item'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final newItem = await showResponsiveDialog<LineItem>(
-                    context,
-                    (_) => LineItemEditScreen(
-                      item: null,
-                      currencySymbol: currencySymbol,
-                      isNew: true,
-                    ),
-                  );
-                  if (newItem != null) {
-                    if (items.isNotEmpty && items.first.description.trim().isEmpty && items.first.unitPrice == 0) {
-                      items[0] = newItem;
-                    } else {
-                      items.add(newItem);
-                    }
-                    onChanged();
-                  }
-                },
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('Add Line Item'),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       );
     }
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (int i = 0; i < items.length; i++) ...[
+        titleBar,
+        for (int i = 0; i < widget.items.length; i++) ...[
           if (i > 0) const SizedBox(height: 10),
           _LineItemCard(
             index: i + 1,
-            item: items[i],
-            currencySymbol: currencySymbol,
+            item: widget.items[i],
+            currencySymbol: widget.currencySymbol,
             onTap: () async {
               final updated = await showResponsiveDialog<LineItem>(
                 context,
                 (_) => LineItemEditScreen(
-                  item: items[i],
-                  currencySymbol: currencySymbol,
+                  item: widget.items[i],
+                  currencySymbol: widget.currencySymbol,
                   isNew: false,
                 ),
               );
               if (updated != null) {
-                items[i] = updated;
-                onChanged();
+                widget.items[i] = updated;
+                widget.onChanged();
               }
             },
             onDelete: () {
-              items.removeAt(i);
-              onChanged();
+              widget.items.removeAt(i);
+              widget.onChanged();
             },
           ),
         ],
@@ -2044,25 +2121,25 @@ class _MobileLineItemsView extends StatelessWidget {
           width: double.infinity,
           child: OutlinedButton.icon(
             onPressed: () async {
-              final isSinglePlaceholder = items.length == 1 &&
-                  items.first.description.trim().isEmpty &&
-                  items.first.unitPrice == 0;
+              final isSinglePlaceholder = widget.items.length == 1 &&
+                  widget.items.first.description.trim().isEmpty &&
+                  widget.items.first.unitPrice == 0;
 
               final newItem = await showResponsiveDialog<LineItem>(
                 context,
                 (_) => LineItemEditScreen(
-                  item: isSinglePlaceholder ? items.first : null,
-                  currencySymbol: currencySymbol,
+                  item: isSinglePlaceholder ? widget.items.first : null,
+                  currencySymbol: widget.currencySymbol,
                   isNew: true,
                 ),
               );
               if (newItem != null) {
                 if (isSinglePlaceholder) {
-                  items[0] = newItem;
+                  widget.items[0] = newItem;
                 } else {
-                  items.add(newItem);
+                  widget.items.add(newItem);
                 }
-                onChanged();
+                widget.onChanged();
               }
             },
             icon: const Icon(Icons.add, size: 18),
@@ -2078,21 +2155,52 @@ class _MobileLineItemsView extends StatelessWidget {
   }
 }
 
-class _WebLineItemsTable extends StatelessWidget {
+class _WebLineItemsTable extends StatefulWidget {
   final List<LineItem> items;
   final String currencySymbol;
   final VoidCallback onChanged;
+  final String? tableLabel;
+  final ValueChanged<String>? onTableLabelChanged;
 
   const _WebLineItemsTable({
     required this.items,
     required this.currencySymbol,
     required this.onChanged,
+    this.tableLabel,
+    this.onTableLabelChanged,
   });
 
   @override
+  State<_WebLineItemsTable> createState() => _WebLineItemsTableState();
+}
+
+class _WebLineItemsTableState extends State<_WebLineItemsTable> {
+  late final TextEditingController _titleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.tableLabel ?? '');
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebLineItemsTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tableLabel != _titleController.text) {
+      _titleController.text = widget.tableLabel ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
-    final subtotal = items.fold(0.0, (s, it) => s + it.total);
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
+    final subtotal = widget.items.fold(0.0, (s, it) => s + it.total);
 
     return Container(
       decoration: BoxDecoration(
@@ -2104,6 +2212,39 @@ class _WebLineItemsTable extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Table Title / Line if required
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.edit_note_outlined, size: 18, color: AppTheme.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _titleController,
+                    decoration: InputDecoration(
+                      hintText: 'Line if required (e.g. Scope of Work, Deliverables)',
+                      hintStyle: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.muted.withOpacity(0.7),
+                      ),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                    ),
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    onChanged: (v) => widget.onTableLabelChanged?.call(v.trim()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           // Table Header
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -2680,7 +2821,7 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                   child: TextField(
                     controller: _titleController,
                     decoration: InputDecoration(
-                      hintText: 'Table title / section header (optional, e.g. Scope of Work, Phase #${widget.tableIndex})',
+                      hintText: 'Line if required (e.g. Scope of Work, Deliverables, Phase #${widget.tableIndex})',
                       hintStyle: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
@@ -3153,7 +3294,7 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                     TextField(
                       controller: _titleController,
                       decoration: InputDecoration(
-                        hintText: 'Table title if required (e.g. Scope, Phase #${widget.tableIndex})',
+                        hintText: 'Line if required (e.g. Scope, Phase #${widget.tableIndex})',
                         hintStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.muted.withOpacity(0.7)),
                         border: InputBorder.none,
                         isDense: true,

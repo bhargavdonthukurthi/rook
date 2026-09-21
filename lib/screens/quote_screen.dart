@@ -542,6 +542,10 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   LineItemsSection(
                     currencySymbol: _org?.currency ?? '₹',
                     isCustomTable: _quote.isCustomTable,
+                    standardTableLabel: (_quote.metaJson['table_label'] ?? '') as String,
+                    onStandardTableLabelChanged: (val) => setState(() {
+                      _quote.metaJson = {..._quote.metaJson, 'table_label': val};
+                    }),
                     onModeChanged: (val) => setState(() {
                       _quote.isCustomTable = val;
                       if (val) _quote.customTable ??= CustomTable.defaultTable();

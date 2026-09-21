@@ -33,6 +33,7 @@ class PdfService {
       shippingCharges: q.shippingCharges,
       adjustment: q.adjustment,
       roundOff: q.roundOff,
+      standardTableLabel: (q.metaJson['table_label'] ?? '') as String,
     );
   }
 
@@ -61,6 +62,7 @@ class PdfService {
       retentionPercent: inv.retentionPercent,
       retentionAmount: inv.retentionAmount,
       retentionReleaseDate: inv.retentionReleaseDate,
+      standardTableLabel: (inv.metaJson['table_label'] ?? '') as String,
     );
   }
 
@@ -357,6 +359,7 @@ class PdfService {
     double retentionPercent = 0,
     double retentionAmount = 0,
     DateTime? retentionReleaseDate,
+    String standardTableLabel = '',
   }) async {
     final doc = pw.Document();
     
@@ -580,6 +583,7 @@ class PdfService {
           shippingCharges: shippingCharges,
           adjustment: adjustment,
           roundOff: roundOff,
+          standardTableLabel: standardTableLabel,
         ),
         pw.SizedBox(height: 15),
 
@@ -1551,6 +1555,7 @@ class PdfService {
     double shippingCharges = 0,
     double adjustment = 0,
     double roundOff = 0,
+    String standardTableLabel = '',
   }) {
     final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
     if (isCustomTable && customTable != null) {
@@ -2030,6 +2035,10 @@ class PdfService {
     }
 
     return [
+      if (standardTableLabel.trim().isNotEmpty) ...[
+        pw.Text(standardTableLabel.trim(), style: pw.TextStyle(font: fontBold, fontSize: 11)),
+        pw.SizedBox(height: 6),
+      ],
       tableWidget,
       pw.SizedBox(height: 10),
       pw.Row(

@@ -640,6 +640,10 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                   LineItemsSection(
                     currencySymbol: _org?.currency ?? '₹',
                     isCustomTable: _inv.isCustomTable,
+                    standardTableLabel: (_inv.metaJson['table_label'] ?? '') as String,
+                    onStandardTableLabelChanged: (val) => setState(() {
+                      _inv.metaJson = {..._inv.metaJson, 'table_label': val};
+                    }),
                     onModeChanged: (val) => setState(() {
                       _inv.isCustomTable = val;
                       if (val) _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true);
