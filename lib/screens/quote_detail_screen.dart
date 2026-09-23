@@ -64,29 +64,8 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
     try {
       await Database.updateDocumentStatus(_doc.id!, s);
       setState(() {
-        _doc = Document(
-          id: _doc.id,
-          orgId: _doc.orgId,
-          projectId: _doc.projectId,
-          clientId: _doc.clientId,
-          kind: _doc.kind,
-          reference: _doc.reference,
-          clientName: _doc.clientName,
-          clientEmail: _doc.clientEmail,
-          clientAddress: _doc.clientAddress,
-          status: s,
-          issueDate: _doc.issueDate,
-          dueDate: _doc.dueDate,
-          notes: _doc.notes,
-          taxPercent: _doc.taxPercent,
-          items: _doc.items,
-          total: _doc.total,
-          balanceDue: _doc.balanceDue,
-          storageKey: _doc.storageKey,
-          createdByUserId: _doc.createdByUserId,
-          createdAt: _doc.createdAt,
-          updatedAt: DateTime.now(),
-        );
+        _doc.status = s;
+        _doc.updatedAt = DateTime.now();
         _didChange = true;
       });
       if (mounted) showSnack(context, 'Status → ${s.label}');
@@ -98,45 +77,49 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   }
 
   Future<void> _convertToInvoice() async {
-    final draftInvoice = Document(
-      orgId: _doc.orgId,
-      clientId: _doc.clientId,
-      projectId: _doc.projectId,
-      kind: 'invoice',
-      reference: 'INV-${_doc.reference.replaceAll(RegExp(r'[^0-9]'), '')}-${DateTime.now().millisecondsSinceEpoch % 1000}',
-      clientName: _doc.clientName,
-      clientEmail: _doc.clientEmail,
-      clientAddress: _doc.clientAddress,
-      project: _doc.project,
-      notes: _doc.notes,
-      items: List.from(_doc.items),
-      taxPercent: _doc.taxPercent,
-      retentionPercent: 0,
-      retentionAmount: 0,
-      status: DocumentStatus.draft,
-      bankDetails: _doc.bankDetails,
-    );
-
-    if (!mounted) return;
-    final saved = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => InvoiceFormScreen(doc: draftInvoice),
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Convert Quote to Invoice'),
+        content: const Text(
+          'This will generate an official invoice from this approved quote and mark it ready for billing.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Convert'),
+          ),
+        ],
       ),
     );
 
-    if (saved == true) {
-      await _changeStatus(DocumentStatus.approved);
-      if (mounted) showSnack(context, 'Quote converted to Invoice & approved!');
+    if (ok == true && _doc.id != null) {
+      try {
+        final res = await Database.convertQuoteToInvoice(_doc.id!);
+        final inv = Document.fromRow(Map<String, dynamic>.from(res['invoice'] as Map));
+        _doc.status = DocumentStatus.approved;
+        if (mounted) {
+          showSnack(context, 'Quote converted to Invoice & approved!');
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => InvoiceFormScreen(doc: inv)),
+          );
+        }
+      } catch (e) {
+        if (mounted) showSnack(context, 'Error: $e');
+      }
     }
   }
 
   Future<void> _createProject() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Convert to Project Profile?'),
-        content: Text('Create a project named "${_doc.project.isNotEmpty ? _doc.project : '${_doc.clientName} Project'}" with a contract value of \$${_doc.total.toStringAsFixed(2)}?'),
+      builder: (context) => AlertDialog(
+        title: const Text('Create Project from Quote'),
+        content: const Text(
+          'This will initialize a new tracked Project from this quotation details.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           ElevatedButton(
@@ -174,18 +157,36 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
           icon: const Icon(Icons.arrow_back, size: 20),
           onPressed: () => Navigator.pop(context, _didChange),
         ),
-        title: Row(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              _doc.reference,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.text,
-              ),
+            Row(
+              children: [
+                Text(
+                  _doc.reference,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.text,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                StatusBadge(status: _doc.status),
+              ],
             ),
-            const SizedBox(width: 12),
-            StatusBadge(status: _doc.status),
+            if (_doc.subject.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                _doc.subject,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.muted,
+                  fontWeight: FontWeight.w500,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
           ],
         ),
       ),

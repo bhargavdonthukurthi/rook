@@ -57,7 +57,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _storageKey = doc.storageKey;
       _status = doc.status;
     } else {
-      _quote = Quote();
+      _quote = Quote(showSubtotal: false);
       _status = DocumentStatus.draft;
     }
     
@@ -169,8 +169,11 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         project: _project.text.trim(),
         pdfLayout: _quote.pdfLayout,
         bankDetails: _quote.bankDetails,
+        showSubtotal: _quote.showSubtotal,
         metaJson: {
           ...?widget.doc?.metaJson,
+          'subject': _subject.text.trim(),
+          'show_subtotal': _quote.showSubtotal,
           'table_label': _quote.tableLabel,
         },
         isCustomTable: _quote.isCustomTable,
@@ -188,10 +191,13 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _quote.subject = _subject.text.trim();
       final doc = _buildDoc();
       if (_existingId != null) {
-        await Database.updateDocument(doc);
+        final updated = await Database.updateDocument(doc);
+        _existingId = updated.id;
+        _storageKey = updated.storageKey;
       } else {
         final saved = await Database.createDocument(doc);
         _existingId = saved.id;
+        _storageKey = saved.storageKey;
       }
       _didSave = true;
       if (mounted) showSnack(context, 'Quote saved');
@@ -219,10 +225,13 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       
       final doc = _buildDoc();
       if (_existingId != null) {
-        await Database.updateDocument(doc);
+        final updated = await Database.updateDocument(doc);
+        _existingId = updated.id;
+        _storageKey = updated.storageKey;
       } else {
         final saved = await Database.createDocument(doc);
         _existingId = saved.id;
+        _storageKey = saved.storageKey;
       }
       _didSave = true;
       if (!mounted) return;
@@ -552,7 +561,10 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                     }),
                     onModeChanged: (val) => setState(() {
                       _quote.isCustomTable = val;
-                      if (val) _quote.customTable ??= CustomTable.defaultTable();
+                      if (val) {
+                        _quote.customTable ??= CustomTable.defaultTable();
+                        _quote.customTable!.showSubtotal = _quote.showSubtotal;
+                      }
                     }),
                     getAllTables: () => [
                       _quote.customTable ??= CustomTable.defaultTable(),
@@ -593,6 +605,13 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                     tax: _quote.tax,
                     total: _quote.total,
                     taxPercent: _quote.taxPercent,
+                    showSubtotal: _quote.showSubtotal,
+                    onShowSubtotalChanged: (val) => setState(() {
+                      _quote.showSubtotal = val;
+                      if (_quote.customTable != null) {
+                        _quote.customTable!.showSubtotal = val;
+                      }
+                    }),
                     busy: _busy,
                     onGenerate: _generate,
                     currencySymbol: _org?.currency ?? '₹',
