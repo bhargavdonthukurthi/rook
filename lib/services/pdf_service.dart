@@ -34,6 +34,7 @@ class PdfService {
       adjustment: q.adjustment,
       roundOff: q.roundOff,
       standardTableLabel: q.tableLabel,
+      showSubtotal: q.showSubtotal,
     );
   }
 
@@ -360,6 +361,7 @@ class PdfService {
     double retentionAmount = 0,
     DateTime? retentionReleaseDate,
     String standardTableLabel = '',
+    bool showSubtotal = true,
   }) async {
     final doc = pw.Document();
     
@@ -584,6 +586,7 @@ class PdfService {
           adjustment: adjustment,
           roundOff: roundOff,
           standardTableLabel: standardTableLabel,
+          showSubtotal: showSubtotal,
         ),
         pw.SizedBox(height: 15),
 
@@ -1556,6 +1559,7 @@ class PdfService {
     double adjustment = 0,
     double roundOff = 0,
     String standardTableLabel = '',
+    bool showSubtotal = true,
   }) {
     final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
     if (isCustomTable && customTable != null) {
@@ -1727,7 +1731,7 @@ class PdfService {
             font: font,
             fontBold: fontBold,
             isInvoice: isInvoice,
-            includeSubtotalRow: currentTable.showSubtotal,
+            includeSubtotalRow: showSubtotal && currentTable.showSubtotal,
             discountValue: discountValue,
             discountIsPercent: discountIsPercent,
             discountAmount: discountAmount,
@@ -1735,7 +1739,7 @@ class PdfService {
             adjustment: adjustment,
             roundOff: roundOff,
           );
-        } else if (currentTable.showSubtotal) {
+        } else if (showSubtotal && currentTable.showSubtotal) {
           summaryRows = [
             _makeSummaryRow(
               label: 'Subtotal',
@@ -1878,7 +1882,7 @@ class PdfService {
       font: font,
       fontBold: fontBold,
       isInvoice: isInvoice,
-      includeSubtotalRow: true,
+      includeSubtotalRow: showSubtotal,
       discountValue: discountValue,
       discountIsPercent: discountIsPercent,
       discountAmount: discountAmount,

@@ -170,8 +170,9 @@ class Database {
       'adjustment': value.adjustment,
       'round_off': value.roundOff,
       'meta_json': {
-        'subject': value.subject,
         ...value.metaJson,
+        'subject': value.subject,
+        'show_subtotal': value.showSubtotal,
       },
     };
   }

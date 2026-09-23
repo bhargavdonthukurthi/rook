@@ -560,9 +560,23 @@ class _QuoteRow extends StatelessWidget {
         ),
         Expanded(
           flex: 3,
-          child: Text(doc.clientName,
-              style: const TextStyle(fontSize: 13),
-              overflow: TextOverflow.ellipsis),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                doc.clientName,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (doc.subject.isNotEmpty)
+                Text(
+                  doc.subject,
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
         ),
         Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: StatusBadge(status: doc.status))),
         Expanded(
@@ -589,7 +603,7 @@ class _QuoteListTile extends StatelessWidget {
     return EntityListTile(
       leadingIcon: Icons.request_quote_outlined,
       title: doc.reference.isEmpty ? '—' : doc.reference,
-      subtitle: '${doc.clientName} · ${dateFmt.format(doc.issueDate)}',
+      subtitle: '${doc.clientName}${doc.subject.isNotEmpty ? " · ${doc.subject}" : ""} · ${dateFmt.format(doc.issueDate)}',
       onTap: onTap,
       trailing: Column(
         crossAxisAlignment: CrossAxisAlignment.end,

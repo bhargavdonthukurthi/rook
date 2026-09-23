@@ -150,6 +150,7 @@ class Quote {
   double shippingCharges;
   double adjustment;
   double roundOff;
+  bool showSubtotal;
 
   Quote({
     this.projectId,
@@ -161,6 +162,7 @@ class Quote {
     this.isCustomTable = false, this.customTable, this.additionalTables,
     this.discountValue = 0, this.discountIsPercent = true, this.shippingCharges = 0,
     this.adjustment = 0, this.roundOff = 0,
+    this.showSubtotal = false,
   }) : items = items ?? [LineItem()];
 
   double get subtotal {
@@ -644,6 +646,7 @@ class Document {
   double shippingCharges;
   double adjustment;
   double roundOff;
+  bool showSubtotal;
 
   Document({
     this.id,
@@ -685,6 +688,7 @@ class Document {
     this.shippingCharges = 0,
     this.adjustment = 0,
     this.roundOff = 0,
+    this.showSubtotal = true,
   })  : issueDate = issueDate ?? DateTime.now(),
         items = items ?? [],
         createdAt = createdAt ?? DateTime.now(),
@@ -787,13 +791,19 @@ class Document {
     } else if (rawMeta is Map) {
       meta = Map<String, dynamic>.from(rawMeta);
     }
-    final subject = (meta['subject'] ?? r['subject'] ?? '') as String;
+    final rawKind = (r['kind'] ?? 'invoice') as String;
+    final showSubtotal = meta['show_subtotal'] == null
+        ? (rawKind == 'quote' ? false : true)
+        : (meta['show_subtotal'] == true || meta['show_subtotal'] == 1);
+    final subject = (r['subject'] != null && (r['subject'] as String).isNotEmpty)
+        ? (r['subject'] as String)
+        : ((meta['subject'] ?? '') as String);
     return Document(
       id: parseIntOrNull(r['id']),
       orgId: parseIntOrNull(r['org_id']) ?? 0,
       clientId: parseIntOrNull(r['client_id']),
       projectId: parseIntOrNull(r['project_id']),
-      kind: (r['kind'] ?? 'invoice') as String,
+      kind: rawKind,
       reference: (r['reference'] ?? '') as String,
       clientName: (r['recipient'] ?? '') as String,
       clientEmail: (r['client_email'] ?? '') as String,
@@ -823,6 +833,7 @@ class Document {
       pdfLayout: (r['pdf_layout'] ?? 'letterhead') as String,
       subject: subject,
       metaJson: meta,
+      showSubtotal: showSubtotal,
       retentionPercent: (r['retention_percent'] as num?)?.toDouble() ?? 0,
       retentionAmount: (r['retention_amount'] as num?)?.toDouble() ?? 0,
       retentionReleaseDate: DateTime.tryParse(r['retention_release_date']?.toString() ?? ''),
@@ -879,6 +890,7 @@ class Document {
         bankDetails: bankDetails,
         pdfLayout: pdfLayout,
         subject: subject,
+        showSubtotal: showSubtotal,
         tableLabel: (metaJson['table_label'] as String?) ?? '',
         isCustomTable: isCustomTable,
         customTable: customTable,

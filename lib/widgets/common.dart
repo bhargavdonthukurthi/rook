@@ -531,6 +531,8 @@ class TotalsPanel extends StatelessWidget {
   final ValueChanged<String>? onAdjustmentChanged;
   final TextEditingController? roundOffController;
   final ValueChanged<String>? onRoundOffChanged;
+  final bool showSubtotal;
+  final ValueChanged<bool>? onShowSubtotalChanged;
 
   const TotalsPanel({
     super.key,
@@ -558,6 +560,8 @@ class TotalsPanel extends StatelessWidget {
     this.onAdjustmentChanged,
     this.roundOffController,
     this.onRoundOffChanged,
+    this.showSubtotal = true,
+    this.onShowSubtotalChanged,
   });
 
   @override
@@ -565,9 +569,35 @@ class TotalsPanel extends StatelessWidget {
     final money = NumberFormat.currency(symbol: currencySymbol);
     return SectionCard(
       title: 'Summary',
+      trailing: onShowSubtotalChanged != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Show Subtotal',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: showSubtotal ? AppTheme.text : AppTheme.muted,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  height: 24,
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: Switch(
+                      value: showSubtotal,
+                      onChanged: onShowSubtotalChanged,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : null,
       child: Column(
         children: [
-          _row('Subtotal', money.format(subtotal)),
+          if (showSubtotal) _row('Subtotal', money.format(subtotal)),
           if (discountController != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
