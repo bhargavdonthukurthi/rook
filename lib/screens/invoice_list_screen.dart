@@ -83,7 +83,8 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
       list = list
           .where((d) =>
               d.reference.toLowerCase().contains(q) ||
-              d.clientName.toLowerCase().contains(q))
+              d.clientName.toLowerCase().contains(q) ||
+              d.clientDisplayName.toLowerCase().contains(q))
           .toList();
     }
     _filtered = list;
@@ -569,7 +570,7 @@ class _InvoiceRow extends StatelessWidget {
         ),
           Expanded(
             flex: 3,
-            child: Text(doc.clientName,
+            child: Text(doc.clientDisplayName,
                 style: const TextStyle(fontSize: 13),
                 overflow: TextOverflow.ellipsis),
           ),
@@ -624,7 +625,7 @@ class _InvoiceListTile extends StatelessWidget {
     return EntityListTile(
       leadingIcon: Icons.receipt_long_outlined,
       title: doc.reference.isEmpty ? '—' : doc.reference,
-      subtitle: '${doc.clientName} · ${dateFmt.format(doc.issueDate)}',
+      subtitle: '${doc.clientDisplayName} · ${dateFmt.format(doc.issueDate)}',
       onTap: onTap,
       trailing: Column(
         crossAxisAlignment: CrossAxisAlignment.end,

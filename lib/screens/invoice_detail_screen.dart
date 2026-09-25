@@ -88,7 +88,12 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
     try {
       final org = await Database.getOrganization() ?? Organization();
-      return await PdfService.invoice(org, _doc.toInvoice());
+      return await PdfService.invoice(
+        org,
+        _doc.toInvoice(),
+        subject: _doc.subject,
+        showSubtotal: _doc.showSubtotal,
+      );
     } catch (e, st) {
       debugPrint('[PDF Error] _buildPdf failed: $e\n$st');
       rethrow;
@@ -183,27 +188,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     try {
       await Database.updateDocumentStatus(_doc.id!, s);
       setState(() {
-        _doc = Document(
-          id: _doc.id,
-          orgId: _doc.orgId,
-          kind: _doc.kind,
-          reference: _doc.reference,
-          clientName: _doc.clientName,
-          clientEmail: _doc.clientEmail,
-          clientAddress: _doc.clientAddress,
-          status: s,
-          issueDate: _doc.issueDate,
-          dueDate: _doc.dueDate,
-          notes: _doc.notes,
-          taxPercent: _doc.taxPercent,
-          items: _doc.items,
-          total: _doc.total,
-          balanceDue: _doc.balanceDue,
-          storageKey: _doc.storageKey,
-          createdByUserId: _doc.createdByUserId,
-          createdAt: _doc.createdAt,
-          updatedAt: DateTime.now(),
-        );
+        _doc.status = s;
+        _doc.updatedAt = DateTime.now();
         _didChange = true;
       });
       if (mounted) showSnack(context, 'Status → ${s.label}');
@@ -499,7 +485,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                         if (_doc.dueDate != null)
                           _Field('Due date', dateFmt.format(_doc.dueDate!),
                               valueColor: _isOverdue ? const Color(0xFFDC2626) : null),
-                        _Field('Client', _doc.clientName),
+                        _Field('Client', _doc.clientDisplayName != _doc.clientName ? '${_doc.clientDisplayName} (${_doc.clientName})' : _doc.clientName),
                         if (_doc.clientEmail.isNotEmpty)
                           _Field('Email', _doc.clientEmail),
                         if (_doc.clientAddress.isNotEmpty)

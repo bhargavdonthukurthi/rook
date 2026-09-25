@@ -37,7 +37,8 @@ CURRENT_SCHEMA = [
         id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL, email TEXT,
         phone TEXT NOT NULL DEFAULT '', role TEXT, department TEXT, salary REAL, joining_date TEXT,
         status TEXT DEFAULT 'Active', date_of_birth TEXT, nationality TEXT, national_id TEXT,
-        passport_number TEXT, passport_expiry TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        passport_number TEXT, passport_expiry TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )''',
     '''CREATE TABLE IF NOT EXISTS clients (
@@ -242,5 +243,11 @@ async def migrate(db: TursoPipelineClient) -> None:
             except Exception:
                 pass
         await db.execute("INSERT INTO schema_migrations (version) VALUES (9)")
+    if 10 not in versions:
+        try:
+            await db.execute("ALTER TABLE employees ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'")
+        except Exception:
+            pass
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (10)")
 
 

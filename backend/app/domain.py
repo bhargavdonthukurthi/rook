@@ -308,15 +308,16 @@ async def list_employees(db: TursoPipelineClient, org_id: int) -> list[dict[str,
 
 async def save_employee(db: TursoPipelineClient, org_id: int, payload: EmployeePayload, employee_id: int | None = None) -> dict[str, Any]:
     values = [payload.name, payload.email, payload.phone, payload.role, payload.department, payload.salary, payload.joining_date,
-              payload.status, payload.date_of_birth, payload.nationality, payload.national_id, payload.passport_number, payload.passport_expiry]
+              payload.status, payload.date_of_birth, payload.nationality, payload.national_id, payload.passport_number, payload.passport_expiry,
+              json.dumps(payload.meta_json)]
     if employee_id is None:
         result = await db.execute('''INSERT INTO employees (org_id, name, email, phone, role, department, salary, joining_date,
-            status, date_of_birth, nationality, national_id, passport_number, passport_expiry)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
+            status, date_of_birth, nationality, national_id, passport_number, passport_expiry, meta_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
         employee_id = result.last_insert_id
     else:
         await db.execute('''UPDATE employees SET name=?, email=?, phone=?, role=?, department=?, salary=?, joining_date=?, status=?,
-            date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?, updated_at=datetime('now')
+            date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?, meta_json=?, updated_at=datetime('now')
             WHERE org_id = ? AND id = ?''', [*values, org_id, employee_id])
     return (await verify_child(db, org_id, "employees", int(employee_id)))
 

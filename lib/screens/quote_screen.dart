@@ -30,6 +30,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   late final TextEditingController _clientName;
   late final TextEditingController _clientEmail;
   late final TextEditingController _clientAddr;
+  late final TextEditingController _salutation;
   late final TextEditingController _subject;
   late final TextEditingController _notes;
   late final TextEditingController _paymentTerms;
@@ -65,6 +66,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     _clientName = TextEditingController(text: _quote.clientName);
     _clientEmail = TextEditingController(text: _quote.clientEmail);
     _clientAddr = TextEditingController(text: _quote.clientAddress);
+    _salutation = TextEditingController(text: _quote.salutation);
     _subject = TextEditingController(text: _quote.subject);
     _notes = TextEditingController(text: _quote.notes);
     _paymentTerms = TextEditingController(text: _quote.paymentTerms);
@@ -138,6 +140,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     _clientName.dispose();
     _clientEmail.dispose();
     _clientAddr.dispose();
+    _salutation.dispose();
     _subject.dispose();
     _notes.dispose();
     _paymentTerms.dispose();
@@ -157,6 +160,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         clientEmail: _clientEmail.text.trim(),
         clientAddress: _clientAddr.text.trim(),
         subject: _subject.text.trim(),
+        salutation: _salutation.text.trim(),
         status: _status,
         issueDate: widget.doc?.issueDate ?? DateTime.now(),
         notes: _notes.text.trim(),
@@ -172,7 +176,9 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         showSubtotal: _quote.showSubtotal,
         metaJson: {
           ...?widget.doc?.metaJson,
+          if (_selectedClient != null) 'client_display_name': _selectedClient!.displayName,
           'subject': _subject.text.trim(),
+          'salutation': _salutation.text.trim(),
           'show_subtotal': _quote.showSubtotal,
           'table_label': _quote.tableLabel,
         },
@@ -216,6 +222,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     setState(() => _busy = true);
     try {
       _quote.subject = _subject.text.trim();
+      _quote.salutation = _salutation.text.trim();
       final org = await Database.getOrganization() ?? Organization();
       final bytes = await PdfService.quote(org, _quote);
       final ref = _number.text.trim().isEmpty
@@ -266,6 +273,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   Future<void> _previewPdf() async {
     setState(() => _busy = true);
     try {
+      _quote.subject = _subject.text.trim();
+      _quote.salutation = _salutation.text.trim();
       final org = await Database.getOrganization() ?? Organization();
       final bytes = await PdfService.quote(org, _quote);
       if (!mounted) return;
@@ -441,7 +450,9 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                             ..._clients.map((c) => DropdownMenuItem<Client?>(
                                   value: c,
                                   child: Text(
-                                    '${c.name} (${c.contactName})',
+                                    c.hasCustomDisplayName
+                                        ? '${c.displayName} (${c.name})'
+                                        : '${c.displayName} (${c.contactName})',
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 )),
@@ -453,6 +464,10 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                                 _clientName.text = c.name;
                                 _clientEmail.text = c.email;
                                 _clientAddr.text = c.address;
+                                if (c.salutation.isNotEmpty) {
+                                  _salutation.text = c.salutation;
+                                  _quote.salutation = c.salutation;
+                                }
                                 _quote.clientName = c.name;
                                 _quote.clientEmail = c.email;
                                 _quote.clientAddress = c.address;
@@ -483,6 +498,13 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 12),
+                        TField(
+                          label: 'Salutation / Attention (e.g. The Manager)',
+                          controller: _salutation,
+                          hint: 'e.g. The Manager, Managing Director, Attn: Project Head',
+                          onChanged: (v) => _quote.salutation = v,
                         ),
                         const SizedBox(height: 12),
                         TField(

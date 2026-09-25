@@ -396,9 +396,15 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
           controller: _controllers[colIndex],
           keyboardType: isNumeric
               ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.text,
-          maxLines: header.toLowerCase().contains('desc') ? 3 : 1,
-          minLines: 1,
+              : TextInputType.multiline,
+          maxLines: isNumeric ? 1 : null,
+          minLines: isNumeric
+              ? 1
+              : (header.toLowerCase().contains('desc') ||
+                      header.toLowerCase().contains('scope') ||
+                      header.toLowerCase().contains('item')
+                  ? 2
+                  : 1),
           decoration: InputDecoration(
             hintText: 'Enter $header',
             isDense: true,

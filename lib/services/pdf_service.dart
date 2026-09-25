@@ -15,7 +15,8 @@ class PdfService {
         : 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}';
     return _businessDoc(
       org: org, title: 'QUOTATION', reference: ref, issueDate: DateTime.now(),
-      recipientTitle: 'Client',
+      recipientTitle: 'To,',
+      salutation: q.salutation,
       recipientName: q.clientName, recipientEmail: q.clientEmail,
       recipientAddress: q.clientAddress,
       subject: q.subject,
@@ -38,14 +39,19 @@ class PdfService {
     );
   }
 
-  static Future<Uint8List> invoice(Organization org, Invoice inv) {
+  static Future<Uint8List> invoice(
+    Organization org,
+    Invoice inv, {
+    String subject = '',
+    bool? showSubtotal,
+  }) {
     return _businessDoc(
       org: org, title: 'INVOICE', reference: inv.invoiceNumber,
       issueDate: inv.issueDate, dueDate: inv.dueDate,
       recipientTitle: 'To',
       recipientName: inv.clientName, recipientEmail: inv.clientEmail,
       recipientAddress: inv.clientAddress,
-      subject: '',
+      subject: subject,
       items: inv.items, subtotal: inv.subtotal, tax: inv.tax,
       taxPercent: inv.taxPercent, total: inv.total, notes: inv.notes,
       project: inv.project, paymentTerms: inv.paymentTerms,
@@ -64,6 +70,7 @@ class PdfService {
       retentionAmount: inv.retentionAmount,
       retentionReleaseDate: inv.retentionReleaseDate,
       standardTableLabel: inv.tableLabel,
+      showSubtotal: showSubtotal ?? true,
     );
   }
 
@@ -336,6 +343,7 @@ class PdfService {
     required String recipientName,
     required String recipientEmail,
     required String recipientAddress,
+    String salutation = '',
     String subject = '',
     required List<LineItem> items,
     required double subtotal,
@@ -524,10 +532,19 @@ class PdfService {
 
         // --- Client details block ---
         pw.Text(
-          '$recipientTitle:',
+          recipientTitle.endsWith(':') || recipientTitle.endsWith(',')
+              ? recipientTitle
+              : '$recipientTitle:',
           style: pw.TextStyle(font: font, fontSize: 11),
         ),
-        pw.SizedBox(height: 5),
+        if (salutation.isNotEmpty) ...[
+          pw.SizedBox(height: 3),
+          pw.Text(
+            _safeText(salutation),
+            style: pw.TextStyle(font: fontBold, fontSize: 11),
+          ),
+        ],
+        pw.SizedBox(height: 3),
         pw.Text(
           _safeText(recipientName),
           style: pw.TextStyle(font: fontBold, fontSize: 11),
@@ -1343,6 +1360,9 @@ class PdfService {
     double adjustment = 0,
     double roundOff = 0,
   }) {
+    if (!includeSubtotalRow) {
+      return const [];
+    }
     final lines = <({String label, double val, bool isNegative, String extraText})>[];
 
     if (includeSubtotalRow) {
@@ -1480,6 +1500,7 @@ class PdfService {
       adjustment: adjustment,
       roundOff: roundOff,
     );
+    if (lines.isEmpty) return pw.SizedBox();
     final lastIdx = lines.length - 1;
     return pw.Container(
       width: 240,
@@ -2044,14 +2065,16 @@ class PdfService {
         pw.SizedBox(height: 6),
       ],
       tableWidget,
-      pw.SizedBox(height: 10),
-      pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Expanded(child: pw.SizedBox()),
-          summaryBox,
-        ],
-      ),
+      if (showSubtotal) ...[
+        pw.SizedBox(height: 10),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Expanded(child: pw.SizedBox()),
+            summaryBox,
+          ],
+        ),
+      ],
     ];
   }
 

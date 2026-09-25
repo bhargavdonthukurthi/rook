@@ -98,7 +98,8 @@ class _QuoteListScreenState extends State<QuoteListScreen> {
       list = list
           .where((d) =>
               d.reference.toLowerCase().contains(q) ||
-              d.clientName.toLowerCase().contains(q))
+              d.clientName.toLowerCase().contains(q) ||
+              d.clientDisplayName.toLowerCase().contains(q))
           .toList();
     }
     _filtered = list;
@@ -565,7 +566,7 @@ class _QuoteRow extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                doc.clientName,
+                doc.clientDisplayName,
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -603,7 +604,7 @@ class _QuoteListTile extends StatelessWidget {
     return EntityListTile(
       leadingIcon: Icons.request_quote_outlined,
       title: doc.reference.isEmpty ? '—' : doc.reference,
-      subtitle: '${doc.clientName}${doc.subject.isNotEmpty ? " · ${doc.subject}" : ""} · ${dateFmt.format(doc.issueDate)}',
+      subtitle: '${doc.clientDisplayName}${doc.subject.isNotEmpty ? " · ${doc.subject}" : ""} · ${dateFmt.format(doc.issueDate)}',
       onTap: onTap,
       trailing: Column(
         crossAxisAlignment: CrossAxisAlignment.end,

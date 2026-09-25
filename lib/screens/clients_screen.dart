@@ -92,7 +92,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
               final items = _search.isEmpty
                   ? all
                   : all.where((c) {
-                      return c.name.toLowerCase().contains(_search) ||
+                      return c.displayName.toLowerCase().contains(_search) ||
+                          c.name.toLowerCase().contains(_search) ||
                           c.contactName.toLowerCase().contains(_search) ||
                           c.email.toLowerCase().contains(_search) ||
                           c.industry.toLowerCase().contains(_search);
@@ -163,7 +164,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
         final items = _search.isEmpty
             ? all
             : all.where((c) {
-                return c.name.toLowerCase().contains(_search) ||
+                return c.displayName.toLowerCase().contains(_search) ||
+                    c.name.toLowerCase().contains(_search) ||
                     c.contactName.toLowerCase().contains(_search) ||
                     c.email.toLowerCase().contains(_search) ||
                     c.industry.toLowerCase().contains(_search);
@@ -241,18 +243,21 @@ class _ClientsScreenState extends State<ClientsScreen> {
                             separatorBuilder: (_, __) => entityListDivider(),
                             itemBuilder: (context, index) {
                               final client = items[index];
-                              final initials = client.name.isNotEmpty
-                                  ? (client.name.trim().split(' ').length > 1
-                                      ? '${client.name.trim().split(' ')[0][0]}${client.name.trim().split(' ')[1][0]}'.toUpperCase()
-                                      : client.name.substring(0, client.name.length >= 2 ? 2 : 1).toUpperCase())
+                              final display = client.displayName;
+                              final initials = display.isNotEmpty
+                                  ? (display.trim().split(' ').length > 1
+                                      ? '${display.trim().split(' ')[0][0]}${display.trim().split(' ')[1][0]}'.toUpperCase()
+                                      : display.substring(0, display.length >= 2 ? 2 : 1).toUpperCase())
                                   : 'CL';
 
                               return EntityListTile(
                                 avatarText: initials,
-                                title: client.name,
-                                subtitle: client.contactName.isNotEmpty
-                                    ? '${client.contactName} • ${client.phone.isNotEmpty ? client.phone : client.email}'
-                                    : (client.phone.isNotEmpty ? client.phone : client.email),
+                                title: client.displayName,
+                                subtitle: client.hasCustomDisplayName
+                                    ? '${client.name} • ${client.contactName.isNotEmpty ? client.contactName : (client.phone.isNotEmpty ? client.phone : client.email)}'
+                                    : (client.contactName.isNotEmpty
+                                        ? '${client.contactName} • ${client.phone.isNotEmpty ? client.phone : client.email}'
+                                        : (client.phone.isNotEmpty ? client.phone : client.email)),
                                 trailing: const Icon(Icons.chevron_right_rounded, size: 20, color: Colors.grey),
                                 onTap: () => _viewClient(client),
                               );
@@ -400,7 +405,8 @@ class _ClientCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final letter = client.name.trim().isNotEmpty ? client.name.trim()[0].toUpperCase() : 'C';
+    final display = client.displayName;
+    final letter = display.trim().isNotEmpty ? display.trim()[0].toUpperCase() : 'C';
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -439,14 +445,16 @@ class _ClientCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      client.name,
+                      client.displayName,
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      client.industry.isNotEmpty ? client.industry : 'No Industry Specified',
+                      client.hasCustomDisplayName
+                          ? '${client.name} • ${client.industry.isNotEmpty ? client.industry : "No Industry"}'
+                          : (client.industry.isNotEmpty ? client.industry : 'No Industry Specified'),
                       style: TextStyle(color: AppTheme.muted, fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -624,9 +632,15 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(widget.client.name,
+                  Text(widget.client.displayName,
                       style: Theme.of(context).textTheme.titleMedium,
                       overflow: TextOverflow.ellipsis),
+                  if (widget.client.hasCustomDisplayName) ...[
+                    const SizedBox(height: 2),
+                    Text(widget.client.name,
+                        style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                        overflow: TextOverflow.ellipsis),
+                  ],
                   const SizedBox(height: 4),
                   _StatusChip(widget.client.status),
                 ],
@@ -695,6 +709,11 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _section('Company Info'),
+          if (widget.client.hasCustomDisplayName)
+            _detailRow('Display Name', widget.client.displayName),
+          _detailRow('Legal Name', widget.client.name),
+          if (widget.client.salutation.isNotEmpty)
+            _detailRow('Salutation', widget.client.salutation),
           _detailRow('Industry', widget.client.industry),
           _detailRow('Website', widget.client.website),
           _detailRow('Address', widget.client.address),
@@ -1053,7 +1072,9 @@ class _ClientDialogState extends State<_ClientDialog> {
   late final Client _c;
 
   late final TextEditingController _name;
+  late final TextEditingController _displayName;
   late final TextEditingController _contactName;
+  late final TextEditingController _salutation;
   late final TextEditingController _email;
   late final TextEditingController _phone;
   late final TextEditingController _address;
@@ -1066,7 +1087,9 @@ class _ClientDialogState extends State<_ClientDialog> {
     super.initState();
     _c = widget.existing ?? Client();
     _name = TextEditingController(text: _c.name);
+    _displayName = TextEditingController(text: (_c.metaJson['display_name'] as String?) ?? '');
     _contactName = TextEditingController(text: _c.contactName);
+    _salutation = TextEditingController(text: _c.salutation);
     _email = TextEditingController(text: _c.email);
     _phone = TextEditingController(text: _c.phone);
     _address = TextEditingController(text: _c.address);
@@ -1078,7 +1101,7 @@ class _ClientDialogState extends State<_ClientDialog> {
   @override
   void dispose() {
     for (final c in [
-      _name, _contactName, _email, _phone,
+      _name, _displayName, _contactName, _salutation, _email, _phone,
       _address, _industry, _website, _notes,
     ]) {
       c.dispose();
@@ -1091,6 +1114,8 @@ class _ClientDialogState extends State<_ClientDialog> {
       showSnack(context, 'Client name is required.');
       return;
     }
+    _c.displayName = _displayName.text.trim();
+    _c.salutation = _salutation.text.trim();
     Navigator.pop(context, _c);
   }
 
@@ -1121,9 +1146,17 @@ class _ClientDialogState extends State<_ClientDialog> {
                   children: [
                     _section('Company info'),
                     TField(
-                      label: 'Client / company name *',
+                      label: 'Client / legal company name *',
                       controller: _name,
+                      hint: 'Full legal name (used in official PDFs & contracts)',
                       onChanged: (v) => _c.name = v,
+                    ),
+                    const SizedBox(height: 12),
+                    TField(
+                      label: 'Display name / Short name (optional)',
+                      controller: _displayName,
+                      hint: 'e.g. Aramco (short name for UI, projects, and tables)',
+                      onChanged: (v) => _c.displayName = v,
                     ),
                     const SizedBox(height: 12),
                     Row(children: [
@@ -1161,6 +1194,13 @@ class _ClientDialogState extends State<_ClientDialog> {
                       controller: _contactName,
                       hint: 'Full name of your main point of contact',
                       onChanged: (v) => _c.contactName = v,
+                    ),
+                    const SizedBox(height: 12),
+                    TField(
+                      label: 'Salutation / Designation (for Quotes & Invoices)',
+                      controller: _salutation,
+                      hint: 'e.g. The Manager, Managing Director, Attn: Project Head',
+                      onChanged: (v) => _c.salutation = v,
                     ),
                     const SizedBox(height: 12),
                     Row(children: [
