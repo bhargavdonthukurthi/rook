@@ -84,7 +84,7 @@ class TaxRatePayload(APIModel):
     is_default: bool = False
 
 
-class EmployeePayload(APIModel):
+class EmployeePayload(MetaJsonMixin):
     name: str = Field(min_length=1)
     email: str = ""
     phone: str = ""

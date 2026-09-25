@@ -77,38 +77,50 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   }
 
   Future<void> _convertToInvoice() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Convert Quote to Invoice'),
-        content: const Text(
-          'This will generate an official invoice from this approved quote and mark it ready for billing.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Convert'),
-          ),
-        ],
+    final draftInvoice = Document(
+      orgId: _doc.orgId,
+      clientId: _doc.clientId,
+      projectId: _doc.projectId,
+      kind: 'invoice',
+      reference: 'INV-${_doc.reference.replaceAll(RegExp(r'[^0-9]'), '')}-${DateTime.now().millisecondsSinceEpoch % 1000}',
+      clientName: _doc.clientName,
+      clientEmail: _doc.clientEmail,
+      clientAddress: _doc.clientAddress,
+      project: _doc.project,
+      paymentTerms: _doc.paymentTerms,
+      notes: _doc.notes,
+      items: List.from(_doc.items),
+      taxPercent: _doc.taxPercent,
+      retentionPercent: 0,
+      retentionAmount: 0,
+      status: DocumentStatus.draft,
+      bankDetails: _doc.bankDetails,
+      pdfLayout: _doc.pdfLayout,
+      subject: _doc.subject,
+      salutation: _doc.salutation,
+      showSubtotal: _doc.showSubtotal,
+      metaJson: Map.from(_doc.metaJson),
+      isCustomTable: _doc.isCustomTable,
+      customTable: _doc.customTable,
+      additionalTables: _doc.additionalTables,
+      discountValue: _doc.discountValue,
+      discountIsPercent: _doc.discountIsPercent,
+      shippingCharges: _doc.shippingCharges,
+      adjustment: _doc.adjustment,
+      roundOff: _doc.roundOff,
+    );
+
+    if (!mounted) return;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InvoiceFormScreen(doc: draftInvoice),
       ),
     );
 
-    if (ok == true && _doc.id != null) {
-      try {
-        final res = await Database.convertQuoteToInvoice(_doc.id!);
-        final inv = Document.fromRow(Map<String, dynamic>.from(res['invoice'] as Map));
-        _doc.status = DocumentStatus.approved;
-        if (mounted) {
-          showSnack(context, 'Quote converted to Invoice & approved!');
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => InvoiceFormScreen(doc: inv)),
-          );
-        }
-      } catch (e) {
-        if (mounted) showSnack(context, 'Error: $e');
-      }
+    if (saved == true) {
+      await _changeStatus(DocumentStatus.approved);
+      if (mounted) showSnack(context, 'Quote converted to Invoice & approved!');
     }
   }
 

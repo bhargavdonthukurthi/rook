@@ -25,6 +25,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Project? _activeProject;
   Organization? _org;
   String _search = '';
+  bool _isTableView = false;
 
   @override
   void initState() {
@@ -78,7 +79,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   String _getClientName(int? id) {
     if (id == null) return 'No Client';
     final match = _clients.where((c) => c.id == id);
-    return match.isNotEmpty ? match.first.name : 'Unknown Client';
+    return match.isNotEmpty ? match.first.displayName : 'Unknown Client';
   }
 
   @override
@@ -161,30 +162,89 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             );
           }
 
-          return GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 400,
-              crossAxisSpacing: 18,
-              mainAxisSpacing: 18,
-              mainAxisExtent: 220,
-            ),
-            itemCount: list.length,
-            itemBuilder: (context, i) {
-              final p = list[i];
-              return _ProjectCard(
-                project: p,
-                clientName: _getClientName(p.clientId),
-                currencySymbol: _currency,
-                onTap: () {
-                  setState(() {
-                    _activeProject = p;
-                  });
-                },
-                onDelete: () => _deleteProject(p),
-              );
-            },
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Sub-header with summary and view mode toggle
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '${list.length} ${list.length == 1 ? 'CONTRACT / PROJECT' : 'CONTRACTS / PROJECTS'}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                        color: AppTheme.muted,
+                      ),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _viewModeButton(
+                            icon: Icons.grid_view_rounded,
+                            tooltip: 'Health Cards View',
+                            selected: !_isTableView,
+                            onTap: () => setState(() => _isTableView = false),
+                          ),
+                          Container(width: 1, height: 16, color: AppTheme.border),
+                          _viewModeButton(
+                            icon: Icons.table_rows_rounded,
+                            tooltip: 'Data Table View (High Density)',
+                            selected: _isTableView,
+                            onTap: () => setState(() => _isTableView = true),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              if (_isTableView)
+                _ProjectTableView(
+                  projects: list,
+                  clientLookup: _getClientName,
+                  currencySymbol: _currency,
+                  onSelect: (p) => setState(() => _activeProject = p),
+                  onEdit: _editProject,
+                  onDelete: _deleteProject,
+                )
+              else
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 440,
+                    crossAxisSpacing: 18,
+                    mainAxisSpacing: 18,
+                    mainAxisExtent: 230,
+                  ),
+                  itemCount: list.length,
+                  itemBuilder: (context, i) {
+                    final p = list[i];
+                    return _ProjectCard(
+                      project: p,
+                      clientName: _getClientName(p.clientId),
+                      currencySymbol: _currency,
+                      onTap: () {
+                        setState(() {
+                          _activeProject = p;
+                        });
+                      },
+                      onDelete: () => _deleteProject(p),
+                    );
+                  },
+                ),
+            ],
           );
         },
       ),
@@ -385,6 +445,30 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _viewModeButton({
+    required IconData icon,
+    required String tooltip,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: selected ? AppTheme.subtle : Colors.transparent,
+          child: Icon(
+            icon,
+            size: 16,
+            color: selected ? AppTheme.accent : AppTheme.muted,
+          ),
+        ),
+      ),
     );
   }
 
@@ -783,6 +867,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       clientName: client?.name ?? '',
       clientEmail: client?.email ?? '',
       clientAddress: client?.address ?? '',
+      metaJson: {
+        if (client != null) 'client_display_name': client.displayName,
+      },
       project: p.name,
       notes: 'Billing for milestone: ${m.title}',
       items: [
@@ -830,6 +917,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       clientName: originalInv.clientName,
       clientEmail: originalInv.clientEmail,
       clientAddress: originalInv.clientAddress,
+      metaJson: Map.from(originalInv.metaJson),
       project: originalInv.project,
       notes: 'Claim for release of retention money withheld under Invoice #${originalInv.reference}',
       items: [
@@ -901,10 +989,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 }
 
 // ─────────────────────────────────────────────────────────
-//  Project Visual Card
+//  Project Health Card (Elevated visual card)
 // ─────────────────────────────────────────────────────────
 
-class _ProjectCard extends StatelessWidget {
+class _ProjectCard extends StatefulWidget {
   final Project project;
   final String clientName;
   final VoidCallback onTap;
@@ -920,76 +1008,547 @@ class _ProjectCard extends StatelessWidget {
   });
 
   @override
+  State<_ProjectCard> createState() => _ProjectCardState();
+}
+
+class _ProjectCardState extends State<_ProjectCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Card(
-      color: AppTheme.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: AppTheme.border),
-        borderRadius: BorderRadius.circular(12),
+    final p = widget.project;
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 0);
+    final dateFmt = DateFormat('MMM d, yyyy');
+
+    final isCompleted = p.status.toLowerCase() == 'completed';
+    final isPaused = p.status.toLowerCase() == 'paused';
+    final statusColor = isCompleted
+        ? const Color(0xFF2563EB)
+        : isPaused
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+    final statusBg = isCompleted
+        ? const Color(0xFFEFF6FF)
+        : isPaused
+            ? const Color(0xFFFEF3C7)
+            : const Color(0xFFDCFCE7);
+
+    // Remaining days calculation
+    String? deadlineText;
+    Color? deadlineColor;
+    if (p.endDate != null) {
+      final days = p.endDate!.difference(DateTime.now()).inDays;
+      if (isCompleted) {
+        deadlineText = 'Ended ${dateFmt.format(p.endDate!)}';
+      } else if (days < 0) {
+        deadlineText = 'Overdue by ${-days}d';
+        deadlineColor = Colors.red.shade700;
+      } else if (days == 0) {
+        deadlineText = 'Due Today';
+        deadlineColor = Colors.orange.shade800;
+      } else if (days <= 14) {
+        deadlineText = 'Due in ${days}d';
+        deadlineColor = Colors.amber.shade900;
+      } else {
+        deadlineText = 'Target: ${dateFmt.format(p.endDate!)}';
+      }
+    }
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: _hovered ? AppTheme.accent.withOpacity(0.5) : AppTheme.border,
+            width: _hovered ? 1.4 : 1.0,
+          ),
+          boxShadow: _hovered
+              ? [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 3))]
+              : null,
+        ),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Top Header: Project Name + Status chip + Delete icon
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            p.name,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15.5,
+                              color: AppTheme.text,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Icon(Icons.business_rounded, size: 13, color: AppTheme.muted),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  widget.clientName,
+                                  style: TextStyle(
+                                    color: AppTheme.muted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        p.status.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      icon: Icon(Icons.delete_outline, color: AppTheme.muted, size: 16),
+                      onPressed: widget.onDelete,
+                      tooltip: 'Delete Project',
+                    ),
+                  ],
+                ),
+
+                if (p.tagline.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    p.tagline,
+                    style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+
+                // Metadata Badges (PO Number, Priority)
+                if (p.poNumber.isNotEmpty || (p.priority.isNotEmpty && p.priority != 'Medium')) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (p.poNumber.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.subtle,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Text(
+                            'PO: ${p.poNumber}',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.text),
+                          ),
+                        ),
+                      if (p.priority.isNotEmpty && p.priority != 'Medium')
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: p.priority == 'Urgent' || p.priority == 'High'
+                                ? Colors.red.shade50
+                                : AppTheme.subtle,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: p.priority == 'Urgent' || p.priority == 'High'
+                                  ? Colors.red.shade200
+                                  : AppTheme.border,
+                            ),
+                          ),
+                          child: Text(
+                            '${p.priority} Priority',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: p.priority == 'Urgent' || p.priority == 'High'
+                                  ? Colors.red.shade700
+                                  : AppTheme.muted,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+
+                const Spacer(),
+
+                // Financial metrics + deadline
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.subtle,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Contract Value', style: TextStyle(color: AppTheme.muted, fontSize: 10.5, fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 2),
+                          Text(
+                            numFmt.format(p.contractValue),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: AppTheme.text,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (deadlineText != null)
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text('Timeline', style: TextStyle(color: AppTheme.muted, fontSize: 10.5, fontWeight: FontWeight.w500)),
+                            const SizedBox(height: 2),
+                            Text(
+                              deadlineText,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: deadlineColor ?? AppTheme.text,
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text('Started', style: TextStyle(color: AppTheme.muted, fontSize: 10.5, fontWeight: FontWeight.w500)),
+                            const SizedBox(height: 2),
+                            Text(
+                              dateFmt.format(p.startDate),
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.muted),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+//  Project Data Table (High Density)
+// ─────────────────────────────────────────────────────────
+
+class _ProjectTableView extends StatelessWidget {
+  final List<Project> projects;
+  final String Function(int?) clientLookup;
+  final String currencySymbol;
+  final ValueChanged<Project> onSelect;
+  final ValueChanged<Project> onEdit;
+  final ValueChanged<Project> onDelete;
+
+  const _ProjectTableView({
+    required this.projects,
+    required this.clientLookup,
+    required this.currencySymbol,
+    required this.onSelect,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 0);
+    final dateFmt = DateFormat('MMM d, yyyy');
+
+    return SectionCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: const Row(
+              children: [
+                Expanded(flex: 3, child: _ProjectColHeader('PROJECT & CLIENT')),
+                Expanded(flex: 2, child: _ProjectColHeader('STATUS')),
+                Expanded(flex: 2, child: _ProjectColHeader('TIMELINE')),
+                Expanded(flex: 2, child: _ProjectColHeader('CONTRACT VALUE')),
+                SizedBox(width: 80, child: _ProjectColHeader('ACTIONS', align: TextAlign.right)),
+              ],
+            ),
+          ),
+          for (int i = 0; i < projects.length; i++) ...[
+            _ProjectTableRow(
+              project: projects[i],
+              clientName: clientLookup(projects[i].clientId),
+              currencyFormat: numFmt,
+              dateFormat: dateFmt,
+              onSelect: () => onSelect(projects[i]),
+              onEdit: () => onEdit(projects[i]),
+              onDelete: () => onDelete(projects[i]),
+            ),
+            if (i < projects.length - 1) const Divider(height: 1),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ProjectTableRow extends StatefulWidget {
+  final Project project;
+  final String clientName;
+  final NumberFormat currencyFormat;
+  final DateFormat dateFormat;
+  final VoidCallback onSelect;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  const _ProjectTableRow({
+    required this.project,
+    required this.clientName,
+    required this.currencyFormat,
+    required this.dateFormat,
+    required this.onSelect,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  State<_ProjectTableRow> createState() => _ProjectTableRowState();
+}
+
+class _ProjectTableRowState extends State<_ProjectTableRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.project;
+    final isCompleted = p.status.toLowerCase() == 'completed';
+    final isPaused = p.status.toLowerCase() == 'paused';
+    final statusColor = isCompleted
+        ? const Color(0xFF2563EB)
+        : isPaused
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+    final statusBg = isCompleted
+        ? const Color(0xFFEFF6FF)
+        : isPaused
+            ? const Color(0xFFFEF3C7)
+            : const Color(0xFFDCFCE7);
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        onTap: widget.onSelect,
+        child: Container(
+          color: _hovered ? AppTheme.subtle.withOpacity(0.5) : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Row(
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      project.name,
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.text),
+              // Project & Client
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            p.name,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.text,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (p.poNumber.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: AppTheme.subtle,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: AppTheme.border),
+                            ),
+                            child: Text(
+                              'PO: ${p.poNumber}',
+                              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: AppTheme.text),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.clientName,
+                      style: TextStyle(fontSize: 12, color: AppTheme.muted),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                  IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                    onPressed: onDelete,
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                clientName,
-                style: TextStyle(color: AppTheme.muted, fontSize: 12),
-              ),
-              const Spacer(),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Contract Value', style: TextStyle(color: AppTheme.muted, fontSize: 11)),
-                      Text('$currencySymbol${project.contractValue.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.text)),
-                    ],
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+
+              // Status
+              Expanded(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                     decoration: BoxDecoration(
-                      color: project.status == 'Active' ? AppTheme.successSoft : AppTheme.subtle,
+                      color: statusBg,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      project.status,
+                      p.status.toUpperCase(),
                       style: TextStyle(
                         fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: project.status == 'Active' ? AppTheme.success : AppTheme.muted,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
+                        color: statusColor,
                       ),
                     ),
                   ),
-                ],
+                ),
+              ),
+
+              // Timeline
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.dateFormat.format(p.startDate),
+                      style: TextStyle(fontSize: 12, color: AppTheme.text),
+                    ),
+                    if (p.endDate != null)
+                      Text(
+                        'Target: ${widget.dateFormat.format(p.endDate!)}',
+                        style: TextStyle(fontSize: 11, color: AppTheme.muted),
+                      ),
+                  ],
+                ),
+              ),
+
+              // Contract Value
+              Expanded(
+                flex: 2,
+                child: Text(
+                  widget.currencyFormat.format(p.contractValue),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.text,
+                  ),
+                ),
+              ),
+
+              // Actions
+              SizedBox(
+                width: 80,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                      color: AppTheme.accent,
+                      tooltip: 'Open Workspace',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      onPressed: widget.onSelect,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 17),
+                      color: AppTheme.muted,
+                      tooltip: 'Edit Project',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      onPressed: widget.onEdit,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 17),
+                      color: Colors.red.shade400,
+                      tooltip: 'Delete',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      onPressed: widget.onDelete,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ProjectColHeader extends StatelessWidget {
+  final String title;
+  final TextAlign align;
+  const _ProjectColHeader(this.title, {this.align = TextAlign.left});
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title,
+      textAlign: align,
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.6,
+        color: AppTheme.muted,
       ),
     );
   }
@@ -1236,9 +1795,12 @@ class _ProjectDialogState extends State<_ProjectDialog> {
   late final TextEditingController _name;
   late final TextEditingController _tagline;
   late final TextEditingController _val;
+  late final TextEditingController _poNumber;
   Client? _selectedClient;
   String _status = 'Active';
+  String _priority = 'Medium';
   DateTime _startDate = DateTime.now();
+  DateTime? _endDate;
 
   @override
   void initState() {
@@ -1247,6 +1809,9 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     _name = TextEditingController(text: e?.name ?? '');
     _tagline = TextEditingController(text: e?.tagline ?? '');
     _val = TextEditingController(text: e?.contractValue == 0 ? '' : e?.contractValue.toString() ?? '');
+    _poNumber = TextEditingController(text: e?.poNumber ?? '');
+    _endDate = e?.endDate;
+    _priority = (e?.priority.isNotEmpty ?? false) ? e!.priority : 'Medium';
     if (e != null && e.clientId != null) {
       final match = widget.clients.where((c) => c.id == e.clientId);
       if (match.isNotEmpty) _selectedClient = match.first;
@@ -1260,6 +1825,7 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     _name.dispose();
     _tagline.dispose();
     _val.dispose();
+    _poNumber.dispose();
     super.dispose();
   }
 
@@ -1268,7 +1834,7 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     return AlertDialog(
       title: Text(widget.existing == null ? 'Create Project' : 'Edit Project'),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 450),
+        constraints: const BoxConstraints(maxWidth: 480),
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -1291,7 +1857,15 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                   initialValue: _selectedClient,
                   decoration: const InputDecoration(labelText: 'Client Profile *'),
                   items: widget.clients
-                      .map((c) => DropdownMenuItem(value: c, child: Text(c.name)))
+                      .map((c) => DropdownMenuItem(
+                            value: c,
+                            child: Text(
+                              c.hasCustomDisplayName
+                                  ? '${c.displayName} (${c.name})'
+                                  : c.displayName,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ))
                       .toList(),
                   validator: (v) => v == null ? 'Required' : null,
                   onChanged: (v) => setState(() => _selectedClient = v),
@@ -1304,19 +1878,56 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                   validator: (v) => v == null || double.tryParse(v) == null ? 'Invalid Number' : null,
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _status,
-                  decoration: const InputDecoration(labelText: 'Status'),
-                  items: ['Active', 'Completed', 'Paused']
-                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                      .toList(),
-                  onChanged: (v) => setState(() => _status = v ?? 'Active'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _status,
+                        decoration: const InputDecoration(labelText: 'Status'),
+                        items: ['Active', 'Completed', 'Paused']
+                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                            .toList(),
+                        onChanged: (v) => setState(() => _status = v ?? 'Active'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _priority,
+                        decoration: const InputDecoration(labelText: 'Priority'),
+                        items: ['Low', 'Medium', 'High', 'Urgent']
+                            .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                            .toList(),
+                        onChanged: (v) => setState(() => _priority = v ?? 'Medium'),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
-                DateField(
-                  label: 'Start Date',
-                  value: _startDate,
-                  onChanged: (d) => setState(() => _startDate = d),
+                TField(
+                  label: 'Client PO / Contract Ref # (Optional)',
+                  controller: _poNumber,
+                  hint: 'e.g. PO-2024-88',
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DateField(
+                        label: 'Start Date',
+                        value: _startDate,
+                        onChanged: (d) => setState(() => _startDate = d),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DateField(
+                        label: 'Target End Date',
+                        value: _endDate ?? _startDate.add(const Duration(days: 90)),
+                        onChanged: (d) => setState(() => _endDate = d),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1339,6 +1950,12 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                   contractValue: double.parse(_val.text.trim()),
                   status: _status,
                   startDate: _startDate,
+                  endDate: _endDate,
+                  metaJson: {
+                    ...?widget.existing?.metaJson,
+                    'priority': _priority,
+                    'po_number': _poNumber.text.trim(),
+                  },
                 ),
               );
             }

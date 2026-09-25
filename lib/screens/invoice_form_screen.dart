@@ -181,8 +181,12 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         paymentTerms: _paymentTerms.text.trim(),
         bankDetails: _inv.bankDetails,
         pdfLayout: _inv.pdfLayout,
+        subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+        salutation: widget.doc?.salutation ?? (widget.doc?.metaJson['salutation'] as String? ?? ''),
+        showSubtotal: widget.doc?.showSubtotal ?? true,
         metaJson: {
           ...?widget.doc?.metaJson,
+          if (_selectedClient != null) 'client_display_name': _selectedClient!.displayName,
           'table_label': _inv.tableLabel,
         },
         isCustomTable: _inv.isCustomTable,
@@ -240,7 +244,12 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 
       // 2. Generate PDF bytes
       final org = await Database.getOrganization() ?? Organization();
-      final bytes = await PdfService.invoice(org, _inv);
+      final bytes = await PdfService.invoice(
+        org,
+        _inv,
+        subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+        showSubtotal: widget.doc?.showSubtotal ?? true,
+      );
 
       // 3. Store the rendered PDF through the authenticated backend.
       final uploaded = await Database.uploadDocumentPdf(
@@ -291,7 +300,12 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     setState(() => _busy = true);
     try {
       final org = await Database.getOrganization() ?? Organization();
-      final bytes = await PdfService.invoice(org, _inv);
+      final bytes = await PdfService.invoice(
+        org,
+        _inv,
+        subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+        showSubtotal: widget.doc?.showSubtotal ?? true,
+      );
       if (!mounted) return;
       showDialog(
         context: context,
@@ -570,7 +584,9 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                             ..._clients.map((c) => DropdownMenuItem<Client?>(
                                   value: c,
                                   child: Text(
-                                    '${c.name} (${c.contactName})',
+                                    c.hasCustomDisplayName
+                                        ? '${c.displayName} (${c.name})'
+                                        : '${c.displayName} (${c.contactName})',
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 )),
@@ -578,7 +594,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                               DropdownMenuItem<Client?>(
                                 value: _selectedClient,
                                 child: Text(
-                                  '${_selectedClient!.name} (Loading...)',
+                                  '${_selectedClient!.displayName} (Loading...)',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),

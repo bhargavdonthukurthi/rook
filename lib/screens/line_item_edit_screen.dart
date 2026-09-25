@@ -285,8 +285,9 @@ class _LineItemEditScreenState extends State<LineItemEditScreen> {
                   const SizedBox(height: 10),
                   TextFormField(
                     controller: _descController,
-                    maxLines: 3,
+                    maxLines: null,
                     minLines: 2,
+                    keyboardType: TextInputType.multiline,
                     decoration: InputDecoration(
                       hintText: 'e.g. Electrical conduits installation, Consulting hours...',
                       border: OutlineInputBorder(

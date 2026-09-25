@@ -73,6 +73,7 @@ class Database {
         'passport_number': value.passportNumber,
         'date_of_birth': value.dateOfBirth?.toIso8601String(),
         'passport_expiry': value.passportExpiry?.toIso8601String(),
+        'meta_json': value.metaJson,
       };
 
   static Map<String, dynamic> _clientPayload(Client value) => {
@@ -85,6 +86,7 @@ class Database {
         'website': value.website,
         'notes': value.notes,
         'status': value.status,
+        'meta_json': value.metaJson,
       };
 
   static Map<String, dynamic> _projectPayload(Project value) => {
@@ -95,6 +97,7 @@ class Database {
         'status': value.status,
         'start_date': value.startDate.toIso8601String(),
         'end_date': value.endDate?.toIso8601String(),
+        'meta_json': value.metaJson,
       };
 
   static Map<String, dynamic> _milestonePayload(ProjectMilestone value) => {
@@ -172,6 +175,7 @@ class Database {
       'meta_json': {
         ...value.metaJson,
         'subject': value.subject,
+        'salutation': value.salutation,
         'show_subtotal': value.showSubtotal,
       },
     };
@@ -363,9 +367,20 @@ class Database {
         overdue: overdue, avgDaysToPay: paidCount == 0 ? 0 : totalDays / paidCount);
   }
 
-  static Future<void> recordPayment({required int invoiceId, required double amount, required DateTime date, required String method, required String notes}) async {
+  static Future<void> recordPayment({
+    required int invoiceId,
+    required double amount,
+    required DateTime date,
+    required String method,
+    required String notes,
+    Map<String, dynamic> metaJson = const {},
+  }) async {
     await ApiClient.post('${_orgPath()}/invoices/$invoiceId/payments', body: {
-      'amount': amount, 'payment_date': date.toIso8601String(), 'method': method, 'notes': notes,
+      'amount': amount,
+      'payment_date': date.toIso8601String(),
+      'method': method,
+      'notes': notes,
+      'meta_json': metaJson,
     });
   }
   static Future<List<InvoicePayment>> getPaymentsForInvoice(int invoiceId) async =>

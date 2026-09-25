@@ -781,7 +781,7 @@ class _MobileRecentActivity extends StatelessWidget {
                             ? documents[i].reference
                             : 'Draft ${documents[i].kind}',
                         subtitle:
-                            '${documents[i].clientName} · ${dateFmt.format(documents[i].issueDate)}',
+                            '${documents[i].clientDisplayName} · ${dateFmt.format(documents[i].issueDate)}',
                         trailing: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1812,7 +1812,7 @@ class _DocumentActivityRowState extends State<_DocumentActivityRow> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${widget.document.clientName} · ${widget.dateString}',
+                    '${widget.document.clientDisplayName} · ${widget.dateString}',
                     style: TextStyle(color: AppTheme.muted, fontSize: 12.5),
                   ),
                 ],

@@ -139,6 +139,7 @@ class Quote {
   String clientName, clientEmail, clientAddress, notes;
   String project, paymentTerms, bankDetails, pdfLayout;
   String subject;
+  String salutation;
   String tableLabel;
   double taxPercent;
   List<LineItem> items;
@@ -158,6 +159,7 @@ class Quote {
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
     this.subject = '',
+    this.salutation = '',
     this.tableLabel = '',
     this.isCustomTable = false, this.customTable, this.additionalTables,
     this.discountValue = 0, this.discountIsPercent = true, this.shippingCharges = 0,
@@ -235,6 +237,7 @@ class Employee {
   DateTime joiningDate;
   DateTime? dateOfBirth;
   DateTime? passportExpiry;
+  Map<String, dynamic> metaJson;
 
   Employee({
     this.id, this.name = '', this.email = '', this.phone = '', this.role = '',
@@ -242,6 +245,7 @@ class Employee {
     this.status = 'Active',
     this.nationality = '', this.nationalId = '', this.passportNumber = '',
     this.dateOfBirth, this.passportExpiry,
+    this.metaJson = const {},
   }) : joiningDate = joiningDate ?? DateTime.now();
 
   factory Employee.fromRow(Map<String, dynamic> r) => Employee(
@@ -260,6 +264,11 @@ class Employee {
         passportNumber: (r['passport_number'] ?? '') as String,
         dateOfBirth: DateTime.tryParse(r['date_of_birth']?.toString() ?? ''),
         passportExpiry: DateTime.tryParse(r['passport_expiry']?.toString() ?? ''),
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
       );
 
   bool get hasId => passportNumber.isNotEmpty || nationalId.isNotEmpty;
@@ -269,6 +278,16 @@ class Employee {
     if (exp == null) return false;
     return exp.difference(DateTime.now()).inDays <= 90;
   }
+
+  String get emergencyContactName => (metaJson['emergency_contact_name'] ?? '') as String;
+  String get emergencyContactPhone => (metaJson['emergency_contact_phone'] ?? '') as String;
+  String get emergencyContactRelation => (metaJson['emergency_contact_relation'] ?? '') as String;
+  String get employmentType => (metaJson['employment_type'] ?? 'Full-time') as String;
+  String get workLocation => (metaJson['work_location'] ?? '') as String;
+  String get bankName => (metaJson['bank_name'] ?? '') as String;
+  String get accountNumber => (metaJson['account_number'] ?? '') as String;
+  String get ifscCode => (metaJson['ifsc_code'] ?? '') as String;
+  String get upiId => (metaJson['upi_id'] ?? '') as String;
 }
 
 class OfferLetter {
@@ -633,6 +652,7 @@ class Document {
   DateTime updatedAt;
   String project, paymentTerms, bankDetails, pdfLayout;
   String subject;
+  String salutation;
   Map<String, dynamic> metaJson;
   bool isCustomTable;
   CustomTable? customTable;
@@ -675,6 +695,7 @@ class Document {
     this.bankDetails = '',
     this.pdfLayout = 'letterhead',
     this.subject = '',
+    this.salutation = '',
     this.metaJson = const {},
     this.isCustomTable = false,
     this.customTable,
@@ -704,6 +725,12 @@ class Document {
   double get netSubtotal => subtotal - discountAmount;
   double get tax => netSubtotal * (taxPercent / 100);
   double get computedTotal => netSubtotal + tax + shippingCharges + adjustment + roundOff;
+
+  String get clientDisplayName {
+    final d = (metaJson['client_display_name'] as String?)?.trim() ?? '';
+    return d.isNotEmpty ? d : clientName;
+  }
+  set clientDisplayName(String val) => metaJson = {...metaJson, 'client_display_name': val.trim()};
 
   static Map<String, dynamic> _tableToMap(CustomTable t) => {
         'headers': t.headers,
@@ -798,6 +825,7 @@ class Document {
     final subject = (r['subject'] != null && (r['subject'] as String).isNotEmpty)
         ? (r['subject'] as String)
         : ((meta['subject'] ?? '') as String);
+    final salutation = ((meta['salutation'] ?? '') as String);
     return Document(
       id: parseIntOrNull(r['id']),
       orgId: parseIntOrNull(r['org_id']) ?? 0,
@@ -832,6 +860,7 @@ class Document {
       bankDetails: (r['bank_details'] ?? '') as String,
       pdfLayout: (r['pdf_layout'] ?? 'letterhead') as String,
       subject: subject,
+      salutation: salutation,
       metaJson: meta,
       showSubtotal: showSubtotal,
       retentionPercent: (r['retention_percent'] as num?)?.toDouble() ?? 0,
@@ -890,6 +919,7 @@ class Document {
         bankDetails: bankDetails,
         pdfLayout: pdfLayout,
         subject: subject,
+        salutation: salutation,
         showSubtotal: showSubtotal,
         tableLabel: (metaJson['table_label'] as String?) ?? '',
         isCustomTable: isCustomTable,
@@ -934,6 +964,7 @@ class InvoicePayment {
   DateTime paymentDate;
   String method;
   String notes;
+  Map<String, dynamic> metaJson;
 
   InvoicePayment({
     this.id,
@@ -943,6 +974,7 @@ class InvoicePayment {
     required this.paymentDate,
     this.method = 'Bank Transfer',
     this.notes = '',
+    this.metaJson = const {},
   });
 
   factory InvoicePayment.fromRow(Map<String, dynamic> r) => InvoicePayment(
@@ -954,6 +986,11 @@ class InvoicePayment {
         paymentDate: DateTime.parse(r['payment_date'] as String),
         method: (r['method'] ?? 'Bank Transfer') as String,
         notes: (r['notes'] ?? '') as String,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
       );
 }
 
@@ -972,6 +1009,7 @@ class Client {
   String website;
   String notes;
   String status;       // 'Active' | 'Inactive'
+  Map<String, dynamic> metaJson;
   DateTime createdAt;
   DateTime updatedAt;
 
@@ -986,10 +1024,21 @@ class Client {
     this.website = '',
     this.notes = '',
     this.status = 'Active',
+    this.metaJson = const {},
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
+
+  String get salutation => (metaJson['salutation'] as String?) ?? '';
+  set salutation(String val) => metaJson = {...metaJson, 'salutation': val.trim()};
+
+  String get displayName {
+    final d = (metaJson['display_name'] as String?)?.trim() ?? '';
+    return d.isNotEmpty ? d : name;
+  }
+  set displayName(String val) => metaJson = {...metaJson, 'display_name': val.trim()};
+  bool get hasCustomDisplayName => (metaJson['display_name'] as String?)?.trim().isNotEmpty == true;
 
   factory Client.fromRow(Map<String, dynamic> r) => Client(
         id: parseIntOrNull(r['id']),
@@ -1003,6 +1052,11 @@ class Client {
         website: (r['website'] ?? '') as String,
         notes: (r['notes'] ?? '') as String,
         status: (r['status'] ?? 'Active') as String,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
         createdAt:
             DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
         updatedAt:
@@ -1122,6 +1176,7 @@ class Project {
   String tagline;
   double contractValue;
   String status; // 'Active' | 'Completed' | 'Paused'
+  Map<String, dynamic> metaJson;
   DateTime startDate;
   DateTime? endDate;
   DateTime createdAt;
@@ -1135,6 +1190,7 @@ class Project {
     this.tagline = '',
     this.contractValue = 0,
     this.status = 'Active',
+    this.metaJson = const {},
     DateTime? startDate,
     this.endDate,
     DateTime? createdAt,
@@ -1152,11 +1208,21 @@ class Project {
         tagline: (r['tagline'] ?? '') as String,
         contractValue: (r['contract_value'] as num?)?.toDouble() ?? 0,
         status: (r['status'] ?? 'Active') as String,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
         startDate: DateTime.tryParse(r['start_date']?.toString() ?? '') ?? DateTime.now(),
         endDate: DateTime.tryParse(r['end_date']?.toString() ?? ''),
         createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ?? DateTime.now(),
         updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? '') ?? DateTime.now(),
       );
+
+  String get priority => (metaJson['priority'] ?? 'Medium') as String;
+  String get poNumber => (metaJson['po_number'] ?? '') as String;
+  String get billingType => (metaJson['billing_type'] ?? 'Milestone') as String;
+  String get projectManager => (metaJson['project_manager'] ?? '') as String;
 }
 
 class ProjectMilestone {

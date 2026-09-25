@@ -410,6 +410,7 @@ class _LineItemRowState extends State<LineItemRow> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             flex: 2,
@@ -455,6 +456,9 @@ class _LineItemRowState extends State<LineItemRow> {
             flex: 5,
             child: TextField(
               controller: _desc,
+              maxLines: null,
+              minLines: 1,
+              keyboardType: TextInputType.multiline,
               decoration: const InputDecoration(hintText: 'Description'),
               onChanged: (v) => widget.item.description = v,
             ),
@@ -574,7 +578,7 @@ class TotalsPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Show Subtotal',
+                  'Show Totals',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
@@ -597,77 +601,103 @@ class TotalsPanel extends StatelessWidget {
           : null,
       child: Column(
         children: [
-          if (showSubtotal) _row('Subtotal', money.format(subtotal)),
-          if (discountController != null)
+          if (!showSubtotal)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('Discount',
-                        style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14, color: AppTheme.text)),
-                  ),
-                  SizedBox(
-                    width: 90,
-                    child: TextFormField(
-                      controller: discountController,
-                      textAlign: TextAlign.right,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                          isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
-                      onChanged: onDiscountChanged,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 64,
-                    child: DropdownButtonFormField<bool>(
-                      initialValue: discountIsPercent,
-                      isDense: true,
-                      decoration: const InputDecoration(
-                          isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
-                      items: [
-                        const DropdownMenuItem(value: true, child: Text('%')),
-                        DropdownMenuItem(value: false, child: Text(currencySymbol)),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) onDiscountTypeChanged?.call(v);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (taxPercentController != null)
-            _editableRow('Tax %', taxPercentController!, onTaxPercentChanged)
-          else if (taxPercent > 0)
-            _row('Tax (${taxPercent.toStringAsFixed(1)}%)', money.format(tax)),
-          if (shippingController != null)
-            _editableRow('Shipping Charges', shippingController!, onShippingChanged),
-          if (adjustmentController != null)
-            _editableRow('Adjustment', adjustmentController!, onAdjustmentChanged, signed: true),
-          if (roundOffController != null)
-            _editableRow('Round Off', roundOffController!, onRoundOffChanged, signed: true),
-          if (retentionPercent > 0) ...[
-            const Divider(height: 16),
-            _row('Gross Total', money.format(total), bold: true),
-            _row('Retention (${retentionPercent.toStringAsFixed(0)}%)', '-${money.format(retentionAmount)}'),
-            if (retentionReleaseDate != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.border),
+                ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('Release Date', style: TextStyle(fontSize: 12, color: AppTheme.muted)),
-                    Text(DateFormat('yyyy-MM-dd').format(retentionReleaseDate!), style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+                    Icon(Icons.visibility_off_outlined, size: 16, color: AppTheme.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Subtotal & Total are hidden on the generated quotation PDF.',
+                        style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            const Divider(height: 24),
-            _row('Balance Due Now', money.format(balanceDue), bold: true),
-          ] else ...[
-            const Divider(height: 24),
-            _row('Total', money.format(total), bold: true),
+            )
+          else ...[
+            _row('Subtotal', money.format(subtotal)),
+            if (discountController != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text('Discount',
+                          style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14, color: AppTheme.text)),
+                    ),
+                    SizedBox(
+                      width: 90,
+                      child: TextFormField(
+                        controller: discountController,
+                        textAlign: TextAlign.right,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                            isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
+                        onChanged: onDiscountChanged,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 64,
+                      child: DropdownButtonFormField<bool>(
+                        initialValue: discountIsPercent,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                            isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
+                        items: [
+                          const DropdownMenuItem(value: true, child: Text('%')),
+                          DropdownMenuItem(value: false, child: Text(currencySymbol)),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) onDiscountTypeChanged?.call(v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (taxPercentController != null)
+              _editableRow('Tax %', taxPercentController!, onTaxPercentChanged)
+            else if (taxPercent > 0)
+              _row('Tax (${taxPercent.toStringAsFixed(1)}%)', money.format(tax)),
+            if (shippingController != null)
+              _editableRow('Shipping Charges', shippingController!, onShippingChanged),
+            if (adjustmentController != null)
+              _editableRow('Adjustment', adjustmentController!, onAdjustmentChanged, signed: true),
+            if (roundOffController != null)
+              _editableRow('Round Off', roundOffController!, onRoundOffChanged, signed: true),
+            if (retentionPercent > 0) ...[
+              const Divider(height: 16),
+              _row('Gross Total', money.format(total), bold: true),
+              _row('Retention (${retentionPercent.toStringAsFixed(0)}%)', '-${money.format(retentionAmount)}'),
+              if (retentionReleaseDate != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Release Date', style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+                      Text(DateFormat('yyyy-MM-dd').format(retentionReleaseDate!), style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+                    ],
+                  ),
+                ),
+              const Divider(height: 24),
+              _row('Balance Due Now', money.format(balanceDue), bold: true),
+            ] else ...[
+              const Divider(height: 24),
+              _row('Total', money.format(total), bold: true),
+            ],
           ],
           const SizedBox(height: 20),
           SizedBox(
@@ -2502,18 +2532,21 @@ class _WebLineItemRowState extends State<_WebLineItemRow> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // S.No
           SizedBox(
             width: 36,
-            child: Center(
-              child: Text(
-                '${widget.index}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.muted,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Center(
+                child: Text(
+                  '${widget.index}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.muted,
+                  ),
                 ),
               ),
             ),
@@ -2525,6 +2558,9 @@ class _WebLineItemRowState extends State<_WebLineItemRow> {
             flex: 5,
             child: TextField(
               controller: _descController,
+              maxLines: null,
+              minLines: 1,
+              keyboardType: TextInputType.multiline,
               decoration: InputDecoration(
                 hintText: 'Enter item description...',
                 hintStyle: TextStyle(fontSize: 13, color: AppTheme.muted.withOpacity(0.7)),
@@ -2544,32 +2580,35 @@ class _WebLineItemRowState extends State<_WebLineItemRow> {
           // Type dropdown
           SizedBox(
             width: 90,
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<LineItemType>(
-                value: widget.item.type,
-                isDense: true,
-                isExpanded: true,
-                style: TextStyle(fontSize: 11.5, color: AppTheme.text),
-                items: const [
-                  DropdownMenuItem(
-                    value: LineItemType.standard,
-                    child: Text('Standard', style: TextStyle(fontSize: 11.5)),
-                  ),
-                  DropdownMenuItem(
-                    value: LineItemType.flatFee,
-                    child: Text('Flat Fee', style: TextStyle(fontSize: 11.5)),
-                  ),
-                  DropdownMenuItem(
-                    value: LineItemType.descriptionOnly,
-                    child: Text('Text Only', style: TextStyle(fontSize: 11.5)),
-                  ),
-                ],
-                onChanged: (v) {
-                  if (v != null) {
-                    setState(() => widget.item.type = v);
-                    widget.onChanged();
-                  }
-                },
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<LineItemType>(
+                  value: widget.item.type,
+                  isDense: true,
+                  isExpanded: true,
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.text),
+                  items: const [
+                    DropdownMenuItem(
+                      value: LineItemType.standard,
+                      child: Text('Standard', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    DropdownMenuItem(
+                      value: LineItemType.flatFee,
+                      child: Text('Flat Fee', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    DropdownMenuItem(
+                      value: LineItemType.descriptionOnly,
+                      child: Text('Text Only', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => widget.item.type = v);
+                      widget.onChanged();
+                    }
+                  },
+                ),
               ),
             ),
           ),
@@ -2579,7 +2618,10 @@ class _WebLineItemRowState extends State<_WebLineItemRow> {
           SizedBox(
             width: 75,
             child: isTextOnly || isFlatFee
-                ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13))),
+                  )
                 : TextField(
                     controller: _qtyController,
                     textAlign: TextAlign.right,
@@ -2609,7 +2651,10 @@ class _WebLineItemRowState extends State<_WebLineItemRow> {
           SizedBox(
             width: 100,
             child: isTextOnly
-                ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13))),
+                  )
                 : TextField(
                     controller: _rateController,
                     textAlign: TextAlign.right,
@@ -2638,30 +2683,36 @@ class _WebLineItemRowState extends State<_WebLineItemRow> {
           // Amount
           SizedBox(
             width: 105,
-            child: isTextOnly
-                ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
-                : Text(
-                    numFmt.format(widget.item.total),
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.text,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: isTextOnly
+                  ? Center(child: Text('—', style: TextStyle(color: AppTheme.muted, fontSize: 13)))
+                  : Text(
+                      numFmt.format(widget.item.total),
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.text,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
+            ),
           ),
           const SizedBox(width: 8),
 
           // Delete Action
           SizedBox(
             width: 36,
-            child: IconButton(
-              icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              tooltip: 'Delete item',
-              onPressed: widget.onDelete,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: IconButton(
+                icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                tooltip: 'Delete item',
+                onPressed: widget.onDelete,
+              ),
             ),
           ),
         ],
@@ -3060,59 +3111,79 @@ class _WebCustomTableRowState extends State<_WebCustomTableRow> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (int cIdx = 0; cIdx < widget.table.headers.length; cIdx++) ...[
-            Expanded(
-              flex: _WebCustomTableCard.columnFlex(widget.table.headers[cIdx]),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: (hasAuto && cIdx == autoAmtCol)
-                    ? Text(
-                        widget.table.computedAmountForRow(widget.rowIndex).toStringAsFixed(2),
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.text,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+            Builder(builder: (context) {
+              final h = widget.table.headers[cIdx].trim().toLowerCase();
+              final isNumeric = (hasAuto && cIdx == autoAmtCol) ||
+                  cIdx == widget.table.amountColumnIndex ||
+                  cIdx == widget.table.quantityColumnIndex ||
+                  cIdx == widget.table.rateColumnIndex ||
+                  h == '#' || h == 's.n' || h == 's.no';
+
+              return Expanded(
+                flex: _WebCustomTableCard.columnFlex(widget.table.headers[cIdx]),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: (hasAuto && cIdx == autoAmtCol)
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            widget.table.computedAmountForRow(widget.rowIndex).toStringAsFixed(2),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.text,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        )
+                      : TextField(
+                          controller: cIdx < _controllers.length ? _controllers[cIdx] : null,
+                          textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
+                          maxLines: isNumeric ? 1 : null,
+                          minLines: 1,
+                          keyboardType: isNumeric
+                              ? const TextInputType.numberWithOptions(decimal: true)
+                              : TextInputType.multiline,
+                          decoration: InputDecoration(
+                            hintText: widget.table.headers[cIdx],
+                            hintStyle: TextStyle(fontSize: 12, color: AppTheme.muted.withOpacity(0.5)),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                          ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppTheme.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          onChanged: (v) {
+                            while (row.length <= cIdx) {
+                              row.add('');
+                            }
+                            row[cIdx] = v;
+                            setState(() {});
+                            widget.onChanged();
+                          },
                         ),
-                      )
-                    : TextField(
-                        controller: cIdx < _controllers.length ? _controllers[cIdx] : null,
-                        textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
-                        decoration: InputDecoration(
-                          hintText: widget.table.headers[cIdx],
-                          hintStyle: TextStyle(fontSize: 12, color: AppTheme.muted.withOpacity(0.5)),
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                        ),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: AppTheme.text,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                        onChanged: (v) {
-                          while (row.length <= cIdx) {
-                            row.add('');
-                          }
-                          row[cIdx] = v;
-                          setState(() {});
-                          widget.onChanged();
-                        },
-                      ),
-              ),
-            ),
+                ),
+              );
+            }),
           ],
           SizedBox(
             width: 36,
-            child: IconButton(
-              icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              tooltip: 'Delete row',
-              onPressed: widget.onDelete,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: IconButton(
+                icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                tooltip: 'Delete row',
+                onPressed: widget.onDelete,
+              ),
             ),
           ),
         ],
@@ -3583,7 +3654,7 @@ class _CustomTableRowCard extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                   color: AppTheme.text,
                 ),
-                maxLines: 1,
+                maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
