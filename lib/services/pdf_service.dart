@@ -8,22 +8,45 @@ import 'package:printing/printing.dart';
 import '../models/models.dart';
 
 class PdfService {
-  static Future<Uint8List> quote(Organization org, Quote q,
-      {String reference = ''}) {
+  static Future<Uint8List> quote(
+    Organization org,
+    Quote q, {
+    String reference = '',
+    String? currency,
+  }) {
     final ref = reference.isNotEmpty
         ? reference
-        : 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}';
+        : (q.reference.isNotEmpty
+            ? q.reference
+            : (org.quoteNumberPrefix.isNotEmpty
+                ? '${org.quoteNumberPrefix}${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}'
+                : 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}'));
+    final docCurrency = (currency != null && currency.isNotEmpty)
+        ? currency
+        : (q.currency.isNotEmpty ? q.currency : org.currency);
     return _businessDoc(
-      org: org, title: 'QUOTATION', reference: ref, issueDate: DateTime.now(),
+      org: org,
+      title: 'QUOTATION',
+      reference: ref,
+      currency: docCurrency,
+      issueDate: q.issueDate ?? DateTime.now(),
+      dueDate: q.validUntil,
       recipientTitle: 'To,',
       salutation: q.salutation,
-      recipientName: q.clientName, recipientEmail: q.clientEmail,
+      recipientName: q.clientName,
+      recipientEmail: q.clientEmail,
       recipientAddress: q.clientAddress,
       subject: q.subject,
-      items: q.items, subtotal: q.subtotal, tax: q.tax,
-      taxPercent: q.taxPercent, total: q.total, notes: q.notes,
-      project: q.project, paymentTerms: q.paymentTerms,
-      bankDetails: q.bankDetails, pdfLayout: q.pdfLayout,
+      items: q.items,
+      subtotal: q.subtotal,
+      tax: q.tax,
+      taxPercent: q.taxPercent,
+      total: q.total,
+      notes: q.notes,
+      project: q.project,
+      paymentTerms: q.paymentTerms,
+      bankDetails: q.bankDetails,
+      pdfLayout: q.pdfLayout,
       isInvoice: false,
       isCustomTable: q.isCustomTable,
       customTable: q.customTable,
@@ -34,6 +57,9 @@ class PdfService {
       shippingCharges: q.shippingCharges,
       adjustment: q.adjustment,
       roundOff: q.roundOff,
+      retentionPercent: q.retentionPercent,
+      retentionAmount: q.retentionAmount,
+      retentionReleaseDate: q.retentionReleaseDate,
       standardTableLabel: q.tableLabel,
       showSubtotal: q.showSubtotal,
     );
@@ -44,18 +70,33 @@ class PdfService {
     Invoice inv, {
     String subject = '',
     bool? showSubtotal,
+    String? currency,
   }) {
+    final docCurrency = (currency != null && currency.isNotEmpty)
+        ? currency
+        : (inv.currency.isNotEmpty ? inv.currency : org.currency);
     return _businessDoc(
-      org: org, title: 'INVOICE', reference: inv.invoiceNumber,
-      issueDate: inv.issueDate, dueDate: inv.dueDate,
+      org: org,
+      title: 'INVOICE',
+      reference: inv.invoiceNumber,
+      currency: docCurrency,
+      issueDate: inv.issueDate,
+      dueDate: inv.dueDate,
       recipientTitle: 'To',
-      recipientName: inv.clientName, recipientEmail: inv.clientEmail,
+      recipientName: inv.clientName,
+      recipientEmail: inv.clientEmail,
       recipientAddress: inv.clientAddress,
       subject: subject,
-      items: inv.items, subtotal: inv.subtotal, tax: inv.tax,
-      taxPercent: inv.taxPercent, total: inv.total, notes: inv.notes,
-      project: inv.project, paymentTerms: inv.paymentTerms,
-      bankDetails: inv.bankDetails, pdfLayout: inv.pdfLayout,
+      items: inv.items,
+      subtotal: inv.subtotal,
+      tax: inv.tax,
+      taxPercent: inv.taxPercent,
+      total: inv.total,
+      notes: inv.notes,
+      project: inv.project,
+      paymentTerms: inv.paymentTerms,
+      bankDetails: inv.bankDetails,
+      pdfLayout: inv.pdfLayout,
       isInvoice: true,
       isCustomTable: inv.isCustomTable,
       customTable: inv.customTable,
@@ -370,13 +411,18 @@ class PdfService {
     DateTime? retentionReleaseDate,
     String standardTableLabel = '',
     bool showSubtotal = true,
+    String currency = '',
   }) async {
     final doc = pw.Document();
     
     // Format helpers
     final df = DateFormat('MMMM d, yyyy');
-    final safeCurrency = _safeCurrencySymbol(org.currency);
-    final money = NumberFormat.currency(symbol: safeCurrency.isEmpty ? '' : '$safeCurrency ', decimalDigits: 2);
+    final effectiveCurrency = currency.trim().isNotEmpty ? currency.trim() : org.currency;
+    final safeCurrency = _safeCurrencySymbol(effectiveCurrency);
+    final money = NumberFormat.currency(
+      symbol: safeCurrency.isEmpty ? '' : (safeCurrency.length > 1 ? '$safeCurrency ' : safeCurrency),
+      decimalDigits: 2,
+    );
 
     // Font Styles -- Helvetica for both document kinds, per user preference
     // (invoices previously used Times/serif here, which read as dated).
@@ -388,8 +434,6 @@ class PdfService {
     // instead of inheriting any other org's identity.
     final logoImage = await _fetchBrandingImage(org.logoUrl);
     final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
-    final stampImage = await _fetchBrandingImage(org.stampUrl);
-    final signatureImage = await _fetchBrandingImage(org.signatureUrl);
     final brandColor = _parseBrandColor(org.brandColor);
 
     // Shared infrastructure font -- renders any org's Arabic name, not a
@@ -1203,59 +1247,6 @@ class PdfService {
     }
   }
 
-  static pw.Widget _orgBlock(Organization org, PdfColor primary, PdfColor secondary) {
-    final hasLogo = org.name.trim().isNotEmpty;
-    final initials = hasLogo ? _initials(org.name) : '?';
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Container(
-          width: 48,
-          height: 48,
-          decoration: pw.BoxDecoration(
-            color: primary,
-            borderRadius: pw.BorderRadius.circular(8),
-          ),
-          child: pw.Center(
-            child: pw.Text(
-              initials,
-              style: pw.TextStyle(color: PdfColors.white, fontSize: 16, fontWeight: pw.FontWeight.bold),
-            ),
-          ),
-        ),
-        pw.SizedBox(width: 14),
-        pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text(
-              org.name.isEmpty ? 'Your Company' : org.name,
-              style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold, color: primary),
-            ),
-            if (org.tagline.isNotEmpty)
-              pw.Text(org.tagline, style: pw.TextStyle(fontSize: 10, color: secondary)),
-            if (org.address.isNotEmpty)
-              for (final line in _formatAddressLines(org.address))
-                pw.Text(_safeText(line), style: pw.TextStyle(fontSize: 9.5, color: secondary)),
-            pw.Row(
-              children: [
-                if (org.phone.isNotEmpty)
-                  pw.Text(org.phone, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
-                if (org.phone.isNotEmpty && org.email.isNotEmpty)
-                  pw.Text(' · ', style: const pw.TextStyle(color: PdfColors.grey400)),
-                if (org.email.isNotEmpty)
-                  pw.Text(org.email, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
-              ],
-            ),
-            if (org.website.isNotEmpty)
-              pw.Text(org.website, style: pw.TextStyle(fontSize: 9.5, color: secondary)),
-          ],
-        ),
-      ],
-    );
-  }
-
-
-
   static pw.Widget _pageFooter(pw.Context c) {
     return pw.Container(
       alignment: pw.Alignment.centerRight,
@@ -1390,7 +1381,7 @@ class PdfService {
 
     final double grossTotal = subtotal - discountAmount + tax + shippingCharges + adjustment + roundOff;
 
-    if (retentionPercent > 0 && !isInvoice) {
+    if (retentionPercent > 0) {
       lines.add((label: 'Gross Total', val: grossTotal, isNegative: false, extraText: ''));
       final releaseStr = retentionReleaseDate != null
           ? ' (Release: ${DateFormat('MMM d, yyyy').format(retentionReleaseDate)})'
@@ -1403,63 +1394,11 @@ class PdfService {
       ));
     }
 
-    final double dueNow = (retentionPercent > 0 && !isInvoice) ? (grossTotal - retentionAmount) : grossTotal;
-    final String finalLabel = (retentionPercent > 0 && !isInvoice) ? 'Balance Due Now' : 'Total';
+    final double dueNow = retentionPercent > 0 ? (grossTotal - retentionAmount) : grossTotal;
+    final String finalLabel = retentionPercent > 0 ? (isInvoice ? 'Balance Due Now' : 'Payable Now') : 'Total';
     lines.add((label: finalLabel, val: dueNow, isNegative: false, extraText: ''));
 
     return lines;
-  }
-
-  static List<pw.TableRow> _buildSummaryRows({
-    required double subtotal,
-    required double taxPercent,
-    required double tax,
-    required double total,
-    required double retentionPercent,
-    required double retentionAmount,
-    required DateTime? retentionReleaseDate,
-    required NumberFormat money,
-    required pw.Font fontBold,
-    required int colCount,
-    required bool isInvoice,
-    bool includeSubtotalRow = true,
-    double discountValue = 0,
-    bool discountIsPercent = true,
-    double discountAmount = 0,
-    double shippingCharges = 0,
-    double adjustment = 0,
-    double roundOff = 0,
-    pw.Border? Function(int colIdx)? cellBorderBuilder,
-  }) {
-    final lines = _summaryLines(
-      subtotal: subtotal,
-      taxPercent: taxPercent,
-      tax: tax,
-      retentionPercent: retentionPercent,
-      retentionAmount: retentionAmount,
-      retentionReleaseDate: retentionReleaseDate,
-      isInvoice: isInvoice,
-      includeSubtotalRow: includeSubtotalRow,
-      discountValue: discountValue,
-      discountIsPercent: discountIsPercent,
-      discountAmount: discountAmount,
-      shippingCharges: shippingCharges,
-      adjustment: adjustment,
-      roundOff: roundOff,
-    );
-    return [
-      for (final line in lines)
-        _makeSummaryRow(
-          label: line.label,
-          val: line.val,
-          money: money,
-          fontBold: fontBold,
-          colCount: colCount,
-          isNegative: line.isNegative,
-          extraText: line.extraText,
-          cellBorderBuilder: cellBorderBuilder,
-        ),
-    ];
   }
 
   // Right-aligned, ~240pt boxed rendering of the summary lines.

@@ -130,6 +130,12 @@ class AuthService extends ChangeNotifier {
     final active = selected ?? (Session.orgs.length == 1 ? Session.orgs.first : null);
     Session.orgId = active?.id;
     Session.role = active?.role;
+    if (active != null) {
+      final savedCurrency = prefs.getString('session_org_currency_${active.id}');
+      if (savedCurrency != null && savedCurrency.isNotEmpty) {
+        Session.cachedCurrency = savedCurrency;
+      }
+    }
   }
 
   Future<void> selectOrg(int orgId) async {
@@ -139,6 +145,10 @@ class AuthService extends ChangeNotifier {
     Session.role = match.first.role;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('session_org_id', orgId);
+    final savedCurrency = prefs.getString('session_org_currency_$orgId');
+    if (savedCurrency != null && savedCurrency.isNotEmpty) {
+      Session.cachedCurrency = savedCurrency;
+    }
     notifyListeners();
   }
 

@@ -3,6 +3,7 @@ import 'package:printing/printing.dart';
 import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/formatters.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
@@ -47,6 +48,9 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   List<Client> _clients = [];
   Client? _selectedClient;
   List<Project> _projects = [];
+
+  String get _effectiveCurrency =>
+      _quote.currency.isNotEmpty ? _quote.currency : (_org?.currency ?? Session.currency);
 
   @override
   void initState() {
@@ -181,10 +185,20 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           'salutation': _salutation.text.trim(),
           'show_subtotal': _quote.showSubtotal,
           'table_label': _quote.tableLabel,
+          'currency': _effectiveCurrency,
         },
         isCustomTable: _quote.isCustomTable,
         customTable: _quote.customTable,
         additionalTables: _quote.additionalTables,
+        retentionPercent: _quote.retentionPercent,
+        retentionAmount: _quote.retentionAmount,
+        retentionReleaseDate: _quote.retentionReleaseDate,
+        retentionStatus: _quote.retentionStatus,
+        discountValue: _quote.discountValue,
+        discountIsPercent: _quote.discountIsPercent,
+        shippingCharges: _quote.shippingCharges,
+        adjustment: _quote.adjustment,
+        roundOff: _quote.roundOff,
       );
 
   Future<void> _saveOnly() async {
@@ -194,7 +208,10 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
     setState(() => _busy = true);
     try {
+      _quote.reference = _number.text.trim();
+      _quote.currency = _effectiveCurrency;
       _quote.subject = _subject.text.trim();
+      _quote.salutation = _salutation.text.trim();
       final doc = _buildDoc();
       if (_existingId != null) {
         final updated = await Database.updateDocument(doc);
@@ -221,10 +238,12 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
     setState(() => _busy = true);
     try {
+      _quote.reference = _number.text.trim();
+      _quote.currency = _effectiveCurrency;
       _quote.subject = _subject.text.trim();
       _quote.salutation = _salutation.text.trim();
       final org = await Database.getOrganization() ?? Organization();
-      final bytes = await PdfService.quote(org, _quote);
+      final bytes = await PdfService.quote(org, _quote, currency: _effectiveCurrency);
       final ref = _number.text.trim().isEmpty
           ? 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}'
           : _number.text.trim();
@@ -273,10 +292,12 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   Future<void> _previewPdf() async {
     setState(() => _busy = true);
     try {
+      _quote.reference = _number.text.trim();
+      _quote.currency = _effectiveCurrency;
       _quote.subject = _subject.text.trim();
       _quote.salutation = _salutation.text.trim();
       final org = await Database.getOrganization() ?? Organization();
-      final bytes = await PdfService.quote(org, _quote);
+      final bytes = await PdfService.quote(org, _quote, currency: _effectiveCurrency);
       if (!mounted) return;
       showDialog(
         context: context,
@@ -334,7 +355,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     final titleText = widget.doc != null ? 'Edit Quote' : 'New Quote';
     final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
     final totalText = Text(
-      'Total: ${_org?.currency ?? '₹'}${_quote.total.toStringAsFixed(2)}',
+      'Total: ${Formatters.currency(_quote.total, currency: _effectiveCurrency)}',
       style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.text, fontSize: 13),
     );
 
@@ -378,18 +399,18 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           const SizedBox(width: 8),
           OutlinedButton(
             onPressed: _busy ? null : _saveOnly,
-            child: const Text('Save draft'),
+            child: const Text('Save Draft'),
           ),
           const SizedBox(width: 8),
-          ElevatedButton.icon(
+          FilledButton.icon(
             onPressed: _busy ? null : _generate,
             icon: _busy
                 ? const SizedBox(
                     width: 14,
                     height: 14,
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.picture_as_pdf_outlined, size: 16),
-            label: const Text('Generate PDF'),
+                : const Icon(Icons.check, size: 16),
+            label: Text(widget.doc != null ? 'Save Changes' : 'Create Quote'),
           ),
           const SizedBox(width: 16),
         ],
@@ -408,10 +429,9 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                   onPressed: _busy ? null : _previewPdf,
                   icon: const Icon(Icons.remove_red_eye_outlined),
                 ),
-                IconButton(
-                  tooltip: 'Save draft',
+                OutlinedButton(
                   onPressed: _busy ? null : _saveOnly,
-                  icon: const Icon(Icons.save_outlined),
+                  child: const Text('Save Draft'),
                 ),
                 FilledButton.icon(
                   onPressed: _busy ? null : _generate,
@@ -420,8 +440,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                           width: 14,
                           height: 14,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                  label: const Text('Generate PDF'),
+                      : const Icon(Icons.check, size: 16),
+                  label: Text(widget.doc != null ? 'Save' : 'Create'),
                 ),
               ],
             ),
@@ -636,7 +656,9 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                     }),
                     busy: _busy,
                     onGenerate: _generate,
-                    currencySymbol: _org?.currency ?? '₹',
+                    buttonLabel: widget.doc != null ? 'Save Changes' : 'Create Quote',
+                    showActionButton: isWide,
+                    currencySymbol: _effectiveCurrency,
                   ),
                 ],
               ),

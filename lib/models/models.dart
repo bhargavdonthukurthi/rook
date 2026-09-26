@@ -136,6 +136,10 @@ class CustomTable {
 
 class Quote {
   int? projectId;
+  String reference;
+  String currency;
+  DateTime? issueDate;
+  DateTime? validUntil;
   String clientName, clientEmail, clientAddress, notes;
   String project, paymentTerms, bankDetails, pdfLayout;
   String subject;
@@ -146,6 +150,10 @@ class Quote {
   bool isCustomTable;
   CustomTable? customTable;
   List<CustomTable>? additionalTables;
+  double retentionPercent;
+  double retentionAmount;
+  DateTime? retentionReleaseDate;
+  String retentionStatus;
   double discountValue;
   bool discountIsPercent;
   double shippingCharges;
@@ -155,6 +163,10 @@ class Quote {
 
   Quote({
     this.projectId,
+    this.reference = '',
+    this.currency = '',
+    this.issueDate,
+    this.validUntil,
     this.clientName = '', this.clientEmail = '', this.clientAddress = '',
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
@@ -162,6 +174,8 @@ class Quote {
     this.salutation = '',
     this.tableLabel = '',
     this.isCustomTable = false, this.customTable, this.additionalTables,
+    this.retentionPercent = 0, this.retentionAmount = 0, this.retentionReleaseDate,
+    this.retentionStatus = 'held',
     this.discountValue = 0, this.discountIsPercent = true, this.shippingCharges = 0,
     this.adjustment = 0, this.roundOff = 0,
     this.showSubtotal = false,
@@ -182,6 +196,7 @@ class Quote {
 class Invoice {
   int? projectId;
   String invoiceNumber, clientName, clientEmail, clientAddress, notes;
+  String currency;
   String project, paymentTerms, bankDetails, pdfLayout;
   String tableLabel;
   DateTime issueDate, dueDate;
@@ -203,7 +218,7 @@ class Invoice {
 
   Invoice({
     this.projectId,
-    this.invoiceNumber = '', this.clientName = '', this.clientEmail = '',
+    this.invoiceNumber = '', this.currency = '', this.clientName = '', this.clientEmail = '',
     this.clientAddress = '', DateTime? issueDate, DateTime? dueDate,
     this.notes = '', this.taxPercent = 0, List<LineItem>? items,
     this.project = '', this.paymentTerms = '', this.bankDetails = '', this.pdfLayout = 'letterhead',
@@ -732,6 +747,11 @@ class Document {
   }
   set clientDisplayName(String val) => metaJson = {...metaJson, 'client_display_name': val.trim()};
 
+  String get currency => (metaJson['currency'] as String?)?.trim().isNotEmpty == true
+      ? (metaJson['currency'] as String).trim()
+      : '';
+  set currency(String val) => metaJson = {...metaJson, 'currency': val.trim()};
+
   static Map<String, dynamic> _tableToMap(CustomTable t) => {
         'headers': t.headers,
         'rows': t.rows,
@@ -878,6 +898,7 @@ class Document {
   Invoice toInvoice() => Invoice(
         projectId: projectId,
         invoiceNumber: reference,
+        currency: currency,
         clientName: clientName,
         clientEmail: clientEmail,
         clientAddress: clientAddress,
@@ -908,6 +929,10 @@ class Document {
 
   Quote toQuote() => Quote(
         projectId: projectId,
+        reference: reference,
+        currency: currency,
+        issueDate: issueDate,
+        validUntil: dueDate,
         clientName: clientName,
         clientEmail: clientEmail,
         clientAddress: clientAddress,
@@ -925,6 +950,10 @@ class Document {
         isCustomTable: isCustomTable,
         customTable: customTable,
         additionalTables: additionalTables,
+        retentionPercent: retentionPercent,
+        retentionAmount: retentionAmount,
+        retentionReleaseDate: retentionReleaseDate,
+        retentionStatus: retentionStatus,
         discountValue: discountValue,
         discountIsPercent: discountIsPercent,
         shippingCharges: shippingCharges,
