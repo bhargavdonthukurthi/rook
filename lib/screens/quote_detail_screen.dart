@@ -7,8 +7,9 @@ import '../services/database.dart';
 import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../services/formatters.dart';
+import 'invoice_detail_screen.dart';
 import 'invoice_form_screen.dart';
-import 'invoice_list_screen.dart' show StatusBadge;
 import 'quote_screen.dart';
 
 const _quoteStatuses = [
@@ -38,7 +39,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
 
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
     final org = await Database.getOrganization() ?? Organization();
-    return PdfService.quote(org, _doc.toQuote());
+    return PdfService.quote(org, _doc.toQuote(), reference: _doc.reference, currency: _doc.currency);
   }
 
   Future<void> _openEdit() async {
@@ -76,13 +77,140 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
     }
   }
 
+  Widget _conversionCheckRow(String label, String value, {bool isBold = false, Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
+              color: color ?? AppTheme.text,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _convertToInvoice() async {
+    final org = await Database.getOrganization() ?? Organization();
+    final defaultRef = '${org.invoiceNumberPrefix}${DateTime.now().year}-${(org.nextInvoiceNumber).toString().padLeft(4, '0')}';
+    final invNumController = TextEditingController(text: defaultRef);
+
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(Icons.receipt_long_outlined, size: 20, color: AppTheme.accent),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Convert Quote to Invoice',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Review carry-forward details for quote ${_doc.reference}:',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.muted),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.subtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Column(
+                  children: [
+                    _conversionCheckRow('Client', _doc.clientDisplayName),
+                    if (_doc.project.isNotEmpty)
+                      _conversionCheckRow('Project', _doc.project),
+                    _conversionCheckRow(
+                      'Items',
+                      _doc.isCustomTable
+                          ? '${_doc.customTable?.rows.length ?? 0} custom table rows'
+                          : '${_doc.items.length} line items',
+                    ),
+                    _conversionCheckRow(
+                      'Gross Amount',
+                      Formatters.currency(_doc.total, currency: _doc.currency),
+                      isBold: true,
+                    ),
+                    if (_doc.retentionPercent > 0)
+                      _conversionCheckRow(
+                        'Retention Held',
+                        '${_doc.retentionPercent.toStringAsFixed(0)}% (${Formatters.currency(_doc.retentionAmount, currency: _doc.currency)})',
+                        color: const Color(0xFF8B5CF6),
+                      ),
+                    if (_doc.paymentTerms.isNotEmpty)
+                      _conversionCheckRow('Payment Terms', _doc.paymentTerms),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: invNumController,
+                decoration: const InputDecoration(
+                  labelText: 'Target Invoice Number',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, 'edit'),
+            child: const Text('Review & Edit'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'create'),
+            child: const Text('Convert Now'),
+          ),
+        ],
+      ),
+    );
+
+    if (action == null || !mounted) return;
+
+    final targetInvoiceNumber = invNumController.text.trim().isNotEmpty
+        ? invNumController.text.trim()
+        : defaultRef;
+
     final draftInvoice = Document(
       orgId: _doc.orgId,
       clientId: _doc.clientId,
       projectId: _doc.projectId,
       kind: 'invoice',
-      reference: 'INV-${_doc.reference.replaceAll(RegExp(r'[^0-9]'), '')}-${DateTime.now().millisecondsSinceEpoch % 1000}',
+      reference: targetInvoiceNumber,
       clientName: _doc.clientName,
       clientEmail: _doc.clientEmail,
       clientAddress: _doc.clientAddress,
@@ -91,15 +219,20 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
       notes: _doc.notes,
       items: List.from(_doc.items),
       taxPercent: _doc.taxPercent,
-      retentionPercent: 0,
-      retentionAmount: 0,
+      retentionPercent: _doc.retentionPercent,
+      retentionAmount: _doc.retentionAmount,
+      retentionReleaseDate: _doc.retentionReleaseDate,
+      retentionStatus: _doc.retentionStatus,
       status: DocumentStatus.draft,
       bankDetails: _doc.bankDetails,
       pdfLayout: _doc.pdfLayout,
       subject: _doc.subject,
       salutation: _doc.salutation,
       showSubtotal: _doc.showSubtotal,
-      metaJson: Map.from(_doc.metaJson),
+      metaJson: {
+        ..._doc.metaJson,
+        if (_doc.currency.isNotEmpty) 'currency': _doc.currency,
+      },
       isCustomTable: _doc.isCustomTable,
       customTable: _doc.customTable,
       additionalTables: _doc.additionalTables,
@@ -110,17 +243,39 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
       roundOff: _doc.roundOff,
     );
 
-    if (!mounted) return;
-    final saved = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => InvoiceFormScreen(doc: draftInvoice),
-      ),
-    );
-
-    if (saved == true) {
-      await _changeStatus(DocumentStatus.approved);
-      if (mounted) showSnack(context, 'Quote converted to Invoice & approved!');
+    if (action == 'edit') {
+      final saved = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => InvoiceFormScreen(doc: draftInvoice),
+        ),
+      );
+      if (saved == true) {
+        await _changeStatus(DocumentStatus.approved);
+        if (mounted) showSnack(context, 'Quote converted to Invoice & approved!');
+      }
+    } else if (action == 'create') {
+      setState(() => _statusBusy = true);
+      try {
+        final res = await Database.convertQuoteToInvoice(
+          quoteId: _doc.id!,
+          invoice: draftInvoice,
+        );
+        final createdInvoice = Document.fromRow(res['invoice'] as Map<String, dynamic>);
+        await _changeStatus(DocumentStatus.approved);
+        if (!mounted) return;
+        showSnack(context, 'Converted to Invoice ${createdInvoice.reference}!');
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => InvoiceDetailScreen(doc: createdInvoice),
+          ),
+        );
+      } catch (e) {
+        if (mounted) showSnack(context, 'Conversion failed: $e');
+      } finally {
+        if (mounted) setState(() => _statusBusy = false);
+      }
     }
   }
 
@@ -241,7 +396,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                 OutlinedButton.icon(
                   onPressed: () async {
                     final org = await Database.getOrganization() ?? Organization();
-                    final bytes = await PdfService.quote(org, _doc.toQuote());
+                    final bytes = await PdfService.quote(org, _doc.toQuote(), reference: _doc.reference, currency: _doc.currency);
                     await Printing.layoutPdf(onLayout: (format) async => bytes);
                   },
                   icon: const Icon(Icons.print_outlined, size: 14),

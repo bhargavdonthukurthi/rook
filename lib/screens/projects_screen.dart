@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/formatters.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/mobile/app_card.dart';
-import '../widgets/mobile/entity_list_tile.dart';
 import '../widgets/mobile/status_chip.dart';
 import 'invoice_form_screen.dart';
 import 'invoice_detail_screen.dart';
+import 'quote_detail_screen.dart';
 
 class ProjectsScreen extends StatefulWidget {
   const ProjectsScreen({super.key});
@@ -481,7 +482,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final clientName = _getClientName(p.clientId);
 
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         backgroundColor: AppTheme.bg,
         appBar: AppBar(
@@ -522,6 +523,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               _tab(Icons.flag_rounded, 'Milestones & Invoicing'),
               _tab(Icons.payments_rounded, 'Expenses & Costs'),
               _tab(Icons.lock_clock_rounded, 'Retention Ledger'),
+              _tab(Icons.description_outlined, 'Documents & Billing'),
             ],
           ),
         ),
@@ -537,6 +539,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   _buildMilestonesTab(),
                   _buildExpensesTab(),
                   _buildRetentionTab(),
+                  _buildDocumentsTab(),
                 ],
               ),
             ),
@@ -787,6 +790,205 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 },
               ),
           ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDocumentsTab() {
+    final pId = _activeProject!.id!;
+    final df = DateFormat.yMMMd();
+
+    return FutureBuilder<List<Document>>(
+      future: () async {
+        final invoices = await Database.listDocuments('invoice');
+        final quotes = await Database.listDocuments('quote');
+        return [...invoices, ...quotes].where((d) => d.projectId == pId).toList();
+      }(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final list = snap.data ?? [];
+        if (list.isEmpty) {
+          return _emptyTabState(
+            'No documents linked yet.',
+            'Create quotes and invoices and associate them with this project profile to track billing history.',
+          );
+        }
+
+        final quotes = list.where((d) => d.kind == 'quote').toList();
+        final invoices = list.where((d) => d.kind == 'invoice').toList();
+        final totalInvoiced = invoices.fold(0.0, (s, d) => s + d.total);
+        final totalRetentionHeld = invoices.fold(0.0, (s, d) => s + (d.retentionStatus == 'held' ? d.retentionAmount : 0.0));
+        final totalOutstanding = invoices.fold(0.0, (s, d) => s + d.balanceDue);
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final isWide = constraints.maxWidth >= 600;
+                  final summaryCards = [
+                    _DocSummaryPill(
+                      label: 'Total Invoiced',
+                      amount: totalInvoiced,
+                      currency: _currency,
+                      color: AppTheme.primary,
+                      icon: Icons.receipt_long_outlined,
+                    ),
+                    _DocSummaryPill(
+                      label: 'Retention Held',
+                      amount: totalRetentionHeld,
+                      currency: _currency,
+                      color: const Color(0xFF8B5CF6),
+                      icon: Icons.lock_clock_outlined,
+                    ),
+                    _DocSummaryPill(
+                      label: 'Outstanding Due',
+                      amount: totalOutstanding,
+                      currency: _currency,
+                      color: totalOutstanding > 0 ? AppTheme.danger : AppTheme.success,
+                      icon: Icons.pending_actions_outlined,
+                    ),
+                  ];
+
+                  return isWide
+                      ? Row(
+                          children: [
+                            for (int i = 0; i < summaryCards.length; i++) ...[
+                              if (i > 0) const SizedBox(width: 12),
+                              Expanded(child: summaryCards[i]),
+                            ],
+                          ],
+                        )
+                      : Column(
+                          children: [
+                            for (int i = 0; i < summaryCards.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 10),
+                              summaryCards[i],
+                            ],
+                          ],
+                        );
+                },
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Documents (${list.length})',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppTheme.text),
+                  ),
+                  Text(
+                    '${invoices.length} Invoices · ${quotes.length} Quotes',
+                    style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: list.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, idx) {
+                  final doc = list[idx];
+                  final isInvoice = doc.kind == 'invoice';
+                  final currency = doc.currency.isNotEmpty ? doc.currency : _currency;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () async {
+                      if (isInvoice) {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => InvoiceDetailScreen(doc: doc)),
+                        );
+                      } else {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => QuoteDetailScreen(doc: doc)),
+                        );
+                      }
+                      setState(() {});
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: isInvoice
+                                  ? AppTheme.primary.withValues(alpha: 0.1)
+                                  : const Color(0xFFF59E0B).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              isInvoice ? Icons.receipt_long_outlined : Icons.request_quote_outlined,
+                              color: isInvoice ? AppTheme.primary : const Color(0xFFD97706),
+                              size: 19,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      doc.reference.isNotEmpty ? doc.reference : (isInvoice ? 'Invoice' : 'Quote'),
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    StatusBadge(status: doc.status),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${isInvoice ? "Invoice" : "Quotation"} · ${df.format(doc.issueDate)}',
+                                  style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                Formatters.currency(doc.total, currency: currency),
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                              ),
+                              if (doc.retentionPercent > 0)
+                                Text(
+                                  'Retention: ${Formatters.currency(doc.retentionAmount, currency: currency)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: const Color(0xFF8B5CF6),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(Icons.chevron_right, size: 18, color: AppTheme.muted),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         );
       },
@@ -1063,11 +1265,11 @@ class _ProjectCardState extends State<_ProjectCard> {
           color: AppTheme.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: _hovered ? AppTheme.accent.withOpacity(0.5) : AppTheme.border,
+            color: _hovered ? AppTheme.accent.withValues(alpha: 0.5) : AppTheme.border,
             width: _hovered ? 1.4 : 1.0,
           ),
           boxShadow: _hovered
-              ? [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 3))]
+              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 8, offset: const Offset(0, 3))]
               : null,
         ),
         child: InkWell(
@@ -1385,7 +1587,7 @@ class _ProjectTableRowState extends State<_ProjectTableRow> {
       child: InkWell(
         onTap: widget.onSelect,
         child: Container(
-          color: _hovered ? AppTheme.subtle.withOpacity(0.5) : Colors.transparent,
+          color: _hovered ? AppTheme.subtle.withValues(alpha: 0.5) : Colors.transparent,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           child: Row(
             children: [
@@ -2141,6 +2343,60 @@ class _ExpenseDialogState extends State<_ExpenseDialog> {
           child: const Text('Log'),
         ),
       ],
+    );
+  }
+}
+
+class _DocSummaryPill extends StatelessWidget {
+  final String label;
+  final double amount;
+  final String currency;
+  final Color color;
+  final IconData icon;
+
+  const _DocSummaryPill({
+    required this.label,
+    required this.amount,
+    required this.currency,
+    required this.color,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 18, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 11, color: AppTheme.muted, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 2),
+                Text(
+                  Formatters.currency(amount, currency: currency),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.text),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

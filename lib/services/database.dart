@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
 import '../theme/org_theme_controller.dart';
 import 'api_client.dart';
 import 'session.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 final modulesNotifier = ValueNotifier<int>(0);
 
@@ -201,13 +201,19 @@ class Database {
   static Future<Organization?> getOrganization() async {
     if (Session.orgId == null) return null;
     final org = Organization.fromRow(_row(await ApiClient.get(_orgPath())));
+    Session.currentOrg = org;
+    Session.cachedCurrency = org.currency;
     orgThemeController.setBrandColorHex(org.brandColor);
+    SharedPreferences.getInstance().then((p) => p.setString('session_org_currency_${org.id}', org.currency));
     return org;
   }
 
   static Future<Organization> saveOrganization(Organization value) async {
     final saved = Organization.fromRow(_row(await ApiClient.put(_orgPath(), body: _organizationPayload(value))));
+    Session.currentOrg = saved;
+    Session.cachedCurrency = saved.currency;
     orgThemeController.setBrandColorHex(saved.brandColor);
+    SharedPreferences.getInstance().then((p) => p.setString('session_org_currency_${saved.id}', saved.currency));
     return saved;
   }
 
@@ -353,9 +359,13 @@ class Database {
         final due = invoice.dueDate;
         if (due != null) {
           final date = DateTime(due.year, due.month, due.day);
-          if (date.isBefore(today)) overdue += invoice.balanceDue;
-          else if (date.isAtSameMomentAs(today)) dueToday += invoice.balanceDue;
-          else if (!date.isAfter(in30)) due30 += invoice.balanceDue;
+          if (date.isBefore(today)) {
+            overdue += invoice.balanceDue;
+          } else if (date.isAtSameMomentAs(today)) {
+            dueToday += invoice.balanceDue;
+          } else if (!date.isAfter(in30)) {
+            due30 += invoice.balanceDue;
+          }
         }
       }
       if (invoice.status == DocumentStatus.paid) {

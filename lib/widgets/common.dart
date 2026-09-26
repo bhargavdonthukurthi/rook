@@ -520,6 +520,7 @@ class TotalsPanel extends StatelessWidget {
   final String buttonLabel;
   final String currencySymbol;
   final VoidCallback? onGenerate;
+  final bool showActionButton;
   // Nullable/optional so a caller that doesn't wire these up (there is one
   // confirmed-dead, unrouted call site left untouched on purpose) keeps
   // compiling and rendering exactly as it did before these fields existed.
@@ -546,7 +547,8 @@ class TotalsPanel extends StatelessWidget {
     required this.taxPercent,
     required this.busy,
     required this.onGenerate,
-    this.buttonLabel = 'Generate PDF',
+    this.buttonLabel = 'Save',
+    this.showActionButton = true,
     this.retentionPercent = 0,
     this.retentionAmount = 0,
     this.balanceDue = 0,
@@ -699,21 +701,23 @@ class TotalsPanel extends StatelessWidget {
               _row('Total', money.format(total), bold: true),
             ],
           ],
-          const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: busy ? null : onGenerate,
-              icon: busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.picture_as_pdf_outlined, size: 18),
-              label: Text(busy ? 'Generating…' : buttonLabel),
+          if (showActionButton) ...[
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: busy ? null : onGenerate,
+                icon: busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.check, size: 18),
+                label: Text(busy ? 'Saving…' : buttonLabel),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -755,6 +759,55 @@ class TotalsPanel extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Compact pill-shaped status badge for documents.
+class StatusBadge extends StatelessWidget {
+  final DocumentStatus status;
+  const StatusBadge({super.key, required this.status});
+
+  Color get _bg => switch (status) {
+        DocumentStatus.draft => AppTheme.subtle,
+        DocumentStatus.open => AppTheme.accentSoft,
+        DocumentStatus.pendingApproval => AppTheme.warningSoft,
+        DocumentStatus.overdue => AppTheme.dangerSoft,
+        DocumentStatus.partiallyPaid => AppTheme.warningSoft,
+        DocumentStatus.approved => AppTheme.successSoft,
+        DocumentStatus.paid => AppTheme.successSoft,
+        DocumentStatus.paidRetention => const Color(0xFFF5F3FF),
+      };
+
+  Color get _fg => switch (status) {
+        DocumentStatus.draft => AppTheme.muted,
+        DocumentStatus.open => AppTheme.accent,
+        DocumentStatus.pendingApproval => AppTheme.warning,
+        DocumentStatus.overdue => AppTheme.danger,
+        DocumentStatus.partiallyPaid => AppTheme.warning,
+        DocumentStatus.approved => AppTheme.success,
+        DocumentStatus.paid => AppTheme.success,
+        DocumentStatus.paidRetention => const Color(0xFF7C3AED),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: _bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _fg.withValues(alpha: 0.3)),
+      ),
+      child: Text(
+        status.label.toUpperCase(),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          color: _fg,
+        ),
       ),
     );
   }
@@ -1915,7 +1968,6 @@ class LineItemsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tables = isCustomTable ? getAllTables() : const <CustomTable>[];
-    final hasRealItems = items.any((it) => it.description.trim().isNotEmpty || it.unitPrice > 0);
 
     return SectionCard(
       title: 'Line items',
@@ -2817,7 +2869,6 @@ class _WebCustomTableCard extends StatefulWidget {
   final VoidCallback? onRemoveTable;
 
   const _WebCustomTableCard({
-    super.key,
     required this.table,
     required this.tableIndex,
     required this.currencySymbol,
@@ -3327,7 +3378,6 @@ class _CustomTableCard extends StatefulWidget {
   final VoidCallback? onRemoveTable;
 
   const _CustomTableCard({
-    super.key,
     required this.table,
     required this.tableIndex,
     required this.currencySymbol,
@@ -3356,10 +3406,77 @@ class _CustomTableCardState extends State<_CustomTableCard> {
     }
   }
 
+  bool _isSheetView = true;
+
   @override
   void dispose() {
     _titleController.dispose();
     super.dispose();
+  }
+
+  Future<void> _editRow(int rIdx) async {
+    final updatedRow = await showResponsiveDialog<List<String>>(
+      context,
+      (_) => CustomRowEditScreen(
+        table: widget.table,
+        rowIndex: rIdx,
+        initialValues: widget.table.rows[rIdx],
+        currencySymbol: widget.currencySymbol,
+      ),
+    );
+    if (updatedRow != null) {
+      widget.table.rows[rIdx] = updatedRow;
+      widget.onChanged();
+    }
+  }
+
+  void _duplicateRow(int rIdx) {
+    final copy = List<String>.from(widget.table.rows[rIdx]);
+    setState(() {
+      widget.table.rows.insert(rIdx + 1, copy);
+    });
+    widget.onChanged();
+  }
+
+  void _deleteRow(int rIdx) {
+    setState(() {
+      widget.table.rows.removeAt(rIdx);
+    });
+    widget.onChanged();
+  }
+
+  Future<void> _quickAddColumn() async {
+    final colNameCtrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Column', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: colNameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Column Name',
+            hintText: 'e.g. Unit, Dimensions, Remarks',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, colNameCtrl.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty) {
+      setState(() {
+        widget.table.headers.add(name);
+        for (final r in widget.table.rows) {
+          r.add('');
+        }
+      });
+      widget.onChanged();
+    }
   }
 
   @override
@@ -3395,7 +3512,7 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                     TextField(
                       controller: _titleController,
                       decoration: InputDecoration(
-                        hintText: 'Line if required (e.g. Scope, Phase #${widget.tableIndex})',
+                        hintText: 'Table Title (e.g. Scope, Phase #${widget.tableIndex})',
                         hintStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.muted.withOpacity(0.7)),
                         border: InputBorder.none,
                         isDense: true,
@@ -3409,7 +3526,7 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${widget.table.headers.length} columns (${widget.table.headers.join(", ")})',
+                      '${widget.table.rows.length} rows · ${widget.table.headers.length} columns (${widget.table.headers.join(", ")})',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -3418,6 +3535,14 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                 ),
               ),
               const SizedBox(width: 6),
+              // View mode switch (Data Sheet vs Card)
+              IconButton(
+                icon: Icon(_isSheetView ? Icons.view_agenda_outlined : Icons.table_rows_outlined, size: 18),
+                tooltip: _isSheetView ? 'Switch to Card View' : 'Switch to Sheet View',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                onPressed: () => setState(() => _isSheetView = !_isSheetView),
+              ),
               IconButton(
                 icon: const Icon(Icons.tune, size: 18),
                 tooltip: 'Table title & columns',
@@ -3457,6 +3582,8 @@ class _CustomTableCardState extends State<_CustomTableCard> {
               alignment: Alignment.center,
               child: Text('No rows added yet', style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
             )
+          else if (_isSheetView)
+            _buildSheetView(numFmt)
           else
             for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++) ...[
               if (rIdx > 0) const SizedBox(height: 8),
@@ -3464,32 +3591,16 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                 table: widget.table,
                 rowIndex: rIdx,
                 currencySymbol: widget.currencySymbol,
-                onTap: () async {
-                  final updatedRow = await showResponsiveDialog<List<String>>(
-                    context,
-                    (_) => CustomRowEditScreen(
-                      table: widget.table,
-                      rowIndex: rIdx,
-                      initialValues: widget.table.rows[rIdx],
-                      currencySymbol: widget.currencySymbol,
-                    ),
-                  );
-                  if (updatedRow != null) {
-                    widget.table.rows[rIdx] = updatedRow;
-                    widget.onChanged();
-                  }
-                },
-                onDelete: () {
-                  widget.table.rows.removeAt(rIdx);
-                  widget.onChanged();
-                },
+                onTap: () => _editRow(rIdx),
+                onDuplicate: () => _duplicateRow(rIdx),
+                onDelete: () => _deleteRow(rIdx),
               ),
             ],
 
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
-              final isCompact = constraints.maxWidth < 480;
+              final isCompact = constraints.maxWidth < 520;
               final addRowBtn = OutlinedButton.icon(
                 onPressed: () async {
                   final newRow = await showResponsiveDialog<List<String>>(
@@ -3511,6 +3622,15 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                 ),
               );
 
+              final addColBtn = OutlinedButton.icon(
+                onPressed: _quickAddColumn,
+                icon: const Icon(Icons.view_column_outlined, size: 15),
+                label: const Text('Add Col'),
+                style: OutlinedButton.styleFrom(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              );
+
               final configBtn = TextButton.icon(
                 onPressed: () async {
                   final updated = await showResponsiveDialog<CustomTable>(
@@ -3524,12 +3644,12 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                     widget.onChanged();
                   }
                 },
-                icon: const Icon(Icons.tune, size: 16),
-                label: const Text('Columns & Title', style: TextStyle(fontSize: 12.5)),
+                icon: const Icon(Icons.tune, size: 15),
+                label: const Text('Columns', style: TextStyle(fontSize: 12)),
               );
 
               final subtotalCol = Column(
-                crossAxisAlignment: isCompact ? CrossAxisAlignment.end : CrossAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text('Table Subtotal', style: TextStyle(fontSize: 11, color: AppTheme.muted)),
                   Text(
@@ -3551,7 +3671,7 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        addRowBtn,
+                        Wrap(spacing: 6, children: [addRowBtn, addColBtn]),
                         subtotalCol,
                       ],
                     ),
@@ -3573,6 +3693,7 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       addRowBtn,
+                      addColBtn,
                       configBtn,
                     ],
                   ),
@@ -3585,6 +3706,111 @@ class _CustomTableCardState extends State<_CustomTableCard> {
       ),
     );
   }
+
+  Widget _buildSheetView(NumberFormat numFmt) {
+    final headers = widget.table.headers;
+    final rows = widget.table.rows;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: (headers.length * 110.0 + 90).clamp(380.0, 1200.0)),
+          child: DataTable(
+            headingRowHeight: 36,
+            dataRowMinHeight: 40,
+            dataRowMaxHeight: 48,
+            columnSpacing: 14,
+            horizontalMargin: 12,
+            headingRowColor: WidgetStateProperty.all(AppTheme.subtle),
+            columns: [
+              const DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
+              for (int c = 0; c < headers.length; c++)
+                DataColumn(
+                  label: Text(
+                    headers[c],
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                  ),
+                  numeric: c == widget.table.amountColumnIndex ||
+                      c == widget.table.rateColumnIndex ||
+                      c == widget.table.quantityColumnIndex,
+                ),
+              const DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
+            ],
+            rows: [
+              for (int r = 0; r < rows.length; r++)
+                DataRow(
+                  color: WidgetStateProperty.resolveWith(
+                    (states) => r.isEven ? Colors.transparent : AppTheme.subtle.withOpacity(0.3),
+                  ),
+                  cells: [
+                    DataCell(
+                      Text('${r + 1}', style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.accent, fontSize: 12)),
+                      onTap: () => _editRow(r),
+                    ),
+                    for (int c = 0; c < headers.length; c++)
+                      DataCell(
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 160),
+                          child: Text(
+                            c < rows[r].length ? rows[r][c] : '',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontFeatures: (c == widget.table.amountColumnIndex ||
+                                      c == widget.table.rateColumnIndex ||
+                                      c == widget.table.quantityColumnIndex)
+                                  ? const [FontFeature.tabularFigures()]
+                                  : null,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        onTap: () => _editRow(r),
+                      ),
+                    DataCell(
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 15),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            tooltip: 'Edit Row',
+                            onPressed: () => _editRow(r),
+                          ),
+                          PopupMenuButton<String>(
+                            icon: const Icon(Icons.more_vert, size: 16),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            itemBuilder: (ctx) => [
+                              const PopupMenuItem(value: 'duplicate', child: Row(children: [Icon(Icons.copy_outlined, size: 15), SizedBox(width: 8), Text('Duplicate Row', style: TextStyle(fontSize: 12))])),
+                              const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 15, color: Colors.red), SizedBox(width: 8), Text('Delete Row', style: TextStyle(fontSize: 12, color: Colors.red))])),
+                            ],
+                            onSelected: (action) {
+                              if (action == 'duplicate') {
+                                _duplicateRow(r);
+                              } else if (action == 'delete') {
+                                _deleteRow(r);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _CustomTableRowCard extends StatelessWidget {
@@ -3592,6 +3818,7 @@ class _CustomTableRowCard extends StatelessWidget {
   final int rowIndex;
   final String currencySymbol;
   final VoidCallback onTap;
+  final VoidCallback onDuplicate;
   final VoidCallback onDelete;
 
   const _CustomTableRowCard({
@@ -3599,6 +3826,7 @@ class _CustomTableRowCard extends StatelessWidget {
     required this.rowIndex,
     required this.currencySymbol,
     required this.onTap,
+    required this.onDuplicate,
     required this.onDelete,
   });
 
@@ -3654,7 +3882,7 @@ class _CustomTableRowCard extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                   color: AppTheme.text,
                 ),
-                maxLines: 3,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -3669,12 +3897,20 @@ class _CustomTableRowCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            IconButton(
-              icon: Icon(Icons.delete_outline, size: 16, color: AppTheme.danger),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert, size: 16),
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              tooltip: 'Delete row',
-              onPressed: onDelete,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              itemBuilder: (ctx) => [
+                const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 15), SizedBox(width: 8), Text('Edit', style: TextStyle(fontSize: 12))])),
+                const PopupMenuItem(value: 'duplicate', child: Row(children: [Icon(Icons.copy_outlined, size: 15), SizedBox(width: 8), Text('Duplicate', style: TextStyle(fontSize: 12))])),
+                const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 15, color: Colors.red), SizedBox(width: 8), Text('Delete', style: TextStyle(fontSize: 12, color: Colors.red))])),
+              ],
+              onSelected: (action) {
+                if (action == 'edit') onTap();
+                if (action == 'duplicate') onDuplicate();
+                if (action == 'delete') onDelete();
+              },
             ),
           ],
         ),

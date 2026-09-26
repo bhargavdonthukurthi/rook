@@ -6,7 +6,6 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/mobile/entity_list_tile.dart';
-import 'invoice_list_screen.dart' show StatusBadge;
 import 'quote_detail_screen.dart';
 import 'quote_screen.dart'; // Contains QuoteFormScreen
 

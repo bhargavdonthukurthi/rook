@@ -9,6 +9,7 @@ import '../services/pdf_saver.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../services/session.dart';
+import '../services/formatters.dart';
 
 class EmployeesScreen extends StatefulWidget {
   const EmployeesScreen({super.key});
@@ -232,14 +233,15 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                     return Column(
                       children: [
                         for (int i = 0; i < items.length; i++) ...[
-                          _EmployeeCard(
+                          _EmployeeMobileTile(
                             employee: items[i],
+                            currencySymbol: _org?.currency ?? '₹',
                             canDelete: auth.isAdmin,
                             onView: () => _viewEmployee(items[i]),
+                            onEdit: () => _editEmployee(items[i]),
                             onDelete: () => _deleteEmployee(items[i]),
-                            intrinsicHeight: true,
                           ),
-                          if (i < items.length - 1) const SizedBox(height: 12),
+                          if (i < items.length - 1) const SizedBox(height: 10),
                         ],
                       ],
                     );
@@ -259,8 +261,10 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                       final employee = items[index];
                       return _EmployeeCard(
                         employee: employee,
+                        currencySymbol: _org?.currency ?? '₹',
                         canDelete: auth.isAdmin,
                         onView: () => _viewEmployee(employee),
+                        onEdit: () => _editEmployee(employee),
                         onDelete: () => _deleteEmployee(employee),
                       );
                     },
@@ -528,7 +532,7 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
       child: InkWell(
         onTap: widget.onView,
         child: Container(
-          color: _hovered ? AppTheme.subtle.withOpacity(0.5) : Colors.transparent,
+          color: _hovered ? AppTheme.subtle.withValues(alpha: 0.5) : Colors.transparent,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           child: Row(
             children: [
@@ -755,26 +759,179 @@ class _EmployeeColHeader extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────
+//  Employee mobile high-density tile
+// ─────────────────────────────────────────────────────────
+
+class _EmployeeMobileTile extends StatelessWidget {
+  final Employee employee;
+  final String currencySymbol;
+  final bool canDelete;
+  final VoidCallback onView;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  const _EmployeeMobileTile({
+    required this.employee,
+    required this.currencySymbol,
+    required this.canDelete,
+    required this.onView,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = employee.name.trim().isNotEmpty
+        ? employee.name.trim().split(RegExp(r'\s+')).map((p) => p[0]).join().toUpperCase()
+        : 'E';
+    final avatarLetter = initials.substring(0, initials.length.clamp(0, 2));
+
+    return InkWell(
+      onTap: onView,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppTheme.subtle,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(
+                child: Text(
+                  avatarLetter,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: AppTheme.accent,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          employee.name,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (employee.hasId) ...[
+                        const SizedBox(width: 5),
+                        Icon(
+                          Icons.badge_outlined,
+                          size: 13,
+                          color: employee.passportExpiringSoon ? Colors.red : AppTheme.muted,
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      _StatusChip(employee.status),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${employee.role} · ${employee.department}',
+                    style: TextStyle(color: AppTheme.muted, fontSize: 11.5),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (employee.salary > 0) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      '${Formatters.currency(employee.salary, currency: currencySymbol)} / mo',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.text,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert_rounded, size: 18, color: AppTheme.muted),
+              padding: EdgeInsets.zero,
+              tooltip: 'More actions',
+              onSelected: (val) {
+                if (val == 'view') onView();
+                if (val == 'edit') onEdit();
+                if (val == 'delete') onDelete();
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'view',
+                  child: Row(
+                    children: [
+                      Icon(Icons.visibility_outlined, size: 16),
+                      SizedBox(width: 8),
+                      Text('View Profile', style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit_outlined, size: 16),
+                      SizedBox(width: 8),
+                      Text('Edit Record', style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+                if (canDelete)
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                        SizedBox(width: 8),
+                        Text('Delete Employee', style: TextStyle(fontSize: 13, color: Colors.red)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────
 //  Employee visual card
 // ─────────────────────────────────────────────────────────
 
 class _EmployeeCard extends StatelessWidget {
   final Employee employee;
+  final String currencySymbol;
   final bool canDelete;
   final VoidCallback onView;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
-  /// True when this card sizes itself to its content instead of filling a
-  /// fixed-aspect-ratio grid cell (the single-column phone layout) -- the
-  /// info-rows block below can't use `Expanded` in that case since its
-  /// height is then unbounded.
-  final bool intrinsicHeight;
-
   const _EmployeeCard({
     required this.employee,
+    this.currencySymbol = '₹',
     required this.canDelete,
     required this.onView,
+    required this.onEdit,
     required this.onDelete,
-    this.intrinsicHeight = false,
   });
 
   @override
@@ -880,14 +1037,39 @@ class _EmployeeCard extends StatelessWidget {
                 onPressed: onView,
                 child: const Text('View profile', style: TextStyle(fontSize: 12.5)),
               ),
-              if (canDelete)
-                IconButton(
-                  icon: Icon(Icons.delete_outline, size: 18, color: AppTheme.muted),
-                  onPressed: onDelete,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  tooltip: 'Delete employee',
-                ),
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert_rounded, size: 18, color: AppTheme.muted),
+                padding: EdgeInsets.zero,
+                tooltip: 'More actions',
+                onSelected: (val) {
+                  if (val == 'view') onView();
+                  if (val == 'edit') onEdit();
+                  if (val == 'delete') onDelete();
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_outlined, size: 16),
+                        SizedBox(width: 8),
+                        Text('Edit Record', style: TextStyle(fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  if (canDelete)
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                          SizedBox(width: 8),
+                          Text('Delete Employee', style: TextStyle(fontSize: 13, color: Colors.red)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ],
@@ -901,23 +1083,12 @@ class _EmployeeCard extends StatelessWidget {
       _infoRow(Icons.mail_outline, employee.email.isNotEmpty ? employee.email : '—'),
       _infoRow(Icons.calendar_today_outlined, 'Joined: ${DateFormat.yMMMd().format(employee.joiningDate)}'),
     ];
-    if (!intrinsicHeight) {
-      return Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: rows,
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (int i = 0; i < rows.length; i++) ...[
-          rows[i],
-          if (i < rows.length - 1) const SizedBox(height: 10),
-        ],
-      ],
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: rows,
+      ),
     );
   }
 
@@ -1555,8 +1726,12 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
               showSnack(context, 'Name is required');
               return;
             }
+            if (_e.dateOfBirth != null && _e.dateOfBirth!.isAfter(_e.joiningDate)) {
+              showSnack(context, 'Date of birth cannot be after joining date');
+              return;
+            }
             _e.metaJson = {
-              ...?_e.metaJson,
+              ..._e.metaJson,
               'employment_type': _employmentType,
               'work_location': _workLocation.text.trim(),
               'emergency_contact_name': _emergencyName.text.trim(),

@@ -5,13 +5,14 @@ import 'package:printing/printing.dart';
 import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/formatters.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/mobile/entity_list_tile.dart';
-import '../widgets/mobile/app_card.dart';
+import 'quote_detail_screen.dart';
 
 class ClientsScreen extends StatefulWidget {
   const ClientsScreen({super.key});
@@ -486,12 +487,26 @@ class _ClientCard extends StatelessWidget {
                 child: const Text('View profile', style: TextStyle(fontSize: 12.5)),
               ),
               if (canDelete)
-                IconButton(
-                  icon: Icon(Icons.delete_outline, size: 18, color: AppTheme.muted),
-                  onPressed: onDelete,
+                PopupMenuButton<String>(
+                  icon: Icon(Icons.more_vert, size: 18, color: AppTheme.muted),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
-                  tooltip: 'Delete client',
+                  tooltip: 'Actions',
+                  itemBuilder: (ctx) => [
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                          SizedBox(width: 8),
+                          Text('Delete client', style: TextStyle(fontSize: 12.5, color: Colors.red)),
+                        ],
+                      ),
+                    ),
+                  ],
+                  onSelected: (action) {
+                    if (action == 'delete') onDelete();
+                  },
                 ),
             ],
           ),
@@ -560,6 +575,7 @@ class _ClientOverviewDialog extends StatefulWidget {
 class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
   List<Project> _projects = [];
   List<Document> _invoices = [];
+  List<Document> _quotes = [];
   Organization? _org;
   bool _loading = true;
 
@@ -578,6 +594,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
       setState(() {
         _projects = projs;
         _invoices = docs.where((d) => d.kind == 'invoice').toList();
+        _quotes = docs.where((d) => d.kind == 'quote').toList();
         _org = org;
         _loading = false;
       });
@@ -613,7 +630,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
     double totalOutstanding = _invoices.fold(0.0, (sum, inv) => sum + inv.balanceDue);
 
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: ResponsiveDialogShell(
         title: Row(
           children: [
@@ -655,6 +672,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
           tabs: const [
             Tab(text: 'Profile'),
             Tab(text: 'Projects'),
+            Tab(text: 'Quotations'),
             Tab(text: 'Statement'),
           ],
         ),
@@ -669,7 +687,12 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
                 ? const Center(child: CircularProgressIndicator())
                 : _buildProjectsTab(currencyFmt),
 
-            // Tab 3: Statement and rollups
+            // Tab 3: Quotations listing
+            _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _buildQuotesTab(currencyFmt),
+
+            // Tab 4: Statement and rollups
             _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _buildStatementTab(
@@ -835,6 +858,116 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
                   style: TextStyle(fontSize: 11, color: AppTheme.muted, fontWeight: FontWeight.w500),
                 ),
               ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildQuotesTab(NumberFormat numFmt) {
+    if (_quotes.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(40),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.request_quote_outlined, size: 36, color: AppTheme.muted),
+              const SizedBox(height: 12),
+              Text(
+                'No quotations created for this client yet.',
+                style: TextStyle(fontSize: 13, color: AppTheme.muted, fontStyle: FontStyle.italic),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final df = DateFormat.yMMMd();
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(20),
+      itemCount: _quotes.length,
+      itemBuilder: (context, index) {
+        final q = _quotes[index];
+        final currency = q.currency.isNotEmpty ? q.currency : (_org?.currency ?? '₹');
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: AppTheme.border),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => QuoteDetailScreen(doc: q)),
+              );
+              _loadData();
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.request_quote_outlined,
+                      color: Color(0xFFD97706),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              q.reference.isNotEmpty ? q.reference : 'Quotation',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                            ),
+                            const SizedBox(width: 8),
+                            StatusBadge(status: q.status),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${q.project.isNotEmpty ? "${q.project} · " : ""}${df.format(q.issueDate)}',
+                          style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        Formatters.currency(q.total, currency: currency),
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                      if (q.retentionPercent > 0)
+                        Text(
+                          'Retention: ${Formatters.currency(q.retentionAmount, currency: currency)}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF8B5CF6), fontWeight: FontWeight.w500),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.chevron_right, size: 18, color: AppTheme.muted),
+                ],
+              ),
             ),
           ),
         );

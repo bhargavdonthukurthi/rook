@@ -10,7 +10,6 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import 'invoice_form_screen.dart';
-import 'invoice_list_screen.dart' show StatusBadge;
 
 /// Statuses where the invoice content can still be edited.
 const _editableStatuses = {DocumentStatus.draft, DocumentStatus.open};
@@ -907,7 +906,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: AppTheme.accent.withOpacity(0.1),
+                              color: AppTheme.accent.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(

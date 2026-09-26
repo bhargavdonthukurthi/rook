@@ -1,12 +1,13 @@
 # AGENTS.md
 ## Universal Agent Guidelines for the Rook Repository
 
-This repository uses a pair of specialized AI coding agents to build a high-performance, modular SaaS platform:
+This repository uses specialized AI coding agents to build a high-performance, modular SaaS platform:
 
 | Agent | Specialized Domain | Guidance File | Primary Tech Stack |
 | :--- | :--- | :--- | :--- |
 | **Claude (Claude Code)** | **Backend & Data Engineering** | [`CLAUDE.md`](./CLAUDE.md) | Python, FastAPI, Turso libSQL (SQLite), OCI Storage, Pydantic |
 | **Gemini (Antigravity CLI)** | **Frontend & UI/UX Engineering** | [`GEMINI.md`](./GEMINI.md) | Dart, Flutter, Material 3, PDF Rendering, Riverpod/Provider |
+| **ChatGPT (OpenAI)** | **Full-Stack, Architecture & Copilot** | [`CHATGPT.md`](./CHATGPT.md) | Full-stack, Code Review, Testing, System Architecture |
 
 ---
 
@@ -23,4 +24,7 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 ## Workspace Navigation
 * `backend/` — FastAPI backend application, Turso pipeline client, migrations, and tests.
 * `lib/` — Flutter multi-platform client (mobile, web, desktop).
-* `.agents/skills/` — Specialized UI/UX design intelligence skills for Flutter engineering.
+* `.agents/skills/` — Skills discovered by Gemini / Antigravity CLI.
+* `.claude/skills/` — Skills discovered by Claude Code.
+* `.chatgpt/skills/` — Skills discovered by ChatGPT / OpenAI.
+* `.chatgpt/SKILLS_MANIFEST.md` — Single-file compilation of all skills for ChatGPT Project Knowledge.
