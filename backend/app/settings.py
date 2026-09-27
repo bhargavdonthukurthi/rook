@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://localhost:8080"
     firebase_project_id: str = ""
     max_attachment_bytes: int = 5 * 1024 * 1024
+    axiom_token: str = ""
+    axiom_dataset: str = ""
 
 
     @property

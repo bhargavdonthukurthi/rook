@@ -127,6 +127,10 @@ class Database {
         'show_subtotal': t.showSubtotal,
         'show_total': t.showTotal,
         'boxed_total': t.boxedTotal,
+        'font_size': t.fontSize,
+        'cell_padding': t.cellPadding,
+        'orientation': t.orientation,
+        'center_merged_cells': t.centerMergedCells,
       };
 
   static Map<String, dynamic> _documentPayload(Document value) {

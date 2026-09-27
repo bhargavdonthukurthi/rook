@@ -16,6 +16,10 @@ class Config {
   static bool get firebaseAuthSupported =>
       kIsWeb || Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
+  /// Firebase Crashlytics natively supports Android, iOS, and macOS.
+  static bool get firebaseCrashlyticsSupported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+
   /// Optional OCI Pre-Authenticated Request URL for object storage uploads.
   static String get ociParUrl {
     const fromEnv = String.fromEnvironment('ROOK_OCI_PAR_URL');
