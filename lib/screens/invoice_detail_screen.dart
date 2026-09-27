@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -92,6 +93,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         _doc.toInvoice(),
         subject: _doc.subject,
         showSubtotal: _doc.showSubtotal,
+        pageFormat: format,
       );
     } catch (e, st) {
       debugPrint('[PDF Error] _buildPdf failed: $e\n$st');
@@ -130,6 +132,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       allowSharing: true,
       canChangePageFormat: false,
       canChangeOrientation: false,
+      initialPageFormat: (_doc.customTable?.orientation == 'landscape') ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
       pdfFileName: '${_doc.reference.isNotEmpty ? _doc.reference : "invoice"}.pdf',
       loadingWidget: const Center(child: CircularProgressIndicator()),
       onError: (context, error) => Center(
@@ -861,6 +864,47 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
               itemBuilder: (context, rIdx) {
                 final row = table.rows[rIdx];
 
+                if (table.isHeaderRow(rIdx)) {
+                  final headerText = row.isNotEmpty ? row[0] : '';
+                  return Container(
+                    color: AppTheme.subtle,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.title, size: 16, color: AppTheme.accent),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.accent.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'WRITE-UP',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.accent,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            headerText.isNotEmpty ? headerText : '(Write-up / Header Line)',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
                 String rowNum = '${rIdx + 1}';
                 String description = '';
                 final details = <({String label, String value})>[];
@@ -875,9 +919,21 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   final val = row[cIdx].trim();
                   if (val.isEmpty || val == '^^' || val == '<<') continue;
 
-                  if (cIdx == 0 && header.trim() == '#') {
+                  final isSerialHeader = cIdx == 0 &&
+                      (header.trim() == '#' ||
+                          header.toLowerCase().contains('s.n') ||
+                          header.toLowerCase().contains('s no') ||
+                          header.toLowerCase().contains('sl'));
+                  if (isSerialHeader) {
                     rowNum = val;
-                  } else if (description.isEmpty && (header.toLowerCase().contains('desc') || header.toLowerCase().contains('item'))) {
+                  } else if (description.isEmpty &&
+                      (header.toLowerCase().contains('desc') ||
+                          header.toLowerCase().contains('item') ||
+                          header.toLowerCase().contains('name') ||
+                          header.toLowerCase().contains('particular') ||
+                          header.toLowerCase().contains('scope') ||
+                          header.toLowerCase().contains('work') ||
+                          header.toLowerCase().contains('title'))) {
                     description = val;
                   } else if (cIdx == table.amountColumnIndex) {
                     // Handled as amount
@@ -1003,86 +1059,205 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                 ],
               ),
             ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 550),
-              child: IntrinsicWidth(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Header Row
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: AppTheme.subtle,
-                        border: Border(bottom: BorderSide(color: AppTheme.border)),
-                      ),
-                      child: Row(
-                        children: [
-                          for (int i = 0; i < table.headers.length; i++)
-                            Expanded(
-                              flex: _getSmartFlex(table.headers[i], i),
-                              child: Text(
-                                table.headers[i].toUpperCase(),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.5,
-                                  color: AppTheme.muted,
-                                ),
-                                textAlign: _isNumericColumn(table, i) ? TextAlign.right : TextAlign.left,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final colCount = table.headers.length;
+              final totalFlex = List.generate(colCount, (i) => _getSmartFlex(table.headers[i], i)).fold(0, (a, b) => a + b);
+              final availableWidth = math.max(550.0, constraints.maxWidth);
 
-                    // Data Rows
-                    for (int rIdx = 0; rIdx < table.rows.length; rIdx++) ...[
+              // Check if table has custom columnWidths
+              final hasCustomWidths = table.columnWidths != null && table.columnWidths!.isNotEmpty;
+              List<double> colWidths;
+              if (hasCustomWidths) {
+                final explicitSum = table.columnWidths!.fold<double>(0.0, (sum, w) => sum + w);
+                final unassignedCount = table.headers.length - table.columnWidths!.length;
+                final remaining = math.max(0.0, availableWidth - explicitSum);
+                final defaultW = unassignedCount > 0 ? (remaining / unassignedCount).clamp(80.0, 350.0) : 100.0;
+                colWidths = List.generate(colCount, (i) {
+                  if (i < table.columnWidths!.length) {
+                    return table.columnWidths![i];
+                  }
+                  return defaultW;
+                });
+              } else {
+                colWidths = List.generate(colCount, (i) {
+                  final flex = _getSmartFlex(table.headers[i], i);
+                  return math.max(75.0, (flex / (totalFlex > 0 ? totalFlex : 1)) * availableWidth);
+                });
+              }
+
+              final totalTableWidth = colWidths.fold<double>(0.0, (a, b) => a + b);
+
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: totalTableWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Header Row
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         decoration: BoxDecoration(
-                          border: Border(top: BorderSide(color: AppTheme.border)),
+                          color: AppTheme.subtle,
+                          border: Border(bottom: BorderSide(color: AppTheme.border, width: 1.2)),
                         ),
                         child: Row(
                           children: [
-                            for (int cIdx = 0; cIdx < table.headers.length; cIdx++) ...[
-                              Expanded(
-                                flex: _getSmartFlex(table.headers[cIdx], cIdx),
-                                child: Text(
-                                  _getCellDisplayValue(table, rIdx, cIdx, numFmt),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: cIdx == table.amountColumnIndex ? FontWeight.w600 : FontWeight.normal,
+                            for (int i = 0; i < table.headers.length; i++)
+                              SizedBox(
+                                width: colWidths[i],
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      right: i < table.headers.length - 1
+                                          ? BorderSide(color: AppTheme.border.withValues(alpha: 0.6))
+                                          : BorderSide.none,
+                                    ),
                                   ),
-                                  textAlign: _isNumericColumn(table, cIdx) ? TextAlign.right : TextAlign.left,
+                                  child: Text(
+                                    table.headers[i].toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.5,
+                                      color: AppTheme.muted,
+                                    ),
+                                    textAlign: _isNumericColumn(table, i) ? TextAlign.right : TextAlign.left,
+                                  ),
                                 ),
                               ),
-                            ],
                           ],
                         ),
                       ),
-                    ],
 
-                    // Subtotal
-                    if (table.showSubtotal)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: AppTheme.subtle,
-                          border: Border(top: BorderSide(color: AppTheme.border)),
+                      // Data Rows
+                      for (int rIdx = 0; rIdx < table.rows.length; rIdx++) ...[
+                        if (table.isHeaderRow(rIdx))
+                          Container(
+                            width: totalTableWidth,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: AppTheme.subtle,
+                              border: Border(top: BorderSide(color: AppTheme.border)),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.title, size: 15, color: AppTheme.accent),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.accent.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    'WRITE-UP',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.accent,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    table.rows[rIdx].isNotEmpty ? table.rows[rIdx][0] : '',
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Container(
+                            decoration: BoxDecoration(
+                              border: Border(top: BorderSide(color: AppTheme.border)),
+                            ),
+                            child: IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ...(() {
+                                    final cells = <Widget>[];
+                                    int cIdx = 0;
+                                    while (cIdx < table.headers.length) {
+                                      final (startCol, endCol) = table.horizontalMergeSpan(rIdx, cIdx);
+                                      final span = (endCol - startCol) + 1;
+                                      double combinedWidth = 0;
+                                      for (int k = startCol; k <= endCol && k < colWidths.length; k++) {
+                                        combinedWidth += colWidths[k];
+                                      }
+
+                                      final (startRow, endRow) = table.verticalMergeSpan(rIdx, startCol);
+                                      final isMergedBottom = rIdx < endRow;
+                                      final isLast = endCol >= table.headers.length - 1;
+                                      final isMerged = endRow > startRow || endCol > startCol;
+
+                                      cells.add(
+                                        SizedBox(
+                                          width: combinedWidth,
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              border: Border(
+                                                right: isLast
+                                                    ? BorderSide.none
+                                                    : BorderSide(color: AppTheme.border.withValues(alpha: 0.6)),
+                                                bottom: isMergedBottom
+                                                    ? BorderSide.none
+                                                    : BorderSide(color: AppTheme.border.withValues(alpha: 0.6)),
+                                              ),
+                                            ),
+                                            alignment: (isMerged && table.centerMergedCells)
+                                                ? Alignment.center
+                                                : (_isNumericColumn(table, startCol) ? Alignment.centerRight : Alignment.centerLeft),
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                            child: Text(
+                                              _getCellDisplayValue(table, rIdx, startCol, numFmt),
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: startCol == table.amountColumnIndex ? FontWeight.w600 : FontWeight.normal,
+                                              ),
+                                              textAlign: (isMerged && table.centerMergedCells)
+                                                  ? TextAlign.center
+                                                  : (_isNumericColumn(table, startCol) ? TextAlign.right : TextAlign.left),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+
+                                      cIdx += span;
+                                    }
+                                    return cells;
+                                  })(),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+
+                      // Subtotal
+                      if (table.showSubtotal)
+                        Container(
+                          width: totalTableWidth,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: AppTheme.subtle,
+                            border: Border(top: BorderSide(color: AppTheme.border)),
+                          ),
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            'Subtotal: ${numFmt.format(table.subtotal)}',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                          ),
                         ),
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          'Subtotal: ${numFmt.format(table.subtotal)}',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.accent),
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ],
       ),
@@ -1122,7 +1297,23 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       return numFmt.format(table.computedAmountForRow(rIdx));
     }
 
-    final raw = row[cIdx];
+    final (startRow, endRow) = table.verticalMergeSpan(rIdx, cIdx);
+    final (startCol, endCol) = table.horizontalMergeSpan(startRow, cIdx);
+    final isVMerged = endRow > startRow;
+    final isHMerged = endCol > startCol;
+
+    if (isVMerged) {
+      final targetRow = table.centerMergedCells ? (startRow + (endRow - startRow) ~/ 2) : startRow;
+      if (rIdx != targetRow) return '';
+    }
+
+    if (isHMerged && cIdx > startCol) {
+      return '';
+    }
+
+    final raw = (startRow < table.rows.length && startCol < table.rows[startRow].length)
+        ? table.rows[startRow][startCol]
+        : '';
     if (raw == '^^' || raw == '<<') return '';
     return raw;
   }

@@ -6,6 +6,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../models/models.dart';
+import 'table_layout/layout_resolver.dart';
 
 class PdfService {
   static Future<Uint8List> quote(
@@ -13,6 +14,7 @@ class PdfService {
     Quote q, {
     String reference = '',
     String? currency,
+    PdfPageFormat? pageFormat,
   }) {
     final ref = reference.isNotEmpty
         ? reference
@@ -62,6 +64,7 @@ class PdfService {
       retentionReleaseDate: q.retentionReleaseDate,
       standardTableLabel: q.tableLabel,
       showSubtotal: q.showSubtotal,
+      pageFormat: pageFormat,
     );
   }
 
@@ -71,6 +74,7 @@ class PdfService {
     String subject = '',
     bool? showSubtotal,
     String? currency,
+    PdfPageFormat? pageFormat,
   }) {
     final docCurrency = (currency != null && currency.isNotEmpty)
         ? currency
@@ -112,6 +116,7 @@ class PdfService {
       retentionReleaseDate: inv.retentionReleaseDate,
       standardTableLabel: inv.tableLabel,
       showSubtotal: showSubtotal ?? true,
+      pageFormat: pageFormat,
     );
   }
 
@@ -412,6 +417,7 @@ class PdfService {
     String standardTableLabel = '',
     bool showSubtotal = true,
     String currency = '',
+    PdfPageFormat? pageFormat,
   }) async {
     final doc = pw.Document();
     
@@ -453,10 +459,13 @@ class PdfService {
     final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
     final contactLine = _contactLine(org);
 
+    final effectivePageFormat = pageFormat ??
+        ((customTable?.orientation == 'landscape') ? PdfPageFormat.a4.landscape : PdfPageFormat.a4);
+
     doc.addPage(pw.MultiPage(
       footer: (c) => _pageFooter(c),
       pageTheme: pw.PageTheme(
-        pageFormat: PdfPageFormat.a4,
+        pageFormat: effectivePageFormat,
         margin: pw.EdgeInsets.fromLTRB(30, usingLetterheadImage ? 105 : 120, 30, 60),
         buildBackground: (c) {
           if (usingLetterheadImage) {
@@ -626,6 +635,7 @@ class PdfService {
 
         // --- Items Table ---
         ..._buildItemsTable(
+          pageFormat: effectivePageFormat,
           isCustomTable: isCustomTable,
           items: items,
           customTable: customTable,
@@ -1285,6 +1295,9 @@ class PdfService {
     bool isNegative = false,
     String extraText = '',
     pw.Border? Function(int colIdx)? cellBorderBuilder,
+    double fontSize = 10,
+    double hPad = 6,
+    double vPad = 6,
   }) {
     final cells = <pw.Widget>[];
     for (int i = 0; i < colCount; i++) {
@@ -1292,20 +1305,20 @@ class PdfService {
       if (i == colCount - 2) {
         cells.add(
           pw.Container(
-            padding: const pw.EdgeInsets.all(6),
+            padding: pw.EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
             alignment: pw.Alignment.centerRight,
             decoration: border != null ? pw.BoxDecoration(border: border) : null,
-            child: pw.Text(label + extraText, style: pw.TextStyle(font: fontBold, fontSize: 10)),
+            child: pw.Text(label + extraText, style: pw.TextStyle(font: fontBold, fontSize: fontSize)),
           ),
         );
       } else if (i == colCount - 1) {
         final prefix = isNegative ? '-' : '';
         cells.add(
           pw.Container(
-            padding: const pw.EdgeInsets.all(6),
+            padding: pw.EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
             alignment: pw.Alignment.centerRight,
             decoration: border != null ? pw.BoxDecoration(border: border) : null,
-            child: pw.Text('$prefix${money.format(val)}', style: pw.TextStyle(font: fontBold, fontSize: 10)),
+            child: pw.Text('$prefix${money.format(val)}', style: pw.TextStyle(font: fontBold, fontSize: fontSize)),
           ),
         );
       } else {
@@ -1498,6 +1511,7 @@ class PdfService {
   }
 
   static List<pw.Widget> _buildItemsTable({
+    PdfPageFormat? pageFormat,
     required bool isCustomTable,
     required List<LineItem> items,
     required CustomTable? customTable,
@@ -1575,102 +1589,19 @@ class PdfService {
           );
         }
 
-        final Map<int, pw.TableColumnWidth> columnWidths = {};
-        final persistedWidths = currentTable.columnWidths;
-        final persistedWidthSum = persistedWidths?.fold<double>(0, (a, b) => a + b) ?? 0;
-        if (persistedWidths != null && persistedWidths.length == colCount && persistedWidthSum > 0) {
-          const double totalWidth = 535.0; // A4 width is 595. Margins are 30 left/right -> 535 printable width
-          for (int i = 0; i < colCount; i++) {
-            columnWidths[i] = pw.FixedColumnWidth((persistedWidths[i] / persistedWidthSum) * totalWidth);
-          }
-        } else if (colCount > 0) {
-          const double totalWidth = 535.0;
-          final widths = List<double>.filled(colCount, 0.0);
-          final assigned = List<bool>.filled(colCount, false);
-          
-          int descriptionColIdx = -1;
-          for (int i = 0; i < colCount; i++) {
-            final header = currentTable.headers[i].trim().toLowerCase();
-            if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
-              widths[i] = 30.0;
-              assigned[i] = true;
-            } else if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {
-              widths[i] = 55.0;
-              assigned[i] = true;
-            } else if (header == 'unit price' || header == 'unit rate' || header == 'rate' || header == 'price' || header == 'rate per unit price') {
-              widths[i] = 70.0;
-              assigned[i] = true;
-            } else if (header.contains('%') || header == 'percent' || header == 'percentage') {
-              widths[i] = 60.0;
-              assigned[i] = true;
-            } else if (header == 'total' || header == 'amount' || header == 'total aed' || header == 'amount aed' || header == 'total.aed') {
-              widths[i] = 85.0;
-              assigned[i] = true;
-            } else if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
-              descriptionColIdx = i;
-            }
-          }
-          
-          if (descriptionColIdx == -1) {
-            int maxLenIdx = -1;
-            int maxLen = -1;
-            for (int i = 0; i < colCount; i++) {
-              if (assigned[i]) continue;
-              int colLen = 0;
-              for (final row in effectiveRows) {
-                if (i < row.length) {
-                  colLen += row[i].length;
-                }
-              }
-              if (colLen > maxLen) {
-                maxLen = colLen;
-                maxLenIdx = i;
-              }
-            }
-            if (maxLenIdx != -1) {
-              descriptionColIdx = maxLenIdx;
-            } else {
-              descriptionColIdx = colCount > 1 ? 1 : 0;
-            }
-          }
+        final double availableWidth = (pageFormat ?? PdfPageFormat.a4).width - 60.0;
 
-          double sumAssignedWidths = 0;
-          int unassignedCount = 0;
-          for (int i = 0; i < colCount; i++) {
-            if (i == descriptionColIdx) continue;
-            if (assigned[i]) {
-              sumAssignedWidths += widths[i];
-            } else {
-              unassignedCount++;
-            }
-          }
+        // Deterministic font-aware layout resolution:
+        final layout = LayoutResolver.resolve(
+          table: currentTable,
+          preferredAvailableWidth: availableWidth,
+          targetPageFormat: pageFormat,
+        );
 
-          double unassignedWidth = 65.0;
-          if (unassignedCount > 0) {
-            if (sumAssignedWidths + (unassignedCount * 65.0) > totalWidth - 100.0) {
-              unassignedWidth = (totalWidth - sumAssignedWidths - 100.0) / unassignedCount;
-              if (unassignedWidth < 40.0) unassignedWidth = 40.0;
-            }
-          }
-
-          for (int i = 0; i < colCount; i++) {
-            if (i == descriptionColIdx) continue;
-            if (!assigned[i]) {
-              widths[i] = unassignedWidth;
-              sumAssignedWidths += unassignedWidth;
-            }
-          }
-
-          double descWidth = totalWidth - sumAssignedWidths;
-          if (descWidth < 100.0) {
-            descWidth = 100.0;
-          }
-          widths[descriptionColIdx] = descWidth;
-
-          for (int i = 0; i < colCount; i++) {
-            columnWidths[i] = pw.FixedColumnWidth(widths[i]);
-          }
-        }
+        final columnWidths = layout.pwColumnWidths;
+        final double tableFontSize = layout.fontSize;
+        final double hPad = layout.horizontalPadding;
+        final double vPad = layout.verticalPadding;
 
         cumulativeSubtotal += subtotal;
 
@@ -1708,6 +1639,9 @@ class PdfService {
               fontBold: fontBold,
               colCount: colCount,
               cellBorderBuilder: (cIdx) => buildCellBorder(effectiveRows.length, cIdx),
+              fontSize: tableFontSize,
+              hPad: hPad,
+              vPad: vPad,
             ),
           ];
         } else {
@@ -1737,66 +1671,190 @@ class PdfService {
           return colIdx == 0 ? pw.Alignment.centerLeft : pw.Alignment.center;
         }
 
+        final borderSide = pw.BorderSide(color: isInvoice ? PdfColors.black : PdfColors.grey, width: 0.8);
         final persistedRowHeights = currentTable.rowHeights;
         final useRowHeights = persistedRowHeights != null && persistedRowHeights.length == effectiveRows.length;
 
-        final tableWidget = pw.Table(
-          columnWidths: columnWidths,
-          defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
+        pw.TableRow makeHeaderRow() => pw.TableRow(
+          decoration: isInvoice ? null : const pw.BoxDecoration(color: PdfColors.black),
           children: [
-            // Header Row
-            pw.TableRow(
-              decoration: isInvoice ? null : const pw.BoxDecoration(color: PdfColors.black),
-              children: [
-                for (int i = 0; i < colCount; i++)
-                  pw.Container(
-                    padding: const pw.EdgeInsets.all(6),
-                    alignment: pw.Alignment.center,
-                    decoration: pw.BoxDecoration(
-                      border: buildCellBorder(-1, i),
-                    ),
-                    child: pw.Text(
-                      currentTable.headers[i],
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(
-                        font: fontBold,
-                        fontSize: 10,
-                        color: isInvoice ? PdfColors.black : PdfColors.white,
+            for (int i = 0; i < colCount; i++)
+              pw.Container(
+                padding: pw.EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+                alignment: pw.Alignment.center,
+                decoration: pw.BoxDecoration(
+                  border: buildCellBorder(-1, i),
+                ),
+                child: pw.Column(
+                  mainAxisSize: pw.MainAxisSize.min,
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    for (final line in layout.headerLines(i))
+                      pw.Text(
+                        line,
+                        textAlign: pw.TextAlign.center,
+                        style: pw.TextStyle(
+                          font: fontBold,
+                          fontSize: tableFontSize,
+                          color: isInvoice ? PdfColors.black : PdfColors.white,
+                        ),
                       ),
-                    ),
-                  ),
-              ],
-            ),
-            // Data Rows
-            for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++)
-              pw.TableRow(
-                children: [
-                  for (int colIdx = 0; colIdx < colCount; colIdx++)
-                    pw.Container(
-                      padding: const pw.EdgeInsets.all(6),
-                      alignment: getAlignment(colIdx),
-                      constraints: useRowHeights ? pw.BoxConstraints(minHeight: persistedRowHeights[rowIdx]) : null,
-                      decoration: pw.BoxDecoration(
-                        border: buildCellBorder(rowIdx, colIdx),
-                      ),
-                      child: pw.Text(
-                        currentTable.hasAutoAmount && colIdx == currentTable.amountColumnIndex
-                            ? (effectiveRows[rowIdx].any((c) => c.trim().isNotEmpty)
-                                ? currentTable.computedAmountForRow(rowIdx).toStringAsFixed(2)
-                                : '')
-                            : colIdx < effectiveRows[rowIdx].length
-                                ? (effectiveRows[rowIdx][colIdx] == '<<' || effectiveRows[rowIdx][colIdx] == '^^'
-                                    ? ''
-                                    : effectiveRows[rowIdx][colIdx])
-                                : '',
-                        style: pw.TextStyle(font: font, fontSize: 10),
-                      ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ...summaryRows,
           ],
         );
+
+        pw.TableRow makeDataRow(int rowIdx) {
+          final cells = <pw.Widget>[];
+          for (int colIdx = 0; colIdx < colCount; colIdx++) {
+            // Determine vertical span within effectiveRows
+            int startRow = rowIdx;
+            while (startRow > 0 && colIdx < effectiveRows[startRow].length && effectiveRows[startRow][colIdx] == '^^') {
+              startRow--;
+            }
+            int endRow = rowIdx;
+            while (endRow + 1 < effectiveRows.length && colIdx < effectiveRows[endRow + 1].length && effectiveRows[endRow + 1][colIdx] == '^^') {
+              endRow++;
+            }
+            final int vSpanLen = endRow - startRow + 1;
+            final bool isVMerged = vSpanLen > 1;
+
+            // Determine horizontal span within effectiveRows
+            int startCol = colIdx;
+            while (startCol > 0 && startCol < effectiveRows[rowIdx].length && effectiveRows[rowIdx][startCol] == '<<') {
+              startCol--;
+            }
+            int endCol = colIdx;
+            while (endCol + 1 < effectiveRows[rowIdx].length && effectiveRows[rowIdx][endCol + 1] == '<<') {
+              endCol++;
+            }
+            final bool isHMerged = endCol > startCol;
+            final bool isMerged = isVMerged || isHMerged;
+
+            final int targetRow = (isVMerged && currentTable.centerMergedCells)
+                ? (startRow + (vSpanLen - 1) ~/ 2)
+                : startRow;
+
+            final bool showContent = (rowIdx == targetRow);
+
+            String cellText = '';
+            if (showContent) {
+              if (currentTable.hasAutoAmount && colIdx == currentTable.amountColumnIndex) {
+                cellText = effectiveRows[rowIdx].any((c) => c.trim().isNotEmpty)
+                    ? currentTable.computedAmountForRow(rowIdx).toStringAsFixed(2)
+                    : '';
+              } else if (startCol < effectiveRows[startRow].length) {
+                final raw = effectiveRows[startRow][startCol];
+                cellText = (raw == '<<' || raw == '^^') ? '' : raw;
+              }
+            }
+
+            pw.Alignment cellAlignment = getAlignment(colIdx);
+            pw.TextAlign cellTextAlign = pw.TextAlign.left;
+            if (isMerged && currentTable.centerMergedCells) {
+              cellAlignment = pw.Alignment.center;
+              cellTextAlign = pw.TextAlign.center;
+            } else if (colIdx == currentTable.amountColumnIndex) {
+              cellTextAlign = pw.TextAlign.right;
+            }
+
+            cells.add(
+              pw.Container(
+                padding: pw.EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+                alignment: cellAlignment,
+                constraints: useRowHeights ? pw.BoxConstraints(minHeight: persistedRowHeights[rowIdx]) : null,
+                decoration: pw.BoxDecoration(
+                  border: buildCellBorder(rowIdx, colIdx),
+                ),
+                child: pw.Text(
+                  cellText,
+                  textAlign: cellTextAlign,
+                  style: pw.TextStyle(font: font, fontSize: tableFontSize),
+                ),
+              ),
+            );
+          }
+          return pw.TableRow(children: cells);
+        }
+
+        pw.Widget makeHeaderBanner(String text) => pw.Container(
+          width: availableWidth,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: pw.BoxDecoration(
+            color: isInvoice ? PdfColors.grey100 : PdfColors.grey200,
+            border: pw.Border(
+              left: borderSide,
+              right: borderSide,
+              top: borderSide,
+              bottom: borderSide,
+            ),
+          ),
+          child: pw.Text(
+            text,
+            style: pw.TextStyle(font: fontBold, fontSize: tableFontSize, color: PdfColors.black),
+          ),
+        );
+
+        final hasAnyHeaderRow = effectiveRows.any((r) => r.length > 1 && r.sublist(1).every((c) => c == '<<'));
+
+        pw.Widget tableWidget;
+        if (!hasAnyHeaderRow) {
+          tableWidget = pw.Table(
+            columnWidths: columnWidths,
+            defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
+            children: [
+              makeHeaderRow(),
+              for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++)
+                makeDataRow(rowIdx),
+              ...summaryRows,
+            ],
+          );
+        } else {
+          final segments = <pw.Widget>[];
+          var currentTableRows = <pw.TableRow>[makeHeaderRow()];
+          bool tableHeaderAdded = true;
+
+          for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++) {
+            final isHeaderRow = effectiveRows[rowIdx].length > 1 && effectiveRows[rowIdx].sublist(1).every((c) => c == '<<');
+            if (isHeaderRow) {
+              if (currentTableRows.isNotEmpty && (!tableHeaderAdded || currentTableRows.length > 1)) {
+                segments.add(
+                  pw.Table(
+                    columnWidths: columnWidths,
+                    defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
+                    children: currentTableRows,
+                  ),
+                );
+                currentTableRows = <pw.TableRow>[];
+              } else {
+                currentTableRows.clear();
+              }
+              segments.add(makeHeaderBanner(effectiveRows[rowIdx].isNotEmpty ? effectiveRows[rowIdx][0] : ''));
+              tableHeaderAdded = false;
+            } else {
+              currentTableRows.add(makeDataRow(rowIdx));
+            }
+          }
+
+          if (currentTableRows.isNotEmpty || summaryRows.isNotEmpty) {
+            segments.add(
+              pw.Table(
+                columnWidths: columnWidths,
+                defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
+                children: [
+                  ...currentTableRows,
+                  ...summaryRows,
+                ],
+              ),
+            );
+          }
+
+          tableWidget = pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: segments,
+          );
+        }
 
         final label = currentTable.label;
         blockWidgets.add(

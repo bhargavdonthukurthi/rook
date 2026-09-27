@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../main.dart' show auth;
 import '../models/models.dart';
@@ -386,12 +387,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     setState(() => _busy = true);
     try {
       final org = await Database.getOrganization() ?? Organization();
-      final bytes = await PdfService.invoice(
-        org,
-        _inv,
-        subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
-        showSubtotal: widget.doc?.showSubtotal ?? true,
-      );
       if (!mounted) return;
       showDialog(
         context: context,
@@ -416,11 +411,18 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                 width: dialogWidth,
                 height: dialogHeight,
                 child: PdfPreview(
-                  build: (format) async => bytes,
+                  build: (format) async => PdfService.invoice(
+                    org,
+                    _inv,
+                    subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+                    showSubtotal: widget.doc?.showSubtotal ?? true,
+                    pageFormat: format,
+                  ),
                   allowPrinting: true,
                   allowSharing: true,
                   canChangePageFormat: false,
-                  canChangeOrientation: false,
+                  canChangeOrientation: true,
+                  initialPageFormat: (_inv.customTable?.orientation == 'landscape') ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
                   pdfFileName: '${_inv.invoiceNumber.isEmpty ? "invoice" : _inv.invoiceNumber}.pdf',
                   onError: (context, error) => Center(
                     child: Padding(

@@ -169,6 +169,21 @@ class _ModulesSectionState extends State<ModulesSection> {
       return const Center(child: CircularProgressIndicator());
     }
 
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 36, color: theme.colorScheme.error),
+            const SizedBox(height: 12),
+            Text('Failed to load modules: $_error'),
+            const SizedBox(height: 12),
+            FilledButton.tonal(onPressed: _load, child: const Text('Retry')),
+          ],
+        ),
+      );
+    }
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(

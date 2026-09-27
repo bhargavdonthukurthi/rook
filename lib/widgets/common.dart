@@ -6,6 +6,7 @@ import '../theme/tokens.dart';
 import '../screens/line_item_edit_screen.dart';
 import '../screens/custom_row_edit_screen.dart';
 import '../screens/custom_table_config_screen.dart';
+import '../services/table_layout/layout_resolver.dart';
 
 /// Rounded white card with subtle border — the main container for form groups.
 class SectionCard extends StatelessWidget {
@@ -2903,6 +2904,7 @@ class _WebCustomTableCard extends StatefulWidget {
 
 class _WebCustomTableCardState extends State<_WebCustomTableCard> {
   late final TextEditingController _titleController;
+  static const double _actionColWidth = 84.0;
 
   @override
   void initState() {
@@ -2924,9 +2926,106 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
     super.dispose();
   }
 
+  List<double> _getEffectiveColumnWidths(double totalAvailableWidth) {
+    final colCount = widget.table.headers.length;
+    if (colCount == 0) return [];
+
+    if (widget.table.columnWidths != null && widget.table.columnWidths!.length == colCount) {
+      return List<double>.from(widget.table.columnWidths!);
+    }
+
+    final netAvailable = (totalAvailableWidth - _actionColWidth).clamp(200.0, 5000.0);
+    int totalFlex = 0;
+    for (int i = 0; i < colCount; i++) {
+      totalFlex += _WebCustomTableCard.columnFlex(widget.table.headers[i]);
+    }
+    if (totalFlex <= 0) totalFlex = colCount;
+
+    final widths = <double>[];
+    for (int i = 0; i < colCount; i++) {
+      final flex = _WebCustomTableCard.columnFlex(widget.table.headers[i]);
+      final w = (flex / totalFlex) * netAvailable;
+      final h = widget.table.headers[i].trim().toLowerCase();
+      final minW = (h == '#' || h == 's.n' || h == 's.no') ? 45.0 : 75.0;
+      widths.add(w.clamp(minW, 2000.0));
+    }
+    return widths;
+  }
+
+  void _resizeColumn(int colIdx, double dx, double availableWidth) {
+    final colCount = widget.table.headers.length;
+    if (widget.table.columnWidths == null || widget.table.columnWidths!.length != colCount) {
+      widget.table.columnWidths = _getEffectiveColumnWidths(availableWidth);
+    }
+    final w = widget.table.columnWidths!;
+    final h = widget.table.headers[colIdx].trim().toLowerCase();
+    final minW = (h == '#' || h == 's.n' || h == 's.no') ? 40.0 : 60.0;
+    w[colIdx] = (w[colIdx] + dx).clamp(minW, 2000.0);
+    setState(() {});
+    widget.onChanged();
+  }
+
+  void _addRow() {
+    setState(() {
+      widget.table.rows.add(List.filled(widget.table.headers.length, ''));
+    });
+    widget.onChanged();
+  }
+
+  void _addHeaderRow() {
+    setState(() {
+      widget.table.addHeaderRow();
+    });
+    widget.onChanged();
+  }
+
+  void _deleteRow(int rIdx) {
+    setState(() {
+      widget.table.rows.removeAt(rIdx);
+    });
+    widget.onChanged();
+  }
+
+  void _convertToHeaderRow(int rIdx) {
+    setState(() {
+      widget.table.convertToHeaderRow(rIdx);
+    });
+    widget.onChanged();
+  }
+
+  void _splitHeaderRow(int rIdx) {
+    setState(() {
+      widget.table.splitHeaderRow(rIdx);
+    });
+    widget.onChanged();
+  }
+
+  void _toggleMergeLeft(int rIdx, int cIdx) {
+    setState(() {
+      final row = widget.table.rows[rIdx];
+      while (row.length <= cIdx) {
+        row.add('');
+      }
+      row[cIdx] = row[cIdx] == '<<' ? '' : '<<';
+    });
+    widget.onChanged();
+  }
+
+  void _toggleMergeTop(int rIdx, int cIdx) {
+    setState(() {
+      final row = widget.table.rows[rIdx];
+      while (row.length <= cIdx) {
+        row.add('');
+      }
+      row[cIdx] = row[cIdx] == '^^' ? '' : '^^';
+    });
+    widget.onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
+    final colCount = widget.table.headers.length;
 
     return Container(
       decoration: BoxDecoration(
@@ -2957,7 +3056,7 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                       hintStyle: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
-                        color: AppTheme.muted.withOpacity(0.7),
+                        color: AppTheme.muted.withValues(alpha: 0.7),
                       ),
                       border: InputBorder.none,
                       isDense: true,
@@ -2987,6 +3086,23 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                   icon: const Icon(Icons.tune, size: 16),
                   label: const Text('Columns & Settings', style: TextStyle(fontSize: 12.5)),
                 ),
+                const SizedBox(width: 4),
+                IconButton(
+                  icon: Icon(
+                    widget.table.centerMergedCells ? Icons.format_align_center : Icons.format_align_left,
+                    size: 18,
+                    color: widget.table.centerMergedCells ? AppTheme.accent : AppTheme.muted,
+                  ),
+                  tooltip: widget.table.centerMergedCells
+                      ? 'Merged cell values are centered (Click to align left)'
+                      : 'Merged cell values aligned to origin (Click to center)',
+                  onPressed: () {
+                    setState(() {
+                      widget.table.centerMergedCells = !widget.table.centerMergedCells;
+                    });
+                    widget.onChanged();
+                  },
+                ),
                 if (widget.onRemoveTable != null) ...[
                   const SizedBox(width: 6),
                   IconButton(
@@ -2999,61 +3115,126 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
             ),
           ),
 
-          // Headers Row
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.3),
-              border: Border(bottom: BorderSide(color: AppTheme.border)),
-            ),
-            child: Row(
-              children: [
-                for (int cIdx = 0; cIdx < widget.table.headers.length; cIdx++)
-                  Expanded(
-                    flex: _WebCustomTableCard.columnFlex(widget.table.headers[cIdx]),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        widget.table.headers[cIdx].toUpperCase(),
-                        textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.muted,
-                          letterSpacing: 0.6,
+          // Table Grid
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final availableWidth = constraints.maxWidth;
+              final colWidths = _getEffectiveColumnWidths(availableWidth);
+              final totalColsWidth = colWidths.fold<double>(0.0, (sum, w) => sum + w);
+              final totalGridWidth = totalColsWidth + _actionColWidth;
+
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: totalGridWidth < availableWidth ? availableWidth : totalGridWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Header Row
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                          border: Border(bottom: BorderSide(color: AppTheme.border, width: 1.2)),
+                        ),
+                        child: Row(
+                          children: [
+                            for (int cIdx = 0; cIdx < colCount; cIdx++) ...[
+                              SizedBox(
+                                width: colWidths[cIdx],
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                                      decoration: BoxDecoration(
+                                        border: Border(right: BorderSide(color: AppTheme.border, width: 1)),
+                                      ),
+                                      child: Text(
+                                        LayoutResolver.normalizeCanonical(widget.table.headers[cIdx]).toUpperCase(),
+                                        textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.muted,
+                                          letterSpacing: 0.6,
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      top: 0,
+                                      bottom: 0,
+                                      right: -4,
+                                      width: 9,
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.resizeColumn,
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.translucent,
+                                          onHorizontalDragUpdate: (d) => _resizeColumn(cIdx, d.delta.dx, availableWidth),
+                                          onDoubleTap: () {
+                                            setState(() => widget.table.columnWidths = null);
+                                            widget.onChanged();
+                                          },
+                                          child: const SizedBox.expand(),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            SizedBox(
+                              width: _actionColWidth,
+                              child: Center(
+                                child: Text(
+                                  'ACTION',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.muted,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ),
-                const SizedBox(width: 36),
-              ],
-            ),
-          ),
 
-          // Data Rows
-          if (widget.table.rows.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: Text('No rows added yet. Click "+ Add Row" below.',
-                    style: TextStyle(fontSize: 13, color: AppTheme.muted)),
-              ),
-            )
-          else
-            for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++) ...[
-              if (rIdx > 0) Divider(height: 1, thickness: 0.8, color: AppTheme.border.withOpacity(0.5)),
-              _WebCustomTableRow(
-                key: ObjectKey(widget.table.rows[rIdx]),
-                rowIndex: rIdx,
-                table: widget.table,
-                currencySymbol: widget.currencySymbol,
-                onChanged: widget.onChanged,
-                onDelete: () {
-                  widget.table.rows.removeAt(rIdx);
-                  widget.onChanged();
-                },
-              ),
-            ],
+                      // Data Rows
+                      if (widget.table.rows.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Center(
+                            child: Text(
+                              'No rows added yet. Click "+ Add Row" or "+ Add Write-up / Header Line" below.',
+                              style: TextStyle(fontSize: 13, color: AppTheme.muted),
+                            ),
+                          ),
+                        )
+                      else
+                        for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++)
+                          _WebCustomTableRow(
+                            key: ObjectKey(widget.table.rows[rIdx]),
+                            rowIndex: rIdx,
+                            table: widget.table,
+                            colWidths: colWidths,
+                            totalColsWidth: totalColsWidth,
+                            actionColWidth: _actionColWidth,
+                            currencySymbol: widget.currencySymbol,
+                            onChanged: widget.onChanged,
+                            onDelete: () => _deleteRow(rIdx),
+                            onConvertToHeaderRow: () => _convertToHeaderRow(rIdx),
+                            onSplitHeaderRow: () => _splitHeaderRow(rIdx),
+                            onToggleMergeLeft: (c) => _toggleMergeLeft(rIdx, c),
+                            onToggleMergeTop: (c) => _toggleMergeTop(rIdx, c),
+                          ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
 
           // Footer
           Container(
@@ -3062,19 +3243,30 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
               color: AppTheme.subtle,
               border: Border(top: BorderSide(color: AppTheme.border)),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                TextButton.icon(
-                  onPressed: () {
-                    widget.table.rows.add(List.filled(widget.table.headers.length, ''));
-                    widget.onChanged();
-                  },
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Add Row', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                  style: TextButton.styleFrom(foregroundColor: AppTheme.accent),
-                ),
-                Row(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isNarrow = constraints.maxWidth < 600;
+                final actionButtons = Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _addRow,
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('Add Row', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      style: TextButton.styleFrom(foregroundColor: AppTheme.accent),
+                    ),
+                    TextButton.icon(
+                      onPressed: _addHeaderRow,
+                      icon: const Icon(Icons.title, size: 16),
+                      label: const Text('Add Write-up / Header Line', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      style: TextButton.styleFrom(foregroundColor: AppTheme.text),
+                    ),
+                  ],
+                );
+
+                final subtotalRow = Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text('Table Subtotal: ', style: TextStyle(fontSize: 12.5, color: AppTheme.muted, fontWeight: FontWeight.w500)),
@@ -3088,8 +3280,30 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                       ),
                     ),
                   ],
-                ),
-              ],
+                );
+
+                if (isNarrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      actionButtons,
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: subtotalRow,
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(child: actionButtons),
+                    subtotalRow,
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -3101,17 +3315,31 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
 class _WebCustomTableRow extends StatefulWidget {
   final int rowIndex;
   final CustomTable table;
+  final List<double> colWidths;
+  final double totalColsWidth;
+  final double actionColWidth;
   final String currencySymbol;
   final VoidCallback onChanged;
   final VoidCallback onDelete;
+  final VoidCallback onConvertToHeaderRow;
+  final VoidCallback onSplitHeaderRow;
+  final void Function(int colIdx) onToggleMergeLeft;
+  final void Function(int colIdx) onToggleMergeTop;
 
   const _WebCustomTableRow({
     super.key,
     required this.rowIndex,
     required this.table,
+    required this.colWidths,
+    required this.totalColsWidth,
+    required this.actionColWidth,
     required this.currencySymbol,
     required this.onChanged,
     required this.onDelete,
+    required this.onConvertToHeaderRow,
+    required this.onSplitHeaderRow,
+    required this.onToggleMergeLeft,
+    required this.onToggleMergeTop,
   });
 
   @override
@@ -3120,27 +3348,43 @@ class _WebCustomTableRow extends StatefulWidget {
 
 class _WebCustomTableRowState extends State<_WebCustomTableRow> {
   late final List<TextEditingController> _controllers;
+  int? _hoveredCol;
 
   @override
   void initState() {
     super.initState();
-    final row = widget.table.rows[widget.rowIndex];
     _controllers = List.generate(
       widget.table.headers.length,
-      (cIdx) => TextEditingController(text: cIdx < row.length ? row[cIdx] : ''),
+      (cIdx) {
+        final (startR, _) = widget.table.verticalMergeSpan(widget.rowIndex, cIdx);
+        final (startC, _) = widget.table.horizontalMergeSpan(startR, cIdx);
+        final rawVal = (startR < widget.table.rows.length && startC < widget.table.rows[startR].length)
+            ? widget.table.rows[startR][startC]
+            : '';
+        final val = (rawVal == '<<' || rawVal == '^^') ? '' : rawVal;
+        return TextEditingController(text: val);
+      },
     );
   }
 
   @override
   void didUpdateWidget(covariant _WebCustomTableRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final row = widget.table.rows[widget.rowIndex];
+    while (_controllers.length < widget.table.headers.length) {
+      _controllers.add(TextEditingController());
+    }
+    while (_controllers.length > widget.table.headers.length) {
+      _controllers.removeLast().dispose();
+    }
     for (int i = 0; i < widget.table.headers.length; i++) {
-      final val = i < row.length ? row[i] : '';
-      if (i < _controllers.length) {
-        if (_controllers[i].text != val) {
-          _controllers[i].text = val;
-        }
+      final (startR, _) = widget.table.verticalMergeSpan(widget.rowIndex, i);
+      final (startC, _) = widget.table.horizontalMergeSpan(startR, i);
+      final rawVal = (startR < widget.table.rows.length && startC < widget.table.rows[startR].length)
+          ? widget.table.rows[startR][startC]
+          : '';
+      final val = (rawVal == '<<' || rawVal == '^^') ? '' : rawVal;
+      if (i < _controllers.length && _controllers[i].text != val) {
+        _controllers[i].text = val;
       }
     }
   }
@@ -3156,84 +3400,330 @@ class _WebCustomTableRowState extends State<_WebCustomTableRow> {
   @override
   Widget build(BuildContext context) {
     final row = widget.table.rows[widget.rowIndex];
+    final isHeader = widget.table.isHeaderRow(widget.rowIndex);
+
+    if (isHeader) {
+      return Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.22),
+          border: Border(bottom: BorderSide(color: AppTheme.border, width: 1)),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: widget.totalColsWidth,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.title, size: 16, color: AppTheme.accent),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        'WRITE-UP LINE',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.accent,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _controllers.isNotEmpty ? _controllers[0] : null,
+                        maxLines: null,
+                        minLines: 1,
+                        keyboardType: TextInputType.multiline,
+                        decoration: InputDecoration(
+                          hintText: 'Enter section write-up, scope notes, or deliverables (press Enter for new line)...',
+                          hintStyle: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.normal,
+                            color: AppTheme.muted.withValues(alpha: 0.6),
+                          ),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.text,
+                        ),
+                        onChanged: (v) {
+                          while (row.isEmpty) {
+                            row.add('');
+                          }
+                          row[0] = v;
+                          widget.onChanged();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(
+              width: widget.actionColWidth,
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border(left: BorderSide(color: AppTheme.border, width: 1)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.splitscreen, size: 15),
+                      tooltip: 'Split back into columns',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.onSplitHeaderRow,
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      icon: Icon(Icons.delete_outline, size: 16, color: AppTheme.danger.withValues(alpha: 0.8)),
+                      tooltip: 'Delete row',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.onDelete,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final hasAuto = widget.table.hasAutoAmount;
     final autoAmtCol = widget.table.amountColumnIndex;
+    final colCount = widget.table.headers.length;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (int cIdx = 0; cIdx < widget.table.headers.length; cIdx++) ...[
-            Builder(builder: (context) {
-              final h = widget.table.headers[cIdx].trim().toLowerCase();
-              final isNumeric = (hasAuto && cIdx == autoAmtCol) ||
-                  cIdx == widget.table.amountColumnIndex ||
-                  cIdx == widget.table.quantityColumnIndex ||
-                  cIdx == widget.table.rateColumnIndex ||
-                  h == '#' || h == 's.n' || h == 's.no';
+    final cellWidgets = <Widget>[];
+    int cIdx = 0;
+    while (cIdx < colCount) {
+      final int col = cIdx;
+      // Determine horizontal span: count consecutive '<<' starting after col
+      int span = 1;
+      while (col + span < colCount &&
+          col + span < row.length &&
+          row[col + span] == '<<') {
+        span++;
+      }
 
-              return Expanded(
-                flex: _WebCustomTableCard.columnFlex(widget.table.headers[cIdx]),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: (hasAuto && cIdx == autoAmtCol)
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(
-                            widget.table.computedAmountForRow(widget.rowIndex).toStringAsFixed(2),
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.text,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        )
-                      : TextField(
-                          controller: cIdx < _controllers.length ? _controllers[cIdx] : null,
-                          textAlign: _WebCustomTableCard.columnAlignment(widget.table, cIdx),
-                          maxLines: isNumeric ? 1 : null,
-                          minLines: 1,
-                          keyboardType: isNumeric
-                              ? const TextInputType.numberWithOptions(decimal: true)
-                              : TextInputType.multiline,
-                          decoration: InputDecoration(
-                            hintText: widget.table.headers[cIdx],
-                            hintStyle: TextStyle(fontSize: 12, color: AppTheme.muted.withOpacity(0.5)),
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                          ),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppTheme.text,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                          onChanged: (v) {
-                            while (row.length <= cIdx) {
-                              row.add('');
-                            }
-                            row[cIdx] = v;
-                            setState(() {});
-                            widget.onChanged();
-                          },
-                        ),
+      // Sum column widths for span
+      double colW = 0.0;
+      for (int k = 0; k < span; k++) {
+        final c = col + k;
+        colW += c < widget.colWidths.length ? widget.colWidths[c] : 100.0;
+      }
+
+      final (startRow, endRow) = widget.table.verticalMergeSpan(widget.rowIndex, col);
+      final int vSpanLen = endRow - startRow + 1;
+      final bool isVMerged = vSpanLen > 1;
+      final bool isMergedBottom = widget.rowIndex < endRow;
+      final bool isHMerged = span > 1;
+      final bool isAnyMerged = isVMerged || isHMerged;
+
+      final int targetRow = (isVMerged && widget.table.centerMergedCells)
+          ? (startRow + (vSpanLen - 1) ~/ 2)
+          : startRow;
+
+      final bool isContentRow = (widget.rowIndex == targetRow);
+      final isHovered = _hoveredCol == col;
+      final isAutoAmt = hasAuto && col == autoAmtCol;
+
+      final cellBorder = Border(
+        right: BorderSide(color: AppTheme.border, width: 1),
+        bottom: isMergedBottom ? BorderSide.none : BorderSide(color: AppTheme.border, width: 1),
+      );
+
+      final TextAlign textAlign = (isAnyMerged && widget.table.centerMergedCells)
+          ? TextAlign.center
+          : _WebCustomTableCard.columnAlignment(widget.table, col);
+
+      final Alignment cellAlignment = (isAnyMerged && widget.table.centerMergedCells)
+          ? Alignment.center
+          : ((textAlign == TextAlign.right) ? Alignment.centerRight : Alignment.centerLeft);
+
+      cellWidgets.add(
+        MouseRegion(
+          key: ValueKey('cell_${widget.rowIndex}_$col'),
+          onEnter: (_) => setState(() => _hoveredCol = col),
+          onExit: (_) => setState(() => _hoveredCol = null),
+          child: Container(
+            width: colW,
+            decoration: BoxDecoration(
+              color: isAnyMerged ? AppTheme.accent.withValues(alpha: 0.02) : null,
+              border: cellBorder,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              crossAxisAlignment: (isAnyMerged && widget.table.centerMergedCells)
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: !isContentRow
+                      ? const SizedBox.shrink()
+                      : (isAutoAmt
+                          ? Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Text(
+                                widget.table.computedAmountForRow(widget.rowIndex).toStringAsFixed(2),
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.text,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            )
+                          : Align(
+                              alignment: cellAlignment,
+                              child: TextField(
+                                controller: col < _controllers.length ? _controllers[col] : null,
+                                textAlign: textAlign,
+                                maxLines: null,
+                                minLines: 1,
+                                keyboardType: TextInputType.multiline,
+                                decoration: InputDecoration(
+                                  hintText: widget.table.headers[col],
+                                  hintStyle: TextStyle(fontSize: 12, color: AppTheme.muted.withValues(alpha: 0.45)),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                                ),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppTheme.text,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                                onChanged: (v) {
+                                  while (widget.table.rows[startRow].length <= col) {
+                                    widget.table.rows[startRow].add('');
+                                  }
+                                  widget.table.rows[startRow][col] = v;
+                                  setState(() {});
+                                  widget.onChanged();
+                                },
+                              ),
+                            )),
                 ),
-              );
-            }),
-          ],
+                if (isHovered && !isAutoAmt) ...[
+                  if (isHMerged) ...[
+                    IconButton(
+                      icon: Icon(Icons.link_off, size: 14, color: AppTheme.accent),
+                      tooltip: 'Split horizontal merge',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () {
+                        for (int k = 1; k < span; k++) {
+                          final c = col + k;
+                          if (c < row.length && row[c] == '<<') {
+                            row[c] = '';
+                          }
+                        }
+                        widget.onChanged();
+                      },
+                    ),
+                  ] else if (col > 0) ...[
+                    IconButton(
+                      icon: Icon(Icons.link, size: 13, color: AppTheme.muted.withValues(alpha: 0.6)),
+                      tooltip: 'Merge with left cell',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => widget.onToggleMergeLeft(col),
+                    ),
+                  ],
+                  if (isVMerged) ...[
+                    const SizedBox(width: 2),
+                    IconButton(
+                      icon: RotatedBox(
+                        quarterTurns: 1,
+                        child: Icon(Icons.link_off, size: 14, color: AppTheme.accent),
+                      ),
+                      tooltip: 'Split vertical merge',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () {
+                        for (int r = startRow + 1; r <= endRow; r++) {
+                          if (col < widget.table.rows[r].length && widget.table.rows[r][col] == '^^') {
+                            widget.table.rows[r][col] = '';
+                          }
+                        }
+                        widget.onChanged();
+                      },
+                    ),
+                  ] else if (widget.rowIndex > 0) ...[
+                    const SizedBox(width: 2),
+                    IconButton(
+                      icon: RotatedBox(
+                        quarterTurns: 1,
+                        child: Icon(Icons.link, size: 13, color: AppTheme.muted.withValues(alpha: 0.6)),
+                      ),
+                      tooltip: 'Merge with top cell',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => widget.onToggleMergeTop(col),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+
+      cIdx += span;
+    }
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...cellWidgets,
           SizedBox(
-            width: 36,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 7),
-              child: IconButton(
-                icon: Icon(Icons.delete_outline, size: 17, color: AppTheme.danger.withOpacity(0.8)),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                tooltip: 'Delete row',
-                onPressed: widget.onDelete,
+            width: widget.actionColWidth,
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: AppTheme.border, width: 1),
+                  bottom: BorderSide(color: AppTheme.border, width: 1),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.table_rows_outlined, size: 15, color: AppTheme.muted),
+                    tooltip: 'Merge row as Header / Write-up Line',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onConvertToHeaderRow,
+                  ),
+                  const SizedBox(width: 2),
+                  IconButton(
+                    icon: Icon(Icons.delete_outline, size: 16, color: AppTheme.danger.withValues(alpha: 0.8)),
+                    tooltip: 'Delete row',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onDelete,
+                  ),
+                ],
               ),
             ),
           ),
@@ -3406,15 +3896,20 @@ class _CustomTableCardState extends State<_CustomTableCard> {
     }
   }
 
-  bool _isSheetView = true;
+  String? _viewMode;
+  final ScrollController _horizontalScrollController = ScrollController();
 
   @override
   void dispose() {
     _titleController.dispose();
+    _horizontalScrollController.dispose();
     super.dispose();
   }
 
   Future<void> _editRow(int rIdx) async {
+    if (widget.table.isHeaderRow(rIdx)) {
+      return _editHeaderRow(rIdx);
+    }
     final updatedRow = await showResponsiveDialog<List<String>>(
       context,
       (_) => CustomRowEditScreen(
@@ -3428,6 +3923,68 @@ class _CustomTableCardState extends State<_CustomTableCard> {
       widget.table.rows[rIdx] = updatedRow;
       widget.onChanged();
     }
+  }
+
+  Future<void> _editHeaderRow(int rIdx) async {
+    final currentText = widget.table.rows[rIdx].isNotEmpty ? widget.table.rows[rIdx][0] : '';
+    final ctrl = TextEditingController(text: currentText);
+    final newText = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.title, size: 20),
+            SizedBox(width: 8),
+            Text('Header / Write-up Line', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 4,
+          minLines: 2,
+          decoration: const InputDecoration(
+            labelText: 'Write-up Content',
+            hintText: 'Enter section notes, scope details, or terms...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (newText != null) {
+      setState(() {
+        widget.table.convertToHeaderRow(rIdx, newText);
+      });
+      widget.onChanged();
+    }
+  }
+
+  void _addHeaderRow() {
+    setState(() {
+      widget.table.addHeaderRow();
+    });
+    widget.onChanged();
+  }
+
+  void _convertToHeaderRow(int rIdx) {
+    setState(() {
+      widget.table.convertToHeaderRow(rIdx);
+    });
+    widget.onChanged();
+  }
+
+  void _splitHeaderRow(int rIdx) {
+    setState(() {
+      widget.table.splitHeaderRow(rIdx);
+    });
+    widget.onChanged();
   }
 
   void _duplicateRow(int rIdx) {
@@ -3479,9 +4036,369 @@ class _CustomTableCardState extends State<_CustomTableCard> {
     }
   }
 
+  Future<void> _showQuickEditBottomSheet({
+    required BuildContext context,
+    required int rowIndex,
+    required int colIndex,
+  }) async {
+    final table = widget.table;
+    if (rowIndex < 0 || rowIndex >= table.rows.length) return;
+    if (table.isHeaderRow(rowIndex)) {
+      return _editHeaderRow(rowIndex);
+    }
+
+    final headers = table.headers;
+    final row = table.rows[rowIndex];
+    while (row.length < headers.length) {
+      row.add('');
+    }
+    if (colIndex < 0 || colIndex >= headers.length) return;
+
+    final headerRaw = headers[colIndex];
+    final cleanHeader = headerRaw.replaceAll('\n', ' ').replaceAll('/n', ' ').trim();
+
+    // Check if auto computed amount
+    final isAutoAmount = table.hasAutoAmount && colIndex == table.amountColumnIndex;
+    if (isAutoAmount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$cleanHeader is automatically computed (Qty × Rate). Edit Qty or Rate instead.'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    final isQty = colIndex == table.quantityColumnIndex;
+    final isRate = colIndex == table.rateColumnIndex;
+    final isNumeric = isQty ||
+        isRate ||
+        colIndex == table.amountColumnIndex ||
+        headerRaw.contains('%') ||
+        headerRaw.toLowerCase().contains('discount') ||
+        headerRaw.toLowerCase().contains('tax');
+
+    final currentValue = colIndex < row.length ? row[colIndex] : '';
+    final controller = TextEditingController(text: currentValue);
+
+    // Primary item name for context
+    String itemName = '';
+    for (int i = 0; i < row.length; i++) {
+      if (i != table.amountColumnIndex && row[i].trim().isNotEmpty) {
+        itemName = row[i].trim();
+        break;
+      }
+    }
+    if (itemName.isEmpty) itemName = 'Row #${rowIndex + 1}';
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (bottomSheetCtx, setSheetState) {
+            double computeLiveSubtotal() {
+              final tempRow = List<String>.from(row);
+              tempRow[colIndex] = controller.text.trim();
+              if (table.hasAutoAmount && table.amountColumnIndex != null) {
+                final q = table.quantityColumnIndex != null && table.quantityColumnIndex! < tempRow.length
+                    ? double.tryParse(tempRow[table.quantityColumnIndex!].replaceAll(',', '')) ?? 0.0
+                    : 0.0;
+                final r = table.rateColumnIndex != null && table.rateColumnIndex! < tempRow.length
+                    ? double.tryParse(tempRow[table.rateColumnIndex!].replaceAll(',', '')) ?? 0.0
+                    : 0.0;
+                return q * r;
+              }
+              if (table.amountColumnIndex != null && table.amountColumnIndex! < tempRow.length) {
+                return double.tryParse(tempRow[table.amountColumnIndex!].replaceAll(',', '')) ?? 0.0;
+              }
+              return 0.0;
+            }
+
+            final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
+            final liveAmt = computeLiveSubtotal();
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 12,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: AppTheme.border,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                cleanHeader.toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.accent,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                itemName,
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    if (controller.text == '<<' || controller.text == '^^') ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.accent.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppTheme.accent.withValues(alpha: 0.2)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              controller.text == '<<' ? Icons.keyboard_double_arrow_left : Icons.keyboard_double_arrow_up,
+                              color: AppTheme.accent,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    controller.text == '<<' ? 'Merged with Left Cell' : 'Merged with Row Above',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.accent),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'This cell combines with its neighbor to display continuous content.',
+                                    style: TextStyle(fontSize: 11, color: AppTheme.muted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            FilledButton.tonalIcon(
+                              icon: const Icon(Icons.link_off, size: 16),
+                              label: const Text('Unmerge', style: TextStyle(fontSize: 11.5)),
+                              onPressed: () {
+                                controller.text = '';
+                                setSheetState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else ...[
+                      TextField(
+                        controller: controller,
+                        autofocus: true,
+                        keyboardType: isNumeric
+                            ? const TextInputType.numberWithOptions(decimal: true)
+                            : TextInputType.text,
+                        maxLines: isNumeric ? 1 : 3,
+                        minLines: 1,
+                        style: TextStyle(
+                          fontSize: isNumeric ? 20 : 14,
+                          fontWeight: isNumeric ? FontWeight.w700 : FontWeight.normal,
+                          color: AppTheme.text,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: cleanHeader,
+                          hintText: isNumeric ? '0.00' : 'Enter $cleanHeader...',
+                          border: const OutlineInputBorder(),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          suffixIcon: isNumeric && controller.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear, size: 18),
+                                  onPressed: () {
+                                    controller.clear();
+                                    setSheetState(() {});
+                                  },
+                                )
+                              : null,
+                        ),
+                        onChanged: (_) => setSheetState(() {}),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          if (colIndex > 0)
+                            ActionChip(
+                              avatar: const Icon(Icons.keyboard_double_arrow_left, size: 14),
+                              label: const Text('Merge with Left', style: TextStyle(fontSize: 11)),
+                              onPressed: () {
+                                controller.text = '<<';
+                                setSheetState(() {});
+                              },
+                            ),
+                          if (rowIndex > 0)
+                            ActionChip(
+                              avatar: const Icon(Icons.keyboard_double_arrow_up, size: 14),
+                              label: const Text('Merge with Above', style: TextStyle(fontSize: 11)),
+                              onPressed: () {
+                                controller.text = '^^';
+                                setSheetState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (isNumeric) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton.filledTonal(
+                            icon: const Icon(Icons.remove, size: 18),
+                            tooltip: '-1',
+                            onPressed: () {
+                              final cur = double.tryParse(controller.text.replaceAll(',', '')) ?? 0.0;
+                              final next = (cur - 1.0).clamp(0.0, 9999999.0);
+                              controller.text = next == next.roundToDouble() ? next.toInt().toString() : next.toStringAsFixed(2);
+                              setSheetState(() {});
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final delta in [1, 5, 10])
+                                ActionChip(
+                                  label: Text('+$delta', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    final cur = double.tryParse(controller.text.replaceAll(',', '')) ?? 0.0;
+                                    final next = cur + delta;
+                                    controller.text = next == next.roundToDouble() ? next.toInt().toString() : next.toStringAsFixed(2);
+                                    setSheetState(() {});
+                                  },
+                                ),
+                            ],
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.filledTonal(
+                            icon: const Icon(Icons.add, size: 18),
+                            tooltip: '+1',
+                            onPressed: () {
+                              final cur = double.tryParse(controller.text.replaceAll(',', '')) ?? 0.0;
+                              final next = cur + 1.0;
+                              controller.text = next == next.roundToDouble() ? next.toInt().toString() : next.toStringAsFixed(2);
+                              setSheetState(() {});
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.subtle,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Row Amount Preview', style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+                          Text(
+                            numFmt.format(liveAmt),
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.accent,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            child: const Text('Cancel'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: FilledButton.icon(
+                            icon: const Icon(Icons.check, size: 18),
+                            label: const Text('Update'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.accent,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                widget.table.rows[rowIndex][colIndex] = controller.text.trim();
+                              });
+                              widget.onChanged();
+                              Navigator.pop(ctx);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
+    final activeMode = _viewMode ?? (MediaQuery.of(context).size.width < 600 ? 'cards' : 'grid');
 
     return Container(
       decoration: BoxDecoration(
@@ -3535,17 +4452,27 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                 ),
               ),
               const SizedBox(width: 6),
-              // View mode switch (Data Sheet vs Card)
               IconButton(
-                icon: Icon(_isSheetView ? Icons.view_agenda_outlined : Icons.table_rows_outlined, size: 18),
-                tooltip: _isSheetView ? 'Switch to Card View' : 'Switch to Sheet View',
+                icon: Icon(
+                  widget.table.centerMergedCells ? Icons.format_align_center : Icons.format_align_left,
+                  size: 18,
+                  color: widget.table.centerMergedCells ? AppTheme.accent : AppTheme.muted,
+                ),
+                tooltip: widget.table.centerMergedCells
+                    ? 'Merged cell values are centered (Click to align left)'
+                    : 'Merged cell values aligned to origin (Click to center)',
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                onPressed: () => setState(() => _isSheetView = !_isSheetView),
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: () {
+                  setState(() {
+                    widget.table.centerMergedCells = !widget.table.centerMergedCells;
+                  });
+                  widget.onChanged();
+                },
               ),
               IconButton(
                 icon: const Icon(Icons.tune, size: 18),
-                tooltip: 'Table title & columns',
+                tooltip: 'Table title, columns & layout',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 onPressed: () async {
@@ -3574,6 +4501,60 @@ class _CustomTableCardState extends State<_CustomTableCard> {
               ],
             ],
           ),
+
+          // View Mode Selector Toolbar (Cards vs Freeze Grid)
+          if (widget.table.rows.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                SegmentedButton<String>(
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  segments: const [
+                    ButtonSegment(
+                      value: 'cards',
+                      icon: Icon(Icons.view_agenda_outlined, size: 14),
+                      label: Text('Cards', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    ButtonSegment(
+                      value: 'grid',
+                      icon: Icon(Icons.table_chart_outlined, size: 14),
+                      label: Text('Freeze Grid', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                  selected: {activeMode},
+                  onSelectionChanged: (val) {
+                    setState(() => _viewMode = val.first);
+                  },
+                ),
+                if (widget.table.orientation == 'landscape')
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.accent.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.landscape, size: 12, color: AppTheme.accent),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Landscape',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.accent),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
 
           if (widget.table.rows.isEmpty)
@@ -3582,25 +4563,32 @@ class _CustomTableCardState extends State<_CustomTableCard> {
               alignment: Alignment.center,
               child: Text('No rows added yet', style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
             )
-          else if (_isSheetView)
-            _buildSheetView(numFmt)
+          else if (activeMode == 'grid')
+            _buildFreezeGridView(numFmt)
           else
             for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++) ...[
               if (rIdx > 0) const SizedBox(height: 8),
-              _CustomTableRowCard(
+              _SmartTableRowCard(
                 table: widget.table,
                 rowIndex: rIdx,
                 currencySymbol: widget.currencySymbol,
                 onTap: () => _editRow(rIdx),
+                onQuickEdit: (colIdx) => _showQuickEditBottomSheet(
+                  context: context,
+                  rowIndex: rIdx,
+                  colIndex: colIdx,
+                ),
                 onDuplicate: () => _duplicateRow(rIdx),
                 onDelete: () => _deleteRow(rIdx),
+                onSplit: () => _splitHeaderRow(rIdx),
+                onConvertToHeader: () => _convertToHeaderRow(rIdx),
               ),
             ],
 
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
-              final isCompact = constraints.maxWidth < 520;
+              final isCompact = constraints.maxWidth < 580;
               final addRowBtn = OutlinedButton.icon(
                 onPressed: () async {
                   final newRow = await showResponsiveDialog<List<String>>(
@@ -3617,6 +4605,15 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                 },
                 icon: const Icon(Icons.add, size: 16),
                 label: const Text('Add Row'),
+                style: OutlinedButton.styleFrom(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              );
+
+              final addHeaderBtn = OutlinedButton.icon(
+                onPressed: _addHeaderRow,
+                icon: const Icon(Icons.title, size: 15),
+                label: const Text('Add Write-up'),
                 style: OutlinedButton.styleFrom(
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
@@ -3670,8 +4667,16 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Wrap(spacing: 6, children: [addRowBtn, addColBtn]),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [addRowBtn, addHeaderBtn, addColBtn],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         subtotalCol,
                       ],
                     ),
@@ -3687,15 +4692,18 @@ class _CustomTableCardState extends State<_CustomTableCard> {
               return Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      addRowBtn,
-                      addColBtn,
-                      configBtn,
-                    ],
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        addRowBtn,
+                        addHeaderBtn,
+                        addColBtn,
+                        configBtn,
+                      ],
+                    ),
                   ),
                   subtotalCol,
                 ],
@@ -3707,9 +4715,47 @@ class _CustomTableCardState extends State<_CustomTableCard> {
     );
   }
 
-  Widget _buildSheetView(NumberFormat numFmt) {
+  Widget _buildFreezeGridView(NumberFormat numFmt) {
     final headers = widget.table.headers;
     final rows = widget.table.rows;
+    if (headers.isEmpty) return const SizedBox.shrink();
+
+    final hasMultiLine = headers.any((h) => h.contains('\n') || h.contains('/n'));
+    final double headerHeight = hasMultiLine ? 50.0 : 40.0;
+    const double rowHeight = 44.0;
+
+    // Pinned Left Pane:
+    // Determine whether column 0 is just a serial number (e.g. '#', 'S.N', 'S NO', 'SL NO')
+    final bool firstColIsSerial = headers.isNotEmpty &&
+        (headers[0].trim() == '#' ||
+            headers[0].toLowerCase().contains('s.n') ||
+            headers[0].toLowerCase().contains('s no') ||
+            headers[0].toLowerCase().contains('sl no'));
+
+    final int pinnedColIdx = (firstColIsSerial && headers.length > 1) ? 1 : 0;
+    final int startRightColIdx = (firstColIsSerial && headers.length > 1) ? 2 : 1;
+
+    const double numColWidth = 38.0;
+    const double firstColWidth = 125.0;
+    const double leftPaneWidth = numColWidth + firstColWidth;
+
+    // Right Pane columns (headers[startRightColIdx..N-1]):
+    final rightColWidths = <double>[];
+    for (int c = startRightColIdx; c < headers.length; c++) {
+      if (c == widget.table.amountColumnIndex) {
+        rightColWidths.add(115.0);
+      } else if (c == widget.table.rateColumnIndex) {
+        rightColWidths.add(95.0);
+      } else if (c == widget.table.quantityColumnIndex) {
+        rightColWidths.add(80.0);
+      } else {
+        final hLen = headers[c].length;
+        rightColWidths.add((hLen * 8.5 + 24.0).clamp(90.0, 160.0));
+      }
+    }
+    const double actionsColWidth = 84.0;
+    final double rightPaneTotalWidth = rightColWidths.fold<double>(0.0, (a, b) => a + b) + actionsColWidth;
+
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.surface,
@@ -3717,205 +4763,892 @@ class _CustomTableCardState extends State<_CustomTableCard> {
         border: Border.all(color: AppTheme.border),
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: (headers.length * 110.0 + 90).clamp(380.0, 1200.0)),
-          child: DataTable(
-            headingRowHeight: 36,
-            dataRowMinHeight: 40,
-            dataRowMaxHeight: 48,
-            columnSpacing: 14,
-            horizontalMargin: 12,
-            headingRowColor: WidgetStateProperty.all(AppTheme.subtle),
-            columns: [
-              const DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-              for (int c = 0; c < headers.length; c++)
-                DataColumn(
-                  label: Text(
-                    headers[c],
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. PINNED LEFT PANE (Col '#' & Col 'headers[pinnedColIdx]')
+          SizedBox(
+            width: leftPaneWidth,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  height: headerHeight,
+                  color: AppTheme.subtle,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: numColWidth - 6,
+                        child: Text(
+                          firstColIsSerial ? LayoutResolver.normalizeCanonical(headers[0]) : '#',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const VerticalDivider(width: 8, thickness: 0.5),
+                      Expanded(
+                        child: Text(
+                          LayoutResolver.normalizeCanonical(headers[pinnedColIdx]),
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                  numeric: c == widget.table.amountColumnIndex ||
-                      c == widget.table.rateColumnIndex ||
-                      c == widget.table.quantityColumnIndex,
                 ),
-              const DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5))),
-            ],
-            rows: [
-              for (int r = 0; r < rows.length; r++)
-                DataRow(
-                  color: WidgetStateProperty.resolveWith(
-                    (states) => r.isEven ? Colors.transparent : AppTheme.subtle.withOpacity(0.3),
-                  ),
-                  cells: [
-                    DataCell(
-                      Text('${r + 1}', style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.accent, fontSize: 12)),
-                      onTap: () => _editRow(r),
-                    ),
-                    for (int c = 0; c < headers.length; c++)
-                      DataCell(
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 160),
-                          child: Text(
-                            c < rows[r].length ? rows[r][c] : '',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFeatures: (c == widget.table.amountColumnIndex ||
-                                      c == widget.table.rateColumnIndex ||
-                                      c == widget.table.quantityColumnIndex)
-                                  ? const [FontFeature.tabularFigures()]
-                                  : null,
+                for (int r = 0; r < rows.length; r++) ...[
+                  Builder(builder: (context) {
+                    final (sR, eR) = widget.table.verticalMergeSpan(r, pinnedColIdx);
+                    final isVMerged = eR > sR;
+                    final isBottomMerged = r < eR;
+                    final targetRow = (isVMerged && widget.table.centerMergedCells)
+                        ? (sR + (eR - sR) ~/ 2)
+                        : sR;
+                    final showContent = (r == targetRow);
+
+                    String pinnedText = '';
+                    if (showContent) {
+                      if (sR < rows.length && pinnedColIdx < rows[sR].length) {
+                        final raw = rows[sR][pinnedColIdx];
+                        pinnedText = (raw == '<<' || raw == '^^') ? '' : raw;
+                      }
+                    }
+
+                    return Container(
+                      height: rowHeight,
+                      color: widget.table.isHeaderRow(r)
+                          ? AppTheme.accent.withValues(alpha: 0.08)
+                          : (r.isEven ? Colors.transparent : AppTheme.subtle.withValues(alpha: 0.3)),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: widget.table.isHeaderRow(r)
+                          ? InkWell(
+                              onTap: () => _editHeaderRow(r),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.title, size: 14, color: AppTheme.accent),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      rows[r].isNotEmpty ? rows[r][0] : '(write-up)',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 11.5,
+                                        color: AppTheme.accent,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Row(
+                              children: [
+                                Container(
+                                  width: numColWidth - 6,
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.5), width: 0.5),
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    firstColIsSerial && rows[r].isNotEmpty && rows[r][0].isNotEmpty
+                                        ? rows[r][0]
+                                        : '${r + 1}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.accent,
+                                      fontSize: 11.5,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                                const VerticalDivider(width: 8, thickness: 0.5),
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: () => _showQuickEditBottomSheet(
+                                      context: context,
+                                      rowIndex: sR,
+                                      colIndex: pinnedColIdx,
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: Container(
+                                      alignment: (isVMerged && widget.table.centerMergedCells)
+                                          ? Alignment.center
+                                          : Alignment.centerLeft,
+                                      decoration: BoxDecoration(
+                                        border: Border(
+                                          bottom: isBottomMerged
+                                              ? BorderSide.none
+                                              : BorderSide(color: AppTheme.border.withValues(alpha: 0.5), width: 0.5),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                                      child: Text(
+                                        pinnedText,
+                                        style: const TextStyle(fontSize: 11.5),
+                                        textAlign: (isVMerged && widget.table.centerMergedCells)
+                                            ? TextAlign.center
+                                            : TextAlign.left,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+
+          // Pinned Divider
+          Container(
+            width: 1.5,
+            color: AppTheme.border,
+          ),
+
+          // 2. HORIZONTALLY SCROLLABLE RIGHT PANE
+          Expanded(
+            child: Scrollbar(
+              controller: _horizontalScrollController,
+              thumbVisibility: false,
+              child: SingleChildScrollView(
+                controller: _horizontalScrollController,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: rightPaneTotalWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        height: headerHeight,
+                        color: AppTheme.subtle,
+                        child: Row(
+                          children: [
+                            for (int c = startRightColIdx; c < headers.length; c++) ...[
+                              SizedBox(
+                                width: rightColWidths[c - startRightColIdx],
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  child: Text(
+                                    LayoutResolver.normalizeCanonical(headers[c]),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                                    textAlign: (c == widget.table.amountColumnIndex ||
+                                            c == widget.table.rateColumnIndex ||
+                                            c == widget.table.quantityColumnIndex)
+                                        ? TextAlign.right
+                                        : TextAlign.left,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            SizedBox(
+                              width: actionsColWidth,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 6),
+                                child: Text(
+                                  'Actions',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      for (int r = 0; r < rows.length; r++) ...[
+                        Container(
+                          height: rowHeight,
+                          color: widget.table.isHeaderRow(r)
+                              ? AppTheme.accent.withValues(alpha: 0.08)
+                              : (r.isEven ? Colors.transparent : AppTheme.subtle.withValues(alpha: 0.3)),
+                          child: Row(
+                            children: [
+                              if (widget.table.isHeaderRow(r))
+                                SizedBox(
+                                  width: rightColWidths.fold<double>(0.0, (a, b) => a + b),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.5), width: 0.5),
+                                      ),
+                                    ),
+                                    alignment: Alignment.centerLeft,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    child: Text(
+                                      '— Section Write-up —',
+                                      style: TextStyle(
+                                        color: AppTheme.muted.withValues(alpha: 0.6),
+                                        fontSize: 11,
+                                        fontStyle: FontStyle.italic,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                ...(() {
+                                  final cells = <Widget>[];
+                                  int c = startRightColIdx;
+                                  while (c < headers.length) {
+                                    final (sCol, eCol) = widget.table.horizontalMergeSpan(r, c);
+                                    final span = (eCol - c) + 1;
+                                    final startK = sCol < startRightColIdx ? startRightColIdx : sCol;
+                                    double combinedWidth = 0;
+                                    for (int k = startK; k <= eCol && (k - startRightColIdx) < rightColWidths.length; k++) {
+                                      final idx = k - startRightColIdx;
+                                      if (idx >= 0 && idx < rightColWidths.length) {
+                                        combinedWidth += rightColWidths[idx];
+                                      }
+                                    }
+                                    if (combinedWidth <= 0 && (c - startRightColIdx) < rightColWidths.length) {
+                                      combinedWidth = rightColWidths[c - startRightColIdx];
+                                    }
+
+                                    final (sRow, eRow) = widget.table.verticalMergeSpan(r, sCol);
+                                    final isVMerged = eRow > sRow;
+                                    final isHMerged = eCol > sCol;
+                                    final isMerged = isVMerged || isHMerged;
+                                    final isBottomMerged = r < eRow;
+                                    final targetRow = (isVMerged && widget.table.centerMergedCells)
+                                        ? (sRow + (eRow - sRow) ~/ 2)
+                                        : sRow;
+                                    final showContent = (r == targetRow);
+
+                                    String cellText = '';
+                                    if (showContent && sCol >= startRightColIdx) {
+                                      if (widget.table.hasAutoAmount && sCol == widget.table.amountColumnIndex) {
+                                        cellText = numFmt.format(widget.table.computedAmountForRow(r));
+                                      } else if (sRow < rows.length && sCol < rows[sRow].length) {
+                                        final raw = rows[sRow][sCol];
+                                        cellText = (raw == '<<' || raw == '^^') ? '' : raw;
+                                      }
+                                    }
+
+                                    final isNumeric = sCol == widget.table.amountColumnIndex ||
+                                        sCol == widget.table.rateColumnIndex ||
+                                        sCol == widget.table.quantityColumnIndex;
+
+                                    cells.add(
+                                      SizedBox(
+                                        width: combinedWidth,
+                                        child: InkWell(
+                                          onTap: () => _showQuickEditBottomSheet(
+                                            context: context,
+                                            rowIndex: sRow,
+                                            colIndex: sCol,
+                                          ),
+                                          borderRadius: BorderRadius.circular(4),
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              border: Border(
+                                                bottom: isBottomMerged
+                                                    ? BorderSide.none
+                                                    : BorderSide(color: AppTheme.border.withValues(alpha: 0.5), width: 0.5),
+                                                right: BorderSide(color: AppTheme.border.withValues(alpha: 0.25), width: 0.5),
+                                              ),
+                                            ),
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            alignment: (isMerged && widget.table.centerMergedCells)
+                                                ? Alignment.center
+                                                : (isNumeric ? Alignment.centerRight : Alignment.centerLeft),
+                                            child: Text(
+                                              cellText,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: AppTheme.text,
+                                                fontFeatures: isNumeric ? const [FontFeature.tabularFigures()] : null,
+                                              ),
+                                              textAlign: (isMerged && widget.table.centerMergedCells)
+                                                  ? TextAlign.center
+                                                  : (isNumeric ? TextAlign.right : TextAlign.left),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+
+                                    c += span;
+                                  }
+                                  return cells;
+                                })(),
+                              Container(
+                                width: actionsColWidth,
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.5), width: 0.5),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 32,
+                                      height: 32,
+                                      child: IconButton(
+                                        icon: const Icon(Icons.edit_outlined, size: 15),
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: 'Edit Row',
+                                        onPressed: () => _editRow(r),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    SizedBox(
+                                      width: 32,
+                                      height: 32,
+                                      child: PopupMenuButton<String>(
+                                        icon: const Icon(Icons.more_vert, size: 16),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                        itemBuilder: (ctx) => [
+                                          if (widget.table.isHeaderRow(r))
+                                            const PopupMenuItem(
+                                              value: 'split',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.splitscreen, size: 15),
+                                                  SizedBox(width: 8),
+                                                  Text('Convert to Data Row', style: TextStyle(fontSize: 12)),
+                                                ],
+                                              ),
+                                            )
+                                          else
+                                            const PopupMenuItem(
+                                              value: 'make_header',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.title, size: 15),
+                                                  SizedBox(width: 8),
+                                                  Text('Convert to Write-up', style: TextStyle(fontSize: 12)),
+                                                ],
+                                              ),
+                                            ),
+                                          const PopupMenuItem(
+                                            value: 'duplicate',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.copy_outlined, size: 15),
+                                                SizedBox(width: 8),
+                                                Text('Duplicate Row', style: TextStyle(fontSize: 12)),
+                                              ],
+                                            ),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'delete',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.delete_outline, size: 15, color: Colors.red),
+                                                SizedBox(width: 8),
+                                                Text('Delete Row', style: TextStyle(fontSize: 12, color: Colors.red)),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                        onSelected: (action) {
+                                          if (action == 'split') {
+                                            _splitHeaderRow(r);
+                                          } else if (action == 'make_header') {
+                                            _convertToHeaderRow(r);
+                                          } else if (action == 'duplicate') {
+                                            _duplicateRow(r);
+                                          } else if (action == 'delete') {
+                                            _deleteRow(r);
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        onTap: () => _editRow(r),
-                      ),
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.edit_outlined, size: 15),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                            tooltip: 'Edit Row',
-                            onPressed: () => _editRow(r),
-                          ),
-                          PopupMenuButton<String>(
-                            icon: const Icon(Icons.more_vert, size: 16),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                            itemBuilder: (ctx) => [
-                              const PopupMenuItem(value: 'duplicate', child: Row(children: [Icon(Icons.copy_outlined, size: 15), SizedBox(width: 8), Text('Duplicate Row', style: TextStyle(fontSize: 12))])),
-                              const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 15, color: Colors.red), SizedBox(width: 8), Text('Delete Row', style: TextStyle(fontSize: 12, color: Colors.red))])),
-                            ],
-                            onSelected: (action) {
-                              if (action == 'duplicate') {
-                                _duplicateRow(r);
-                              } else if (action == 'delete') {
-                                _deleteRow(r);
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                      ],
+                    ],
+                  ),
                 ),
-            ],
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-class _CustomTableRowCard extends StatelessWidget {
+class _SmartTableRowCard extends StatefulWidget {
   final CustomTable table;
   final int rowIndex;
   final String currencySymbol;
   final VoidCallback onTap;
+  final Function(int colIdx) onQuickEdit;
   final VoidCallback onDuplicate;
   final VoidCallback onDelete;
+  final VoidCallback? onSplit;
+  final VoidCallback? onConvertToHeader;
 
-  const _CustomTableRowCard({
+  const _SmartTableRowCard({
     required this.table,
     required this.rowIndex,
     required this.currencySymbol,
     required this.onTap,
+    required this.onQuickEdit,
     required this.onDuplicate,
     required this.onDelete,
+    this.onSplit,
+    this.onConvertToHeader,
   });
 
   @override
+  State<_SmartTableRowCard> createState() => _SmartTableRowCardState();
+}
+
+class _SmartTableRowCardState extends State<_SmartTableRowCard> {
+  bool _isExpanded = false;
+
+  @override
   Widget build(BuildContext context) {
-    final row = table.rows[rowIndex];
-    final numFmt = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    final table = widget.table;
+    final rIdx = widget.rowIndex;
+    final isHeader = table.isHeaderRow(rIdx);
+    final row = table.rows[rIdx];
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
 
-    String summary = '';
-    for (int i = 0; i < row.length; i++) {
-      if (i != 0 && row[i].trim().isNotEmpty) {
-        summary = row[i].trim();
-        break;
-      }
-    }
-    if (summary.isEmpty && row.isNotEmpty) summary = row[0];
-
-    final computedAmt = table.computedAmountForRow(rowIndex);
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    if (isHeader) {
+      final headerText = row.isNotEmpty ? row[0] : '';
+      return Container(
         decoration: BoxDecoration(
           color: AppTheme.subtle,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: AppTheme.border),
         ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: AppTheme.accent.withOpacity(0.08),
+                color: AppTheme.accent.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(4),
               ),
-              child: Text(
-                '#${rowIndex + 1}',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.accent,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.title, size: 12, color: AppTheme.accent),
+                  const SizedBox(width: 4),
+                  Text(
+                    'WRITE-UP',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.accent,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                summary.isNotEmpty ? summary : 'Row #${rowIndex + 1}',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.text,
+              child: InkWell(
+                onTap: widget.onTap,
+                child: Text(
+                  headerText.isNotEmpty ? headerText : '(Empty write-up / header line)',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: headerText.isNotEmpty ? AppTheme.text : AppTheme.muted,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              numFmt.format(computedAmt),
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.text,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            IconButton(
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              tooltip: 'Edit write-up',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              onPressed: widget.onTap,
             ),
-            const SizedBox(width: 6),
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert, size: 16),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
               itemBuilder: (ctx) => [
-                const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 15), SizedBox(width: 8), Text('Edit', style: TextStyle(fontSize: 12))])),
+                const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 15), SizedBox(width: 8), Text('Edit Write-up', style: TextStyle(fontSize: 12))])),
+                const PopupMenuItem(value: 'split', child: Row(children: [Icon(Icons.splitscreen, size: 15), SizedBox(width: 8), Text('Convert to Data Row', style: TextStyle(fontSize: 12))])),
                 const PopupMenuItem(value: 'duplicate', child: Row(children: [Icon(Icons.copy_outlined, size: 15), SizedBox(width: 8), Text('Duplicate', style: TextStyle(fontSize: 12))])),
                 const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 15, color: Colors.red), SizedBox(width: 8), Text('Delete', style: TextStyle(fontSize: 12, color: Colors.red))])),
               ],
               onSelected: (action) {
-                if (action == 'edit') onTap();
-                if (action == 'duplicate') onDuplicate();
-                if (action == 'delete') onDelete();
+                if (action == 'edit') widget.onTap();
+                if (action == 'split') widget.onSplit?.call();
+                if (action == 'duplicate') widget.onDuplicate();
+                if (action == 'delete') widget.onDelete();
               },
             ),
+          ],
+        ),
+      );
+    }
+
+    final computedAmt = table.computedAmountForRow(rIdx);
+    final headers = table.headers;
+    final qtyIdx = table.quantityColumnIndex;
+    final rateIdx = table.rateColumnIndex;
+    final amtIdx = table.amountColumnIndex;
+
+    int primaryColIdx = -1;
+    String primaryTitle = '';
+
+    // 1. Search for descriptive column
+    for (int i = 0; i < headers.length; i++) {
+      if (i == qtyIdx || i == rateIdx || i == amtIdx) continue;
+      final h = headers[i].toLowerCase();
+      if (h.contains('desc') ||
+          h.contains('item') ||
+          h.contains('name') ||
+          h.contains('particular') ||
+          h.contains('scope') ||
+          h.contains('title') ||
+          h.contains('work')) {
+        if (i < row.length && row[i].trim().isNotEmpty) {
+          final (startR, _) = table.verticalMergeSpan(rIdx, i);
+          final (startC, _) = table.horizontalMergeSpan(startR, i);
+          final raw = (startR < table.rows.length && startC < table.rows[startR].length)
+              ? table.rows[startR][startC].trim()
+              : '';
+          if (raw.isNotEmpty && raw != '<<' && raw != '^^') {
+            primaryColIdx = i;
+            primaryTitle = (startR < rIdx) ? '$raw (cont.)' : raw;
+            break;
+          }
+        }
+      }
+    }
+
+    // 2. Fallback: first non-numeric/non-empty cell, skipping serial column if multi-column
+    if (primaryTitle.isEmpty) {
+      for (int i = 0; i < row.length && i < headers.length; i++) {
+        if (i != amtIdx && i != qtyIdx && i != rateIdx && row[i].trim().isNotEmpty) {
+          final isSerialHeader = i == 0 &&
+              (headers[0].trim() == '#' ||
+                  headers[0].toLowerCase().contains('s.n') ||
+                  headers[0].toLowerCase().contains('sl'));
+          if (isSerialHeader && row.length > 1 && row[1].trim().isNotEmpty) {
+            continue;
+          }
+          final (startR, _) = table.verticalMergeSpan(rIdx, i);
+          final (startC, _) = table.horizontalMergeSpan(startR, i);
+          final raw = (startR < table.rows.length && startC < table.rows[startR].length)
+              ? table.rows[startR][startC].trim()
+              : '';
+          if (raw.isNotEmpty && raw != '<<' && raw != '^^') {
+            primaryColIdx = i;
+            primaryTitle = (startR < rIdx) ? '$raw (cont.)' : raw;
+            break;
+          }
+        }
+      }
+    }
+
+    if (primaryTitle.isEmpty) {
+      primaryTitle = 'Row #${rIdx + 1}';
+      primaryColIdx = headers.isNotEmpty ? 0 : -1;
+    }
+
+    final secondaryColIndices = <int>[];
+    for (int i = 0; i < headers.length; i++) {
+      if (i != primaryColIdx && i != qtyIdx && i != rateIdx && i != amtIdx) {
+        secondaryColIndices.add(i);
+      }
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.subtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '#${rIdx + 1}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.accent,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: InkWell(
+                  onTap: () => widget.onQuickEdit(primaryColIdx >= 0 ? primaryColIdx : 0),
+                  child: Text(
+                    primaryTitle,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.text,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                numFmt.format(computedAmt),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.text,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 4),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, size: 16),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                itemBuilder: (ctx) => [
+                  const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 15), SizedBox(width: 8), Text('Edit Full Row', style: TextStyle(fontSize: 12))])),
+                  const PopupMenuItem(value: 'make_header', child: Row(children: [Icon(Icons.title, size: 15), SizedBox(width: 8), Text('Convert to Write-up', style: TextStyle(fontSize: 12))])),
+                  const PopupMenuItem(value: 'duplicate', child: Row(children: [Icon(Icons.copy_outlined, size: 15), SizedBox(width: 8), Text('Duplicate', style: TextStyle(fontSize: 12))])),
+                  const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 15, color: Colors.red), SizedBox(width: 8), Text('Delete', style: TextStyle(fontSize: 12, color: Colors.red))])),
+                ],
+                onSelected: (action) {
+                  if (action == 'edit') widget.onTap();
+                  if (action == 'make_header') widget.onConvertToHeader?.call();
+                  if (action == 'duplicate') widget.onDuplicate();
+                  if (action == 'delete') widget.onDelete();
+                },
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (qtyIdx != null && qtyIdx < headers.length) ...[
+                _buildDriverPill(
+                  icon: Icons.numbers,
+                  label: headers[qtyIdx].replaceAll('\n', ' ').replaceAll('/n', ' ').trim(),
+                  value: qtyIdx < row.length && row[qtyIdx].isNotEmpty ? row[qtyIdx] : '0',
+                  onTap: () => widget.onQuickEdit(qtyIdx),
+                ),
+              ],
+              if (rateIdx != null && rateIdx < headers.length) ...[
+                _buildDriverPill(
+                  icon: Icons.sell_outlined,
+                  label: headers[rateIdx].replaceAll('\n', ' ').replaceAll('/n', ' ').trim(),
+                  value: rateIdx < row.length && row[rateIdx].isNotEmpty
+                      ? '${widget.currencySymbol}${row[rateIdx]}'
+                      : '—',
+                  onTap: () => widget.onQuickEdit(rateIdx),
+                ),
+              ],
+              for (final c in secondaryColIndices) ...[
+                if (headers[c].contains('%') || headers[c].toLowerCase().contains('tax') || headers[c].toLowerCase().contains('discount'))
+                  _buildDriverPill(
+                    icon: Icons.percent,
+                    label: headers[c].replaceAll('\n', ' ').replaceAll('/n', ' ').trim(),
+                    value: c < row.length && row[c].isNotEmpty ? row[c] : '—',
+                    onTap: () => widget.onQuickEdit(c),
+                  ),
+              ],
+              InkWell(
+                onTap: widget.onTap,
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.edit_note, size: 13, color: AppTheme.accent),
+                      const SizedBox(width: 4),
+                      Text('All fields', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.accent)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          if (secondaryColIndices.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            InkWell(
+              onTap: () => setState(() => _isExpanded = !_isExpanded),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Icon(
+                      _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                      size: 14,
+                      color: AppTheme.muted,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        _isExpanded
+                            ? 'Hide details'
+                            : '${secondaryColIndices.length} more field${secondaryColIndices.length > 1 ? 's' : ''} (${secondaryColIndices.map((i) => headers[i].replaceAll('\n', ' ').replaceAll('/n', ' ').trim()).join(', ')})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.muted,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_isExpanded) ...[
+              const SizedBox(height: 6),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppTheme.border.withValues(alpha: 0.6)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Column(
+                  children: [
+                    for (int s = 0; s < secondaryColIndices.length; s++) ...[
+                      if (s > 0) const Divider(height: 8, thickness: 0.5),
+                      _buildSecondaryFieldRow(
+                        colIdx: secondaryColIndices[s],
+                        header: headers[secondaryColIndices[s]],
+                        value: secondaryColIndices[s] < row.length
+                            ? (row[secondaryColIndices[s]] == '<<' || row[secondaryColIndices[s]] == '^^'
+                                ? '—'
+                                : row[secondaryColIndices[s]])
+                            : '',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDriverPill({
+    required IconData icon,
+    required String label,
+    required String value,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12, color: AppTheme.muted),
+            const SizedBox(width: 4),
+            Text(
+              '$label: ',
+              style: TextStyle(fontSize: 11, color: AppTheme.muted, fontWeight: FontWeight.w500),
+            ),
+            Text(
+              (value == '<<' || value == '^^') ? '—' : value,
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.text),
+            ),
+            const SizedBox(width: 3),
+            Icon(Icons.edit, size: 9, color: AppTheme.muted.withValues(alpha: 0.5)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSecondaryFieldRow({
+    required int colIdx,
+    required String header,
+    required String value,
+  }) {
+    final cleanHeader = header.replaceAll('\n', ' ').replaceAll('/n', ' ').trim();
+    return InkWell(
+      onTap: () => widget.onQuickEdit(colIdx),
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 90,
+              child: Text(
+                cleanHeader,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.muted),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                value.isNotEmpty ? value : '—',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: value.isNotEmpty ? AppTheme.text : AppTheme.muted.withValues(alpha: 0.6),
+                ),
+              ),
+            ),
+            Icon(Icons.edit, size: 11, color: AppTheme.muted.withValues(alpha: 0.4)),
           ],
         ),
       ),
     );
   }
 }
+
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../main.dart' show auth;
 import '../models/models.dart';
@@ -297,7 +298,6 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _quote.subject = _subject.text.trim();
       _quote.salutation = _salutation.text.trim();
       final org = await Database.getOrganization() ?? Organization();
-      final bytes = await PdfService.quote(org, _quote, currency: _effectiveCurrency);
       if (!mounted) return;
       showDialog(
         context: context,
@@ -322,11 +322,17 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                 width: dialogWidth,
                 height: dialogHeight,
                 child: PdfPreview(
-                  build: (format) async => bytes,
+                  build: (format) async => PdfService.quote(
+                    org,
+                    _quote,
+                    currency: _effectiveCurrency,
+                    pageFormat: format,
+                  ),
                   allowPrinting: true,
                   allowSharing: true,
                   canChangePageFormat: false,
-                  canChangeOrientation: false,
+                  canChangeOrientation: true,
+                  initialPageFormat: (_quote.customTable?.orientation == 'landscape') ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
                   pdfFileName: '${_number.text.trim().isEmpty ? "quote" : _number.text.trim()}.pdf',
                   onError: (context, error) => Center(
                     child: Padding(

@@ -36,6 +36,11 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
   int? _rateColIndex;
   int? _amtColIndex;
 
+  double? _selectedFontSize;
+  double? _selectedCellPadding;
+  String? _selectedOrientation;
+  late bool _centerMergedCells;
+
   @override
   void initState() {
     super.initState();
@@ -50,6 +55,11 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
     _qtyColIndex = t.quantityColumnIndex;
     _rateColIndex = t.rateColumnIndex;
     _amtColIndex = t.amountColumnIndex;
+
+    _selectedFontSize = t.fontSize;
+    _selectedCellPadding = t.cellPadding;
+    _selectedOrientation = t.orientation;
+    _centerMergedCells = t.centerMergedCells;
 
     // Validate indices within current header count
     _sanitizeIndices();
@@ -290,6 +300,11 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
       table.quantityColumnIndex = null;
       table.rateColumnIndex = null;
     }
+
+    table.fontSize = _selectedFontSize;
+    table.cellPadding = _selectedCellPadding;
+    table.orientation = _selectedOrientation;
+    table.centerMergedCells = _centerMergedCells;
 
     Navigator.pop(context, table);
   }
@@ -574,6 +589,179 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+
+            // 5. Collapsible Advanced Settings (Collapsed by default)
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  initiallyExpanded: false,
+                  tilePadding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: 4),
+                  childrenPadding: const EdgeInsets.fromLTRB(AppSpace.md, 0, AppSpace.md, AppSpace.md),
+                  leading: Icon(Icons.tune, size: 20, color: AppTheme.muted),
+                  title: Text(
+                    'ADVANCED TABLE OPTIONS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: AppTheme.muted,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Font size, cell padding, merged cell alignment, and page orientation overrides',
+                    style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                  ),
+                  children: [
+                    const Divider(height: 1),
+                    const SizedBox(height: 14),
+
+                    // Center Merged Values Toggle
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Center Merged Cell Values',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Horizontally and vertically center text inside merged cells in editor and PDF',
+                                style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _centerMergedCells,
+                          onChanged: (val) => setState(() => _centerMergedCells = val),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Divider(height: 1),
+                    const SizedBox(height: 14),
+
+                    // Font Size Override
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Table Font Size',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text),
+                            ),
+                            Text(
+                              _selectedFontSize != null
+                                  ? '${_selectedFontSize!.toStringAsFixed(1)} pt (Custom override)'
+                                  : 'Auto (Recommended)',
+                              style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                            ),
+                          ],
+                        ),
+                        if (_selectedFontSize != null)
+                          TextButton(
+                            onPressed: () => setState(() => _selectedFontSize = null),
+                            child: const Text('Reset to Auto', style: TextStyle(fontSize: 12)),
+                          ),
+                      ],
+                    ),
+                    Slider(
+                      value: _selectedFontSize ?? 8.5,
+                      min: 6.5,
+                      max: 12.0,
+                      divisions: 11,
+                      label: '${(_selectedFontSize ?? 8.5).toStringAsFixed(1)} pt',
+                      onChanged: (val) => setState(() => _selectedFontSize = val),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Cell Padding Override
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Cell Padding',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text),
+                            ),
+                            Text(
+                              _selectedCellPadding != null
+                                  ? '${_selectedCellPadding!.toStringAsFixed(1)} pt'
+                                  : 'Auto (Scales with font size)',
+                              style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                            ),
+                          ],
+                        ),
+                        if (_selectedCellPadding != null)
+                          TextButton(
+                            onPressed: () => setState(() => _selectedCellPadding = null),
+                            child: const Text('Reset to Auto', style: TextStyle(fontSize: 12)),
+                          ),
+                      ],
+                    ),
+                    Slider(
+                      value: _selectedCellPadding ?? 4.0,
+                      min: 2.0,
+                      max: 8.0,
+                      divisions: 12,
+                      label: '${(_selectedCellPadding ?? 4.0).toStringAsFixed(1)} pt',
+                      onChanged: (val) => setState(() => _selectedCellPadding = val),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Document Orientation
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'PDF Page Orientation',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Portrait is standard for invoices. Landscape expands printable width for tables with many columns.',
+                          style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                        ),
+                        const SizedBox(height: 8),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(
+                              value: 'portrait',
+                              label: Text('Portrait (Standard)'),
+                              icon: Icon(Icons.portrait, size: 16),
+                            ),
+                            ButtonSegment(
+                              value: 'landscape',
+                              label: Text('Landscape (Wide)'),
+                              icon: Icon(Icons.landscape, size: 16),
+                            ),
+                          ],
+                          selected: {_selectedOrientation ?? 'portrait'},
+                          onSelectionChanged: (val) {
+                            setState(() => _selectedOrientation = val.first);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -625,6 +813,9 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
           Expanded(
             child: TextFormField(
               controller: _headerControllers[index],
+              keyboardType: TextInputType.multiline,
+              minLines: 1,
+              maxLines: 3,
               decoration: InputDecoration(
                 isDense: true,
                 filled: true,
@@ -638,7 +829,7 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
                   borderRadius: BorderRadius.circular(6),
                   borderSide: BorderSide(color: AppTheme.border),
                 ),
-                hintText: 'Column Name',
+                hintText: 'Column Name (Enter or /n to wrap)',
               ),
               style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
               validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
