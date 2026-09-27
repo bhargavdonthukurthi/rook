@@ -18,7 +18,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from . import auth, domain
 from .migrations import migrate
-from .observability import AxiomLoggingMiddleware, get_observability, log_event
+from .observability import AxiomLoggingMiddleware, get_observability, log_event, logger
 from .schemas import (
     ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
     LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
@@ -43,6 +43,10 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.storage = storage
     app.state.observability = observability
+    if observability.is_configured:
+        logger.info(f"Observability active: shipping events to Axiom dataset '{observability.dataset}'")
+    else:
+        logger.info("Observability in local fallback mode (AXIOM_TOKEN or AXIOM_DATASET not set)")
     if db.configured:
         await migrate(db)
     yield

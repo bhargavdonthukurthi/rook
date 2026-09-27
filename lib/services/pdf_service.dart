@@ -7,6 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../models/models.dart';
 import 'table_layout/layout_resolver.dart';
+import 'table_layout/pdf_merged_row_group.dart';
 
 class PdfService {
   static Future<Uint8List> quote(
@@ -1797,6 +1798,96 @@ class PdfService {
         );
 
         final hasAnyHeaderRow = effectiveRows.any((r) => r.length > 1 && r.sublist(1).every((c) => c == '<<'));
+
+        final hasMerges = effectiveRows.any((row) =>
+            row.any((cell) => cell == '^^' || cell == '<<'));
+        if (hasMerges) {
+          final label = currentTable.label;
+          if (label != null && label.isNotEmpty) {
+            blockWidgets.add(pw.Text(_safeText(label),
+                style: pw.TextStyle(font: fontBold, fontSize: 11)));
+            blockWidgets.add(pw.SizedBox(height: 6));
+          }
+          blockWidgets.add(pw.Table(columnWidths: columnWidths,
+              children: [makeHeaderRow()]));
+          String rawAt(int r, int c) => c < effectiveRows[r].length
+              ? effectiveRows[r][c] : '';
+          bool bannerAt(int r) => effectiveRows[r].length > 1 &&
+              effectiveRows[r].sublist(1).every((c) => c == '<<');
+          for (var first = 0; first < effectiveRows.length;) {
+            if (bannerAt(first)) {
+              blockWidgets.add(makeHeaderBanner(_safeText(rawAt(first, 0))));
+              first++;
+              continue;
+            }
+            var last = first;
+            while (last + 1 < effectiveRows.length && !bannerAt(last + 1) &&
+                effectiveRows[last + 1].contains('^^')) {
+              last++;
+            }
+            final cells = <PdfMergedCell>[];
+            final covered = <(int, int)>{};
+            for (var r = first; r <= last; r++) {
+              for (var c = 0; c < colCount; c++) {
+                if (covered.contains((r, c))) continue;
+                var endCol = c;
+                while (endCol + 1 < colCount && rawAt(r, endCol + 1) == '<<') {
+                  endCol++;
+                }
+                var endRow = r;
+                while (endRow < last && rawAt(endRow + 1, c) == '^^') {
+                  endRow++;
+                }
+                for (var rr = r; rr <= endRow; rr++) {
+                  for (var cc = c; cc <= endCol; cc++) {
+                    covered.add((rr, cc));
+                  }
+                }
+                final merged = endRow > r || endCol > c;
+                final center = merged && currentTable.centerMergedCells;
+                final columnAlignment = getAlignment(c);
+                final alignment = center ? pw.Alignment.center
+                    : (endRow > r ? pw.Alignment(columnAlignment.x, 1) : columnAlignment);
+                final raw = rawAt(r, c);
+                // Use the original row index even when blank rows were filtered.
+                final sourceRow = currentTable.rows.indexOf(effectiveRows[r]);
+                final text = currentTable.hasAutoAmount && c == currentTable.amountColumnIndex
+                    ? currentTable.computedAmountForRow(sourceRow).toStringAsFixed(2)
+                    : (raw == '^^' || raw == '<<' ? '' : raw);
+                cells.add(PdfMergedCell(r - first, c, endRow - r + 1, endCol - c + 1,
+                  pw.Container(
+                    alignment: alignment,
+                    padding: pw.EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+                    decoration: pw.BoxDecoration(border: pw.Border.all(
+                        color: isInvoice ? PdfColors.black : PdfColors.grey, width: 0.8)),
+                    child: pw.Text(_safeText(text),
+                      textAlign: center ? pw.TextAlign.center
+                          : (c == currentTable.amountColumnIndex ? pw.TextAlign.right : pw.TextAlign.left),
+                      style: pw.TextStyle(font: font, fontSize: tableFontSize)),
+                  ),
+                ));
+              }
+            }
+            blockWidgets.add(PdfMergedRowGroup(
+              widths: layout.columns.map((c) => c.width).toList(),
+              minimumHeights: [for (var r = first; r <= last; r++)
+                if (persistedRowHeights != null && persistedRowHeights.length == currentTable.rows.length)
+                  persistedRowHeights[currentTable.rows.indexOf(effectiveRows[r])]
+                else vPad * 2],
+              cells: cells,
+            ));
+            first = last + 1;
+          }
+          if (summaryRows.isNotEmpty) {
+            blockWidgets.add(pw.Table(columnWidths: columnWidths, children: summaryRows));
+          }
+          if (summaryBox != null) {
+            blockWidgets.add(pw.SizedBox(height: 10));
+            blockWidgets.add(pw.Row(children: [pw.Expanded(child: pw.SizedBox()), summaryBox]));
+          }
+          if (!isLastBlock) blockWidgets.add(pw.SizedBox(height: 12));
+          continue;
+        }
 
         pw.Widget tableWidget;
         if (!hasAnyHeaderRow) {

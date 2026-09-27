@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Runtime configuration. Values must be supplied by the deployment."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "backend/.env"), env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "Rook API"
     environment: str = "development"
@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     firebase_project_id: str = ""
     max_attachment_bytes: int = 5 * 1024 * 1024
     axiom_token: str = ""
-    axiom_dataset: str = ""
+    axiom_dataset: str = "fastapi-logs"
+    axiom_edge_url: str = ""
 
 
     @property
