@@ -8,14 +8,17 @@ from typing import Any
 
 import bcrypt
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 
 from . import auth, domain
 from .migrations import migrate
+from .observability import AxiomLoggingMiddleware, get_observability, log_event
 from .schemas import (
     ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
     LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
@@ -35,12 +38,15 @@ async def lifespan(app: FastAPI):
     ensure_safe_jwt_secret(settings)
     db = TursoPipelineClient(settings)
     storage = ObjectStorage(settings)
+    observability = get_observability(settings)
     app.state.settings = settings
     app.state.db = db
     app.state.storage = storage
+    app.state.observability = observability
     if db.configured:
         await migrate(db)
     yield
+    await observability.close()
     await db.close()
     await storage.close()
 
@@ -51,6 +57,7 @@ origins = get_settings().cors_origin_list
 if not origins or "*" in get_settings().cors_origins or get_settings().environment == "development":
     origins = ["*"]
 
+app.add_middleware(AxiomLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -60,6 +67,39 @@ app.add_middleware(
 )
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 security = HTTPBearer(auto_error=False)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> Response:
+    if isinstance(exc, HTTPException):
+        return await http_exception_handler(request, exc)
+    if isinstance(exc, RequestValidationError):
+        return await request_validation_exception_handler(request, exc)
+
+    import traceback
+
+    tb = traceback.format_exc()
+    request.state.error_message = str(exc)
+    request.state.error_type = type(exc).__name__
+    request.state.error_traceback = tb
+
+    log_event(
+        "unhandled_exception",
+        {
+            "method": request.method,
+            "path": request.url.path,
+            "client_host": request.client.host if request.client else None,
+            "status_code": 500,
+            "error": str(exc),
+            "error_type": type(exc).__name__,
+            "traceback": tb,
+        },
+        severity="error",
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
 
 
 
@@ -119,9 +159,11 @@ async def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
     if not user:
         await domain.record_event(db, org_id=None, event_type="auth.login_failed",
             payload={"email": payload.email}, ip_address=ip_address, user_agent=user_agent)
+        log_event("auth.login_failed", {"email": payload.email, "ip": ip_address}, severity="warning")
         raise HTTPException(status_code=401, detail="Invalid username or password")
     await domain.record_event(db, org_id=None, event_type="auth.login_success", created_by_user_id=int(user["id"]),
         ip_address=ip_address, user_agent=user_agent)
+    log_event("auth.login_success", {"user_id": int(user["id"]), "email": payload.email, "ip": ip_address})
     return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
             "organizations": await domain.organizations_for_user(db, user)}
 
@@ -134,7 +176,24 @@ async def refresh(payload: RefreshRequest, request: Request) -> dict[str, Any]:
 @app.post("/api/v1/auth/logout", status_code=204, tags=["auth"])
 async def logout(payload: LogoutRequest, request: Request, _: dict[str, Any] = Depends(current_user)) -> Response:
     await db_for(request).execute("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?", [payload.session_id])
+    log_event("auth.logout", {"session_id": payload.session_id})
     return Response(status_code=204)
+
+
+@app.post("/api/v1/observability/test-event", tags=["system"])
+async def test_observability_event(payload: dict[str, Any], request: Request) -> dict[str, str]:
+    event_name = str(payload.get("event_name", "custom.test_event"))
+    severity = str(payload.get("severity", "info"))
+    data = payload.get("data", {})
+    if not isinstance(data, dict):
+        data = {"value": data}
+    log_event(event_name, data, severity=severity)
+    return {"status": "dispatched", "event_name": event_name}
+
+
+@app.get("/api/v1/observability/test-error", tags=["system"])
+async def test_observability_error() -> None:
+    raise RuntimeError("Intentional test 500 error for Axiom observability verification")
 
 
 @app.get("/api/v1/auth/me", tags=["auth"])

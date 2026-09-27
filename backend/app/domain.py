@@ -464,6 +464,10 @@ def _table_to_dict(table: CustomTablePayload) -> dict[str, Any]:
         "showSubtotal": table.show_subtotal,
         "showTotal": table.show_total,
         "boxedTotal": table.boxed_total,
+        "fontSize": table.font_size,
+        "cellPadding": table.cell_padding,
+        "orientation": table.orientation,
+        "centerMergedCells": table.center_merged_cells,
     }
 
 

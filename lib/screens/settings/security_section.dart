@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../main.dart' show testCrash;
 import '../../models/models.dart';
 import '../../services/database.dart';
 import '../../theme/app_theme.dart';
@@ -57,6 +59,77 @@ class _SecuritySectionState extends State<SecuritySection> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (kDebugMode)
+            Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppTheme.warningSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.warning.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.bug_report_outlined, color: AppTheme.warning),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Crashlytics Debug Verification',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.text,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Simulate an intentional app crash to verify Firebase Crashlytics collection.',
+                          style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      foregroundColor: AppTheme.danger,
+                    ),
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Simulate Crash?'),
+                          content: const Text(
+                            'This will trigger an intentional crash via FirebaseCrashlytics.instance.crash() '
+                            'to verify error reporting in the Firebase console.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppTheme.danger,
+                              ),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                testCrash();
+                              },
+                              child: const Text('Crash Now'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                    child: const Text('Test Crash'),
+                  ),
+                ],
+              ),
+            ),
           SectionCard(
             title: 'Filters',
             child: Column(

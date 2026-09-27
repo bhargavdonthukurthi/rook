@@ -59,6 +59,7 @@ dependencies:
 
   # Media & Caching
   cached_network_image: ^3.4.1
+  firebase_crashlytics: ^4.3.10
 
 dev_dependencies:
   flutter_test:

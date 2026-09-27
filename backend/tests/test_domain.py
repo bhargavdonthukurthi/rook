@@ -76,6 +76,26 @@ def test_custom_table_multi_block_fields_round_trip() -> None:
     assert subtotal == 150
 
 
+def test_custom_table_styling_and_merge_fields_round_trip() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "quote", "issue_date": "2026-01-01T00:00:00Z",
+        "custom_table": {
+            "headers": ["Name", "Amount"], "rows": [["A", "100"]],
+            "amount_column_index": 1,
+            "font_size": 9.5,
+            "cell_padding": 4.0,
+            "orientation": "landscape",
+            "center_merged_cells": False,
+        },
+    })
+    encoded, _ = document_item_json(payload)
+    decoded = json.loads(encoded)
+    assert decoded["fontSize"] == 9.5
+    assert decoded["cellPadding"] == 4.0
+    assert decoded["orientation"] == "landscape"
+    assert decoded["centerMergedCells"] is False
+
+
 def test_custom_table_subtotal_sums_across_additional_tables() -> None:
     payload = DocumentPayload.model_validate({
         "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z",

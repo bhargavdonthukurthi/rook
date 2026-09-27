@@ -156,6 +156,10 @@ class CustomTablePayload(APIModel):
     show_subtotal: bool = True
     show_total: bool = True
     boxed_total: bool = False
+    font_size: float | None = None
+    cell_padding: float | None = None
+    orientation: str | None = None
+    center_merged_cells: bool = True
 
 
 class DocumentPayload(MetaJsonMixin):
