@@ -73,6 +73,29 @@ async def test_observability_ingest_client_failure_is_safe() -> None:
 
 
 @pytest.mark.asyncio
+async def test_observability_auto_heals_edge_domain() -> None:
+    settings = Settings(axiom_token="mock_token_123", axiom_dataset="test-dataset")
+    service = ObservabilityService(settings)
+
+    mock_client = AsyncMock()
+    mock_client.ingest_events.side_effect = RuntimeError(
+        'API error 400: ingest into dataset "fastapi-logs" must use the "eu-central-1" edge deployment domain, not api.axiom.co'
+    )
+    service._client = mock_client
+
+    with patch("axiom_py.AsyncClient") as mock_async_client_cls:
+        healed_client = AsyncMock()
+        mock_async_client_cls.return_value = healed_client
+
+        await service.ingest_events([{"event_type": "test_event"}])
+
+        mock_async_client_cls.assert_called_with(
+            token="mock_token_123", edge_url="https://eu-central-1.aws.edge.axiom.co"
+        )
+        healed_client.ingest_events.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_log_event_helpers() -> None:
     # Synchronous helper
     log_event("custom.sync_event", {"metric": 100}, severity="info")

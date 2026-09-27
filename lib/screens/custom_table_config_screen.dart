@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/excel_import_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
@@ -30,6 +31,10 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
   late final TextEditingController _labelController;
   late final List<TextEditingController> _headerControllers;
   late List<List<String>> _workingRows;
+  bool _isImporting = false;
+  bool _hasImported = false;
+  List<double>? _importedColumnWidths;
+  List<double>? _importedRowHeights;
 
   late bool _hasAutoAmount;
   int? _qtyColIndex;
@@ -74,13 +79,7 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
       _rateColIndex = null;
     }
     if (_amtColIndex != null && (_amtColIndex! < 0 || _amtColIndex! >= count)) {
-      _amtColIndex = count > 0 ? count - 1 : null;
-    }
-    if (!_hasAutoAmount) {
-      // If auto amount is disabled, ensure amount col is still set if valid
-      if (_amtColIndex == null && count > 0) {
-        _amtColIndex = count - 1;
-      }
+      _amtColIndex = null;
     }
   }
 
@@ -258,6 +257,79 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
     });
   }
 
+  Future<void> _importFromExcel() async {
+    if (_isImporting) return;
+    setState(() => _isImporting = true);
+    try {
+      final picked = await ExcelImportService.pickSpreadsheetFile();
+      if (picked == null || !mounted) return;
+
+      final imported = await showDialog<CustomTable>(
+        context: context,
+        builder: (_) => ExcelImportDialog(
+          fileName: picked.name,
+          fileBytes: picked.bytes,
+          currentTable: CustomTable(
+            headers: _headerControllers.map((c) => c.text.trim()).toList(),
+            rows: _workingRows,
+            label: _labelController.text.trim(),
+            amountColumnIndex: _amtColIndex,
+            quantityColumnIndex: _hasAutoAmount ? _qtyColIndex : null,
+            rateColumnIndex: _hasAutoAmount ? _rateColIndex : null,
+            columnWidths: _hasImported ? _importedColumnWidths : widget.table.columnWidths,
+            rowHeights: _hasImported ? _importedRowHeights : widget.table.rowHeights,
+          ),
+        ),
+      );
+
+      if (imported != null && mounted) {
+        setState(() {
+          _labelController.text = imported.label ?? '';
+          while (_headerControllers.length < imported.headers.length) {
+            _headerControllers.add(TextEditingController());
+          }
+          final excess = <TextEditingController>[];
+          while (_headerControllers.length > imported.headers.length) {
+            excess.add(_headerControllers.removeLast());
+          }
+          for (int i = 0; i < imported.headers.length; i++) {
+            _headerControllers[i].text = imported.headers[i];
+          }
+          _workingRows = imported.rows.map((r) => List<String>.from(r)).toList();
+          _amtColIndex = imported.amountColumnIndex;
+          _qtyColIndex = imported.quantityColumnIndex;
+          _rateColIndex = imported.rateColumnIndex;
+          _hasAutoAmount = imported.hasAutoAmount;
+          _hasImported = true;
+          _importedColumnWidths = imported.columnWidths;
+          _importedRowHeights = imported.rowHeights;
+          _sanitizeIndices();
+
+          if (excess.isNotEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              for (final c in excess) {
+                c.dispose();
+              }
+            });
+          }
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Successfully imported ${imported.rows.length} rows from ${picked.name}'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(error is FormatException ? error.message : 'Unable to read the selected file. Please try again.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _isImporting = false);
+    }
+  }
+
   void _save() {
     if (!_formKey.currentState!.validate()) return;
 
@@ -284,10 +356,14 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
       }
     }
     table.rows = _workingRows;
+    if (_hasImported) {
+      table.columnWidths = _importedColumnWidths;
+      table.rowHeights = _importedRowHeights;
+    }
 
     table.amountColumnIndex = (_amtColIndex != null && _amtColIndex! < newHeaders.length)
         ? _amtColIndex
-        : (newHeaders.isNotEmpty ? newHeaders.length - 1 : null);
+        : null;
 
     if (_hasAutoAmount &&
         _qtyColIndex != null &&
@@ -458,6 +534,11 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
                         label: const Text('Simple (3 cols)', style: TextStyle(fontSize: 12)),
                         onPressed: () => _applyTemplate('simple'),
                       ),
+                      ActionChip(
+                        avatar: Icon(Icons.upload_file_outlined, size: 14, color: AppTheme.accent),
+                        label: const Text('Import from Excel', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        onPressed: _isImporting ? null : _importFromExcel,
+                      ),
                     ],
                   ),
                 ],
@@ -564,6 +645,14 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
                     'Automatically multiplies Quantity × Rate into the Amount column for each row.',
                     style: TextStyle(fontSize: 12, color: AppTheme.muted),
                   ),
+                  if (!_hasAutoAmount) ...[
+                    const SizedBox(height: 14),
+                    _buildDropdownField(
+                      label: 'Amount column for totals',
+                      value: _amtColIndex,
+                      onChanged: (v) => setState(() => _amtColIndex = v),
+                    ),
+                  ],
                   if (_hasAutoAmount) ...[
                     const SizedBox(height: 14),
                     const Divider(height: 1),
@@ -592,11 +681,11 @@ class _CustomTableConfigScreenState extends State<CustomTableConfigScreen> {
             const SizedBox(height: 14),
 
             // 5. Collapsible Advanced Settings (Collapsed by default)
-            Container(
-              decoration: BoxDecoration(
-                color: AppTheme.surface,
+            Material(
+              color: AppTheme.surface,
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.border),
+                side: BorderSide(color: AppTheme.border),
               ),
               child: Theme(
                 data: Theme.of(context).copyWith(dividerColor: Colors.transparent),

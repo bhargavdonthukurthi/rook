@@ -6,6 +6,7 @@ import '../theme/tokens.dart';
 import '../screens/line_item_edit_screen.dart';
 import '../screens/custom_row_edit_screen.dart';
 import '../screens/custom_table_config_screen.dart';
+import '../services/excel_import_service.dart';
 import '../services/table_layout/layout_resolver.dart';
 
 /// Rounded white card with subtle border — the main container for form groups.
@@ -2805,13 +2806,34 @@ class _MobileCustomTablesView extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
-            icon: const Icon(Icons.add_circle_outline, size: 18),
-            label: const Text('Add Another Table'),
-          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            TextButton.icon(
+              onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
+              icon: const Icon(Icons.add_circle_outline, size: 18),
+              label: const Text('Add Another Table'),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final picked = await ExcelImportService.pickSpreadsheetFile();
+                if (picked == null || !context.mounted) return;
+                final imported = await showDialog<CustomTable>(
+                  context: context,
+                  builder: (_) => ExcelImportDialog(
+                    fileName: picked.name,
+                    fileBytes: picked.bytes,
+                  ),
+                );
+                if (imported != null) {
+                  onTablesChanged([...tables, imported]);
+                }
+              },
+              icon: const Icon(Icons.upload_file_outlined, size: 18),
+              label: const Text('Import Table from Excel'),
+            ),
+          ],
         ),
       ],
     );
@@ -2849,13 +2871,34 @@ class _WebCustomTablesView extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
-            icon: const Icon(Icons.add_circle_outline, size: 18),
-            label: const Text('Add Another Table'),
-          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            TextButton.icon(
+              onPressed: () => onTablesChanged([...tables, CustomTable.defaultTable()]),
+              icon: const Icon(Icons.add_circle_outline, size: 18),
+              label: const Text('Add Another Table'),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final picked = await ExcelImportService.pickSpreadsheetFile();
+                if (picked == null || !context.mounted) return;
+                final imported = await showDialog<CustomTable>(
+                  context: context,
+                  builder: (_) => ExcelImportDialog(
+                    fileName: picked.name,
+                    fileBytes: picked.bytes,
+                  ),
+                );
+                if (imported != null) {
+                  onTablesChanged([...tables, imported]);
+                }
+              },
+              icon: const Icon(Icons.upload_file_outlined, size: 18),
+              label: const Text('Import Table from Excel'),
+            ),
+          ],
         ),
       ],
     );
@@ -3022,6 +3065,40 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
     widget.onChanged();
   }
 
+  Future<void> _importFromExcel() async {
+    final picked = await ExcelImportService.pickSpreadsheetFile();
+    if (picked == null || !mounted) return;
+
+    final imported = await showDialog<CustomTable>(
+      context: context,
+      builder: (_) => ExcelImportDialog(
+        fileName: picked.name,
+        fileBytes: picked.bytes,
+        currentTable: widget.table,
+      ),
+    );
+
+    if (imported != null && mounted) {
+      setState(() {
+        widget.table.headers = imported.headers;
+        widget.table.rows = imported.rows;
+        widget.table.amountColumnIndex = imported.amountColumnIndex;
+        widget.table.quantityColumnIndex = imported.quantityColumnIndex;
+        widget.table.rateColumnIndex = imported.rateColumnIndex;
+        widget.table.label = imported.label;
+        widget.table.columnWidths = null;
+        _titleController.text = imported.label ?? '';
+      });
+      widget.onChanged();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Imported ${imported.rows.length} rows from ${picked.name}'),
+          backgroundColor: AppTheme.success,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
@@ -3069,6 +3146,12 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                     },
                   ),
                 ),
+                TextButton.icon(
+                  onPressed: _importFromExcel,
+                  icon: const Icon(Icons.upload_file_outlined, size: 16),
+                  label: const Text('Import Excel', style: TextStyle(fontSize: 12.5)),
+                ),
+                const SizedBox(width: 4),
                 TextButton.icon(
                   onPressed: () async {
                     final updated = await showResponsiveDialog<CustomTable>(
@@ -4002,6 +4085,40 @@ class _CustomTableCardState extends State<_CustomTableCard> {
     widget.onChanged();
   }
 
+  Future<void> _importFromExcel() async {
+    final picked = await ExcelImportService.pickSpreadsheetFile();
+    if (picked == null || !mounted) return;
+
+    final imported = await showDialog<CustomTable>(
+      context: context,
+      builder: (_) => ExcelImportDialog(
+        fileName: picked.name,
+        fileBytes: picked.bytes,
+        currentTable: widget.table,
+      ),
+    );
+
+    if (imported != null && mounted) {
+      setState(() {
+        widget.table.headers = imported.headers;
+        widget.table.rows = imported.rows;
+        widget.table.amountColumnIndex = imported.amountColumnIndex;
+        widget.table.quantityColumnIndex = imported.quantityColumnIndex;
+        widget.table.rateColumnIndex = imported.rateColumnIndex;
+        widget.table.label = imported.label;
+        widget.table.columnWidths = null;
+        _titleController.text = imported.label ?? '';
+      });
+      widget.onChanged();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Imported ${imported.rows.length} rows from ${picked.name}'),
+          backgroundColor: AppTheme.success,
+        ),
+      );
+    }
+  }
+
   Future<void> _quickAddColumn() async {
     final colNameCtrl = TextEditingController();
     final name = await showDialog<String>(
@@ -4469,6 +4586,13 @@ class _CustomTableCardState extends State<_CustomTableCard> {
                   });
                   widget.onChanged();
                 },
+              ),
+              IconButton(
+                icon: const Icon(Icons.upload_file_outlined, size: 18),
+                tooltip: 'Import from Excel',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: _importFromExcel,
               ),
               IconButton(
                 icon: const Icon(Icons.tune, size: 18),

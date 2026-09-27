@@ -14,6 +14,22 @@ from starlette.responses import Response
 from .settings import Settings, get_settings
 
 logger = logging.getLogger("rook.observability")
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [rook.observability] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+    logger.addHandler(_handler)
+    logger.propagate = False
+
+
+def _format_event_summary(event: dict[str, Any]) -> str:
+    evt_type = event.get("event_type", "event")
+    if evt_type == "http_request":
+        base = f"HTTP {event.get('method')} {event.get('path')} -> {event.get('status_code')} ({event.get('duration_ms')}ms)"
+        if event.get("error"):
+            base += f" [Error: {event.get('error')}]"
+        return base
+    return f"{evt_type}: {event}"
 
 
 class ObservabilityService:
@@ -27,12 +43,13 @@ class ObservabilityService:
     def _init_client(self) -> None:
         token = self.settings.axiom_token.strip()
         dataset = self.settings.axiom_dataset.strip()
+        edge_url = getattr(self.settings, "axiom_edge_url", "").strip() or None
         if token and dataset:
             try:
                 from axiom_py import AsyncClient
 
-                self._client = AsyncClient(token=token)
-                logger.info(f"Axiom logging initialized for dataset: {dataset}")
+                self._client = AsyncClient(token=token, edge_url=edge_url)
+                logger.info(f"Axiom logging initialized for dataset: '{dataset}' (edge: {edge_url or 'default'})")
             except Exception as exc:
                 logger.warning(f"Failed to initialize Axiom client: {exc}")
                 self._client = None
@@ -63,12 +80,34 @@ class ObservabilityService:
                     if event.get("severity") == "error"
                     else (logging.WARNING if event.get("severity") == "warning" else logging.INFO)
                 )
-                logger.log(level, f"[Axiom Fallback] {event}")
+                logger.log(level, f"[Axiom Fallback] {_format_event_summary(event)}")
             return
 
         try:
             await self._client.ingest_events(self.dataset, events)
         except Exception as exc:
+            err_str = str(exc)
+            # Auto-heal edge deployment requirement (e.g. "eu-central-1" required by Axiom)
+            if "edge deployment domain" in err_str:
+                import re
+                match = re.search(r'must use the "([^"]+)" edge deployment domain', err_str)
+                if match:
+                    edge_region = match.group(1)
+                    new_edge_url = f"https://{edge_region}.aws.edge.axiom.co"
+                    logger.info(f"Auto-configured Axiom edge_url to: {new_edge_url}")
+                    from axiom_py import AsyncClient
+                    token = self.settings.axiom_token.strip()
+                    try:
+                        await self._client.close()
+                    except Exception:
+                        pass
+                    self._client = AsyncClient(token=token, edge_url=new_edge_url)
+                    try:
+                        await self._client.ingest_events(self.dataset, events)
+                        return
+                    except Exception as retry_exc:
+                        logger.warning(f"Failed to ingest to Axiom after auto-healing edge: {retry_exc}")
+                        return
             logger.warning(f"Failed to ingest {len(events)} event(s) to Axiom: {exc}")
 
     def dispatch_event(self, event: dict[str, Any]) -> None:
@@ -80,7 +119,7 @@ class ObservabilityService:
                 if event.get("severity") == "error"
                 else (logging.WARNING if event.get("severity") == "warning" else logging.INFO)
             )
-            logger.log(level, f"[Axiom Fallback] {event}")
+            logger.log(level, f"[Axiom Fallback] {_format_event_summary(event)}")
             return
 
         try:
@@ -88,7 +127,7 @@ class ObservabilityService:
             loop.create_task(self.ingest_events(events))
         except RuntimeError:
             # Fallback if outside an active asyncio event loop
-            logger.info(f"[Axiom Fallback] {event}")
+            logger.info(f"[Axiom Fallback] {_format_event_summary(event)}")
 
     async def close(self) -> None:
         if self._client is not None:
