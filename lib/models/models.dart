@@ -79,6 +79,15 @@ class CustomTable {
   // predates this field only ever rendered the in-grid rows, so that's the
   // behavior a document nobody has touched keeps getting.
   bool boxedTotal;
+  // Optional font size override (pt). When null, typography auto-adapts by column count.
+  double? fontSize;
+  // Optional cell padding override (pt). When null, auto-adapts to font size.
+  double? cellPadding;
+  // Explicit orientation: 'portrait' | 'landscape' | null (auto/portrait).
+  String? orientation;
+  // Whether merged cells (horizontal << and vertical ^^) visually center their
+  // content horizontally and vertically. Defaults to true.
+  bool centerMergedCells;
 
   CustomTable({
     required this.headers,
@@ -92,15 +101,20 @@ class CustomTable {
     this.showSubtotal = true,
     this.showTotal = true,
     this.boxedTotal = false,
+    this.fontSize,
+    this.cellPadding,
+    this.orientation,
+    this.centerMergedCells = true,
   });
 
-  factory CustomTable.defaultTable({bool boxedTotal = true}) => CustomTable(
+  factory CustomTable.defaultTable({bool boxedTotal = true, bool centerMergedCells = true}) => CustomTable(
         headers: ['#', 'Item description', 'Quantity', 'Rate', 'Amount'],
         rows: [['', '', '', '', '']],
         amountColumnIndex: 4,
         quantityColumnIndex: 2,
         rateColumnIndex: 3,
         boxedTotal: boxedTotal,
+        centerMergedCells: centerMergedCells,
       );
 
   // True only when Quantity and Rate are both configured and point at two
@@ -110,6 +124,74 @@ class CustomTable {
       rateColumnIndex != null &&
       quantityColumnIndex != rateColumnIndex;
 
+  bool isHeaderRow(int rowIndex) {
+    if (rowIndex < 0 || rowIndex >= rows.length) return false;
+    final row = rows[rowIndex];
+    return row.length > 1 && row.sublist(1).every((c) => c == '<<');
+  }
+
+  void convertToHeaderRow(int rowIndex, [String? text]) {
+    if (rowIndex < 0 || rowIndex >= rows.length) return;
+    final row = rows[rowIndex];
+    if (text != null) {
+      if (row.isNotEmpty) {
+        row[0] = text;
+      } else {
+        row.add(text);
+      }
+    }
+    for (int i = 1; i < headers.length; i++) {
+      if (i < row.length) {
+        row[i] = '<<';
+      } else {
+        row.add('<<');
+      }
+    }
+  }
+
+  void splitHeaderRow(int rowIndex) {
+    if (rowIndex < 0 || rowIndex >= rows.length) return;
+    final row = rows[rowIndex];
+    for (int i = 1; i < row.length; i++) {
+      if (row[i] == '<<') row[i] = '';
+    }
+  }
+
+  void addHeaderRow([String text = '']) {
+    final newRow = List<String>.generate(headers.length, (i) => i == 0 ? text : '<<');
+    rows.add(newRow);
+  }
+
+  /// Returns the vertical merge span (startRow, endRow) for cell (rIdx, cIdx).
+  (int startRow, int endRow) verticalMergeSpan(int rIdx, int cIdx) {
+    if (rIdx < 0 || rIdx >= rows.length || cIdx < 0) return (rIdx, rIdx);
+    int start = rIdx;
+    while (start > 0 && cIdx < rows[start].length && rows[start][cIdx] == '^^') {
+      start--;
+    }
+    int end = rIdx;
+    while (end + 1 < rows.length && cIdx < rows[end + 1].length && rows[end + 1][cIdx] == '^^') {
+      end++;
+    }
+    return (start, end);
+  }
+
+  /// Returns the horizontal merge span (startCol, endCol) for row rIdx and cell cIdx.
+  (int startCol, int endCol) horizontalMergeSpan(int rIdx, int cIdx) {
+    if (rIdx < 0 || rIdx >= rows.length || cIdx < 0) return (cIdx, cIdx);
+    final row = rows[rIdx];
+    if (cIdx >= row.length) return (cIdx, cIdx);
+    int start = cIdx;
+    while (start > 0 && row[start] == '<<') {
+      start--;
+    }
+    int end = cIdx;
+    while (end + 1 < row.length && row[end + 1] == '<<') {
+      end++;
+    }
+    return (start, end);
+  }
+
   double _numericCell(int rowIndex, int colIndex) {
     if (rowIndex < 0 || rowIndex >= rows.length) return 0;
     final row = rows[rowIndex];
@@ -118,6 +200,7 @@ class CustomTable {
   }
 
   double computedAmountForRow(int rowIndex) {
+    if (isHeaderRow(rowIndex)) return 0;
     if (!hasAutoAmount) return _numericCell(rowIndex, amountColumnIndex ?? -1);
     return _numericCell(rowIndex, quantityColumnIndex!) * _numericCell(rowIndex, rateColumnIndex!);
   }
@@ -128,6 +211,7 @@ class CustomTable {
     }
     double sum = 0;
     for (int i = 0; i < rows.length; i++) {
+      if (isHeaderRow(i)) continue;
       sum += hasAutoAmount ? computedAmountForRow(i) : _numericCell(i, amountColumnIndex!);
     }
     return sum;
@@ -764,6 +848,10 @@ class Document {
         'showSubtotal': t.showSubtotal,
         'showTotal': t.showTotal,
         'boxedTotal': t.boxedTotal,
+        'fontSize': t.fontSize,
+        'cellPadding': t.cellPadding,
+        'orientation': t.orientation,
+        'centerMergedCells': t.centerMergedCells,
       };
 
   static CustomTable _tableFromMap(Map map) => CustomTable(
@@ -780,6 +868,10 @@ class Document {
         showSubtotal: (map['showSubtotal'] as bool?) ?? true,
         showTotal: (map['showTotal'] as bool?) ?? true,
         boxedTotal: (map['boxedTotal'] as bool?) ?? false,
+        fontSize: (map['fontSize'] as num?)?.toDouble(),
+        cellPadding: (map['cellPadding'] as num?)?.toDouble(),
+        orientation: map['orientation'] as String?,
+        centerMergedCells: (map['centerMergedCells'] as bool?) ?? true,
       );
 
   String get itemsJson {

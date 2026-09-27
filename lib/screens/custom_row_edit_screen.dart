@@ -74,6 +74,13 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
   void _save() {
     if (!_formKey.currentState!.validate()) return;
 
+    if (widget.rowIndex != null && widget.table.isHeaderRow(widget.rowIndex!)) {
+      final headerVal = _controllers.isNotEmpty ? _controllers[0].text.trim() : '';
+      final values = List.generate(widget.table.headers.length, (i) => i == 0 ? headerVal : '<<');
+      Navigator.pop(context, values);
+      return;
+    }
+
     final values = _controllers.map((c) => c.text.trim()).toList();
 
     // If table has auto-amount, write the computed amount into the amount column
@@ -90,6 +97,7 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.rowIndex != null;
+    final isHeaderRow = isEditing && widget.table.isHeaderRow(widget.rowIndex!);
     final headers = widget.table.headers;
     final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
 
@@ -99,11 +107,11 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: AppTheme.accent.withOpacity(0.1),
+              color: AppTheme.accent.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(
-              Icons.table_rows_outlined,
+              isHeaderRow ? Icons.title : Icons.table_rows_outlined,
               size: 20,
               color: AppTheme.accent,
             ),
@@ -115,7 +123,9 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  isEditing ? 'Edit Table Row #${widget.rowIndex! + 1}' : 'Add Table Row',
+                  isHeaderRow
+                      ? 'Edit Write-up / Section Line #${widget.rowIndex! + 1}'
+                      : (isEditing ? 'Edit Table Row #${widget.rowIndex! + 1}' : 'Add Table Row'),
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -171,9 +181,9 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
-                  color: AppTheme.accent.withOpacity(0.08),
+                  color: AppTheme.accent.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.accent.withOpacity(0.2)),
+                  border: Border.all(color: AppTheme.accent.withValues(alpha: 0.2)),
                 ),
                 child: Row(
                   children: [
@@ -245,6 +255,36 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
   }
 
   List<Widget> _buildFormFields(List<String> headers) {
+    if (widget.rowIndex != null && widget.table.isHeaderRow(widget.rowIndex!)) {
+      return [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.title, size: 16, color: AppTheme.accent),
+                const SizedBox(width: 8),
+                Text(
+                  'WRITE-UP / SECTION TEXT',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.accent, letterSpacing: 0.5),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _controllers.isNotEmpty ? _controllers[0] : TextEditingController(),
+              maxLines: 4,
+              minLines: 2,
+              decoration: InputDecoration(
+                hintText: 'Enter section notes, scope details, or terms...',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+            ),
+          ],
+        ),
+      ];
+    }
+
     if (headers.isEmpty) {
       return [
         Padding(
@@ -330,12 +370,14 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
   }
 
   Widget _buildColumnField(int colIndex, String header) {
-    if (colIndex >= _controllers.length) return const SizedBox.shrink();
-
     final isAutoAmount = widget.table.hasAutoAmount && colIndex == widget.table.amountColumnIndex;
     final isQty = colIndex == widget.table.quantityColumnIndex;
     final isRate = colIndex == widget.table.rateColumnIndex;
-    final isNumeric = isQty || isRate || colIndex == widget.table.amountColumnIndex;
+    final cleanHeader = header.replaceAll('\n', ' ').replaceAll('/n', ' ').trim();
+    final isPercentOrTax = cleanHeader.contains('%') ||
+        cleanHeader.toLowerCase().contains('tax') ||
+        cleanHeader.toLowerCase().contains('discount');
+    final isNumeric = isQty || isRate || colIndex == widget.table.amountColumnIndex || isPercentOrTax;
 
     if (isAutoAmount) {
       final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
@@ -347,7 +389,7 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
             children: [
               Flexible(
                 child: Text(
-                  header.toUpperCase(),
+                  cleanHeader.toUpperCase(),
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -356,7 +398,7 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: AppTheme.accent.withOpacity(0.1),
+                  color: AppTheme.accent.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
@@ -384,12 +426,119 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
       );
     }
 
+    final val = _controllers[colIndex].text;
+    final isHMerged = val == '<<';
+    final isVMerged = val == '^^';
+
+    if (isHMerged || isVMerged) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            cleanHeader.toUpperCase(),
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  isHMerged ? Icons.keyboard_double_arrow_left : Icons.keyboard_double_arrow_up,
+                  size: 16,
+                  color: AppTheme.accent,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isHMerged ? 'Merged with left column' : 'Merged with row above',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.text),
+                  ),
+                ),
+                TextButton.icon(
+                  icon: const Icon(Icons.link_off, size: 14),
+                  label: const Text('Unmerge', style: TextStyle(fontSize: 11.5)),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _controllers[colIndex].text = '';
+                    });
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          header.toUpperCase(),
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                cleanHeader.toUpperCase(),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (colIndex > 0)
+                  InkWell(
+                    onTap: () {
+                      setState(() {
+                        _controllers[colIndex].text = '<<';
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Row(
+                        children: [
+                          Icon(Icons.keyboard_double_arrow_left, size: 12, color: AppTheme.accent),
+                          const SizedBox(width: 2),
+                          Text('Merge left', style: TextStyle(fontSize: 10, color: AppTheme.accent, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (widget.rowIndex != null && widget.rowIndex! > 0) ...[
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () {
+                      setState(() {
+                        _controllers[colIndex].text = '^^';
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Row(
+                        children: [
+                          Icon(Icons.keyboard_double_arrow_up, size: 12, color: AppTheme.accent),
+                          const SizedBox(width: 2),
+                          Text('Merge above', style: TextStyle(fontSize: 10, color: AppTheme.accent, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ),
         const SizedBox(height: 6),
         TextFormField(
@@ -406,7 +555,7 @@ class _CustomRowEditScreenState extends State<CustomRowEditScreen> {
                   ? 2
                   : 1),
           decoration: InputDecoration(
-            hintText: 'Enter $header',
+            hintText: 'Enter $cleanHeader',
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             border: OutlineInputBorder(

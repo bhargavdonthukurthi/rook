@@ -39,7 +39,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
 
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
     final org = await Database.getOrganization() ?? Organization();
-    return PdfService.quote(org, _doc.toQuote(), reference: _doc.reference, currency: _doc.currency);
+    return PdfService.quote(org, _doc.toQuote(), reference: _doc.reference, currency: _doc.currency, pageFormat: format);
   }
 
   Future<void> _openEdit() async {
@@ -546,7 +546,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                   canChangePageFormat: false,
                   canChangeOrientation: false,
                   canDebug: false,
-                  initialPageFormat: PdfPageFormat.a4,
+                  initialPageFormat: (_doc.customTable?.orientation == 'landscape') ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
                   maxPageWidth: 1050,
                 ),
               ),
