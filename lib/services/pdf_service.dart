@@ -1677,6 +1677,9 @@ class PdfService {
         final useRowHeights = persistedRowHeights != null && persistedRowHeights.length == effectiveRows.length;
 
         pw.TableRow makeHeaderRow() => pw.TableRow(
+          // Stretch every header cell to the tallest wrapped title, including
+          // the standalone header table used when the body has merged cells.
+          verticalAlignment: pw.TableCellVerticalAlignment.full,
           decoration: isInvoice ? null : const pw.BoxDecoration(color: PdfColors.black),
           children: [
             for (int i = 0; i < colCount; i++)
