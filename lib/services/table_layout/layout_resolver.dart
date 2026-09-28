@@ -9,8 +9,10 @@ import 'resolved_table_layout.dart';
 /// typography, and page orientation as the single source of truth for screen and PDF.
 class LayoutResolver {
   static const double minFontFloor = 6.5;
-  static const double portraitPrintableWidth = 535.0; // A4 (595.28) minus 30pt margins on both sides
-  static const double landscapePrintableWidth = 781.89; // A4 landscape (841.89) minus 30pt margins on both sides
+  static const double portraitPrintableWidth =
+      535.0; // A4 (595.28) minus 30pt margins on both sides
+  static const double landscapePrintableWidth =
+      781.89; // A4 landscape (841.89) minus 30pt margins on both sides
 
   /// Resolves table layout deterministically with font-aware measurement and fallback guardrails.
   static ResolvedTableLayout resolve({
@@ -38,15 +40,20 @@ class LayoutResolver {
     final canonicalHeaders = table.headers.map(normalizeCanonical).toList();
 
     // 2. Determine initial typography tier
-    double fontSize = (table.fontSize != null && table.fontSize! >= minFontFloor)
+    double fontSize =
+        (table.fontSize != null && table.fontSize! >= minFontFloor)
         ? table.fontSize!
         : (colCount >= 10 ? 7.5 : (colCount >= 7 ? 8.5 : 9.5));
 
-    double hPadding = table.cellPadding ?? (fontSize <= 7.5 ? 2.5 : (fontSize <= 8.5 ? 3.5 : 5.0));
-    double vPadding = table.cellPadding ?? (fontSize <= 7.5 ? 3.0 : (fontSize <= 8.5 ? 4.0 : 5.0));
+    double hPadding =
+        table.cellPadding ??
+        (fontSize <= 7.5 ? 2.5 : (fontSize <= 8.5 ? 3.5 : 5.0));
+    double vPadding =
+        table.cellPadding ??
+        (fontSize <= 7.5 ? 3.0 : (fontSize <= 8.5 ? 4.0 : 5.0));
 
     // 3. Real font metrics measurement (Helvetica-Bold for headers, Helvetica for data)
-    final headerMeasurer = FontMeasurer.helveticaBold(fontSize);
+    var headerMeasurer = FontMeasurer.helveticaBold(fontSize);
     final dataMeasurer = FontMeasurer.helvetica(fontSize);
 
     // Measure required minimum width for each column:
@@ -85,7 +92,8 @@ class LayoutResolver {
       // If header is multi-line, the minimum width is the longest line.
       // If header is single-line, minimum width is the single line (if it fits), or max word.
       final minContentW = lines.length > 1 ? maxLineW : maxWordW;
-      minColWidths[i] = minContentW + (hPadding * 2) + 2.0; // 2.0pt safety margin
+      minColWidths[i] =
+          minContentW + (hPadding * 2) + 2.0; // 2.0pt safety margin
     }
 
     // 4. Orientation resolution:
@@ -104,9 +112,30 @@ class LayoutResolver {
       isLandscape = false;
     }
 
-    final pageFormat = isLandscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4;
-    final availableWidth = preferredAvailableWidth ??
+    final pageFormat = isLandscape
+        ? PdfPageFormat.a4.landscape
+        : PdfPageFormat.a4;
+    final availableWidth =
+        preferredAvailableWidth ??
         (isLandscape ? landscapePrintableWidth : portraitPrintableWidth);
+
+    // Resolve typography before fitting widths so the PDF table and merged
+    // groups never independently shrink the same columns by different amounts.
+    final minimumWidth = minColWidths.fold<double>(0, (sum, w) => sum + w);
+    if (minimumWidth > availableWidth && fontSize > minFontFloor) {
+      final paddingWidth = hPadding * 2 + 2.0;
+      final contentWidth = minimumWidth - colCount * paddingWidth;
+      final fitScale =
+          (availableWidth - colCount * paddingWidth) / contentWidth;
+      final fittedFontSize = math.max(minFontFloor, fontSize * fitScale);
+      for (var i = 0; i < colCount; i++) {
+        minColWidths[i] =
+            (minColWidths[i] - paddingWidth) * fittedFontSize / fontSize +
+            paddingWidth;
+      }
+      fontSize = fittedFontSize;
+      headerMeasurer = FontMeasurer.helveticaBold(fontSize);
+    }
 
     // 5. Width Allocation & Clamping:
     final userWidths = table.columnWidths;
@@ -117,22 +146,16 @@ class LayoutResolver {
       availableWidth: availableWidth,
       canonicalHeaders: canonicalHeaders,
       measurer: headerMeasurer,
-      hPadding: hPadding,
     );
 
     // 6. Inspect header wrapping after width allocation:
-    // For single-line headers without explicit '\n', check if the allocated width wraps them naturally on spaces.
+    // Preserve explicit newlines, wrapping each line at spaces where necessary.
     for (int i = 0; i < colCount; i++) {
-      if (resolvedHeaderLines[i].length == 1) {
-        final text = resolvedHeaderLines[i][0];
-        final usableColW = allocatedWidths[i] - (hPadding * 2);
-        final fullW = headerMeasurer.measureLineWidth(text);
-
-        // If the full text exceeds usable column width and contains spaces, wrap at space boundaries
-        if (fullW > usableColW && text.contains(' ')) {
-          resolvedHeaderLines[i] = _wrapTextAtWordBoundaries(text, usableColW, headerMeasurer);
-        }
-      }
+      final usableColW = allocatedWidths[i] - (hPadding * 2);
+      resolvedHeaderLines[i] = [
+        for (final line in resolvedHeaderLines[i])
+          ..._wrapTextAtWordBoundaries(line, usableColW, headerMeasurer),
+      ];
     }
 
     final totalAllocated = allocatedWidths.fold<double>(0.0, (a, b) => a + b);
@@ -178,7 +201,11 @@ class LayoutResolver {
         .join('\n');
   }
 
-  static List<String> _wrapTextAtWordBoundaries(String text, double maxWidth, FontMeasurer measurer) {
+  static List<String> _wrapTextAtWordBoundaries(
+    String text,
+    double maxWidth,
+    FontMeasurer measurer,
+  ) {
     final words = text.split(RegExp(r'\s+'));
     if (words.length <= 1) return [text];
 
@@ -205,57 +232,105 @@ class LayoutResolver {
     required double availableWidth,
     required List<String> canonicalHeaders,
     required FontMeasurer measurer,
-    required double hPadding,
   }) {
+    final minSum = minWidths.fold<double>(0.0, (a, b) => a + b);
+    if (minSum >= availableWidth) {
+      // Extremely dense tables still have to stay inside the page. Text may
+      // wrap at the font floor, but the amount column must not be clipped.
+      return [for (final width in minWidths) width * availableWidth / minSum];
+    }
+
     // A. User dragged custom widths
-    if (userWidths != null && userWidths.length == colCount) {
+    if (userWidths != null &&
+        userWidths.length == colCount &&
+        userWidths.every((width) => width.isFinite && width > 0)) {
       final userSum = userWidths.fold<double>(0.0, (a, b) => a + b);
-      if (userSum > 0) {
-        final scaled = [for (final w in userWidths) (w / userSum) * availableWidth];
-        // Enforce min widths so words never split mid-character
-        final clamped = [
-          for (int i = 0; i < colCount; i++) math.max(minWidths[i], scaled[i])
+      final fitted = List<double>.filled(colCount, 0);
+      final flexible = {for (var i = 0; i < colCount; i++) i};
+      var remainingWidth = availableWidth;
+      var remainingWeight = userSum;
+      while (flexible.isNotEmpty) {
+        final pinned = [
+          for (final i in flexible)
+            if (remainingWidth * userWidths[i] / remainingWeight < minWidths[i])
+              i,
         ];
-        return clamped;
+        if (pinned.isEmpty) {
+          for (final i in flexible) {
+            fitted[i] = remainingWidth * userWidths[i] / remainingWeight;
+          }
+          break;
+        }
+        // Reserve minimum widths, then redistribute the remaining page width.
+        // Clamping each scaled width independently used to exceed the page.
+        for (final i in pinned) {
+          fitted[i] = minWidths[i];
+          remainingWidth -= fitted[i];
+          remainingWeight -= userWidths[i];
+          flexible.remove(i);
+        }
       }
+      return fitted;
     }
 
     // B. Proportional auto-distribution
     // Give each column at least its minimum required width + distribute remaining space
-    final minSum = minWidths.fold<double>(0.0, (a, b) => a + b);
     if (minSum < availableWidth) {
       final surplus = availableWidth - minSum;
       // Distribute surplus proportionally based on header text length
       final weights = [
         for (int i = 0; i < colCount; i++)
-          math.max(1.0, measurer.measureLineWidth(canonicalHeaders[i].replaceAll('\n', ' ')))
+          math.max(
+            1.0,
+            measurer.measureLineWidth(
+              canonicalHeaders[i].replaceAll('\n', ' '),
+            ),
+          ),
       ];
       final totalWeight = weights.fold<double>(0.0, (a, b) => a + b);
 
       return [
         for (int i = 0; i < colCount; i++)
-          minWidths[i] + (surplus * (weights[i] / totalWeight))
+          minWidths[i] + (surplus * (weights[i] / totalWeight)),
       ];
     }
 
     return minWidths;
   }
 
-  static pw.Alignment _resolveAlignment(CustomTable table, int colIdx, String header) {
+  static pw.Alignment _resolveAlignment(
+    CustomTable table,
+    int colIdx,
+    String header,
+  ) {
     if (colIdx == table.amountColumnIndex) {
       return pw.Alignment.centerRight;
     }
     final h = header.toLowerCase();
-    if (h.contains('amount') || h.contains('total') || h.contains('price') || h.contains('rate')) {
+    if (h.contains('amount') ||
+        h.contains('total') ||
+        h.contains('price') ||
+        h.contains('rate')) {
       return pw.Alignment.centerRight;
     }
-    if (h == '#' || h == 's no' || h == 's.no' || h == 'sn' || h == 'no' || h == 'no.') {
+    if (h == '#' ||
+        h == 's no' ||
+        h == 's.no' ||
+        h == 'sn' ||
+        h == 'no' ||
+        h == 'no.') {
       return pw.Alignment.center;
     }
-    if (h.contains('qty') || h.contains('quantity') || h.contains('%') || h.contains('unit')) {
+    if (h.contains('qty') ||
+        h.contains('quantity') ||
+        h.contains('%') ||
+        h.contains('unit')) {
       return pw.Alignment.center;
     }
-    if (h.contains('desc') || h.contains('scope') || h.contains('particular') || h.contains('item')) {
+    if (h.contains('desc') ||
+        h.contains('scope') ||
+        h.contains('particular') ||
+        h.contains('item')) {
       return pw.Alignment.centerLeft;
     }
     return pw.Alignment.center;
