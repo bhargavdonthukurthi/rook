@@ -8,6 +8,7 @@ import 'package:printing/printing.dart';
 import '../models/models.dart';
 import 'table_layout/layout_resolver.dart';
 import 'table_layout/pdf_merged_row_group.dart';
+import 'table_layout/pdf_table_header.dart';
 
 class PdfService {
   static Future<Uint8List> quote(
@@ -1676,37 +1677,20 @@ class PdfService {
         final persistedRowHeights = currentTable.rowHeights;
         final useRowHeights = persistedRowHeights != null && persistedRowHeights.length == effectiveRows.length;
 
-        pw.TableRow makeHeaderRow() => pw.TableRow(
-          // Stretch every header cell to the tallest wrapped title, including
-          // the standalone header table used when the body has merged cells.
-          verticalAlignment: pw.TableCellVerticalAlignment.full,
-          decoration: isInvoice ? null : const pw.BoxDecoration(color: PdfColors.black),
-          children: [
-            for (int i = 0; i < colCount; i++)
-              pw.Container(
-                padding: pw.EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
-                alignment: pw.Alignment.center,
-                decoration: pw.BoxDecoration(
-                  border: buildCellBorder(-1, i),
-                ),
-                child: pw.Column(
-                  mainAxisSize: pw.MainAxisSize.min,
-                  crossAxisAlignment: pw.CrossAxisAlignment.center,
-                  children: [
-                    for (final line in layout.headerLines(i))
-                      pw.Text(
-                        line,
-                        textAlign: pw.TextAlign.center,
-                        style: pw.TextStyle(
-                          font: fontBold,
-                          fontSize: tableFontSize,
-                          color: isInvoice ? PdfColors.black : PdfColors.white,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+        pw.TableRow makeHeaderRow() => PdfTableHeader(
+          lines: [
+            for (var i = 0; i < colCount; i++)
+              layout.headerLines(i).map(_safeText).toList(),
           ],
+          style: pw.TextStyle(
+            font: fontBold,
+            fontSize: tableFontSize,
+            color: isInvoice ? PdfColors.black : PdfColors.white,
+          ),
+          borderSide: borderSide,
+          horizontalPadding: hPad,
+          verticalPadding: vPad,
+          background: isInvoice ? null : PdfColors.black,
         );
 
         pw.TableRow makeDataRow(int rowIdx) {
