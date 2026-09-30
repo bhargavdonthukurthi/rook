@@ -3,6 +3,7 @@ import '../main.dart' show auth;
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/deleted_orgs_panel.dart';
 
 class OrgPickerScreen extends StatelessWidget {
   const OrgPickerScreen({super.key});
@@ -77,6 +78,7 @@ class OrgPickerScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                const DeletedOrgsPanel(),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: () => auth.signOut(),

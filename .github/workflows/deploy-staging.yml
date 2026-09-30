@@ -1,0 +1,71 @@
+name: Deploy staging (develop)
+
+# Staging runs the same containers as production from the `develop` branch, in its own compose project
+# (docker-compose.staging.yml) with its own database. Migrations run here first.
+#
+# Required repository secrets (in addition to the production ones, which are reused for the SSH connection):
+#   STAGING_BACKEND_ENV   the contents of backend/.env.staging (its own TURSO_URL/TURSO_AUTH_TOKEN, JWT_SECRET, keys)
+#   STAGING_API_BASE_URL  the API URL the staging web build should call
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+jobs:
+  ci:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+
+  build-flutter:
+    name: Build Flutter Web (staging)
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - name: Build Flutter Web
+        run: |
+          flutter build web --release \
+            --dart-define=ROOK_API_URL=${{ secrets.STAGING_API_BASE_URL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-web-build-staging
+          path: build/web
+
+  deploy:
+    name: Deploy staging containers
+    needs: build-flutter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: flutter-web-build-staging
+          path: build/web
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+      - name: Add SSH host keys
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p ${{ secrets.SSH_PORT || 22 }} -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+      - name: Deploy to the staging compose project
+        env:
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
+          STAGING_BACKEND_ENV: ${{ secrets.STAGING_BACKEND_ENV }}
+        run: |
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build_staging ~/rook/certs"
+          tar -czf - --exclude='.env' --exclude='.env.staging' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
+          tar -czf - -C build/web . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/web_build_staging"
+          scp -P $SSH_PORT docker-compose.staging.yml nginx.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
+          B64_ENV=$(echo "$STAGING_BACKEND_ENV" | base64 -w 0)
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml up -d --build"

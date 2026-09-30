@@ -780,6 +780,8 @@ class StatusBadge extends StatelessWidget {
         DocumentStatus.approved => AppTheme.successSoft,
         DocumentStatus.paid => AppTheme.successSoft,
         DocumentStatus.paidRetention => const Color(0xFFF5F3FF),
+        DocumentStatus.voided => AppTheme.subtle,
+        DocumentStatus.rejected => AppTheme.dangerSoft,
       };
 
   Color get _fg => switch (status) {
@@ -791,6 +793,8 @@ class StatusBadge extends StatelessWidget {
         DocumentStatus.approved => AppTheme.success,
         DocumentStatus.paid => AppTheme.success,
         DocumentStatus.paidRetention => const Color(0xFF7C3AED),
+        DocumentStatus.voided => AppTheme.muted,
+        DocumentStatus.rejected => AppTheme.danger,
       };
 
   @override
@@ -834,6 +838,8 @@ class StatusDropdown extends StatelessWidget {
         DocumentStatus.approved => AppTheme.successSoft,
         DocumentStatus.paid => AppTheme.successSoft,
         DocumentStatus.paidRetention => const Color(0xFFF5F3FF),
+        DocumentStatus.voided => AppTheme.subtle,
+        DocumentStatus.rejected => AppTheme.dangerSoft,
       };
 
   Color get _fg => switch (value) {
@@ -845,6 +851,8 @@ class StatusDropdown extends StatelessWidget {
         DocumentStatus.approved => AppTheme.success,
         DocumentStatus.paid => AppTheme.success,
         DocumentStatus.paidRetention => const Color(0xFF7C3AED),
+        DocumentStatus.voided => AppTheme.muted,
+        DocumentStatus.rejected => AppTheme.danger,
       };
 
   @override

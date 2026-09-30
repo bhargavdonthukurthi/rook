@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import bcrypt
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,11 +16,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 
-from . import auth, domain
+from . import agent_tools as tools_builder
+from . import apikeys, auth, automation, domain, pii, tenant
+from .context import OrgContext, current_human, current_user, db_for, org_context, require_super_admin, security, settings_for, storage_for
+from .idempotency import IdempotentRoute
 from .migrations import migrate
 from .observability import AxiomLoggingMiddleware, get_observability, log_event, logger
 from .schemas import (
-    ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
+    ApiKeyPayload, ApplyPresetPayload, ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
     LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
     OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, ResetPasswordPayload, StatusPayload,
     TaxRatePayload, UpdateMemberRolePayload,
@@ -43,6 +46,9 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.storage = storage
     app.state.observability = observability
+    vault = pii.configure(settings)
+    if not vault.enabled and settings.environment.strip().lower() not in {"development", "test"}:
+        logger.warning("PII_ENCRYPTION_KEY is not set: employee personal data is stored unencrypted")
     if observability.is_configured:
         logger.info(f"Observability active: shipping events to Axiom dataset '{observability.dataset}'")
     else:
@@ -55,7 +61,20 @@ async def lifespan(app: FastAPI):
     await storage.close()
 
 
-app = FastAPI(title="Rook API", version="1.0.0", openapi_url="/api/v1/openapi.json", lifespan=lifespan)
+# Stable operation ids (the handler's name) are what agents and generated clients call tools by.
+def _docs_enabled() -> bool:
+    settings = get_settings()
+    if settings.enable_api_docs is not None:
+        return settings.enable_api_docs
+    return settings.environment.strip().lower() in {"development", "test"}
+
+
+# The interactive docs and the raw schema describe every route; production serves neither (set ENABLE_API_DOCS=true to override).
+_DOCS = _docs_enabled()
+app = FastAPI(title="Rook API", version="1.0.0", openapi_url="/api/v1/openapi.json" if _DOCS else None,
+              docs_url="/docs" if _DOCS else None, redoc_url="/redoc" if _DOCS else None, lifespan=lifespan,
+              generate_unique_id_function=lambda route: route.name)
+app.router.route_class = IdempotentRoute   # must be set before any route is declared
 
 origins = get_settings().cors_origin_list
 if not origins or "*" in get_settings().cors_origins or get_settings().environment == "development":
@@ -70,7 +89,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
-security = HTTPBearer(auto_error=False)
 
 
 @app.exception_handler(Exception)
@@ -105,27 +123,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> Respo
         content={"detail": "Internal server error"},
     )
 
-
-
-def db_for(request: Request) -> TursoPipelineClient:
-    return request.app.state.db
-
-
-def storage_for(request: Request) -> ObjectStorage:
-    return request.app.state.storage
-
-
-def settings_for(request: Request) -> Settings:
-    return request.app.state.settings
-
-
-async def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> dict[str, Any]:
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(status_code=401, detail="Authentication is required")
-    db = db_for(request)
-    settings = settings_for(request)
-    user_id = auth.decode_access_token(settings, credentials.credentials)
-    return await domain.get_user(db, user_id)
 
 
 def object_key(org_id: int, kind: str, reference: str, suffix: str = "pdf") -> str:
@@ -174,18 +171,26 @@ async def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
 
 @app.post("/api/v1/auth/refresh", tags=["auth"])
 async def refresh(payload: RefreshRequest, request: Request) -> dict[str, Any]:
-    return {"tokens": await auth.rotate_refresh_token(settings_for(request), db_for(request), payload.session_id, payload.refresh_token)}
+    db = db_for(request)
+    tokens = await auth.rotate_refresh_token(settings_for(request), db, payload.session_id, payload.refresh_token)
+    session = await db.one("SELECT user_id FROM auth_sessions WHERE id = ?", [tokens["session_id"]])
+    ip_address, user_agent = client_info(request)
+    await domain.record_event(db, org_id=None, event_type="auth.token_refreshed",
+        created_by_user_id=int(session["user_id"]) if session else None, ip_address=ip_address, user_agent=user_agent)
+    return {"tokens": tokens}
 
 
 @app.post("/api/v1/auth/logout", status_code=204, tags=["auth"])
-async def logout(payload: LogoutRequest, request: Request, _: dict[str, Any] = Depends(current_user)) -> Response:
-    await db_for(request).execute("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?", [payload.session_id])
+async def logout(payload: LogoutRequest, request: Request, _: dict[str, Any] = Depends(current_human)) -> Response:
+    db = db_for(request)
+    await db.execute("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?", [payload.session_id])
+    await domain.record_event(db, org_id=None, event_type="auth.logout")
     log_event("auth.logout", {"session_id": payload.session_id})
     return Response(status_code=204)
 
 
 @app.post("/api/v1/observability/test-event", tags=["system"])
-async def test_observability_event(payload: dict[str, Any], request: Request) -> dict[str, str]:
+async def test_observability_event(payload: dict[str, Any], request: Request, _: dict[str, Any] = Depends(require_super_admin)) -> dict[str, str]:
     event_name = str(payload.get("event_name", "custom.test_event"))
     severity = str(payload.get("severity", "info"))
     data = payload.get("data", {})
@@ -196,208 +201,215 @@ async def test_observability_event(payload: dict[str, Any], request: Request) ->
 
 
 @app.get("/api/v1/observability/test-error", tags=["system"])
-async def test_observability_error() -> None:
+async def test_observability_error(_: dict[str, Any] = Depends(require_super_admin)) -> None:
     raise RuntimeError("Intentional test 500 error for Axiom observability verification")
 
 
 @app.get("/api/v1/auth/me", tags=["auth"])
-async def me(request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def me(request: Request, user: dict[str, Any] = Depends(current_human)) -> dict[str, Any]:
     return {"user": domain.serialize_user(user), "organizations": await domain.organizations_for_user(db_for(request), user)}
 
 
 @app.post("/api/v1/auth/firebase/exchange", tags=["auth"])
 async def firebase_exchange(payload: FirebaseExchangeRequest, request: Request) -> dict[str, Any]:
     db, settings = db_for(request), settings_for(request)
-    claims = auth.verify_firebase_token(settings, payload.id_token)
-    email = str(claims.get("email") or "").strip()
-    if not email:
-        raise HTTPException(status_code=401, detail="Firebase identity has no email address")
-    user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1", [email])
-    if not user:
-        raise HTTPException(status_code=404, detail="No account found for this email. Ask an admin to add you to an organization first.")
-    if user.get("status") != "active":
-        raise HTTPException(status_code=403, detail="User account is inactive")
-    return {"tokens": await auth.issue_tokens(settings, db, int(user["id"])), "user": domain.serialize_user(user),
-            "organizations": await domain.organizations_for_user(db, user)}
+    stage = "verify"
+    try:
+        claims = await auth.verify_firebase_token(settings, payload.id_token)
+        email = str(claims.get("email") or "").strip()
+        if not email:
+            raise HTTPException(status_code=401, detail="Firebase identity has no email address")
+        stage = "lookup"
+        user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1", [email])
+        if not user:
+            raise HTTPException(status_code=404, detail="No account found for this email. Ask an admin to add you to an organization first.")
+        if user.get("status") != "active":
+            raise HTTPException(status_code=403, detail="User account is inactive")
+        stage = "issue_tokens"
+        tokens = await auth.issue_tokens(settings, db, int(user["id"]))
+        ip_address, user_agent = client_info(request)
+        await domain.record_event(db, org_id=None, event_type="auth.login_success", payload={"method": "firebase"},
+            created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+        stage = "serialize"
+        return {"tokens": tokens, "user": domain.serialize_user(user),
+                "organizations": await domain.organizations_for_user(db, user)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log_event("auth.firebase_exchange_failed", {"stage": stage, "error_type": type(exc).__name__}, severity="error")
+        raise
 
 
 # ----- Organizations and members ------------------------------------------
 
 @app.get("/api/v1/organizations", tags=["organizations"])
-async def organizations(request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+async def organizations(request: Request, user: dict[str, Any] = Depends(current_human)) -> list[dict[str, Any]]:
     return await domain.organizations_for_user(db_for(request), user)
 
 
 @app.post("/api/v1/organizations", tags=["organizations"])
-async def create_organization(payload: OrganizationPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def create_organization(payload: OrganizationPayload, request: Request, user: dict[str, Any] = Depends(current_human)) -> dict[str, Any]:
     return await domain.create_organization(db_for(request), user, payload)
 
 
 @app.get("/api/v1/organizations/{org_id}", tags=["organizations"])
-async def organization(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def get_organization(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> dict[str, Any]:
     return await domain.get_organization(db_for(request), user, org_id)
 
 
 @app.put("/api/v1/organizations/{org_id}", tags=["organizations"])
-async def update_organization(org_id: int, payload: OrganizationPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db = db_for(request)
-    result = await domain.update_organization(db, user, org_id, payload)
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.settings_changed", entity_type="orgs", entity_id=org_id,
-        created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
-    return result
+async def update_organization(org_id: int, payload: OrganizationPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await domain.update_organization(db_for(request), user, org_id, payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/export", tags=["tenant"])
+async def export_organization(org_id: int, request: Request, include_files: bool = Query(default=False), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles={"owner"}))) -> Response:
+    """Everything the organization owns, as one JSON document (owner only; audited)."""
+    export = await tenant.export_org(db_for(request), org_id, include_files=include_files)
+    return Response(content=tenant.export_bytes(export), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="rook-org-{org_id}-export.json"', "Cache-Control": "no-store"})
+
+
+@app.delete("/api/v1/organizations/{org_id}", tags=["tenant"])
+async def delete_organization(org_id: int, request: Request, confirm: str = Query(default=""), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles={"owner"}))) -> dict[str, Any]:
+    """Soft delete: the organization disappears at once and is purged after the grace period unless an owner restores it."""
+    return await tenant.request_deletion(db_for(request), org_id, int(user["id"]), confirm, settings_for(request).org_deletion_grace_days)
+
+
+@app.get("/api/v1/deleted-organizations", tags=["tenant"])
+async def list_deleted_organizations(request: Request, user: dict[str, Any] = Depends(current_human)) -> list[dict[str, Any]]:
+    return await tenant.list_pending_deletion(db_for(request), user, settings_for(request).org_deletion_grace_days)
+
+
+@app.post("/api/v1/deleted-organizations/{deleted_org_id}/restore", tags=["tenant"])
+async def restore_deleted_organization(deleted_org_id: int, request: Request, user: dict[str, Any] = Depends(current_human)) -> dict[str, Any]:
+    return await tenant.restore_org(db_for(request), user, deleted_org_id)
 
 
 @app.get("/api/v1/organizations/{org_id}/members", tags=["organizations"])
-async def members(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id, domain.READ_ROLES)
+async def members(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> list[dict[str, Any]]:
     return await db_for(request).query('''SELECT u.id as user_id, u.username, u.display_name, u.email, m.role, m.joined_at
         FROM org_members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? ORDER BY m.joined_at''', [org_id])
 
 
 @app.post("/api/v1/organizations/{org_id}/members", tags=["organizations"])
-async def add_member(org_id: int, payload: MemberPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-
-    clean_email = payload.email.strip().lower()
-    clean_name = payload.display_name.strip()
-    if not clean_name:
-        clean_name = clean_email.split("@")[0].capitalize()
-
-    existing_user = await db.one("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1", [clean_email])
-    if existing_user:
-        user_id = int(existing_user["id"])
-    else:
-        base = "".join(c for c in clean_email.split("@")[0] if c.isalnum() or c in "_-") or "user"
-        username = base
-        suffix = 1
-        while await db.one("SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1", [username]):
-            suffix += 1
-            username = f"{base}{suffix}"
-        raw_password = payload.password if payload.password else secrets.token_urlsafe(16)
-        password_hash = bcrypt.hashpw(raw_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-        res = await db.execute(
-            "INSERT INTO users (username, email, display_name, password_hash, status) VALUES (?, ?, ?, ?, 'active')",
-            [username, clean_email, clean_name, password_hash],
-        )
-        user_id = res.last_insert_id
-
-    membership = await db.one("SELECT * FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
-    if membership:
-        await db.execute("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?", [payload.role, org_id, user_id])
-    else:
-        await db.execute("INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)", [org_id, user_id, payload.role, user["id"]])
-
-    if payload.create_hr_employee:
-        emp = await db.one("SELECT * FROM employees WHERE org_id = ? AND (email = ? COLLATE NOCASE OR name = ? COLLATE NOCASE) LIMIT 1", [org_id, clean_email, clean_name])
-        if not emp:
-            await db.execute(
-                "INSERT INTO employees (org_id, name, email, role, department, salary, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')",
-                [org_id, clean_name, clean_email, payload.employee_role or payload.role.capitalize(), payload.department, payload.salary],
-            )
-
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.member_added", entity_type="users", entity_id=user_id,
-        payload={"role": payload.role}, created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
-    return {"user_id": user_id, "email": clean_email, "display_name": clean_name, "role": payload.role}
+async def add_member(org_id: int, payload: MemberPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await domain.add_member(db_for(request), org_id, ctx.role, int(user["id"]), payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/members/{user_id}/role", tags=["organizations"])
-async def update_member_role(org_id: int, user_id: int, payload: UpdateMemberRolePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await db.execute("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?", [payload.role, org_id, user_id])
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.role_changed", entity_type="users", entity_id=user_id,
-        payload={"role": payload.role}, created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
-    return {"status": "ok", "role": payload.role}
+async def update_member_role(org_id: int, user_id: int, payload: UpdateMemberRolePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await domain.set_member_role(db_for(request), org_id, ctx.role, user_id, payload.role)
 
 
 @app.put("/api/v1/organizations/{org_id}/members/{user_id}/password", tags=["organizations"])
-async def reset_member_password(org_id: int, user_id: int, payload: ResetPasswordPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    membership = await db.one("SELECT * FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
-    if not membership:
-        raise HTTPException(status_code=404, detail="User is not a member of this organization")
-    new_password = payload.password or secrets.token_urlsafe(16)
-    password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-    await db.execute("UPDATE users SET password_hash = ? WHERE id = ?", [password_hash, user_id])
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.password_reset", entity_type="users", entity_id=user_id,
-        created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
-    return {"user_id": user_id, "new_password": new_password}
+async def reset_member_password(org_id: int, user_id: int, payload: ResetPasswordPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await domain.reset_member_password(
+        db_for(request), org_id, ctx.role, user_id, payload.password, is_super_admin=int(user.get("is_super_admin") or 0) == 1)
 
 
 @app.delete("/api/v1/organizations/{org_id}/members/{user_id}", status_code=204, tags=["organizations"])
-async def remove_member(org_id: int, user_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> None:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await db.execute("DELETE FROM org_members WHERE org_id = ? AND user_id = ?", [org_id, user_id])
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.member_removed", entity_type="users", entity_id=user_id,
-        created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+async def remove_member(org_id: int, user_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> None:
+    await domain.remove_member(db_for(request), org_id, ctx.role, user_id)
 
 
 # ----- Module entitlements ---------------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
-async def org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[str]:
-    await domain.require_org(db_for(request), user, org_id)
+async def get_org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> list[str]:
     return await domain.list_org_modules(db_for(request), org_id)
 
 
 @app.put("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
-async def update_org_modules(org_id: int, payload: ModuleUpdatePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[str]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    result = await domain.update_org_modules(db, org_id, payload.enabled_modules)
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.modules_updated", entity_type="org_modules",
-        entity_id=org_id, payload={"enabled_modules": result}, created_by_user_id=int(user["id"]),
-        ip_address=ip_address, user_agent=user_agent)
-    return result
+async def update_org_modules(org_id: int, payload: ModuleUpdatePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> list[str]:
+    return await domain.update_org_modules(db_for(request), org_id, payload.enabled_modules)
+
+
+@app.post("/api/v1/organizations/{org_id}/apply-preset", tags=["organizations"])
+async def apply_preset(org_id: int, payload: ApplyPresetPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await domain.apply_preset(db_for(request), org_id, payload.business_type, payload.enabled_modules, payload.dry_run)
+
+
+# ----- API keys & agent tools ------------------------------------------------
+
+@app.get("/api/v1/organizations/{org_id}/api-keys/scopes", tags=["api-keys"])
+async def list_api_key_scopes(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> list[dict[str, str]]:
+    return apikeys.scope_catalogue()
+
+
+@app.get("/api/v1/organizations/{org_id}/api-keys", tags=["api-keys"])
+async def list_api_keys(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> list[dict[str, Any]]:
+    return await apikeys.list_api_keys(db_for(request), org_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/api-keys", tags=["api-keys"])
+async def create_api_key(org_id: int, payload: ApiKeyPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await apikeys.create_api_key(db_for(request), org_id, int(user["id"]), payload.name, payload.scopes, payload.expires_in_days)
+
+
+@app.delete("/api/v1/organizations/{org_id}/api-keys/{key_id}", status_code=204, tags=["api-keys"])
+async def revoke_api_key(org_id: int, key_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> Response:
+    await apikeys.revoke_api_key(db_for(request), org_id, key_id)
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/organizations/{org_id}/agent-tools", tags=["agents"])
+async def agent_tools(org_id: int, request: Request, scopes: list[str] | None = Query(default=None), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> dict[str, Any]:
+    """The tools (endpoints) an agent may call, with their schemas. A key sees only what its scopes allow."""
+    principal = request.state.principal
+    allowed = set(principal.key["scopes"]) if principal.kind == "agent" else None
+    if scopes:
+        allowed = set(scopes) if allowed is None else allowed & set(scopes)
+    return tools_builder.build_tools(request.app.openapi(), allowed)
+
+
+# ----- Drafts prepared by the automation worker (people decide; nothing is sent from here) -----------
+
+@app.get("/api/v1/organizations/{org_id}/notification-drafts", tags=["automation"])
+async def list_notification_drafts(org_id: int, request: Request, status: str | None = Query(default="pending"), limit: int = Query(default=100, ge=1, le=500), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles={"owner", "admin", "member"}))) -> list[dict[str, Any]]:
+    return await automation.list_drafts(db_for(request), org_id, status or None, limit)
+
+
+@app.post("/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/approve", tags=["automation"])
+async def approve_notification_draft(org_id: int, draft_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await automation.decide_draft(db_for(request), org_id, int(user["id"]), draft_id, "approved")
+
+
+@app.post("/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/dismiss", tags=["automation"])
+async def dismiss_notification_draft(org_id: int, draft_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    return await automation.decide_draft(db_for(request), org_id, int(user["id"]), draft_id, "dismissed")
 
 
 # ----- Tax rates -------------------------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/tax-rates", tags=["settings"])
-async def tax_rates(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def tax_rates(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> list[dict[str, Any]]:
     return await domain.list_tax_rates(db_for(request), org_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/tax-rates", tags=["settings"])
-async def create_tax_rate(org_id: int, payload: TaxRatePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def create_tax_rate(org_id: int, payload: TaxRatePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES))) -> dict[str, Any]:
     return await domain.save_tax_rate(db_for(request), org_id, payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}", tags=["settings"])
-async def update_tax_rate(org_id: int, tax_rate_id: int, payload: TaxRatePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def update_tax_rate(org_id: int, tax_rate_id: int, payload: TaxRatePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES))) -> dict[str, Any]:
     return await domain.save_tax_rate(db_for(request), org_id, payload, tax_rate_id)
 
 
 @app.delete("/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}", status_code=204, tags=["settings"])
-async def delete_tax_rate(org_id: int, tax_rate_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
+async def delete_tax_rate(org_id: int, tax_rate_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> Response:
     await domain.delete_tax_rate(db_for(request), org_id, tax_rate_id)
     return Response(status_code=204)
 
 
 # ----- Branding uploads -------------------------------------------------------
 
-_BRANDING_COLUMNS = {"logo": "logo_url", "stamp": "stamp_url", "signature": "signature_url", "letterhead": "letterhead_url"}
-
-
 @app.post("/api/v1/organizations/{org_id}/branding/{asset_type}", tags=["settings"])
-async def upload_branding_asset(org_id: int, asset_type: str, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    if asset_type not in _BRANDING_COLUMNS:
-        raise HTTPException(status_code=422, detail=f"asset_type must be one of {sorted(_BRANDING_COLUMNS)}")
+async def upload_branding_asset(org_id: int, asset_type: str, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
+    if asset_type not in domain.BRANDING_COLUMNS:
+        raise HTTPException(status_code=422, detail=f"asset_type must be one of {sorted(domain.BRANDING_COLUMNS)}")
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
     content = await file.read()
     if not content:
         raise HTTPException(status_code=422, detail="Uploaded file is empty")
@@ -405,12 +417,7 @@ async def upload_branding_asset(org_id: int, asset_type: str, request: Request, 
         raise HTTPException(status_code=503, detail="Object storage is not configured")
     key = object_key(org_id, f"branding-{asset_type}", asset_type, suffix=(file.filename or "png").rsplit(".", 1)[-1])
     await storage.upload(key, content, file.content_type or "image/png")
-    column = _BRANDING_COLUMNS[asset_type]
-    url = storage.url_for(key)
-    await db.execute(f"UPDATE orgs SET {column} = ?, updated_at = datetime('now') WHERE id = ?", [url, org_id])
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="org.settings_changed", entity_type="orgs", entity_id=org_id,
-        payload={"asset_type": asset_type}, created_by_user_id=int(user["id"]), ip_address=ip_address, user_agent=user_agent)
+    await domain.set_org_asset(db, org_id, asset_type, storage.url_for(key))
     return await domain.get_organization(db, user, org_id)
 
 
@@ -422,8 +429,8 @@ async def events(
     event_type: str | None = None, created_by_user_id: int | None = None,
     since: str | None = None, until: str | None = None, limit: int = 200,
     user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES)),
 ) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
     return await domain.list_events(db_for(request), org_id, event_type=event_type, created_by_user_id=created_by_user_id,
         since=since, until=until, limit=limit)
 
@@ -431,56 +438,52 @@ async def events(
 # ----- Employees, attachments, clients ------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/employees", tags=["employees"])
-async def employees(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+async def employees(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
-    await domain.require_module(db, org_id, "employees")
     return await domain.list_employees(db, org_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/employees", tags=["employees"])
-async def create_employee(org_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def create_employee(org_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    await domain.require_module(db, org_id, "employees")
     return await domain.save_employee(db, org_id, payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/employees/{employee_id}", tags=["employees"])
-async def update_employee(org_id: int, employee_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def update_employee(org_id: int, employee_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    await domain.require_module(db, org_id, "employees")
     await domain.verify_child(db, org_id, "employees", employee_id)
     return await domain.save_employee(db, org_id, payload, employee_id)
 
 
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/pii", tags=["employees"])
+async def get_employee_pii(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    """The unmasked record (salary, national id, passport number, date of birth). Owner/admin only; audited."""
+    return await domain.get_employee_pii(db_for(request), org_id, employee_id)
+
+
 @app.delete("/api/v1/organizations/{org_id}/employees/{employee_id}", status_code=204, tags=["employees"])
-async def delete_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+async def delete_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
     db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.require_module(db, org_id, "employees")
     await domain.delete_employee(db, org_id, employee_id)
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/attachments", tags=["attachments"])
-async def attachments(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+async def attachments(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',)))) -> list[dict[str, Any]]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
     await domain.verify_child(db, org_id, "employees", employee_id)
     return await db.query("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE org_id=? AND owner_type='employee' AND owner_id=? ORDER BY created_at DESC, id DESC", [org_id, employee_id])
 
 
 @app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/attachments", tags=["attachments"])
-async def upload_attachment(org_id: int, employee_id: int, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def upload_attachment(org_id: int, employee_id: int, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',)))) -> dict[str, Any]:
     db, storage, settings = db_for(request), storage_for(request), settings_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
     await domain.verify_child(db, org_id, "employees", employee_id)
     content = await file.read(settings.max_attachment_bytes + 1)
     if len(content) > settings.max_attachment_bytes:
         raise HTTPException(status_code=413, detail="Attachments are limited to 5 MB")
-    
+
     storage_key = None
     stored_bytes = None
     if storage.configured:
@@ -490,17 +493,15 @@ async def upload_attachment(org_id: int, employee_id: int, request: Request, fil
     else:
         stored_bytes = content
 
-    result = await db.execute(
-        "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes, storage_key) VALUES (?, 'employee', ?, ?, ?, ?, ?, ?)",
-        [org_id, employee_id, file.filename or "attachment", file.content_type or "application/octet-stream", len(content), stored_bytes, storage_key],
-    )
-    return (await db.one("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id=?", [result.last_insert_id])) or {}
+    return await domain.add_attachment(
+        db, org_id, "employee", employee_id, filename=file.filename or "attachment",
+        mime_type=file.content_type or "application/octet-stream", size_bytes=len(content),
+        content=stored_bytes, storage_key=storage_key)
 
 
 @app.get("/api/v1/organizations/{org_id}/attachments/{attachment_id}/content", tags=["attachments"])
-async def attachment_content(org_id: int, attachment_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+async def attachment_content(org_id: int, attachment_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id)
     row = await domain.verify_child(db, org_id, "attachments", attachment_id)
     storage_key = row.get("storage_key")
     if storage_key and storage.configured:
@@ -513,170 +514,143 @@ async def attachment_content(org_id: int, attachment_id: int, request: Request, 
 
 
 @app.delete("/api/v1/organizations/{org_id}/attachments/{attachment_id}", status_code=204, tags=["attachments"])
-async def delete_attachment(org_id: int, attachment_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+async def delete_attachment(org_id: int, attachment_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    row = await domain.verify_child(db, org_id, "attachments", attachment_id)
+    row = await domain.delete_attachment(db, org_id, attachment_id)
     storage_key = row.get("storage_key")
     if storage_key and storage.configured:
         try:
             await storage.delete(str(storage_key))
         except Exception:
             pass
-    await db.execute("DELETE FROM attachments WHERE id=? AND org_id=?", [attachment_id, org_id])
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/clients", tags=["clients"])
-async def clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
     return await domain.list_clients(db_for(request), org_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/clients", tags=["clients"])
-async def create_client(org_id: int, payload: ClientPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def create_client(org_id: int, payload: ClientPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('clients',)))) -> dict[str, Any]:
     return await domain.save_client(db_for(request), org_id, payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/clients/{client_id}", tags=["clients"])
-async def update_client(org_id: int, client_id: int, payload: ClientPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def update_client(org_id: int, client_id: int, payload: ClientPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('clients',)))) -> dict[str, Any]:
     await domain.verify_child(db_for(request), org_id, "clients", client_id)
     return await domain.save_client(db_for(request), org_id, payload, client_id)
 
 
 @app.delete("/api/v1/organizations/{org_id}/clients/{client_id}", status_code=204, tags=["clients"])
-async def delete_client(org_id: int, client_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.verify_child(db, org_id, "clients", client_id)
-    await db.execute("DELETE FROM clients WHERE org_id=? AND id=?", [org_id, client_id])
+async def delete_client(org_id: int, client_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('clients',)))) -> Response:
+    await domain.delete_client(db_for(request), org_id, client_id)
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/clients/{client_id}/overview", tags=["clients"])
-async def client_overview(org_id: int, client_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def get_client_overview(org_id: int, client_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('clients',)))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
     client = await domain.verify_child(db, org_id, "clients", client_id)
-    return {"client": client, "projects": await domain.list_projects(db, org_id, client_id), "documents": await domain.list_documents(db, org_id, "quote", client_id) + await domain.list_documents(db, org_id, "invoice", client_id)}
+    enabled = await ctx.enabled_modules()
+    documents: list[dict[str, Any]] = []
+    for kind, module_id in (("quote", "quotes"), ("invoice", "invoices")):
+        if module_id in enabled:
+            documents += await domain.list_documents(db, org_id, kind, client_id)
+    projects = await domain.list_projects(db, org_id, client_id) if "projects" in enabled else []
+    return {"client": client, "projects": projects, "documents": documents}
 
 
 # ----- Projects ------------------------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/projects", tags=["projects"])
-async def projects(org_id: int, request: Request, client_id: int | None = None, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def list_projects(org_id: int, request: Request, client_id: int | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> list[dict[str, Any]]:
     return await domain.list_projects(db_for(request), org_id, client_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/projects", tags=["projects"])
-async def create_project(org_id: int, payload: ProjectPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def create_project(org_id: int, payload: ProjectPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     return await domain.save_project(db_for(request), org_id, payload)
 
 
 @app.get("/api/v1/organizations/{org_id}/projects/{project_id}", tags=["projects"])
-async def project(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def get_project(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
     return await domain.verify_child(db, org_id, "projects", project_id)
 
 
 @app.put("/api/v1/organizations/{org_id}/projects/{project_id}", tags=["projects"])
-async def update_project(org_id: int, project_id: int, payload: ProjectPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def update_project(org_id: int, project_id: int, payload: ProjectPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
     await domain.verify_child(db, org_id, "projects", project_id)
     return await domain.save_project(db, org_id, payload, project_id)
 
 
 @app.delete("/api/v1/organizations/{org_id}/projects/{project_id}", status_code=204, tags=["projects"])
-async def delete_project(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
+async def delete_project(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',)))) -> Response:
     await domain.delete_project(db_for(request), org_id, project_id)
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/projects/{project_id}/milestones", tags=["projects"])
-async def milestones(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def list_milestones(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> list[dict[str, Any]]:
     return await domain.list_milestones(db_for(request), org_id, project_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/projects/{project_id}/milestones", tags=["projects"])
-async def create_milestone(org_id: int, project_id: int, payload: MilestonePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def create_milestone(org_id: int, project_id: int, payload: MilestonePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     return await domain.save_milestone(db_for(request), org_id, project_id, payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}", tags=["projects"])
-async def update_milestone(org_id: int, project_id: int, milestone_id: int, payload: MilestonePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def update_milestone(org_id: int, project_id: int, milestone_id: int, payload: MilestonePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     return await domain.save_milestone(db_for(request), org_id, project_id, payload, milestone_id)
 
 
 @app.delete("/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}", status_code=204, tags=["projects"])
-async def delete_milestone(org_id: int, project_id: int, milestone_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.verify_child(db, org_id, "project_milestones", milestone_id)
-    await db.execute("DELETE FROM project_milestones WHERE id=? AND project_id=?", [milestone_id, project_id])
+async def delete_milestone(org_id: int, project_id: int, milestone_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',)))) -> Response:
+    await domain.delete_milestone(db_for(request), org_id, milestone_id, project_id=project_id)
     return Response(status_code=204)
 
 
 @app.delete("/api/v1/organizations/{org_id}/milestones/{milestone_id}", status_code=204, tags=["projects"])
-async def delete_milestone_by_id(org_id: int, milestone_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.verify_child(db, org_id, "project_milestones", milestone_id)
-    await db.execute("DELETE FROM project_milestones WHERE id=?", [milestone_id])
+async def delete_milestone_by_id(org_id: int, milestone_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',)))) -> Response:
+    await domain.delete_milestone(db_for(request), org_id, milestone_id)
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/projects/{project_id}/expenses", tags=["projects"])
-async def expenses(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def list_expenses(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> list[dict[str, Any]]:
     return await domain.list_expenses(db_for(request), org_id, project_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/projects/{project_id}/expenses", tags=["projects"])
-async def create_expense(org_id: int, project_id: int, payload: ExpensePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def create_expense(org_id: int, project_id: int, payload: ExpensePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     return await domain.save_expense(db_for(request), org_id, project_id, payload)
 
 
 @app.put("/api/v1/organizations/{org_id}/projects/{project_id}/expenses/{expense_id}", tags=["projects"])
-async def update_expense(org_id: int, project_id: int, expense_id: int, payload: ExpensePayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def update_expense(org_id: int, project_id: int, expense_id: int, payload: ExpensePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     return await domain.save_expense(db_for(request), org_id, project_id, payload, expense_id)
 
 
 @app.delete("/api/v1/organizations/{org_id}/projects/{project_id}/expenses/{expense_id}", status_code=204, tags=["projects"])
-async def delete_expense(org_id: int, project_id: int, expense_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.verify_child(db, org_id, "project_expenses", expense_id)
-    await db.execute("DELETE FROM project_expenses WHERE id=? AND project_id=?", [expense_id, project_id])
+async def delete_expense(org_id: int, project_id: int, expense_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',)))) -> Response:
+    await domain.delete_expense(db_for(request), org_id, expense_id, project_id=project_id)
     return Response(status_code=204)
 
 
 @app.delete("/api/v1/organizations/{org_id}/expenses/{expense_id}", status_code=204, tags=["projects"])
-async def delete_expense_by_id(org_id: int, expense_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    await domain.verify_child(db, org_id, "project_expenses", expense_id)
-    await db.execute("DELETE FROM project_expenses WHERE id=?", [expense_id])
+async def delete_expense_by_id(org_id: int, expense_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',)))) -> Response:
+    await domain.delete_expense(db_for(request), org_id, expense_id)
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/projects/{project_id}/profitability", tags=["projects"])
-async def project_profitability(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, float]:
+async def get_project_profitability(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> dict[str, float]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
     await domain.verify_child(db, org_id, "projects", project_id)
-    revenue = await db.one("SELECT COALESCE(SUM(total),0) AS total FROM documents WHERE org_id=? AND project_id=? AND kind='invoice' AND status!='draft'", [org_id, project_id])
+    revenue = await db.one("SELECT COALESCE(SUM(total),0) AS total FROM documents WHERE org_id=? AND project_id=? AND kind='invoice' AND status NOT IN ('draft', 'void')", [org_id, project_id])
     costs = await db.one("SELECT COALESCE(SUM(e.amount),0) AS total FROM project_expenses e WHERE e.project_id=?", [project_id])
     value = float((revenue or {}).get("total") or 0)
     cost = float((costs or {}).get("total") or 0)
@@ -685,51 +659,60 @@ async def project_profitability(org_id: int, project_id: int, request: Request, 
 
 # ----- Quotes, invoices, payments, PDFs -----------------------------------
 
+def document_module(kind: object) -> str:
+    return "quotes" if kind == "quote" else "invoices"
+
+
 @app.get("/api/v1/organizations/{org_id}/documents", tags=["documents"])
-async def documents(org_id: int, kind: str, request: Request, client_id: int | None = None, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+async def list_documents(org_id: int, kind: str, request: Request, client_id: int | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> list[dict[str, Any]]:
     if kind not in {"quote", "invoice"}:
         raise HTTPException(status_code=422, detail="kind must be quote or invoice")
-    await domain.require_org(db_for(request), user, org_id)
+    await ctx.require_module(document_module(kind))
     return await domain.list_documents(db_for(request), org_id, kind, client_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/documents", tags=["documents"])
-async def create_document(org_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id, domain.EDIT_ROLES)
+async def create_document(org_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES))) -> dict[str, Any]:
+    await ctx.require_module(document_module(payload.kind))
     return await domain.save_document(db_for(request), org_id, int(user["id"]), payload)
 
 
 @app.get("/api/v1/organizations/{org_id}/documents/{document_id}", tags=["documents"])
-async def document(org_id: int, document_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def get_document(org_id: int, document_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
-    return await domain.verify_child(db, org_id, "documents", document_id)
+    row = await domain.verify_child(db, org_id, "documents", document_id)
+    await ctx.require_module(document_module(row.get("kind")))
+    return row
 
 
 @app.put("/api/v1/organizations/{org_id}/documents/{document_id}", tags=["documents"])
-async def update_document(org_id: int, document_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def update_document(org_id: int, document_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    await domain.verify_child(db, org_id, "documents", document_id)
+    previous = await domain.verify_child(db, org_id, "documents", document_id)
+    await ctx.require_module(document_module(previous.get("kind")))
     return await domain.save_document(db, org_id, int(user["id"]), payload, document_id)
 
 
 @app.patch("/api/v1/organizations/{org_id}/documents/{document_id}/status", tags=["documents"])
-async def update_document_status(org_id: int, document_id: int, payload: StatusPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def update_document_status(org_id: int, document_id: int, payload: StatusPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES))) -> dict[str, Any]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
     document_row = await domain.verify_child(db, org_id, "documents", document_id)
-    if document_row.get("kind") == "invoice" and payload.status in {"paid", "paid_retention", "partially_paid"}:
-        raise HTTPException(status_code=422, detail="Invoice paid statuses are calculated from payments")
-    await db.execute("UPDATE documents SET status=?, updated_at=datetime('now') WHERE id=? AND org_id=?", [payload.status, document_id, org_id])
-    return await domain.verify_child(db, org_id, "documents", document_id)
+    await ctx.require_module(document_module(document_row.get("kind")))
+    return await domain.set_document_status(db, org_id, document_id, payload.status)
+
+
+@app.get("/api/v1/organizations/{org_id}/documents/{document_id}/transitions", tags=["documents"])
+async def get_document_transitions(org_id: int, document_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> dict[str, Any]:
+    result = await domain.document_transitions(db_for(request), org_id, document_id)
+    await ctx.require_module(document_module(result["kind"]))
+    return result
 
 
 @app.post("/api/v1/organizations/{org_id}/documents/{document_id}/pdf", tags=["files"])
-async def upload_document_pdf(org_id: int, document_id: int, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def upload_document_pdf(org_id: int, document_id: int, request: Request, file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES))) -> dict[str, Any]:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
     document_row = await domain.verify_child(db, org_id, "documents", document_id)
+    await ctx.require_module(document_module(document_row.get("kind")))
     data = await file.read()
     if not data:
         raise HTTPException(status_code=422, detail="PDF upload is empty")
@@ -737,19 +720,18 @@ async def upload_document_pdf(org_id: int, document_id: int, request: Request, f
     if storage.configured and key:
         await storage.upload(key, data, file.content_type or "application/pdf")
     try:
-        await db.execute("UPDATE documents SET storage_key=?, updated_at=datetime('now') WHERE id=? AND org_id=?", [key, document_id, org_id])
+        return await domain.set_document_pdf(db, org_id, document_id, key)
     except Exception:
         if key:
             await storage.delete(key)
         raise
-    return await domain.verify_child(db, org_id, "documents", document_id)
 
 
 @app.get("/api/v1/organizations/{org_id}/documents/{document_id}/pdf", tags=["files"])
-async def document_pdf(org_id: int, document_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+async def document_pdf(org_id: int, document_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> Response:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id)
     document_row = await domain.verify_child(db, org_id, "documents", document_id)
+    await ctx.require_module(document_module(document_row.get("kind")))
     if not document_row.get("storage_key"):
         raise HTTPException(status_code=404, detail="Document PDF not found")
     content, content_type = await storage.download(str(document_row["storage_key"]))
@@ -757,109 +739,62 @@ async def document_pdf(org_id: int, document_id: int, request: Request, user: di
 
 
 @app.post("/api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice", tags=["workflows"])
-async def convert_quote(org_id: int, quote_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def convert_quote(org_id: int, quote_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('quotes', 'invoices')))) -> dict[str, Any]:
     if payload.kind != "invoice":
         raise HTTPException(status_code=422, detail="Conversion payload must be an invoice")
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    quote = await domain.verify_child(db, org_id, "documents", quote_id)
-    if quote.get("kind") != "quote":
-        raise HTTPException(status_code=422, detail="Only quotes can be converted")
-    invoice = await domain.save_document(db, org_id, int(user["id"]), payload)
-    await db.execute("UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?", [quote_id, org_id])
-    return {"invoice": invoice, "quote": await domain.verify_child(db, org_id, "documents", quote_id)}
+    return await domain.convert_quote_to_invoice(db_for(request), org_id, int(user["id"]), quote_id, payload)
 
 
 @app.post("/api/v1/organizations/{org_id}/quotes/{quote_id}/create-project", tags=["workflows"])
-async def quote_to_project(org_id: int, quote_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    quote = await domain.verify_child(db, org_id, "documents", quote_id)
-    if quote.get("kind") != "quote":
-        raise HTTPException(status_code=422, detail="Only quotes can create projects")
-    payload = ProjectPayload(client_id=quote.get("client_id"), name=quote.get("project") or f"{quote.get('recipient') or 'Client'} Project",
-                             tagline=f"Created from Quote {quote.get('reference') or quote_id}", contract_value=float(quote.get("total") or 0),
-                             status="Active", start_date=now_date())
-    project_row = await domain.save_project(db, org_id, payload)
-    await db.execute("UPDATE documents SET project_id=?, updated_at=datetime('now') WHERE id=? AND org_id=?", [project_row["id"], quote_id, org_id])
-    return {"project": project_row, "quote": await domain.verify_child(db, org_id, "documents", quote_id)}
-
-
-def now_date() -> str:
-    return datetime.now(UTC).isoformat()
+async def quote_to_project(org_id: int, quote_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('quotes', 'projects')))) -> dict[str, Any]:
+    return await domain.create_project_from_quote(db_for(request), org_id, quote_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}/invoice", tags=["workflows"])
-async def milestone_invoice(org_id: int, project_id: int, milestone_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def milestone_invoice(org_id: int, project_id: int, milestone_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects', 'invoices')))) -> dict[str, Any]:
     if payload.kind != "invoice" or payload.project_id != project_id:
         raise HTTPException(status_code=422, detail="Milestone invoice must target this project")
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    milestone = await domain.verify_child(db, org_id, "project_milestones", milestone_id)
-    if int(milestone["project_id"]) != project_id:
-        raise HTTPException(status_code=404, detail="Milestone not found")
-    invoice = await domain.save_document(db, org_id, int(user["id"]), payload)
-    await db.execute("UPDATE project_milestones SET status='Invoiced', invoice_id=? WHERE id=?", [invoice["id"], milestone_id])
-    return {"invoice": invoice, "milestone": await domain.verify_child(db, org_id, "project_milestones", milestone_id)}
+    return await domain.create_milestone_invoice(db_for(request), org_id, int(user["id"]), project_id, milestone_id, payload)
 
 
 @app.post("/api/v1/organizations/{org_id}/invoices/{invoice_id}/retention-release", tags=["workflows"])
-async def retention_release(org_id: int, invoice_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def retention_release(org_id: int, invoice_id: int, payload: DocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('invoices',)))) -> dict[str, Any]:
     if payload.kind != "invoice" or payload.retention_percent != 0:
         raise HTTPException(status_code=422, detail="Retention release must be a zero-retention invoice")
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    original = await domain.verify_child(db, org_id, "documents", invoice_id)
-    if original.get("kind") != "invoice" or float(original.get("retention_amount") or 0) <= 0:
-        raise HTTPException(status_code=422, detail="Invoice has no retention to release")
-    invoice = await domain.save_document(db, org_id, int(user["id"]), payload)
-    await db.execute("UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=?", [invoice_id, org_id])
-    return {"invoice": invoice, "original_invoice": await domain.verify_child(db, org_id, "documents", invoice_id)}
+    return await domain.release_retention(db_for(request), org_id, int(user["id"]), invoice_id, payload)
 
 
 @app.get("/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments", tags=["payments"])
-async def invoice_payments(org_id: int, invoice_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def list_invoice_payments(org_id: int, invoice_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('payments',)))) -> list[dict[str, Any]]:
     return await domain.list_payments(db_for(request), org_id, invoice_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments", tags=["payments"])
-async def record_payment(org_id: int, invoice_id: int, payload: PaymentPayload, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
-    result = await domain.add_payment(db, org_id, invoice_id, payload)
-    ip_address, user_agent = client_info(request)
-    await domain.record_event(db, org_id=org_id, event_type="payment.recorded", entity_type="documents", entity_id=invoice_id,
-        payload={"amount": payload.amount, "method": payload.method}, created_by_user_id=int(user["id"]),
-        ip_address=ip_address, user_agent=user_agent)
-    return result
+async def record_payment(org_id: int, invoice_id: int, payload: PaymentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('payments',)))) -> dict[str, Any]:
+    return await domain.add_payment(db_for(request), org_id, invoice_id, payload)
 
 
 @app.delete("/api/v1/organizations/{org_id}/payments/{payment_id}", status_code=204, tags=["payments"])
-async def remove_payment(org_id: int, payment_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
-    await domain.require_org(db_for(request), user, org_id, domain.MANAGE_ROLES)
+async def remove_payment(org_id: int, payment_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('payments',)))) -> Response:
     await domain.delete_payment(db_for(request), org_id, payment_id)
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/payments", tags=["payments"])
-async def all_payments(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def list_payments(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('payments',)))) -> list[dict[str, Any]]:
     return await domain.list_payments(db_for(request), org_id)
 
 
 # ----- Letters and analytics ----------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/letters", tags=["letters"])
-async def letters(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
-    await domain.require_org(db_for(request), user, org_id)
+async def letters(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('letters',)))) -> list[dict[str, Any]]:
     return await domain.list_letters(db_for(request), org_id)
 
 
 @app.post("/api/v1/organizations/{org_id}/letters", tags=["letters"])
-async def upload_letter(org_id: int, request: Request, metadata: str = Form(...), file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+async def upload_letter(org_id: int, request: Request, metadata: str = Form(...), file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('letters',)))) -> dict[str, Any]:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id, domain.EDIT_ROLES)
     try:
         payload = LetterPayload.model_validate_json(metadata)
     except ValueError as exc:
@@ -873,10 +808,10 @@ async def upload_letter(org_id: int, request: Request, metadata: str = Form(...)
     try:
         letter = await domain.create_letter(db, org_id, int(user["id"]), payload, key)
         if payload.employee_id is not None and len(content) <= settings_for(request).max_attachment_bytes:
-            await db.execute(
-                "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes, storage_key) VALUES (?, 'employee', ?, ?, ?, ?, ?, ?)",
-                [org_id, payload.employee_id, f"{payload.letter_type}.pdf", file.content_type or "application/pdf", len(content), None if key else content, key],
-            )
+            await domain.add_attachment(
+                db, org_id, "employee", payload.employee_id, filename=f"{payload.letter_type}.pdf",
+                mime_type=file.content_type or "application/pdf", size_bytes=len(content),
+                content=None if key else content, storage_key=key)
         return letter
     except Exception:
         if key:
@@ -885,9 +820,8 @@ async def upload_letter(org_id: int, request: Request, metadata: str = Form(...)
 
 
 @app.get("/api/v1/organizations/{org_id}/letters/{letter_id}/pdf", tags=["letters"])
-async def letter_pdf(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+async def letter_pdf(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('letters',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id)
     letter = await domain.verify_child(db, org_id, "letters", letter_id)
     if not letter.get("storage_key"):
         raise HTTPException(status_code=404, detail="Letter PDF not found")
@@ -896,26 +830,22 @@ async def letter_pdf(org_id: int, letter_id: int, request: Request, user: dict[s
 
 
 @app.delete("/api/v1/organizations/{org_id}/letters/{letter_id}", status_code=204, tags=["letters"])
-async def delete_letter(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> Response:
+async def delete_letter(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('letters',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    letter = await domain.verify_child(db, org_id, "letters", letter_id)
-    await db.execute("DELETE FROM letters WHERE id=? AND org_id=?", [letter_id, org_id])
+    letter = await domain.delete_letter(db, org_id, letter_id)
     if letter.get("storage_key"):
         await storage.delete(str(letter["storage_key"]))
     return Response(status_code=204)
 
 
 @app.get("/api/v1/organizations/{org_id}/dashboard", tags=["analytics"])
-async def dashboard(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    await domain.require_org(db_for(request), user, org_id)
+async def get_dashboard(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('dashboard',)))) -> dict[str, Any]:
     return await domain.dashboard(db_for(request), org_id)
 
 
 @app.get("/api/v1/organizations/{org_id}/invoices/summary", tags=["analytics"])
-async def invoice_summary(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> dict[str, float]:
+async def get_invoice_summary(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('invoices',)))) -> dict[str, float]:
     db = db_for(request)
-    await domain.require_org(db, user, org_id)
     invoices = await domain.list_documents(db, org_id, "invoice")
     today = datetime.now(UTC).date()
     in_30 = today + timedelta(days=30)
@@ -923,7 +853,7 @@ async def invoice_summary(org_id: int, request: Request, user: dict[str, Any] = 
     paid_count = 0
     for invoice in invoices:
         status_value = str(invoice.get("status") or "draft")
-        if status_value not in {"paid", "draft"}:
+        if status_value not in {"paid", "draft", "void"}:
             balance = float(invoice.get("balance_due") or 0)
             outstanding += balance
             if invoice.get("due_date"):

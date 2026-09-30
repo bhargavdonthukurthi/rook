@@ -15,13 +15,6 @@ import 'invoice_form_screen.dart';
 /// Statuses where the invoice content can still be edited.
 const _editableStatuses = {DocumentStatus.draft, DocumentStatus.open};
 
-const _invoiceStatuses = [
-  DocumentStatus.draft,
-  DocumentStatus.open,
-  DocumentStatus.pendingApproval,
-  DocumentStatus.approved,
-  DocumentStatus.overdue,
-];
 
 class InvoiceDetailScreen extends StatefulWidget {
   final Document doc;
@@ -37,6 +30,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   bool _statusBusy = false;
   int _selectedTab = 0;
   List<InvoicePayment> _payments = [];
+  DocumentTransitions? _transitions;
 
   bool get _canEdit => _editableStatuses.contains(_doc.status);
 
@@ -49,6 +43,16 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     _doc = widget.doc;
     _loadOrg();
     _loadPayments();
+    _loadTransitions();
+  }
+
+  /// Asks the server what this invoice may become next (and whether it is locked).
+  Future<void> _loadTransitions() async {
+    if (_doc.id == null) return;
+    try {
+      final t = await Database.getDocumentTransitions(_doc.id!);
+      if (mounted) setState(() => _transitions = t);
+    } catch (_) {}
   }
 
   Future<void> _loadPayments() async {
@@ -65,6 +69,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
   Future<void> _reloadDoc() async {
     if (_doc.id == null) return;
+    _loadTransitions();
     try {
       final fresh = await Database.getDocument(_doc.id!);
       if (fresh != null && mounted) {
@@ -186,6 +191,22 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   }
 
   Future<void> _changeStatus(DocumentStatus s) async {
+    if (s == DocumentStatus.voided) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Void this invoice?'),
+          content: const Text(
+              'A voided invoice is cancelled: it can no longer be edited or paid, and this cannot be undone. '
+              'To bill the client again, issue a new invoice.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Void invoice')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
     setState(() => _statusBusy = true);
     try {
       await Database.updateDocumentStatus(_doc.id!, s);
@@ -194,6 +215,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         _doc.updatedAt = DateTime.now();
         _didChange = true;
       });
+      await _loadTransitions();
+      if (s == DocumentStatus.voided) await _reloadDoc();
       if (mounted) showSnack(context, 'Status → ${s.label}');
     } catch (e) {
       if (mounted) showSnack(context, 'Error: $e');
@@ -426,6 +449,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                 )
               : _StatusMenu(
                   current: _doc.status,
+                  allowed: _transitions?.allowed,
                   onChanged: _changeStatus,
                 ),
           const SizedBox(width: 8),
@@ -774,7 +798,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
               leading: _statusBusy
                   ? const SizedBox(
                       width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : _StatusMenu(current: _doc.status, onChanged: _changeStatus),
+                  : _StatusMenu(current: _doc.status, allowed: _transitions?.allowed, onChanged: _changeStatus),
               actions: [
                 if (_canEdit)
                   IconButton(
@@ -1325,26 +1349,33 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
 
 class _StatusMenu extends StatelessWidget {
   final DocumentStatus current;
+
+  /// Statuses the server allows next; null until they have loaded.
+  final List<DocumentStatus>? allowed;
   final ValueChanged<DocumentStatus> onChanged;
-  const _StatusMenu({required this.current, required this.onChanged});
+  const _StatusMenu({required this.current, required this.allowed, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
+    final options = allowed ?? const <DocumentStatus>[];
     final isPaymentDriven = current == DocumentStatus.paid ||
         current == DocumentStatus.partiallyPaid ||
         current == DocumentStatus.paidRetention;
+    final enabled = options.isNotEmpty;
+    final locked = !enabled;
 
     return PopupMenuButton<DocumentStatus>(
-      tooltip: isPaymentDriven
+      tooltip: isPaymentDriven && locked
           ? 'Status is updated automatically by recording payments'
-          : 'Change status',
+          : (locked ? 'No status changes available' : 'Change status'),
       initialValue: current,
-      enabled: !isPaymentDriven,
-      itemBuilder: (_) => _invoiceStatuses
-          .where((s) => s != current)
+      enabled: enabled,
+      itemBuilder: (_) => options
           .map((s) => PopupMenuItem(
                 value: s,
-                child: StatusBadge(status: s),
+                child: s == DocumentStatus.voided
+                    ? Text('Void invoice', style: TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w600))
+                    : StatusBadge(status: s),
               ))
           .toList(),
       onSelected: onChanged,
@@ -1355,11 +1386,10 @@ class _StatusMenu extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(isPaymentDriven ? 'Managed by payments' : 'Change status',
+          Text(isPaymentDriven && locked ? 'Managed by payments' : 'Change status',
               style: TextStyle(fontSize: 13, color: AppTheme.muted)),
           const SizedBox(width: 4),
-          Icon(isPaymentDriven ? Icons.lock_outline : Icons.expand_more,
-              size: 16, color: AppTheme.muted),
+          Icon(locked ? Icons.lock_outline : Icons.expand_more, size: 16, color: AppTheme.muted),
         ]),
       ),
     );

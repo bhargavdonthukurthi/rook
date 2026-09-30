@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import os
+
+# Tests must never reach real services. Settings() reads backend/.env, so blank out every
+# external endpoint/credential *before* any app module builds its settings.
+for _name in ("OCI_PAR_URL", "TURSO_URL", "TURSO_AUTH_TOKEN", "AXIOM_TOKEN", "AXIOM_DATASET", "AXIOM_EDGE_URL", "FIREBASE_PROJECT_ID"):
+    os.environ[_name] = ""
+
 import pytest_asyncio
 
 from app.migrations import migrate
@@ -19,3 +26,22 @@ async def db():
     await migrate(client)
     yield client
     await client.close()
+
+
+@pytest_asyncio.fixture
+async def world():
+    from api_world import make_world
+    w = await make_world()
+    yield w
+    await w.client.aclose()
+    await w.db.close()
+
+
+@pytest_asyncio.fixture
+async def tx_world():
+    """Same world, but on a database whose batches are all-or-nothing (what production runs with the flag on)."""
+    from api_world import make_world
+    w = await make_world(transactional=True)
+    yield w
+    await w.client.aclose()
+    await w.db.close()

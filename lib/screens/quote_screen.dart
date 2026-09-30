@@ -12,13 +12,6 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
-const _quoteStatuses = [
-  DocumentStatus.draft,
-  DocumentStatus.open,
-  DocumentStatus.pendingApproval,
-  DocumentStatus.approved,
-];
-
 class QuoteFormScreen extends StatefulWidget {
   final Document? doc; // null = new quote
   const QuoteFormScreen({super.key, this.doc});
@@ -39,6 +32,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   late final TextEditingController _tax;
   late final TextEditingController _project;
   late DocumentStatus _status;
+  DocumentTransitions? _transitions;
 
   int? _existingId;
   String? _storageKey;
@@ -62,6 +56,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _existingId = doc.id;
       _storageKey = doc.storageKey;
       _status = doc.status;
+      _loadTransitions();
     } else {
       _quote = Quote(showSubtotal: false);
       _status = DocumentStatus.draft;
@@ -272,6 +267,21 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
   }
 
+  List<DocumentStatus> get _statusDropdownOptions => [
+        _status,
+        ...(_transitions?.allowed ?? const <DocumentStatus>[]).where((s) => s != _status),
+      ];
+
+  bool get _canChangeStatus => (_transitions?.allowed ?? const <DocumentStatus>[]).isNotEmpty;
+
+  Future<void> _loadTransitions() async {
+    if (_existingId == null) return;
+    try {
+      final t = await Database.getDocumentTransitions(_existingId!);
+      if (mounted) setState(() => _transitions = t);
+    } catch (_) {}
+  }
+
   Future<void> _changeStatus(DocumentStatus s) async {
     if (_existingId == null) {
       showSnack(context, 'Save the quote first before changing status');
@@ -281,6 +291,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     try {
       await Database.updateDocumentStatus(_existingId!, s);
       setState(() => _status = s);
+      await _loadTransitions();
       _didSave = true;
       if (mounted) showSnack(context, 'Status updated to ${s.label}');
     } catch (e) {
@@ -393,8 +404,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           if (_existingId != null && auth.isAdmin)
             StatusDropdown(
               value: _status,
-              statuses: _quoteStatuses,
-              onChanged: _busy ? null : _changeStatus,
+              statuses: _statusDropdownOptions,
+              onChanged: (_busy || !_canChangeStatus) ? null : _changeStatus,
             ),
           const SizedBox(width: 8),
           OutlinedButton.icon(

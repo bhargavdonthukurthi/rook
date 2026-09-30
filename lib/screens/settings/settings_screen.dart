@@ -3,10 +3,12 @@ import '../../services/session.dart';
 import '../../theme/app_theme.dart';
 import '../team_screen.dart';
 import 'branding_section.dart';
+import 'api_keys_section.dart';
+import 'data_export_section.dart';
 import 'general_preferences_section.dart';
 import 'modules_section.dart';
+import 'notifications_section.dart';
 import 'org_profile_section.dart';
-import 'placeholder_section.dart';
 import 'security_section.dart';
 import 'taxes_section.dart';
 
@@ -121,39 +123,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
         SettingsSection(
           id: 'notifications',
           label: 'Notifications',
-          description: 'Configure payment alerts, overdue reminders, and activity emails.',
+          description: 'Review the payment reminders and alerts Rook has prepared for you.',
           icon: Icons.notifications_outlined,
-          builder: (_) => const PlaceholderSection(
-            title: 'Notifications',
-            description:
-                'Notification preferences are coming soon. Every business and security '
-                'event is already recorded in the event stream — this section will let you choose '
-                'who receives real-time alerts via email or WhatsApp.',
-          ),
+          builder: (_) => const NotificationsSection(),
         ),
         SettingsSection(
           id: 'integrations',
           label: 'Integrations & API',
           description: 'API keys, webhooks, and third-party accounting connections.',
           icon: Icons.extension_outlined,
-          builder: (_) => const PlaceholderSection(
-            title: 'Integrations & API',
-            description:
-                'API keys, webhooks, and automated integrations are coming soon. Connect '
-                'Rook directly to your payment gateways, accounting software, and external services.',
-          ),
+          builder: (_) => const ApiKeysSection(),
         ),
         SettingsSection(
           id: 'data_export',
           label: 'Data & Export',
-          description: 'Download full organization backups in CSV or JSON format.',
+          description: 'Export everything in this organization, or delete it.',
           icon: Icons.cloud_download_outlined,
-          builder: (_) => const PlaceholderSection(
-            title: 'Data & Export',
-            description:
-                'Full workspace data export and automated backup tools are coming soon. '
-                'Export all quotes, invoices, payments, and client records whenever you need them.',
-          ),
+          builder: (_) => const DataExportSection(),
         ),
       ],
     ),

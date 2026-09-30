@@ -47,6 +47,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   late final TextEditingController _project;
   late final TextEditingController _paymentTerms;
   late DocumentStatus _status;
+  DocumentTransitions? _transitions;
 
   int? _existingId;
   String? _storageKey;
@@ -71,6 +72,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       _existingId = doc.id;
       _storageKey = doc.storageKey;
       _status = doc.status;
+      _loadTransitions();
       final diff = _inv.dueDate.difference(_inv.issueDate).inDays;
       if (diff == 0) {
         _selectedPreset = _PaymentTermPreset.dueOnReceipt;
@@ -356,14 +358,23 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 
 
 
-  /// [_invoiceStatuses] plus the current status if it's payment-driven --
-  /// `DropdownButton` (which `StatusDropdown` wraps) asserts that its
-  /// `value` is one of its `items`, so an already-paid invoice being edited
-  /// (this dropdown shows for any admin editing, not just editable statuses)
-  /// would crash on build if the current status weren't included here too.
-  List<DocumentStatus> get _statusDropdownOptions => _isPaymentDrivenStatus(_status)
-      ? [..._invoiceStatuses, _status]
-      : _invoiceStatuses;
+  /// The current status plus whatever the server allows next. (`DropdownButton`,
+  /// which `StatusDropdown` wraps, asserts its `value` is one of its items, so
+  /// the current status must always be in the list.)
+  List<DocumentStatus> get _statusDropdownOptions => [
+        _status,
+        ...(_transitions?.allowed ?? const <DocumentStatus>[]).where((s) => s != _status),
+      ];
+
+  bool get _canChangeStatus => (_transitions?.allowed ?? const <DocumentStatus>[]).isNotEmpty;
+
+  Future<void> _loadTransitions() async {
+    if (_existingId == null) return;
+    try {
+      final t = await Database.getDocumentTransitions(_existingId!);
+      if (mounted) setState(() => _transitions = t);
+    } catch (_) {}
+  }
 
   Future<void> _changeStatus(DocumentStatus s) async {
     if (_existingId == null) {
@@ -374,6 +385,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     try {
       await Database.updateDocumentStatus(_existingId!, s);
       setState(() => _status = s);
+      await _loadTransitions();
       _didSave = true;
       if (mounted) showSnack(context, 'Status updated to ${s.label}');
     } catch (e) {
@@ -507,7 +519,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
             StatusDropdown(
               value: _status,
               statuses: _statusDropdownOptions,
-              onChanged: (_busy || _isPaymentDrivenStatus(_status)) ? null : _changeStatus,
+              onChanged: (_busy || !_canChangeStatus) ? null : _changeStatus,
             ),
           const SizedBox(width: 8),
           OutlinedButton.icon(
@@ -570,7 +582,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                 child: StatusDropdown(
                   value: _status,
                   statuses: _statusDropdownOptions,
-                  onChanged: (_busy || _isPaymentDrivenStatus(_status)) ? null : _changeStatus,
+                  onChanged: (_busy || !_canChangeStatus) ? null : _changeStatus,
                 ),
               ),
               const SizedBox(height: AppSpace.sm),
@@ -1148,15 +1160,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 // from recorded payments (see backend main.py's update_document_status,
 // which 422s a direct change to any of these for an invoice), not something
 // this dropdown should let a user set directly.
-const _invoiceStatuses = [
-  DocumentStatus.draft,
-  DocumentStatus.pendingApproval,
-  DocumentStatus.approved,
-  DocumentStatus.overdue,
-];
-
-bool _isPaymentDrivenStatus(DocumentStatus s) =>
-    s == DocumentStatus.paid || s == DocumentStatus.partiallyPaid || s == DocumentStatus.paidRetention;
 
 class _StorageInfo extends StatelessWidget {
   final String storageKey;

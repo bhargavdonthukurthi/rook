@@ -60,3 +60,27 @@ async def test_fresh_org_gets_correct_defaults_end_to_end(db):
     assert org["business_type"] == "custom"
     assert org["plan_id"] == "trial"
     assert org["meta_json"] == "{}"
+
+
+async def test_migrate_tolerates_a_column_that_already_exists(pre_existing_org_db):
+    # ADD COLUMN has no IF NOT EXISTS; a column added out-of-band must not abort the migration.
+    await pre_existing_org_db.execute("ALTER TABLE orgs ADD COLUMN stamp_url TEXT NOT NULL DEFAULT ''")
+    await migrate(pre_existing_org_db)
+    versions = await pre_existing_org_db.query("SELECT version FROM schema_migrations WHERE version = 3")
+    assert len(versions) == 1
+
+
+async def test_migrate_propagates_a_non_duplicate_alter_failure(pre_existing_org_db):
+    real_execute = pre_existing_org_db.execute
+
+    async def flaky(sql, args=()):
+        if sql.startswith("ALTER TABLE orgs ADD COLUMN stamp_url"):
+            raise RuntimeError("Turso HTTP 500: transient failure")
+        return await real_execute(sql, args)
+
+    pre_existing_org_db.execute = flaky
+    with pytest.raises(RuntimeError, match="transient failure"):
+        await migrate(pre_existing_org_db)
+    # The failed migration must not be recorded as applied, so it retries on next start.
+    applied = await pre_existing_org_db.query("SELECT version FROM schema_migrations WHERE version = 3")
+    assert applied == []

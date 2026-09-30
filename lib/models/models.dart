@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../utils/money.dart';
+
 int? parseIntOrNull(dynamic value) {
   if (value == null) return null;
   if (value is int) return value;
@@ -38,11 +40,11 @@ class LineItem {
     this.type = LineItemType.standard,
   });
 
-  double get total {
-    if (type == LineItemType.descriptionOnly) return 0;
-    if (type == LineItemType.flatFee) return unitPrice;
-    return quantity * unitPrice;
-  }
+  /// The line total in minor units, rounded once (mirrors backend/app/money.py).
+  int totalMinor(int exponent) => lineTotalMinor(type.name, quantity, unitPrice, exponent);
+
+  /// The line total in major units at two decimals; use [totalMinor] when the currency is known.
+  double get total => fromMinor(totalMinor(2), 2);
 }
 
 class CustomTable {
@@ -205,17 +207,34 @@ class CustomTable {
     return _numericCell(rowIndex, quantityColumnIndex!) * _numericCell(rowIndex, rateColumnIndex!);
   }
 
-  double get subtotal {
+  /// Each row is rounded once to minor units and the rows are summed exactly.
+  int subtotalMinor(int exponent) {
     if (amountColumnIndex == null || amountColumnIndex! < 0 || amountColumnIndex! >= headers.length) {
       return 0;
     }
-    double sum = 0;
+    int sum = 0;
     for (int i = 0; i < rows.length; i++) {
       if (isHeaderRow(i)) continue;
-      sum += hasAutoAmount ? computedAmountForRow(i) : _numericCell(i, amountColumnIndex!);
+      sum += toMinor(computedAmountForRow(i), exponent);
     }
     return sum;
   }
+
+  double get subtotal => fromMinor(subtotalMinor(2), 2);
+}
+
+/// The subtotal of a document's lines or tables, in minor units.
+int documentSubtotalMinor(
+  bool isCustomTable,
+  CustomTable? customTable,
+  List<CustomTable>? additionalTables,
+  List<LineItem> items,
+  int exponent,
+) {
+  if (isCustomTable && customTable != null) {
+    return [customTable, ...?additionalTables].fold(0, (s, t) => s + t.subtotalMinor(exponent));
+  }
+  return items.fold(0, (s, i) => s + i.totalMinor(exponent));
 }
 
 class Quote {
@@ -265,16 +284,24 @@ class Quote {
     this.showSubtotal = false,
   }) : items = items ?? [LineItem()];
 
-  double get subtotal {
-    if (isCustomTable && customTable != null) {
-      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
-    }
-    return items.fold(0, (s, i) => s + i.total);
-  }
-  double get discountAmount => discountIsPercent ? subtotal * discountValue / 100 : discountValue;
-  double get netSubtotal => subtotal - discountAmount;
-  double get tax => netSubtotal * (taxPercent / 100);
-  double get total => netSubtotal + tax + shippingCharges + adjustment + roundOff;
+  int get _exponent => exponentForCurrency(currency);
+  // Integer minor-unit arithmetic shared with the server (utils/money.dart); the getters below are the decimals.
+  MoneyBreakdown get breakdown => computeBreakdown(
+        documentSubtotalMinor(isCustomTable, customTable, additionalTables, items, _exponent),
+        _exponent,
+        discountValue: discountValue,
+        discountIsPercent: discountIsPercent,
+        taxPercent: taxPercent,
+        shippingCharges: shippingCharges,
+        adjustment: adjustment,
+        roundOff: roundOff,
+        retentionPercent: retentionPercent,
+      );
+  double get subtotal => fromMinor(breakdown.subtotal, _exponent);
+  double get discountAmount => fromMinor(breakdown.discount, _exponent);
+  double get netSubtotal => fromMinor(breakdown.net, _exponent);
+  double get tax => fromMinor(breakdown.tax, _exponent);
+  double get total => fromMinor(breakdown.total, _exponent);
 }
 
 class Invoice {
@@ -316,16 +343,24 @@ class Invoice {
         dueDate = dueDate ?? DateTime.now().add(const Duration(days: 15)),
         items = items ?? [LineItem()];
 
-  double get subtotal {
-    if (isCustomTable && customTable != null) {
-      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
-    }
-    return items.fold(0, (s, i) => s + i.total);
-  }
-  double get discountAmount => discountIsPercent ? subtotal * discountValue / 100 : discountValue;
-  double get netSubtotal => subtotal - discountAmount;
-  double get tax => netSubtotal * (taxPercent / 100);
-  double get total => netSubtotal + tax + shippingCharges + adjustment + roundOff;
+  int get _exponent => exponentForCurrency(currency);
+  // Integer minor-unit arithmetic shared with the server (utils/money.dart); the getters below are the decimals.
+  MoneyBreakdown get breakdown => computeBreakdown(
+        documentSubtotalMinor(isCustomTable, customTable, additionalTables, items, _exponent),
+        _exponent,
+        discountValue: discountValue,
+        discountIsPercent: discountIsPercent,
+        taxPercent: taxPercent,
+        shippingCharges: shippingCharges,
+        adjustment: adjustment,
+        roundOff: roundOff,
+        retentionPercent: retentionPercent,
+      );
+  double get subtotal => fromMinor(breakdown.subtotal, _exponent);
+  double get discountAmount => fromMinor(breakdown.discount, _exponent);
+  double get netSubtotal => fromMinor(breakdown.net, _exponent);
+  double get tax => fromMinor(breakdown.tax, _exponent);
+  double get total => fromMinor(breakdown.total, _exponent);
 }
 
 class Employee {
@@ -337,6 +372,10 @@ class Employee {
   DateTime? dateOfBirth;
   DateTime? passportExpiry;
   Map<String, dynamic> metaJson;
+  // Set by the server: the personal fields below are hidden from this caller (masked list responses)
+  // or cannot be decrypted. A record in either state must never write those fields back.
+  bool piiMasked;
+  bool piiUnavailable;
 
   Employee({
     this.id, this.name = '', this.email = '', this.phone = '', this.role = '',
@@ -345,6 +384,7 @@ class Employee {
     this.nationality = '', this.nationalId = '', this.passportNumber = '',
     this.dateOfBirth, this.passportExpiry,
     this.metaJson = const {},
+    this.piiMasked = false, this.piiUnavailable = false,
   }) : joiningDate = joiningDate ?? DateTime.now();
 
   factory Employee.fromRow(Map<String, dynamic> r) => Employee(
@@ -368,7 +408,12 @@ class Employee {
             : (r['meta_json'] is Map
                 ? Map<String, dynamic>.from(r['meta_json'] as Map)
                 : const {}),
+        piiMasked: r['pii_masked'] == true,
+        piiUnavailable: r['pii_unavailable'] == true,
       );
+
+  /// True when the salary, date of birth, national ID and passport number shown are not the real values.
+  bool get piiHidden => piiMasked || piiUnavailable;
 
   bool get hasId => passportNumber.isNotEmpty || nationalId.isNotEmpty;
 
@@ -687,7 +732,9 @@ enum DocumentStatus {
   partiallyPaid,
   approved,
   paid,
-  paidRetention;
+  paidRetention,
+  voided,
+  rejected;
 
   String get dbValue => switch (this) {
         DocumentStatus.draft => 'draft',
@@ -698,6 +745,8 @@ enum DocumentStatus {
         DocumentStatus.approved => 'approved',
         DocumentStatus.paid => 'paid',
         DocumentStatus.paidRetention => 'paid_retention',
+        DocumentStatus.voided => 'void',
+        DocumentStatus.rejected => 'rejected',
       };
 
   String get label => switch (this) {
@@ -709,6 +758,8 @@ enum DocumentStatus {
         DocumentStatus.approved => 'APPROVED',
         DocumentStatus.paid => 'PAID',
         DocumentStatus.paidRetention => 'PAID (RETENTION HELD)',
+        DocumentStatus.voided => 'VOID',
+        DocumentStatus.rejected => 'REJECTED',
       };
 
   static DocumentStatus fromDb(String? v) => switch (v) {
@@ -719,8 +770,36 @@ enum DocumentStatus {
         'approved' => DocumentStatus.approved,
         'paid' => DocumentStatus.paid,
         'paid_retention' => DocumentStatus.paidRetention,
+        'void' => DocumentStatus.voided,
+        'rejected' => DocumentStatus.rejected,
         _ => DocumentStatus.draft,
       };
+}
+
+/// What the server allows for one document right now
+/// (`GET .../documents/{id}/transitions`): the statuses the caller may move it
+/// to, whether its amounts are locked, and whether a payment can be recorded.
+class DocumentTransitions {
+  final DocumentStatus status;
+  final List<DocumentStatus> allowed;
+  final bool moneyLocked;
+  final bool canRecordPayment;
+
+  const DocumentTransitions({
+    required this.status,
+    required this.allowed,
+    required this.moneyLocked,
+    required this.canRecordPayment,
+  });
+
+  factory DocumentTransitions.fromJson(Map<String, dynamic> json) => DocumentTransitions(
+        status: DocumentStatus.fromDb(json['status'] as String?),
+        allowed: [
+          for (final s in (json['allowed'] as List? ?? const [])) DocumentStatus.fromDb(s as String?),
+        ],
+        moneyLocked: json['money_locked'] == true,
+        canRecordPayment: json['can_record_payment'] == true,
+      );
 }
 
 // ─────────────────────────────────────────────
@@ -745,6 +824,11 @@ class Document {
   List<LineItem> items;
   double total;
   double balanceDue;
+  // Server-authoritative money (ARCHITECTURE.md §10.3): the ISO currency the document was issued in and its
+  // totals in minor units. Null/empty for a document that has not been saved yet.
+  String currencyCode;
+  int? totalMinor;
+  int? balanceDueMinor;
   String? storageKey; // OCI object key
   int? createdByUserId;
   DateTime createdAt;
@@ -785,6 +869,9 @@ class Document {
     List<LineItem>? items,
     this.total = 0,
     this.balanceDue = 0,
+    this.currencyCode = '',
+    this.totalMinor,
+    this.balanceDueMinor,
     this.storageKey,
     this.createdByUserId,
     DateTime? createdAt,
@@ -814,16 +901,24 @@ class Document {
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
-  double get subtotal {
-    if (isCustomTable && customTable != null) {
-      return [customTable!, ...?additionalTables].fold(0.0, (s, t) => s + t.subtotal);
-    }
-    return items.fold(0, (s, i) => s + i.total);
-  }
-  double get discountAmount => discountIsPercent ? subtotal * discountValue / 100 : discountValue;
-  double get netSubtotal => subtotal - discountAmount;
-  double get tax => netSubtotal * (taxPercent / 100);
-  double get computedTotal => netSubtotal + tax + shippingCharges + adjustment + roundOff;
+  int get _exponent => exponentForCurrency(currencyCode.isNotEmpty ? currencyCode : currency);
+  // Integer minor-unit arithmetic shared with the server (utils/money.dart); the getters below are the decimals.
+  MoneyBreakdown get breakdown => computeBreakdown(
+        documentSubtotalMinor(isCustomTable, customTable, additionalTables, items, _exponent),
+        _exponent,
+        discountValue: discountValue,
+        discountIsPercent: discountIsPercent,
+        taxPercent: taxPercent,
+        shippingCharges: shippingCharges,
+        adjustment: adjustment,
+        roundOff: roundOff,
+        retentionPercent: retentionPercent,
+      );
+  double get subtotal => fromMinor(breakdown.subtotal, _exponent);
+  double get discountAmount => fromMinor(breakdown.discount, _exponent);
+  double get netSubtotal => fromMinor(breakdown.net, _exponent);
+  double get tax => fromMinor(breakdown.tax, _exponent);
+  double get computedTotal => fromMinor(breakdown.total, _exponent);
 
   String get clientDisplayName {
     final d = (metaJson['client_display_name'] as String?)?.trim() ?? '';
@@ -960,6 +1055,9 @@ class Document {
       additionalTables: additionalTables,
       total: (r['total'] as num?)?.toDouble() ?? 0,
       balanceDue: (r['balance_due'] as num?)?.toDouble() ?? 0,
+      currencyCode: (r['currency'] as String?) ?? '',
+      totalMinor: parseIntOrNull(r['total_minor']),
+      balanceDueMinor: parseIntOrNull(r['balance_due_minor']),
       storageKey: r['storage_key'] as String?,
       createdByUserId: parseIntOrNull(r['created_by_user_id']),
 
@@ -1435,3 +1533,123 @@ class OrgMember {
       );
 }
 
+
+
+// ─────────────────────────────────────────────
+//  Automation drafts, API keys, organization lifecycle
+// ─────────────────────────────────────────────
+
+DateTime? _parseServerTime(dynamic value) {
+  final text = value?.toString();
+  if (text == null || text.isEmpty) return null;
+  // The server stores UTC as "YYYY-MM-DD HH:MM:SS" or ISO-8601 with a Z.
+  final normalized = text.contains('T') ? text : '${text.replaceFirst(' ', 'T')}Z';
+  return DateTime.tryParse(normalized)?.toLocal();
+}
+
+/// A message the automation worker prepared (overdue reminder, retention alert, budget alert) for a person to approve.
+/// Nothing is ever sent from the server; approving records the decision.
+class NotificationDraft {
+  final int id;
+  final String kind, title, body, recipient, channel, status;
+  final String? entityType;
+  final int? entityId;
+  final DateTime? createdAt;
+  final DateTime? decidedAt;
+
+  const NotificationDraft({
+    required this.id,
+    required this.kind,
+    required this.title,
+    this.body = '',
+    this.recipient = '',
+    this.channel = 'email',
+    this.status = 'pending',
+    this.entityType,
+    this.entityId,
+    this.createdAt,
+    this.decidedAt,
+  });
+
+  factory NotificationDraft.fromRow(Map<String, dynamic> r) => NotificationDraft(
+        id: parseIntOrNull(r['id']) ?? 0,
+        kind: (r['kind'] ?? '') as String,
+        title: (r['title'] ?? '') as String,
+        body: (r['body'] ?? '') as String,
+        recipient: (r['recipient'] ?? '') as String,
+        channel: (r['channel'] ?? 'email') as String,
+        status: (r['status'] ?? 'pending') as String,
+        entityType: r['entity_type'] as String?,
+        entityId: parseIntOrNull(r['entity_id']),
+        createdAt: _parseServerTime(r['created_at']),
+        decidedAt: _parseServerTime(r['decided_at']),
+      );
+
+  bool get isPending => status == 'pending';
+
+  String get kindLabel => switch (kind) {
+        'invoice_reminder' => 'Payment reminder',
+        'retention_alert' => 'Retention due',
+        'budget_alert' => 'Budget alert',
+        _ => 'Notification',
+      };
+}
+
+class ApiKeyScope {
+  final String scope, description;
+  const ApiKeyScope(this.scope, this.description);
+  factory ApiKeyScope.fromRow(Map<String, dynamic> r) =>
+      ApiKeyScope((r['scope'] ?? '') as String, (r['description'] ?? '') as String);
+}
+
+class ApiKeyInfo {
+  final int id;
+  final String name, keyPrefix;
+  final List<String> scopes;
+  final DateTime? createdAt, lastUsedAt, expiresAt, revokedAt;
+  // Only present on the response to creating a key: the plaintext key, shown once and never retrievable again.
+  final String? secret;
+
+  const ApiKeyInfo({
+    required this.id,
+    required this.name,
+    required this.keyPrefix,
+    this.scopes = const [],
+    this.createdAt,
+    this.lastUsedAt,
+    this.expiresAt,
+    this.revokedAt,
+    this.secret,
+  });
+
+  factory ApiKeyInfo.fromRow(Map<String, dynamic> r) => ApiKeyInfo(
+        id: parseIntOrNull(r['id']) ?? 0,
+        name: (r['name'] ?? '') as String,
+        keyPrefix: (r['key_prefix'] ?? '') as String,
+        scopes: [for (final s in (r['scopes'] as List? ?? const [])) s.toString()],
+        createdAt: _parseServerTime(r['created_at']),
+        lastUsedAt: _parseServerTime(r['last_used_at']),
+        expiresAt: _parseServerTime(r['expires_at']),
+        revokedAt: _parseServerTime(r['revoked_at']),
+        secret: r['key'] as String?,
+      );
+
+  bool get isRevoked => revokedAt != null;
+  bool get isExpired => expiresAt != null && expiresAt!.isBefore(DateTime.now());
+  bool get isActive => !isRevoked && !isExpired;
+}
+
+/// An organization an owner has deleted that can still be restored until [purgeAfter].
+class DeletedOrganization {
+  final int id;
+  final String slug, name;
+  final DateTime? purgeAfter;
+  const DeletedOrganization({required this.id, required this.slug, required this.name, this.purgeAfter});
+
+  factory DeletedOrganization.fromRow(Map<String, dynamic> r) => DeletedOrganization(
+        id: parseIntOrNull(r['id']) ?? 0,
+        slug: (r['slug'] ?? '') as String,
+        name: (r['name'] ?? '') as String,
+        purgeAfter: _parseServerTime(r['purge_after']),
+      );
+}

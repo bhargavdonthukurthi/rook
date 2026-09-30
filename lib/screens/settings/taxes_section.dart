@@ -21,7 +21,9 @@ class _TaxesSectionState extends State<TaxesSection> {
     _reload();
   }
 
-  void _reload() => setState(() => _future = Database.listTaxRates());
+  void _reload() => setState(() {
+        _future = Database.listTaxRates();
+      });
 
   Future<void> _addOrEdit([TaxRate? existing]) async {
     final result = await showDialog<TaxRate>(

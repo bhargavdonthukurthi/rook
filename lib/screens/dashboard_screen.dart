@@ -721,11 +721,13 @@ class _MobileRecentActivity extends StatelessWidget {
       case DocumentStatus.partiallyPaid:
         return AppTone.warning;
       case DocumentStatus.overdue:
+      case DocumentStatus.rejected:
         return AppTone.danger;
       case DocumentStatus.open:
         return AppTone.info;
       case DocumentStatus.draft:
       case DocumentStatus.paidRetention:
+      case DocumentStatus.voided:
         return AppTone.neutral;
     }
   }

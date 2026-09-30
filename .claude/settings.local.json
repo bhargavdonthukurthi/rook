@@ -3,7 +3,9 @@
     "allow": [
       "Bash(python -m pytest tests/ -q)",
       "Bash(python -c \"import app.main\")",
-      "Bash(python -m pytest tests/test_domain.py -q)"
+      "Bash(python -m pytest tests/test_domain.py -q)",
+      "Bash(python \"C:/Users/BDONTH~1/AppData/Local/Temp/claude/C--Users-bdonthukurthi-Documents-Git-rook/0ffdf7bf-7f08-435c-8777-f4bf87cd1c07/scratchpad/arch_part2.py\" ARCHITECTURE.md)",
+      "Bash(sed -n '/```mermaid/,/^```$/p' ARCHITECTURE.md)"
     ]
   }
 }

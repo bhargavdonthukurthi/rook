@@ -5,6 +5,7 @@ import '../services/database.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/deleted_orgs_panel.dart';
 
 /// One business preset configuration
 class BusinessTypePreset {
@@ -342,6 +343,9 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
                     ),
                   ),
                   const SizedBox(height: 24),
+
+                  // An owner who deleted an organization by mistake can bring it back from here.
+                  if (_currentStep == 0) const DeletedOrgsPanel(),
 
                   // Stepper Progress Indicator
                   _buildStepperHeader(context),

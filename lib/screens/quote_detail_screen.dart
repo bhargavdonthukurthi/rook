@@ -12,12 +12,6 @@ import 'invoice_detail_screen.dart';
 import 'invoice_form_screen.dart';
 import 'quote_screen.dart';
 
-const _quoteStatuses = [
-  DocumentStatus.draft,
-  DocumentStatus.open,
-  DocumentStatus.approved,
-];
-
 class QuoteDetailScreen extends StatefulWidget {
   final Document doc;
   const QuoteDetailScreen({super.key, required this.doc});
@@ -30,11 +24,22 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   late Document _doc;
   bool _didChange = false;
   bool _statusBusy = false;
+  DocumentTransitions? _transitions;
 
   @override
   void initState() {
     super.initState();
     _doc = widget.doc;
+    _loadTransitions();
+  }
+
+  /// Asks the server which statuses this quote may move to next.
+  Future<void> _loadTransitions() async {
+    if (_doc.id == null) return;
+    try {
+      final t = await Database.getDocumentTransitions(_doc.id!);
+      if (mounted) setState(() => _transitions = t);
+    } catch (_) {}
   }
 
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
@@ -69,6 +74,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
         _doc.updatedAt = DateTime.now();
         _didChange = true;
       });
+      await _loadTransitions();
       if (mounted) showSnack(context, 'Status → ${s.label}');
     } catch (e) {
       if (mounted) showSnack(context, 'Error: $e');
@@ -416,9 +422,10 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                 else
                   PopupMenuButton<DocumentStatus>(
                     tooltip: 'Change status',
+                    enabled: (_transitions?.allowed ?? const <DocumentStatus>[]).isNotEmpty,
                     onSelected: _changeStatus,
                     itemBuilder: (_) => [
-                      for (final s in _quoteStatuses)
+                      for (final s in _transitions?.allowed ?? const <DocumentStatus>[])
                         PopupMenuItem(
                           value: s,
                           child: Text('Mark as ${s.label}'),

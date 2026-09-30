@@ -102,6 +102,44 @@ CURRENT_SCHEMA = [
 ]
 
 
+def _is_duplicate_column(exc: Exception) -> bool:
+    """`ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS, so re-running on a
+    database that already has the column is expected. Anything else (auth,
+    network, syntax, missing table) is a real failure and must not be marked
+    as an applied migration."""
+    return "duplicate column name" in str(exc).lower()
+
+
+async def _backfill_money_minor(db: TursoPipelineClient) -> None:
+    """Fill the currency and minor-unit columns of documents and payments that predate them, from the decimals already stored."""
+    from .money import DEFAULT_CURRENCY, currency_exponent, normalize_currency
+
+    pairs = await db.query(
+        "SELECT DISTINCT d.org_id AS org_id, "
+        "CASE WHEN json_valid(d.meta_json) THEN COALESCE(json_extract(d.meta_json, '$.currency'), '') ELSE '' END AS doc_currency, "
+        "o.currency AS org_currency FROM documents d LEFT JOIN orgs o ON o.id = d.org_id WHERE d.currency = ''")
+    for row in pairs:
+        code = normalize_currency(row["doc_currency"]) or normalize_currency(row["org_currency"]) or DEFAULT_CURRENCY
+        await db.execute(
+            "UPDATE documents SET currency = ? WHERE currency = '' AND org_id = ? AND "
+            "(CASE WHEN json_valid(meta_json) THEN COALESCE(json_extract(meta_json, '$.currency'), '') ELSE '' END) = ?",
+            [code, row["org_id"], row["doc_currency"]])
+    for row in await db.query("SELECT DISTINCT currency FROM documents"):
+        scale = 10 ** currency_exponent(row["currency"])
+        await db.execute(
+            f"UPDATE documents SET total_minor = CAST(ROUND(total * {scale}) AS INTEGER), "
+            f"balance_due_minor = CAST(ROUND(balance_due * {scale}) AS INTEGER), "
+            f"retention_amount_minor = CAST(ROUND(retention_amount * {scale}) AS INTEGER), "
+            f"shipping_charges_minor = CAST(ROUND(shipping_charges * {scale}) AS INTEGER), "
+            f"adjustment_minor = CAST(ROUND(adjustment * {scale}) AS INTEGER), "
+            f"round_off_minor = CAST(ROUND(round_off * {scale}) AS INTEGER) WHERE currency = ?", [row["currency"]])
+        await db.execute(
+            f"UPDATE invoice_payments SET amount_minor = CAST(ROUND(amount * {scale}) AS INTEGER) "
+            "WHERE invoice_id IN (SELECT id FROM documents WHERE currency = ?)", [row["currency"]])
+    # Payments whose invoice is gone: fall back to two decimals.
+    await db.execute("UPDATE invoice_payments SET amount_minor = CAST(ROUND(amount * 100) AS INTEGER) WHERE amount_minor = 0 AND amount != 0")
+
+
 async def migrate(db: TursoPipelineClient) -> None:
     await db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))")
     applied = await db.query("SELECT version FROM schema_migrations")
@@ -119,12 +157,14 @@ async def migrate(db: TursoPipelineClient) -> None:
     if 3 not in versions:
         try:
             await db.execute("ALTER TABLE orgs ADD COLUMN stamp_url TEXT NOT NULL DEFAULT ''")
-        except Exception:
-            pass
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
         try:
             await db.execute("ALTER TABLE orgs ADD COLUMN signature_url TEXT NOT NULL DEFAULT ''")
-        except Exception:
-            pass
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (3)")
     if 4 not in versions:
         await db.execute('''CREATE TABLE IF NOT EXISTS oauth_codes (
@@ -156,8 +196,9 @@ async def migrate(db: TursoPipelineClient) -> None:
         ):
             try:
                 await db.execute(statement)
-            except Exception:
-                pass
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
 
         # Per-module entitlements -- the pricing/packaging unit for the SaaS pivot.
         await db.execute('''CREATE TABLE IF NOT EXISTS org_modules (
@@ -209,14 +250,16 @@ async def migrate(db: TursoPipelineClient) -> None:
         ):
             try:
                 await db.execute(statement)
-            except Exception:
-                pass
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (7)")
     if 8 not in versions:
         try:
             await db.execute("ALTER TABLE attachments ADD COLUMN storage_key TEXT")
-        except Exception:
-            pass
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (8)")
     if 9 not in versions:
         # Business-type presets, module entitlement, and the meta_json
@@ -240,14 +283,122 @@ async def migrate(db: TursoPipelineClient) -> None:
         ):
             try:
                 await db.execute(statement)
-            except Exception:
-                pass
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (9)")
     if 10 not in versions:
         try:
             await db.execute("ALTER TABLE employees ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'")
-        except Exception:
-            pass
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (10)")
-
-
+    if 11 not in versions:
+        for statement in (
+            "ALTER TABLE project_milestones ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE project_expenses ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE attachments ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (11)")
+    if 12 not in versions:
+        # Event envelope v2 (ARCHITECTURE.md §7.2): who acted, how events correlate, and consumer cursors.
+        for statement in (
+            "ALTER TABLE events ADD COLUMN event_version INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE events ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'user'",
+            "ALTER TABLE events ADD COLUMN actor_id INTEGER",
+            "ALTER TABLE events ADD COLUMN idempotency_key TEXT",
+            "ALTER TABLE events ADD COLUMN correlation_id TEXT",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("UPDATE events SET actor_id = created_by_user_id WHERE actor_id IS NULL AND created_by_user_id IS NOT NULL")
+        await db.execute('''CREATE TABLE IF NOT EXISTS event_consumers (
+            consumer TEXT PRIMARY KEY, last_event_id INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_events_type_id ON events(event_type, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_events_entity ON events(entity_type, entity_id)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (12)")
+    if 13 not in versions:
+        # API keys for agents and the idempotency store (ARCHITECTURE.md §10.5).
+        await db.execute('''CREATE TABLE IF NOT EXISTS api_keys (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+            key_prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, scopes_json TEXT NOT NULL DEFAULT '[]',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_used_at TEXT, expires_at TEXT, revoked_at TEXT
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys(org_id)")
+        await db.execute('''CREATE TABLE IF NOT EXISTS idempotency_keys (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, principal TEXT NOT NULL, idem_key TEXT NOT NULL,
+            method TEXT NOT NULL, path TEXT NOT NULL, request_hash TEXT NOT NULL, status_code INTEGER, response_json TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, principal, idem_key)
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (13)")
+    if 14 not in versions:
+        # Money as integer minor units + a currency per document (ARCHITECTURE.md §10.3). The decimal columns stay as mirrors.
+        for statement in (
+            "ALTER TABLE documents ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE documents ADD COLUMN subtotal_minor INTEGER",
+            "ALTER TABLE documents ADD COLUMN discount_amount_minor INTEGER",
+            "ALTER TABLE documents ADD COLUMN tax_amount_minor INTEGER",
+            "ALTER TABLE documents ADD COLUMN shipping_charges_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN adjustment_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN round_off_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN total_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN retention_amount_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN balance_due_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE invoice_payments ADD COLUMN amount_minor INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await _backfill_money_minor(db)
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_documents_currency ON documents(org_id, currency)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (14)")
+    if 15 not in versions:
+        # Automation worker (ARCHITECTURE.md §10.6): a single-instance lease, approval-gated drafts, and detector-event dedupe.
+        await db.execute('''CREATE TABLE IF NOT EXISTS worker_leases (
+            name TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL
+        )''')
+        await db.execute('''CREATE TABLE IF NOT EXISTS notification_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, kind TEXT NOT NULL,
+            entity_type TEXT, entity_id INTEGER, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+            recipient TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT 'email',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','dismissed','expired')),
+            source_event_id INTEGER, dedupe_key TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), decided_by_user_id INTEGER, decided_at TEXT,
+            UNIQUE(org_id, dedupe_key)
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_notification_drafts_org_status ON notification_drafts(org_id, status, id)")
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_idempotency ON events(org_id, event_type, idempotency_key) WHERE idempotency_key IS NOT NULL")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (15)")
+    if 16 not in versions:
+        # Operational baseline (ARCHITECTURE.md §11): encrypted employee PII, org soft delete, backup bookkeeping.
+        for statement in (
+            "ALTER TABLE employees ADD COLUMN pii_enc TEXT",
+            "ALTER TABLE orgs ADD COLUMN deletion_requested_at TEXT",
+            "ALTER TABLE orgs ADD COLUMN deletion_requested_by INTEGER",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute('''CREATE TABLE IF NOT EXISTS backup_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, object_key TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0,
+            row_counts_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'ok', error TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
+        )''')
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (16)")
