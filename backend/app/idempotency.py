@@ -20,7 +20,8 @@ from fastapi.routing import APIRoute
 # Responses that contain secrets must never be stored.
 _NEVER_STORE_SUFFIXES = ("/api-keys",)
 _KEY_MAX_LENGTH = 200
-_RETENTION = "-2 days"
+# Long enough for a client that was offline for a while to retry safely (the offline plan allows up to two weeks).
+_RETENTION = "-14 days"
 
 
 def request_fingerprint(request: Request, body: bytes) -> str:

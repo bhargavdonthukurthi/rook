@@ -112,3 +112,55 @@ async def test_transactional_batch_returns_the_callers_step_results_not_begin_or
     client, _ = _client(True, lambda request: body)
     results = await client.batch(STATEMENTS)
     assert [r.last_insert_id for r in results] == [11, 12, 13]
+
+
+# ---------------------------------------------------------------- read snapshot
+
+def _rows_batch(rows_per_step: list[list[list]]) -> dict:
+    step_results = [{}]   # BEGIN
+    for rows in rows_per_step:
+        step_results.append({
+            "cols": [{"name": "n"}, {"name": "label"}],
+            "rows": [[{"type": "integer", "value": str(n)}, {"type": "text", "value": label}] for n, label in rows],
+        })
+    step_results += [{}, None]
+    return {"results": [
+        {"type": "ok", "response": {"type": "batch", "result": {"step_results": step_results, "step_errors": [None] * len(step_results)}}},
+        {"type": "ok", "response": {"type": "close"}},
+    ]}
+
+
+async def test_query_all_reads_every_table_in_one_transaction_and_decodes_the_rows():
+    client, seen = _client(False, lambda body: _rows_batch([[(1, "a"), (2, "b")], []]))
+    result = await client.query_all([("SELECT n, label FROM x", []), ("SELECT n, label FROM y", [])])
+    assert result == [[{"n": 1, "label": "a"}, {"n": 2, "label": "b"}], []]
+    assert len(seen) == 1                                  # one round trip
+    steps = seen[0]["requests"][0]["batch"]["steps"]
+    sqls = [s["stmt"]["sql"] for s in steps]
+    assert sqls == ["BEGIN", "SELECT n, label FROM x", "SELECT n, label FROM y", "COMMIT", "ROLLBACK"]
+    assert steps[1]["condition"] == {"type": "ok", "step": 0}
+
+
+async def test_query_all_raises_when_a_select_fails():
+    def responder(body):
+        errors = [None, {"message": "no such table: x"}, None, None, None]
+        return {"results": [
+            {"type": "ok", "response": {"type": "batch", "result": {"step_results": [], "step_errors": errors}}},
+            {"type": "ok", "response": {"type": "close"}}]}
+    client, _ = _client(False, responder)
+    with pytest.raises(TursoError, match="no such table"):
+        await client.query_all([("SELECT * FROM x", [])])
+
+
+async def test_query_all_with_nothing_to_read_makes_no_request():
+    client, seen = _client(False, _ok_executes)
+    assert await client.query_all([]) == []
+    assert seen == []
+
+
+@pytest.mark.parametrize("data", [b"", b"a", b"ab", b"abc", b"\x00\xffabc", bytes(range(256))])
+def test_binary_values_decode_whether_or_not_the_server_pads_its_base64(data):
+    import base64
+    padded = base64.b64encode(data).decode()
+    for encoded in (padded, padded.rstrip("=")):       # a real libSQL server sends it unpadded
+        assert TursoPipelineClient._decode_value({"type": "blob", "base64": encoded}) == data

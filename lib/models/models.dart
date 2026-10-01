@@ -415,6 +415,10 @@ class Employee {
   /// True when the salary, date of birth, national ID and passport number shown are not the real values.
   bool get piiHidden => piiMasked || piiUnavailable;
 
+  /// The identity number printed on documents (passport, else national ID). Blank when the real value is hidden, so a
+  /// masked placeholder can never end up on a letter.
+  String get documentId => piiHidden ? '' : (passportNumber.isNotEmpty ? passportNumber : nationalId);
+
   bool get hasId => passportNumber.isNotEmpty || nationalId.isNotEmpty;
 
   bool get passportExpiringSoon {
@@ -926,9 +930,11 @@ class Document {
   }
   set clientDisplayName(String val) => metaJson = {...metaJson, 'client_display_name': val.trim()};
 
+  // The symbol the document was written with; for one created elsewhere (an API client) without it, the symbol of the
+  // currency the server recorded, so a USD invoice is never shown with the organization's own symbol.
   String get currency => (metaJson['currency'] as String?)?.trim().isNotEmpty == true
       ? (metaJson['currency'] as String).trim()
-      : '';
+      : (currencyCode.isNotEmpty ? symbolForCode(currencyCode) : '');
   set currency(String val) => metaJson = {...metaJson, 'currency': val.trim()};
 
   static Map<String, dynamic> _tableToMap(CustomTable t) => {
@@ -1082,6 +1088,51 @@ class Document {
       shippingCharges: (r['shipping_charges'] as num?)?.toDouble() ?? 0,
       adjustment: (r['adjustment'] as num?)?.toDouble() ?? 0,
       roundOff: (r['round_off'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  /// A new, unsaved draft with this document's client, items, tax and terms. It gets no number (the server assigns one
+  /// when it is saved), today's date and the same payment period, and starts without any payments or PDF.
+  Document duplicateAsDraft({DateTime? now}) {
+    final today = now ?? DateTime.now();
+    final gapDays = dueDate == null ? 15 : dueDate!.difference(issueDate).inDays.clamp(0, 365);
+    return Document(
+      orgId: orgId,
+      clientId: clientId,
+      projectId: projectId,
+      kind: kind,
+      reference: '',
+      clientName: clientName,
+      clientEmail: clientEmail,
+      clientAddress: clientAddress,
+      status: DocumentStatus.draft,
+      issueDate: today,
+      dueDate: today.add(Duration(days: gapDays)),
+      notes: notes,
+      taxPercent: taxPercent,
+      items: [
+        for (final i in items) LineItem(description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, type: i.type),
+      ],
+      project: project,
+      paymentTerms: paymentTerms,
+      bankDetails: bankDetails,
+      pdfLayout: pdfLayout,
+      subject: subject,
+      salutation: salutation,
+      metaJson: Map<String, dynamic>.from(metaJson),
+      isCustomTable: isCustomTable,
+      customTable: customTable == null ? null : _tableFromMap(_tableToMap(customTable!)),
+      additionalTables: additionalTables?.map((t) => _tableFromMap(_tableToMap(t))).toList(),
+      retentionPercent: retentionPercent,
+      retentionReleaseDate: retentionPercent > 0 ? today.add(const Duration(days: 365)) : null,
+      retentionStatus: 'held',
+      discountValue: discountValue,
+      discountIsPercent: discountIsPercent,
+      shippingCharges: shippingCharges,
+      adjustment: adjustment,
+      roundOff: roundOff,
+      showSubtotal: showSubtotal,
+      currencyCode: currencyCode,
     );
   }
 

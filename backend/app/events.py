@@ -129,6 +129,15 @@ def event_statement(
     return _EVENT_SQL.format(entity=entity_sql), args
 
 
+def _only_if_rows_changed(sql: str) -> str:
+    """Turn ``INSERT ... VALUES (...)`` into ``INSERT ... SELECT ... WHERE changes() > 0``: SQLite's changes() is the row count of the
+    statement just before it in the same batch."""
+    head, tail = sql.split(" VALUES (", 1)
+    tail = tail.rstrip()
+    assert tail.endswith(")")
+    return f"{head} SELECT {tail[:-1]} WHERE changes() > 0"
+
+
 class UnitOfWork:
     def __init__(self, db: TursoPipelineClient, org_id: int | None) -> None:
         self.db = db
@@ -141,17 +150,26 @@ class UnitOfWork:
         return len(self._steps) - 1
 
     def event(self, event_type: str, *, entity_type: str | None = None, entity_id: Any = None,
-              payload: dict[str, Any] | None = None) -> None:
+              payload: dict[str, Any] | None = None, only_if_last_step_changed: bool = False) -> None:
+        """Queue an event. With ``only_if_last_step_changed`` the event is written only if the last queued step changed a row,
+        so a compare-and-set update that lost a race leaves no event behind (works the same in transactional and plain mode).
+        Valid only for the first event of a unit of work."""
         if event_type not in EVENT_TYPES:
             raise ValueError(f"Unknown event type {event_type!r}: add it to events.EVENT_TYPES and ARCHITECTURE.md §10.2")
-        self._events.append({"event_type": event_type, "entity_type": entity_type, "entity_id": entity_id, "payload": payload})
+        if only_if_last_step_changed and (self._events or not self._steps):
+            raise ValueError("only_if_last_step_changed needs a step and must be the first event")
+        self._events.append({"event_type": event_type, "entity_type": entity_type, "entity_id": entity_id, "payload": payload,
+                             "guarded": only_if_last_step_changed})
 
     async def commit(self) -> list[ExecuteResult]:
         """Write every step, then every event. Returns one result per ``add()``ed step."""
         actor = current_actor()
         if getattr(self.db, "transactional_batches", False):
             statements = [_bind(sql, args, subselect=True, last_id=None) for sql, args in self._steps]
-            statements += [event_statement(self.org_id, actor=actor, subselect=True, **ev) for ev in self._events]
+            for ev in self._events:
+                fields = {k: v for k, v in ev.items() if k != "guarded"}
+                sql, args = event_statement(self.org_id, actor=actor, subselect=True, **fields)
+                statements.append((_only_if_rows_changed(sql) if ev.get("guarded") else sql, args))
             results = await self.db.batch(statements)
             return list(results)[: len(self._steps)]
 
@@ -167,7 +185,10 @@ class UnitOfWork:
                 last_id = result.last_insert_id
                 ids_by_table[match.group(1)] = last_id
         for ev in self._events:
-            sql, args = event_statement(self.org_id, actor=actor, subselect=False, ids_by_table=ids_by_table, **ev)
+            if ev.get("guarded") and results and results[-1].affected_rows == 0:
+                continue
+            fields = {k: v for k, v in ev.items() if k != "guarded"}
+            sql, args = event_statement(self.org_id, actor=actor, subselect=False, ids_by_table=ids_by_table, **fields)
             await self.db.execute(sql, args)
         return results
 

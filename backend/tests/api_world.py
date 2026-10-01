@@ -140,8 +140,14 @@ class MemoryStorage:
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
 
+    BASE = "https://storage.test/"
+
     def url_for(self, key: str) -> str:
-        return f"https://storage.test/{key}"
+        return f"{self.BASE}{key}"
+
+    def key_from_url(self, url: str | None) -> str | None:
+        from app.storage import key_from_url
+        return key_from_url(self.BASE, url)
 
     async def upload(self, key: str, content: bytes, content_type: str = "application/octet-stream") -> None:
         self.objects[key] = (content, content_type)

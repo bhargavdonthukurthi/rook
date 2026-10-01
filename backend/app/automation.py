@@ -136,21 +136,23 @@ async def detect_retention_due(db: TursoPipelineClient, settings: Settings, toda
 
 async def detect_budget_thresholds(db: TursoPipelineClient, settings: Settings, today: date) -> int:
     rows = await db.query(
-        """SELECT p.id, p.org_id, p.name, p.contract_value, COALESCE(SUM(e.amount), 0) AS spent
+        """SELECT p.id, p.org_id, p.name, p.contract_value_minor, COALESCE(SUM(e.amount_minor), 0) AS spent_minor
            FROM projects p
            JOIN orgs o ON o.id = p.org_id AND o.status = 'active'
            JOIN org_modules m ON m.org_id = p.org_id AND m.module_id = 'projects' AND m.enabled = 1
            LEFT JOIN project_expenses e ON e.project_id = p.id
-           WHERE p.status = 'Active' AND p.contract_value > 0
-           GROUP BY p.id, p.org_id, p.name, p.contract_value""")
+           WHERE p.status = 'Active' AND p.contract_value_minor > 0
+           GROUP BY p.id, p.org_id, p.name, p.contract_value_minor""")
     emitted = 0
     for row in rows:
-        used = float(row["spent"]) / float(row["contract_value"]) * 100
-        threshold = _highest_reached(used, settings.budget_percent_list)
+        spent, contract = int(row["spent_minor"]), int(row["contract_value_minor"])
+        # Compare in whole numbers (spent * 100 >= threshold * contract) so a project exactly at 80% is never missed to rounding.
+        reached = [t for t in settings.budget_percent_list if spent * 100 >= t * contract]
+        threshold = max(reached) if reached else None
         if threshold is None:
             continue
-        payload = {"project": row["name"], "threshold_percent": threshold, "used_percent": round(used, 1),
-                   "spent": float(row["spent"]), "contract_value": float(row["contract_value"])}
+        payload = {"project": row["name"], "threshold_percent": threshold, "used_percent": round(spent * 100 / contract, 1),
+                   "spent_minor": spent, "contract_value_minor": contract}
         if await _emit(db, org_id=row["org_id"], event_type="budget.threshold_crossed", entity_type="projects", entity_id=row["id"],
                        payload=payload, key=f"budget.threshold_crossed:{row['id']}:{threshold}"):
             emitted += 1
@@ -203,8 +205,7 @@ async def _draft_for_event(db: TursoPipelineClient, event: dict[str, Any]) -> di
             return None
         return {**common, "kind": "budget_alert",
                 "title": f"Budget alert: {project['name']} has used {facts.get('threshold_percent')}% of its contract value",
-                "body": f"Logged expenses are {facts.get('used_percent')}% of the contract value "
-                        f"({facts.get('spent')} of {facts.get('contract_value')}). Review the project's costs."}
+                "body": f"Logged expenses are {facts.get('used_percent')}% of the contract value. Review the project's costs."}
     return None
 
 
@@ -280,6 +281,12 @@ async def decide_draft(db: TursoPipelineClient, org_id: int, user_id: int, draft
     uow = UnitOfWork(db, org_id)
     uow.add("UPDATE notification_drafts SET status = ?, decided_by_user_id = ?, decided_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'pending'",
             [decision, user_id, org_id, draft_id])
-    uow.event("notification_draft." + decision, entity_type="notification_drafts", entity_id=draft_id, payload={"kind": draft["kind"]})
-    await uow.commit()
+    # The update only applies to a still-pending draft, and the event is written only if it did: if someone else decided in the
+    # meantime, this request changes nothing and records nothing.
+    uow.event("notification_draft." + decision, entity_type="notification_drafts", entity_id=draft_id, payload={"kind": draft["kind"]},
+              only_if_last_step_changed=True)
+    results = await uow.commit()
+    if results[0].affected_rows == 0:
+        current = await db.one("SELECT status FROM notification_drafts WHERE id = ? AND org_id = ?", [draft_id, org_id])
+        raise HTTPException(status_code=409, detail=f"This draft was already {(current or {}).get('status', 'decided')}")
     return await db.one("SELECT * FROM notification_drafts WHERE id = ? AND org_id = ?", [draft_id, org_id])

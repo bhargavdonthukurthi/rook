@@ -132,6 +132,16 @@ def object_key(org_id: int, kind: str, reference: str, suffix: str = "pdf") -> s
     return f"{org_id}/{clean_kind}/{safe}_{secrets.token_hex(6)}.{clean_suffix}"
 
 
+async def _delete_replaced_object(storage: ObjectStorage, old_key: Any, *, keep: str | None) -> None:
+    """After a file has been replaced, remove the one it replaced. Best effort: an orphaned object is harmless, a failed upload is not."""
+    if not old_key or old_key == keep or not storage.configured:
+        return
+    try:
+        await storage.delete(str(old_key))
+    except Exception:
+        logger.warning("could not delete replaced object %s", old_key)
+
+
 def client_info(request: Request) -> tuple[str | None, str | None]:
     return (request.client.host if request.client else None, request.headers.get("user-agent"))
 
@@ -416,8 +426,10 @@ async def upload_branding_asset(org_id: int, asset_type: str, request: Request, 
     if not storage.configured:
         raise HTTPException(status_code=503, detail="Object storage is not configured")
     key = object_key(org_id, f"branding-{asset_type}", asset_type, suffix=(file.filename or "png").rsplit(".", 1)[-1])
+    previous_url = (await db.one(f"SELECT {domain.BRANDING_COLUMNS[asset_type]} AS url FROM orgs WHERE id = ?", [org_id]) or {}).get("url")
     await storage.upload(key, content, file.content_type or "image/png")
     await domain.set_org_asset(db, org_id, asset_type, storage.url_for(key))
+    await _delete_replaced_object(storage, storage.key_from_url(previous_url), keep=key)
     return await domain.get_organization(db, user, org_id)
 
 
@@ -647,14 +659,10 @@ async def delete_expense_by_id(org_id: int, expense_id: int, request: Request, u
 
 
 @app.get("/api/v1/organizations/{org_id}/projects/{project_id}/profitability", tags=["projects"])
-async def get_project_profitability(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> dict[str, float]:
+async def get_project_profitability(org_id: int, project_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> dict[str, Any]:
     db = db_for(request)
     await domain.verify_child(db, org_id, "projects", project_id)
-    revenue = await db.one("SELECT COALESCE(SUM(total),0) AS total FROM documents WHERE org_id=? AND project_id=? AND kind='invoice' AND status NOT IN ('draft', 'void')", [org_id, project_id])
-    costs = await db.one("SELECT COALESCE(SUM(e.amount),0) AS total FROM project_expenses e WHERE e.project_id=?", [project_id])
-    value = float((revenue or {}).get("total") or 0)
-    cost = float((costs or {}).get("total") or 0)
-    return {"revenue": value, "cost": cost, "profit": value - cost}
+    return await domain.project_profitability(db, org_id, project_id)
 
 
 # ----- Quotes, invoices, payments, PDFs -----------------------------------
@@ -720,11 +728,13 @@ async def upload_document_pdf(org_id: int, document_id: int, request: Request, f
     if storage.configured and key:
         await storage.upload(key, data, file.content_type or "application/pdf")
     try:
-        return await domain.set_document_pdf(db, org_id, document_id, key)
+        saved = await domain.set_document_pdf(db, org_id, document_id, key)
     except Exception:
         if key:
             await storage.delete(key)
         raise
+    await _delete_replaced_object(storage, document_row.get("storage_key"), keep=key)
+    return saved
 
 
 @app.get("/api/v1/organizations/{org_id}/documents/{document_id}/pdf", tags=["files"])

@@ -114,3 +114,21 @@ MoneyBreakdown computeBreakdown(
     balance: total - retention,
   );
 }
+
+/// The symbol to show for a currency code (the reverse of [currencySymbols]); codes without a common symbol display as the code.
+String symbolForCode(String? code) {
+  switch ((code ?? '').toUpperCase()) {
+    case 'INR':
+      return '₹';
+    case 'USD':
+      return r'$';
+    case 'EUR':
+      return '€';
+    case 'GBP':
+      return '£';
+    case 'JPY':
+      return '¥';
+    default:
+      return (code ?? '').toUpperCase();
+  }
+}

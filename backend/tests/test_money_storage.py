@@ -91,7 +91,7 @@ async def test_the_document_currency_sets_the_exponent(db, org_id, currency, exp
 
 async def test_the_currency_comes_from_meta_json_or_the_organization(db, org_id):
     from_meta = await domain.save_document(db, org_id, USER_ID, _invoice(status="draft", meta_json={"currency": "€"}))
-    from_org = await domain.save_document(db, org_id, USER_ID, _invoice(status="draft"))
+    from_org = await domain.save_document(db, org_id, USER_ID, _invoice(status="draft", reference="M-2"))
     assert (from_meta["currency"], from_org["currency"]) == ("EUR", "INR")
 
 

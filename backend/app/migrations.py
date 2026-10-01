@@ -140,6 +140,23 @@ async def _backfill_money_minor(db: TursoPipelineClient) -> None:
     await db.execute("UPDATE invoice_payments SET amount_minor = CAST(ROUND(amount * 100) AS INTEGER) WHERE amount_minor = 0 AND amount != 0")
 
 
+async def _backfill_project_money_minor(db: TursoPipelineClient) -> None:
+    """Fill the minor-unit columns of projects, milestones and expenses from the decimals already stored. These amounts have no
+    currency of their own; they are in the organization's currency."""
+    from .money import DEFAULT_CURRENCY, currency_exponent, normalize_currency
+
+    for row in await db.query("SELECT DISTINCT currency FROM orgs"):
+        scale = 10 ** currency_exponent(normalize_currency(row["currency"]) or DEFAULT_CURRENCY)
+        org_ids = "SELECT id FROM orgs WHERE currency = ?"
+        await db.execute(
+            f"UPDATE projects SET contract_value_minor = CAST(ROUND(contract_value * {scale}) AS INTEGER) WHERE org_id IN ({org_ids})", [row["currency"]])
+        project_ids = f"SELECT id FROM projects WHERE org_id IN ({org_ids})"
+        await db.execute(
+            f"UPDATE project_expenses SET amount_minor = CAST(ROUND(amount * {scale}) AS INTEGER) WHERE project_id IN ({project_ids})", [row["currency"]])
+        await db.execute(
+            f"UPDATE project_milestones SET amount_minor = CAST(ROUND(amount * {scale}) AS INTEGER) WHERE project_id IN ({project_ids})", [row["currency"]])
+
+
 async def migrate(db: TursoPipelineClient) -> None:
     await db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))")
     applied = await db.query("SELECT version FROM schema_migrations")
@@ -402,3 +419,17 @@ async def migrate(db: TursoPipelineClient) -> None:
             created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
         )''')
         await db.execute("INSERT INTO schema_migrations (version) VALUES (16)")
+    if 17 not in versions:
+        # Projects, milestones and expenses in integer minor units (ARCHITECTURE.md §10.3); the decimal columns stay as mirrors.
+        for statement in (
+            "ALTER TABLE projects ADD COLUMN contract_value_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_milestones ADD COLUMN amount_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_expenses ADD COLUMN amount_minor INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await _backfill_project_money_minor(db)
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (17)")

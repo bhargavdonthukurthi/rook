@@ -64,7 +64,7 @@ Rollout:
 1. Generate a key (same command as in section 2) and save it in the password manager. Losing it makes the data unrecoverable.
 2. Set `PII_ENCRYPTION_KEY` in the env file, restart api and worker. New and edited employees are sealed from now on.
 3. Seal the existing rows: `python scripts/encrypt_employee_pii.py` (dry run), then `--yes`. Re-run is safe.
-4. Masking is separate and **off by default** (`PII_MASKING=false`): with it on, lists show `••••1234` and null salary / date of birth, and the full record comes only from `GET .../employees/{id}/pii` (owner/admin, audited as `employee.pii_viewed`). Turn it on only after the Flutter client reads that endpoint; until then the app would show blanks.
+4. Masking is separate and **off by default** (`PII_MASKING=false`): with it on, lists show `••••1234` and null salary / date of birth, and the full record comes only from `GET .../employees/{id}/pii` (owner/admin, audited as `employee.pii_viewed`). The current app handles masked records (reveal button, hidden fields never written back) and letters fetch the real ID numbers. **Roll out in this order:** (a) deploy the current web/mobile build; (b) make sure every installed older build has updated, because an old build would save a masked employee with a salary of 0; (c) only then set `PII_MASKING=true`.
 5. Backups copy the ciphertext, so they do not widen the exposure; the export endpoint decrypts (owner only, audited as `org.exported`).
 
 If a record cannot be decrypted (wrong key) the API returns it with `pii_unavailable: true` and refuses to overwrite it (503) rather than destroying it.
@@ -75,7 +75,7 @@ If a record cannot be decrypted (wrong key) the API returns it with `pii_unavail
 - **Delete:** `DELETE /api/v1/organizations/{id}?confirm=<the org slug>` (owner only). The organization disappears immediately (every request answers 404, API keys are revoked, the worker ignores it) and is **purged `ORG_DELETION_GRACE_DAYS` (30) days later** by the worker, which also deletes the stored invoice and letter PDFs. Suggest an export first.
 - **Restore within the grace period:** `GET /api/v1/deleted-organizations` lists the organizations the caller owns that are pending deletion, and `POST /api/v1/deleted-organizations/{id}/restore` brings one back. Revoked API keys stay revoked.
 - A purge keeps a single `org.purged` event (no organization attached) recording the slug and the row counts. User accounts are never deleted, since they may belong to other organizations.
-- Attachments' files stored only in the database go with the rows. Branding images uploaded to the bucket (logo etc.) are not deleted by the purge; remove the organization's prefix from the bucket by hand if needed.
+- Attachments' files stored only in the database go with the rows. The purge also deletes the stored invoice, letter and attachment files and the organization's current branding images; replacing a branding image or an invoice PDF deletes the previous file at once. Files orphaned before this behaviour existed can only be found by listing the bucket's `<org id>/` prefix by hand.
 
 ## 6. The worker
 
@@ -84,3 +84,20 @@ If a record cannot be decrypted (wrong key) the API returns it with `pii_unavail
 ## 7. Observability and alerts
 
 The API ships structured logs to Axiom (`AXIOM_TOKEN`, `AXIOM_DATASET`). Create monitors in Axiom for: (a) the share of 5xx responses over 5 minutes above 2%; (b) any `auth.firebase_exchange_failed` stage log; (c) p95 latency above 500 ms; (d) the worker going silent (no `worker pass` log for 15 minutes); (e) any `backup.failed` event. These are configured in Axiom, not in the repository.
+
+## 8. Turning on server-side module checks
+
+`MODULE_ENFORCEMENT` is `log` by default: a request to a module an organization has switched off is allowed and logged as `module.access_denied_shadow`. The current app loads each section of a screen only for modules that are on (the client overview, project documents), so it no longer trips over disabled modules. To enforce: deploy the current app build, watch for `module.access_denied_shadow` in Axiom for a week (it should be silent), then set `MODULE_ENFORCEMENT=enforce`. Employee routes are always enforced.
+
+## 9. Testing against a real libSQL server
+
+The unit tests use a sqlite fake. To check behaviour the fake cannot prove, run a throwaway local libSQL server (the same HTTP protocol Turso speaks) and point the tests at it. The test switch refuses anything that is not localhost, because it drops every table before each test.
+
+```
+docker run -d --name rook-libsql -p 8081:8080 ghcr.io/tursodatabase/libsql-server:latest
+cd backend
+ROOK_TEST_LIBSQL_URL=http://127.0.0.1:8081 ROOK_TEST_LIBSQL_TX=1 python -m pytest tests/test_libsql_integration.py tests/test_numbering.py
+TURSO_URL=http://127.0.0.1:8081 TURSO_AUTH_TOKEN=local python scripts/verify_turso_transactions.py --yes
+```
+
+Each test re-runs the migrations over HTTP, so a full run takes many minutes; use it for the files that touch SQL. A few tests assert the sqlite fake's own error types and internals and are expected to fail there (`test_events.py` helpers, `test_presets.py` retry check, the worker no-network test).

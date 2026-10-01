@@ -6,9 +6,11 @@ independent one: a full logical export of every table, gzip-compressed, encrypte
 retention tracked in ``backup_runs``. A backup holds password hashes and every tenant's
 data, so nothing is uploaded unless the key is set.
 
-The tables are read one after another (Turso's HTTP API has no cross-request
-snapshot), so a backup taken during heavy writes can be slightly skewed between
-tables. That is acceptable for a nightly copy; PITR covers exact-moment recovery.
+All tables are read inside one read transaction (``query_all``), so the file is a
+consistent snapshot even while the application is writing. The whole database is
+held in memory while it is built; at the size this system runs at that is fine,
+and it is the point to revisit (stream per table) if a database grows past a few
+hundred megabytes.
 """
 from __future__ import annotations
 
@@ -56,9 +58,12 @@ async def list_tables(db: TursoPipelineClient) -> list[str]:
 
 
 async def dump_database(db: TursoPipelineClient, now: datetime) -> dict[str, Any]:
-    version = await db.one("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations")
-    tables = {name: await db.query(f"SELECT * FROM {name}") for name in await list_tables(db)}
-    return {"format": FORMAT, "created_at": _stamp(now), "schema_version": int(version["v"]), "tables": tables,
+    names = await list_tables(db)
+    # Every table is read inside one read transaction, so the copy is a single consistent snapshot.
+    results = await db.query_all([("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations", []),
+                                  *[(f"SELECT * FROM {name}", []) for name in names]])
+    version, tables = results[0][0]["v"], dict(zip(names, results[1:]))
+    return {"format": FORMAT, "created_at": _stamp(now), "schema_version": int(version), "tables": tables,
             "row_counts": {name: len(rows) for name, rows in tables.items()}}
 
 

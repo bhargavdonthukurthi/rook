@@ -444,3 +444,61 @@ def test_api_docs_are_served_only_where_intended(monkeypatch, environment, overr
 
 def test_the_schema_is_still_available_to_the_agent_tools_endpoint():
     assert "paths" in main.app.openapi()
+
+
+# ================================================================ stored files are cleaned up
+
+from app.storage import key_from_url  # noqa: E402
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://bucket.test/p/1/branding-logo/logo_ab12.png", "1/branding-logo/logo_ab12.png"),
+    ("https://bucket.test/p/1/a%20b/file.pdf", "1/a b/file.pdf"),
+    ("https://elsewhere.test/logo.png", None), ("", None), (None, None), ("https://bucket.test/p/", None),
+])
+def test_a_stored_url_maps_back_to_its_object_key(url, expected):
+    assert key_from_url("https://bucket.test/p/", url) == expected
+
+
+async def _upload_logo(world, filename="logo.png"):
+    url = f"/api/v1/organizations/{world.a.org_id}/branding/logo"
+    return await world.request("POST", url, world.a.admin_id, files={"file": (filename, b"\x89PNG data", "image/png")})
+
+
+async def test_replacing_a_branding_image_removes_the_old_object(world):
+    await _upload_logo(world)
+    first_key = world.storage.key_from_url((await world.db.one("SELECT logo_url FROM orgs WHERE id = ?", [world.a.org_id]))["logo_url"])
+    assert first_key in world.storage.objects
+    await _upload_logo(world)
+    second_key = world.storage.key_from_url((await world.db.one("SELECT logo_url FROM orgs WHERE id = ?", [world.a.org_id]))["logo_url"])
+    assert second_key != first_key and second_key in world.storage.objects and first_key not in world.storage.objects
+
+
+async def test_an_external_logo_link_is_never_touched_when_replaced(world):
+    await world.db.execute("UPDATE orgs SET logo_url = 'https://elsewhere.test/logo.png' WHERE id = ?", [world.a.org_id])
+    await world.storage.upload("unrelated/keep.png", b"x")
+    assert (await _upload_logo(world)).status_code == 200
+    assert "unrelated/keep.png" in world.storage.objects
+
+
+async def test_re_uploading_an_invoice_pdf_removes_the_previous_file(world):
+    url = f"/api/v1/organizations/{world.a.org_id}/documents/{world.a.invoice_id}/pdf"
+    pdf = {"file": ("d.pdf", b"%PDF-1.4 x", "application/pdf")}
+    await world.request("POST", url, world.a.member_id, files=pdf)
+    first = (await world.db.one("SELECT storage_key FROM documents WHERE id = ?", [world.a.invoice_id]))["storage_key"]
+    await world.request("POST", url, world.a.member_id, files=pdf)
+    second = (await world.db.one("SELECT storage_key FROM documents WHERE id = ?", [world.a.invoice_id]))["storage_key"]
+    assert first != second and second in world.storage.objects and first not in world.storage.objects
+
+
+async def test_the_purge_also_removes_branding_images_and_employee_files(world):
+    await _upload_logo(world)
+    logo_key = world.storage.key_from_url((await world.db.one("SELECT logo_url FROM orgs WHERE id = ?", [world.a.org_id]))["logo_url"])
+    await world.storage.upload("a/attachment.pdf", b"x")
+    await world.db.execute("UPDATE attachments SET storage_key = 'a/attachment.pdf' WHERE org_id = ?", [world.a.org_id])
+    await world.storage.upload("b/other-org.png", b"x")
+    await world.request("DELETE", _delete_url(world), world.a.owner_id)
+    await world.db.execute("UPDATE orgs SET deletion_requested_at = '2026-01-01T00:00:00Z' WHERE id = ?", [world.a.org_id])
+    await tenant.purge_expired_orgs(world.db, world.storage, NOW + timedelta(days=400), 30)
+    assert logo_key not in world.storage.objects and "a/attachment.pdf" not in world.storage.objects
+    assert "b/other-org.png" in world.storage.objects

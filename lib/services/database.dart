@@ -292,6 +292,16 @@ class Database {
   static Future<Employee> getEmployeePii(int id) async =>
       Employee.fromRow(_row(await ApiClient.get('${_orgPath()}/employees/$id/pii')));
 
+  /// The employees as they must appear on a document: masked records are replaced by their real values when the caller may
+  /// see them (owner/admin; each reveal is audited). Anyone else keeps the masked record, whose [Employee.documentId] is blank.
+  static Future<List<Employee>> revealForDocuments(List<Employee> employees, {Future<Employee> Function(int id)? fetch}) async {
+    final load = fetch ?? getEmployeePii;
+    return [
+      for (final e in employees)
+        if (e.piiMasked && e.id != null && Session.canManage) await load(e.id!) else e,
+    ];
+  }
+
   // -------------------- Automation drafts ---------------------------------
 
   static Future<List<NotificationDraft>> listNotificationDrafts({String status = 'pending'}) async =>
@@ -365,11 +375,24 @@ class Database {
       Client.fromRow(_row(await ApiClient.put('${_orgPath()}/clients/${value.id}', body: _clientPayload(value))));
   static Future<void> deleteClient(int id) => ApiClient.delete('${_orgPath()}/clients/$id');
 
-  static Future<List<Document>> listDocumentsForClient(int clientId) async {
-    final query = {'kind': 'quote', 'client_id': '$clientId'};
-    final quotes = _rows(await ApiClient.get('${_orgPath()}/documents', query: query));
-    final invoices = _rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'invoice', 'client_id': '$clientId'}));
-    return [...quotes, ...invoices].map(Document.fromRow).toList();
+  static Future<List<Document>> listDocumentsForClient(int clientId, {bool quotes = true, bool invoices = true}) async {
+    final rows = [
+      if (quotes) ..._rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'quote', 'client_id': '$clientId'})),
+      if (invoices) ..._rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'invoice', 'client_id': '$clientId'})),
+    ];
+    return rows.map(Document.fromRow).toList();
+  }
+
+  /// Loads a list that belongs to another module. Returns an empty list instead of failing when that module is switched off
+  /// (not asked for, or the server answers 403), so one disabled module never blanks a screen that merely mentions it.
+  static Future<List<T>> optionalModuleList<T>(bool enabled, Future<List<T>> Function() load) async {
+    if (!enabled) return const [];
+    try {
+      return await load();
+    } on ApiException catch (e) {
+      if (e.statusCode == 403) return const [];
+      rethrow;
+    }
   }
 
   // -------------------- Documents / invoices ------------------------------

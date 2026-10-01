@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException
 
 from app import automation, domain, worker
 from app.events import set_actor
@@ -319,7 +320,7 @@ async def test_a_draft_can_be_decided_only_once(world):
     assert len(await world.db.query("SELECT 1 FROM events WHERE event_type LIKE 'notification_draft.%'")) == 1
 
 
-async def test_a_decision_made_in_a_race_is_not_overwritten(world, monkeypatch):
+async def _lose_a_decision_race(world, monkeypatch):
     org_id, draft_id = world.a.org_id, world.a.draft_id
     real_one, flipped = world.db.one, []
 
@@ -330,8 +331,19 @@ async def test_a_decision_made_in_a_race_is_not_overwritten(world, monkeypatch):
             await world.db.execute("UPDATE notification_drafts SET status = 'dismissed' WHERE id = ?", [draft_id])
         return row
     monkeypatch.setattr(world.db, "one", one_then_lose_the_race)
-    await automation.decide_draft(world.db, org_id, world.a.admin_id, draft_id, "approved")
+    with pytest.raises(HTTPException) as exc:
+        await automation.decide_draft(world.db, org_id, world.a.admin_id, draft_id, "approved")
+    assert exc.value.status_code == 409 and "dismissed" in exc.value.detail
     assert (await real_one("SELECT status FROM notification_drafts WHERE id = ?", [draft_id]))["status"] == "dismissed"
+    assert await real_one("SELECT 1 AS x FROM events WHERE event_type LIKE 'notification_draft.%'") is None
+
+
+async def test_a_decision_lost_in_a_race_changes_nothing_and_records_nothing(world, monkeypatch):
+    await _lose_a_decision_race(world, monkeypatch)                 # plain sequential writes
+
+
+async def test_a_decision_lost_in_a_race_changes_nothing_in_transactional_mode_either(tx_world, monkeypatch):
+    await _lose_a_decision_race(tx_world, monkeypatch)              # all-or-nothing batches
 
 
 async def test_agents_cannot_see_or_decide_drafts(world):

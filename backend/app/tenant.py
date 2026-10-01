@@ -134,8 +134,11 @@ async def purge_org(db: TursoPipelineClient, storage: ObjectStorage | None, org_
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
     object_keys = [
-        row["storage_key"] for table in ("documents", "letters")
+        row["storage_key"] for table in ("documents", "letters", "attachments")
         for row in await db.query(f"SELECT storage_key FROM {table} WHERE org_id = ? AND COALESCE(storage_key, '') != ''", [org_id])]
+    if storage is not None:
+        branding = await db.one("SELECT logo_url, stamp_url, signature_url, letterhead_url FROM orgs WHERE id = ?", [org_id]) or {}
+        object_keys += [key for key in (storage.key_from_url(url) for url in branding.values()) if key]
     counts: dict[str, int] = {}
     for table in (*PROJECT_CHILDREN, *ORG_TABLES, "projects", "orgs"):
         if table in PROJECT_CHILDREN:

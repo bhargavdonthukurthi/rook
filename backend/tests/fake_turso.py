@@ -46,6 +46,16 @@ class FakeTursoClient:
         return ExecuteResult(affected_rows=cursor.rowcount if cursor.rowcount >= 0 else 0,
                               last_insert_id=cursor.lastrowid)
 
+    async def query_all(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[list[dict[str, Any]]]:
+        statements = list(statements)
+        if not statements:
+            return []
+        self._conn.execute("BEGIN")
+        try:
+            return [[dict(row) for row in self._conn.execute(sql, tuple(args)).fetchall()] for sql, args in statements]
+        finally:
+            self._conn.execute("COMMIT")
+
     async def batch(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[ExecuteResult]:
         statements = list(statements)
         transactional = self.transactional_batches and len(statements) > 1

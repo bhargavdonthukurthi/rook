@@ -104,9 +104,8 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   }
 
   Future<void> _convertToInvoice() async {
-    final org = await Database.getOrganization() ?? Organization();
-    final defaultRef = '${org.invoiceNumberPrefix}${DateTime.now().year}-${(org.nextInvoiceNumber).toString().padLeft(4, '0')}';
-    final invNumController = TextEditingController(text: defaultRef);
+    // Blank by default: the server numbers the invoice from the organization's prefix and counter.
+    final invNumController = TextEditingController();
 
     if (!mounted) return;
     final action = await showDialog<String>(
@@ -180,7 +179,8 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               TextField(
                 controller: invNumController,
                 decoration: const InputDecoration(
-                  labelText: 'Target Invoice Number',
+                  labelText: 'Invoice number (optional)',
+                  hintText: 'Leave blank to number it automatically',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -207,9 +207,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
 
     if (action == null || !mounted) return;
 
-    final targetInvoiceNumber = invNumController.text.trim().isNotEmpty
-        ? invNumController.text.trim()
-        : defaultRef;
+    final targetInvoiceNumber = invNumController.text.trim();
 
     final draftInvoice = Document(
       orgId: _doc.orgId,

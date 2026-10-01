@@ -591,15 +591,22 @@ async def list_projects(db: TursoPipelineClient, org_id: int, client_id: int | N
     return await db.query(sql + " ORDER BY created_at DESC, id DESC", args)
 
 
+async def _org_exponent(db: TursoPipelineClient, org_id: int) -> int:
+    """Decimal places of the organization's currency: the unit projects, milestones and expenses are kept in."""
+    return currency_exponent(await _org_currency(db, org_id))
+
+
 def _stage_project(uow: UnitOfWork, org_id: int, payload: ProjectPayload, project_id: int | None = None,
-                   *, source: dict[str, Any] | None = None) -> None:
-    values = [payload.client_id, payload.name, payload.tagline, payload.contract_value, payload.status, payload.start_date, payload.end_date, json.dumps(payload.meta_json)]
+                   *, source: dict[str, Any] | None = None, exponent: int = 2) -> None:
+    contract_minor = to_minor(payload.contract_value, exponent)
+    values = [payload.client_id, payload.name, payload.tagline, from_minor(contract_minor, exponent), contract_minor, payload.status,
+              payload.start_date, payload.end_date, json.dumps(payload.meta_json)]
     if project_id is None:
-        uow.add('''INSERT INTO projects (org_id, client_id, name, tagline, contract_value, status, start_date, end_date, meta_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
+        uow.add('''INSERT INTO projects (org_id, client_id, name, tagline, contract_value, contract_value_minor, status, start_date, end_date, meta_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
         uow.event("project.created", entity_type="projects", entity_id=Latest("projects"), payload=source)
     else:
-        uow.add('''UPDATE projects SET client_id=?, name=?, tagline=?, contract_value=?, status=?, start_date=?, end_date=?, meta_json=?,
+        uow.add('''UPDATE projects SET client_id=?, name=?, tagline=?, contract_value=?, contract_value_minor=?, status=?, start_date=?, end_date=?, meta_json=?,
             updated_at=datetime('now') WHERE id=? AND org_id=?''', [*values, project_id, org_id])
         uow.event("project.updated", entity_type="projects", entity_id=project_id)
 
@@ -608,7 +615,7 @@ async def save_project(db: TursoPipelineClient, org_id: int, payload: ProjectPay
     if payload.client_id is not None:
         await verify_child(db, org_id, "clients", payload.client_id)
     uow = UnitOfWork(db, org_id)
-    _stage_project(uow, org_id, payload, project_id)
+    _stage_project(uow, org_id, payload, project_id, exponent=await _org_exponent(db, org_id))
     results = await uow.commit()
     new_id = project_id if project_id is not None else results[0].last_insert_id
     return await verify_child(db, org_id, "projects", int(new_id))
@@ -632,15 +639,18 @@ async def list_milestones(db: TursoPipelineClient, org_id: int, project_id: int)
 
 async def save_milestone(db: TursoPipelineClient, org_id: int, project_id: int, payload: MilestonePayload, milestone_id: int | None = None) -> dict[str, Any]:
     await verify_child(db, org_id, "projects", project_id)
-    values = [payload.title, payload.billing_percentage, payload.amount, payload.status, payload.invoice_id, json.dumps(payload.meta_json)]
+    exponent = await _org_exponent(db, org_id)
+    amount_minor = to_minor(payload.amount, exponent)
+    values = [payload.title, payload.billing_percentage, from_minor(amount_minor, exponent), amount_minor, payload.status, payload.invoice_id,
+              json.dumps(payload.meta_json)]
     uow = UnitOfWork(db, org_id)
     if milestone_id is None:
-        uow.add('''INSERT INTO project_milestones (project_id, title, billing_percentage, amount, status, invoice_id, meta_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?)''', [project_id, *values])
+        uow.add('''INSERT INTO project_milestones (project_id, title, billing_percentage, amount, amount_minor, status, invoice_id, meta_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)''', [project_id, *values])
         uow.event("milestone.created", entity_type="project_milestones", entity_id=Latest("project_milestones"), payload={"project_id": project_id})
     else:
         await verify_child(db, org_id, "project_milestones", milestone_id)
-        uow.add("UPDATE project_milestones SET title=?, billing_percentage=?, amount=?, status=?, invoice_id=?, meta_json=? WHERE id=? AND project_id=?", [*values, milestone_id, project_id])
+        uow.add("UPDATE project_milestones SET title=?, billing_percentage=?, amount=?, amount_minor=?, status=?, invoice_id=?, meta_json=? WHERE id=? AND project_id=?", [*values, milestone_id, project_id])
         uow.event("milestone.updated", entity_type="project_milestones", entity_id=milestone_id, payload={"project_id": project_id})
     results = await uow.commit()
     new_id = milestone_id if milestone_id is not None else results[0].last_insert_id
@@ -664,16 +674,19 @@ async def list_expenses(db: TursoPipelineClient, org_id: int, project_id: int) -
 
 async def save_expense(db: TursoPipelineClient, org_id: int, project_id: int, payload: ExpensePayload, expense_id: int | None = None) -> dict[str, Any]:
     await verify_child(db, org_id, "projects", project_id)
-    values = [payload.type, payload.description, payload.amount, payload.date_logged, json.dumps(payload.meta_json)]
+    exponent = await _org_exponent(db, org_id)
+    amount_minor = to_minor(payload.amount, exponent)
+    values = [payload.type, payload.description, from_minor(amount_minor, exponent), amount_minor, payload.date_logged, json.dumps(payload.meta_json)]
     uow = UnitOfWork(db, org_id)
     if expense_id is None:
-        uow.add("INSERT INTO project_expenses (project_id, type, description, amount, date_logged, meta_json) VALUES (?, ?, ?, ?, ?, ?)", [project_id, *values])
+        uow.add("INSERT INTO project_expenses (project_id, type, description, amount, amount_minor, date_logged, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?)", [project_id, *values])
         uow.event("expense.created", entity_type="project_expenses", entity_id=Latest("project_expenses"),
-                  payload={"project_id": project_id, "amount": payload.amount})
+                  payload={"project_id": project_id, "amount": from_minor(amount_minor, exponent), "amount_minor": amount_minor})
     else:
         await verify_child(db, org_id, "project_expenses", expense_id)
-        uow.add("UPDATE project_expenses SET type=?, description=?, amount=?, date_logged=?, meta_json=? WHERE id=? AND project_id=?", [*values, expense_id, project_id])
-        uow.event("expense.updated", entity_type="project_expenses", entity_id=expense_id, payload={"project_id": project_id, "amount": payload.amount})
+        uow.add("UPDATE project_expenses SET type=?, description=?, amount=?, amount_minor=?, date_logged=?, meta_json=? WHERE id=? AND project_id=?", [*values, expense_id, project_id])
+        uow.event("expense.updated", entity_type="project_expenses", entity_id=expense_id,
+                  payload={"project_id": project_id, "amount": from_minor(amount_minor, exponent), "amount_minor": amount_minor})
     results = await uow.commit()
     new_id = expense_id if expense_id is not None else results[0].last_insert_id
     return await verify_child(db, org_id, "project_expenses", int(new_id))
@@ -920,6 +933,27 @@ def _placeholders(count: int) -> str:
     return ", ".join("?" * count)
 
 
+async def _claim_reference(db: TursoPipelineClient, org_id: int, kind: str, requested: str) -> str:
+    """The number a new document gets. A blank request is allocated from the organization's prefix and counter; a number the caller
+    chose must not already be used by another document of the same kind in this organization."""
+    requested = (requested or "").strip()
+    if requested:
+        if await db.one("SELECT 1 AS x FROM documents WHERE org_id = ? AND kind = ? AND reference = ?", [org_id, kind, requested]):
+            raise HTTPException(status_code=409, detail=f"{kind.capitalize()} number {requested} is already in use")
+        return requested
+    prefix_column, counter_column = ("invoice_number_prefix", "next_invoice_number") if kind == "invoice" else ("quote_number_prefix", "next_quote_number")
+    for _ in range(50):
+        # One statement both reads and advances the counter, so two requests can never receive the same number.
+        row = await db.one(
+            f"UPDATE orgs SET {counter_column} = {counter_column} + 1 WHERE id = ? RETURNING {prefix_column} AS prefix, {counter_column} - 1 AS number", [org_id])
+        if not row:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        candidate = f"{row['prefix'] or ''}{int(row['number']):04d}"
+        if not await db.one("SELECT 1 AS x FROM documents WHERE org_id = ? AND kind = ? AND reference = ?", [org_id, kind, candidate]):
+            return candidate
+    raise HTTPException(status_code=409, detail="Could not allocate a free document number; check the numbering settings")
+
+
 async def _stage_document(
     uow: UnitOfWork, db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None,
 ) -> None:
@@ -930,6 +964,11 @@ async def _stage_document(
     previous: dict[str, Any] | None = None
     if document_id is not None:
         previous = await verify_child(db, org_id, "documents", document_id)
+    reference = (payload.reference or "").strip()
+    if previous is None:
+        reference = await _claim_reference(db, org_id, payload.kind, reference)
+    elif not reference:
+        reference = str(previous.get("reference") or "")
     # A document keeps the currency it was created in; an explicit currency wins while it can still change.
     explicit = normalize_currency(payload.currency) or normalize_currency((payload.meta_json or {}).get("currency"))
     currency = explicit or normalize_currency((previous or {}).get("currency")) or await _org_currency(db, org_id)
@@ -957,7 +996,7 @@ async def _stage_document(
         if payload.kind == "invoice":
             if previous_status not in PRE_ISSUE_STATUSES and previous_status in STATUSES_BY_KIND["invoice"]:
                 incoming = {
-                    "currency": currency, "client_id": payload.client_id, "project_id": payload.project_id, "reference": payload.reference,
+                    "currency": currency, "client_id": payload.client_id, "project_id": payload.project_id, "reference": reference,
                     "recipient": payload.recipient, "client_email": payload.client_email, "client_address": payload.client_address,
                     "issue_date": payload.issue_date, "tax_percent": payload.tax_percent, "discount_value": payload.discount_value,
                     "discount_is_percent": int(payload.discount_is_percent), "shipping_charges": payload.shipping_charges,
@@ -972,7 +1011,7 @@ async def _stage_document(
             balance_minor, status = derive_invoice_state(b.total, b.retention, paid, status)
     total, retention_amount, balance_due = from_minor(b.total, exponent), from_minor(b.retention, exponent), from_minor(balance_minor, exponent)
     flat_discount = payload.discount_value if payload.discount_is_percent else from_minor(b.discount, exponent)
-    values = [payload.client_id, payload.project_id, payload.kind, payload.reference, payload.recipient, payload.client_email,
+    values = [payload.client_id, payload.project_id, payload.kind, reference, payload.recipient, payload.client_email,
               payload.client_address, status, payload.issue_date, payload.due_date, payload.notes, payload.tax_percent,
               items_json, total, balance_due, payload.project, payload.payment_terms, payload.bank_details, payload.pdf_layout,
               payload.retention_percent, retention_amount, payload.retention_release_date, payload.retention_status,
@@ -984,7 +1023,7 @@ async def _stage_document(
     # slices below (`values[15:]` / `values[16:]`) already read "from here to the end of the
     # list", so appended columns flow through without recounting any index in the middle of
     # this already-fragile positional splice.
-    facts = {"kind": payload.kind, "reference": payload.reference, "total": total, "total_minor": b.total, "currency": currency}
+    facts = {"kind": payload.kind, "reference": reference, "total": total, "total_minor": b.total, "currency": currency}
     if previous is None:
         uow.add(f'''INSERT INTO documents (org_id, client_id, project_id, kind, reference, recipient, client_email,
             client_address, status, issue_date, due_date, notes, tax_percent, items_json, total, balance_due, created_by_user_id,
@@ -1073,7 +1112,7 @@ async def create_project_from_quote(db: TursoPipelineClient, org_id: int, quote_
         tagline=f"Created from Quote {quote.get('reference') or quote_id}", contract_value=float(quote.get("total") or 0),
         status="Active", start_date=now_iso())
     uow = UnitOfWork(db, org_id)
-    _stage_project(uow, org_id, payload, source={"quote_id": quote_id})
+    _stage_project(uow, org_id, payload, source={"quote_id": quote_id}, exponent=await _org_exponent(db, org_id))
     uow.add("UPDATE documents SET project_id=?, updated_at=datetime('now') WHERE id=? AND org_id=?", [LAST_INSERT, quote_id, org_id])
     uow.event("quote.converted_to_project", entity_type="documents", entity_id=quote_id)
     results = await uow.commit()
@@ -1220,17 +1259,40 @@ async def delete_letter(db: TursoPipelineClient, org_id: int, letter_id: int) ->
     return letter
 
 
+async def project_profitability(db: TursoPipelineClient, org_id: int, project_id: int) -> dict[str, Any]:
+    """Revenue (issued invoices in the organization's currency), cost (logged expenses) and profit, exact in minor units."""
+    currency = await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+    revenue = await db.one(
+        "SELECT COALESCE(SUM(total_minor),0) AS total FROM documents WHERE org_id=? AND project_id=? AND kind='invoice' AND currency=? AND status NOT IN ('draft', 'void')",
+        [org_id, project_id, currency])
+    costs = await db.one("SELECT COALESCE(SUM(amount_minor),0) AS total FROM project_expenses WHERE project_id=?", [project_id])
+    revenue_minor, cost_minor = int((revenue or {}).get("total") or 0), int((costs or {}).get("total") or 0)
+    return {"currency": currency, "revenue": from_minor(revenue_minor, exponent), "cost": from_minor(cost_minor, exponent),
+            "profit": from_minor(revenue_minor - cost_minor, exponent), "revenue_minor": revenue_minor, "cost_minor": cost_minor,
+            "profit_minor": revenue_minor - cost_minor}
+
+
 async def dashboard(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
     counts = await db.one('''SELECT (SELECT COUNT(*) FROM employees WHERE org_id=?) AS employees,
         (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='quote') AS quotes,
         (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='invoice') AS invoices''', [org_id, org_id, org_id])
     retentions = await db.query("SELECT * FROM documents WHERE org_id=? AND kind='invoice' AND retention_percent > 0 AND retention_status='held' AND status != 'void' ORDER BY retention_release_date", [org_id])
-    total_expenses = await db.one("SELECT COALESCE(SUM(e.amount),0) AS total FROM project_expenses e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?", [org_id])
-    profitability = await db.query('''SELECT p.id, p.name, p.contract_value, p.status, COALESCE(inv.revenue,0) AS revenue,
-        COALESCE(exp.cost,0) AS cost, COALESCE(inv.revenue,0)-COALESCE(exp.cost,0) AS profit FROM projects p
-        LEFT JOIN (SELECT project_id, SUM(total) AS revenue FROM documents WHERE org_id=? AND kind='invoice' AND status NOT IN ('draft', 'void') GROUP BY project_id) inv ON inv.project_id=p.id
-        LEFT JOIN (SELECT project_id, SUM(amount) AS cost FROM project_expenses GROUP BY project_id) exp ON exp.project_id=p.id
-        WHERE p.org_id=? ORDER BY p.name''', [org_id, org_id])
+    currency = await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+    total_expenses = await db.one("SELECT COALESCE(SUM(e.amount_minor),0) AS total FROM project_expenses e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?", [org_id])
+    # Whole numbers in minor units; only invoices in the organization's own currency count towards a project's revenue,
+    # because amounts in different currencies cannot be added.
+    profit_rows = await db.query('''SELECT p.id, p.name, p.contract_value_minor, p.status, COALESCE(inv.revenue,0) AS revenue_minor,
+        COALESCE(exp.cost,0) AS cost_minor FROM projects p
+        LEFT JOIN (SELECT project_id, SUM(total_minor) AS revenue FROM documents WHERE org_id=? AND kind='invoice' AND currency=? AND status NOT IN ('draft', 'void') GROUP BY project_id) inv ON inv.project_id=p.id
+        LEFT JOIN (SELECT project_id, SUM(amount_minor) AS cost FROM project_expenses GROUP BY project_id) exp ON exp.project_id=p.id
+        WHERE p.org_id=? ORDER BY p.name''', [org_id, currency, org_id])
+    profitability = [
+        {**row, "currency": currency, "profit_minor": row["revenue_minor"] - row["cost_minor"],
+         "contract_value": from_minor(row["contract_value_minor"], exponent), "revenue": from_minor(row["revenue_minor"], exponent),
+         "cost": from_minor(row["cost_minor"], exponent), "profit": from_minor(row["revenue_minor"] - row["cost_minor"], exponent)}
+        for row in profit_rows]
 
     # Pre-calculated aggregates so clients avoid downloading entire document tables
     doc_aggregates = await db.one('''SELECT
@@ -1253,7 +1315,8 @@ async def dashboard(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
     return {
         "stats": counts or {"employees": 0, "quotes": 0, "invoices": 0},
         "upcoming_retentions": retentions,
-        "total_expenses": float((total_expenses or {}).get("total") or 0),
+        "total_expenses": from_minor(int((total_expenses or {}).get("total") or 0), exponent),
+        "total_expenses_minor": int((total_expenses or {}).get("total") or 0),
         "projects_profitability": profitability,
         "total_invoiced": float((doc_aggregates or {}).get("total_invoiced") or 0),
         "total_outstanding": float((doc_aggregates or {}).get("total_outstanding") or 0),

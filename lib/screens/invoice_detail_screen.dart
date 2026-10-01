@@ -190,6 +190,18 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     }
   }
 
+  /// Opens a new draft pre-filled from this invoice (client, items, tax, terms). The server numbers it when it is saved.
+  Future<void> _duplicate() async {
+    final created = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InvoiceFormScreen(doc: _doc.duplicateAsDraft()),
+        fullscreenDialog: true,
+      ),
+    );
+    if (created == true && mounted) setState(() => _didChange = true);
+  }
+
   Future<void> _changeStatus(DocumentStatus s) async {
     if (s == DocumentStatus.voided) {
       final confirmed = await showDialog<bool>(
@@ -470,6 +482,12 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                 label: const Text('Edit'),
               ),
             ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _duplicate,
+            icon: const Icon(Icons.copy_all_outlined, size: 16),
+            label: const Text('Duplicate'),
+          ),
           if (_doc.status == DocumentStatus.approved ||
               _doc.status == DocumentStatus.partiallyPaid ||
               _doc.status == DocumentStatus.overdue ||
@@ -812,6 +830,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     onPressed: null,
                     icon: const Icon(Icons.lock_outline),
                   ),
+                IconButton(
+                  tooltip: 'Duplicate as new draft',
+                  onPressed: _duplicate,
+                  icon: const Icon(Icons.copy_all_outlined),
+                ),
                 if (_doc.status == DocumentStatus.approved ||
                     _doc.status == DocumentStatus.partiallyPaid ||
                     _doc.status == DocumentStatus.overdue ||

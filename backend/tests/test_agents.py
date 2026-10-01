@@ -347,3 +347,21 @@ def test_a_stored_success_with_no_body_replays_without_a_body():
     from app.idempotency import _replay
     response = _replay({"request_hash": "h", "status_code": 204, "response_json": ""}, "h")
     assert response.status_code == 204 and response.body == b"" and response.headers["idempotent-replay"] == "true"
+
+
+async def test_idempotency_keys_are_kept_for_two_weeks_not_two_days(world, monkeypatch):
+    """A client that was offline for several days can still retry without creating a duplicate."""
+    from app import idempotency
+    monkeypatch.setattr(idempotency.secrets, "randbelow", lambda n: 0)      # prune on every request instead of one in twenty
+    base = f"/api/v1/organizations/{world.a.org_id}"
+    body = {"name": "Retry Client"}
+    first = await world.request("POST", base + "/clients", world.a.owner_id, json=body, headers={"Idempotency-Key": "offline-1"})
+    assert first.status_code == 200
+    await world.db.execute("UPDATE idempotency_keys SET created_at = datetime('now', '-10 days')")
+    # Any later idempotent request prunes expired keys; a 10-day-old one must survive it.
+    await world.request("POST", base + "/clients", world.a.owner_id, json={"name": "Other"}, headers={"Idempotency-Key": "other-1"})
+    replay = await world.request("POST", base + "/clients", world.a.owner_id, json=body, headers={"Idempotency-Key": "offline-1"})
+    assert replay.status_code == 200 and replay.json()["id"] == first.json()["id"]
+    await world.db.execute("UPDATE idempotency_keys SET created_at = datetime('now', '-15 days') WHERE idem_key = 'offline-1'")
+    await world.request("POST", base + "/clients", world.a.owner_id, json={"name": "Third"}, headers={"Idempotency-Key": "third-1"})
+    assert await world.db.one("SELECT 1 AS x FROM idempotency_keys WHERE idem_key = 'offline-1'") is None

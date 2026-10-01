@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -24,6 +24,9 @@ class ObjectStorage:
     def url_for(self, key: str) -> str:
         return self.base_url + quote(key, safe="/")
 
+    def key_from_url(self, url: str | None) -> str | None:
+        return key_from_url(self.base_url, url)
+
     async def upload(self, key: str, content: bytes, content_type: str = "application/pdf") -> None:
         if not self.configured:
             return
@@ -43,3 +46,11 @@ class ObjectStorage:
         response = await self._client.delete(self.url_for(key))
         if response.status_code not in (200, 204, 404):
             response.raise_for_status()
+
+
+def key_from_url(base_url: str, url: str | None) -> str | None:
+    """The object key behind a URL this storage handed out (``url_for``), or None for anything else (an external logo link, say)."""
+    if not url or not base_url.strip("/") or not url.startswith(base_url):
+        return None
+    key = unquote(url[len(base_url):])
+    return key or None

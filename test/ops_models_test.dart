@@ -3,7 +3,10 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:business_saas/models/models.dart';
+import 'package:business_saas/services/api_client.dart';
+import 'package:business_saas/utils/money.dart';
 import 'package:business_saas/services/database.dart';
+import 'package:business_saas/services/session.dart';
 
 void main() {
   group('NotificationDraft', () {
@@ -123,6 +126,92 @@ void main() {
         expect(payload['name'], 'Ada');
         expect(payload.containsKey('passport_expiry'), isTrue);
       }
+    });
+  });
+
+  group('employee IDs on letters', () {
+    Employee masked(int id) => Employee(id: id, name: 'W$id', nationalId: '•••••3210', passportNumber: '••••4567', piiMasked: true);
+    Employee plain(int id) => Employee(id: id, name: 'P$id', passportNumber: 'P1234567', nationalId: 'N99');
+
+    tearDown(() => Session.role = null);
+
+    test('the printed ID prefers the passport, falls back to the national ID, and is blank when hidden', () {
+      expect(plain(1).documentId, 'P1234567');
+      expect(Employee(id: 2, nationalId: 'N99').documentId, 'N99');
+      expect(masked(3).documentId, '', reason: 'a masked placeholder must never reach a letter');
+      expect(Employee(id: 4, passportNumber: 'X', piiUnavailable: true).documentId, '');
+    });
+
+    test('an owner or admin gets the real values for masked workers, in the same order', () async {
+      Session.role = 'admin';
+      final fetched = <int>[];
+      final out = await Database.revealForDocuments([masked(1), plain(2), masked(3)], fetch: (id) async {
+        fetched.add(id);
+        return Employee(id: id, name: 'W$id', passportNumber: 'REAL$id');
+      });
+      expect(fetched, [1, 3], reason: 'only masked records are fetched');
+      expect(out.map((e) => e.documentId), ['REAL1', 'P1234567', 'REAL3']);
+    });
+
+    test('everyone else keeps the masked records and fetches nothing', () async {
+      Session.role = 'member';
+      var calls = 0;
+      final out = await Database.revealForDocuments([masked(1), plain(2)], fetch: (id) async {
+        calls++;
+        return Employee(id: id);
+      });
+      expect(calls, 0);
+      expect(out.map((e) => e.documentId), ['', 'P1234567']);
+      expect(out.where((e) => e.piiHidden).length, 1);
+    });
+  });
+
+  group('lists that belong to another module', () {
+    test('are not requested when the module is off', () async {
+      var calls = 0;
+      final out = await Database.optionalModuleList<int>(false, () async {
+        calls++;
+        return [1];
+      });
+      expect(out, isEmpty);
+      expect(calls, 0);
+    });
+
+    test('come back as loaded when the module is on', () async {
+      expect(await Database.optionalModuleList<int>(true, () async => [1, 2]), [1, 2]);
+    });
+
+    test('are empty rather than an error when the server says the module is off (403)', () async {
+      final out = await Database.optionalModuleList<int>(true, () async => throw const ApiException(403, 'module off'));
+      expect(out, isEmpty);
+    });
+
+    test('real failures still surface', () async {
+      await expectLater(
+        Database.optionalModuleList<int>(true, () async => throw const ApiException(500, 'boom')),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 500)),
+      );
+    });
+  });
+
+  group('the currency shown on a document', () {
+    test('is the symbol it was written with', () {
+      final doc = Document(orgId: 1, kind: 'invoice', currencyCode: 'USD', metaJson: {'currency': '€'});
+      expect(doc.currency, '€');
+    });
+
+    test('falls back to the server-recorded currency for documents created elsewhere', () {
+      expect(Document(orgId: 1, kind: 'invoice', currencyCode: 'USD').currency, r'$');
+      expect(Document(orgId: 1, kind: 'invoice', currencyCode: 'AED').currency, 'AED');
+      expect(Document(orgId: 1, kind: 'invoice').currency, '', reason: 'unsaved: the organization default applies');
+    });
+
+    test('every symbol the organization form offers round-trips through its code', () {
+      for (final symbol in ['₹', r'$', '€', '£']) {
+        expect(symbolForCode(normalizeCurrency(symbol)), symbol);
+      }
+      expect(symbolForCode('KWD'), 'KWD');
+      expect(symbolForCode(null), '');
     });
   });
 }
