@@ -7,6 +7,7 @@ import 'package:business_saas/models/models.dart';
 import 'package:business_saas/screens/invoice_form_screen.dart';
 import 'package:business_saas/services/session.dart';
 import 'package:business_saas/utils/invoice_defaults.dart';
+import 'package:business_saas/widgets/common.dart';
 
 Organization _org({int dueDays = 15, String terms = '', Map<String, dynamic> meta = const {}, String currency = '₹'}) => Organization(
       id: 1,
@@ -148,14 +149,19 @@ void main() {
       );
       expect(find.widgetWithText(TextField, 'Net 30 Days. 5% Retention withheld.'), findsOneWidget);
       expect(find.text('Net 30'), findsOneWidget);
-      // 5% retention is in use, so the options panel starts open and shows the retention card.
-      expect(find.textContaining('Retention held (5%)'), findsWidgets);
+      // The preset's 5% retention is already on the invoice: its editor is shown (with 5% selected) and it is not offered again.
+      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '5%')).selected, isTrue);
+      expect(find.text('Add retention'), findsNothing);
+      expect(find.textContaining('Retention held (5.0%)'), findsOneWidget);   // in the totals
     });
 
-    testWidgets('without retention the extra options start collapsed', (tester) async {
+    testWidgets('without any extras the optional lines are offered, not shown', (tester) async {
       await _pumpForm(tester);
-      expect(find.text('Retention, discount, shipping, adjustments (optional)'), findsOneWidget);
+      for (final extra in ['retention', 'discount', 'shipping', 'adjustment', 'round off']) {
+        expect(find.text('Add $extra'), findsOneWidget, reason: extra);
+      }
       expect(find.text('Shipping charges'), findsNothing);
+      expect(find.text('Discount'), findsNothing);
     });
 
     testWidgets('a project name box appears only when no project is linked', (tester) async {
@@ -178,6 +184,63 @@ void main() {
     testWidgets('without tax rates a plain percentage box is shown', (tester) async {
       await _pumpForm(tester);
       expect(find.text('Tax %'), findsOneWidget);
+    });
+  });
+
+  group('layout', () {
+    testWidgets('on a wide screen the form uses the whole width: work on the left, terms and money in a side panel', (tester) async {
+      await _pumpForm(tester, size: const Size(1440, 1800));
+      final clientLeft = tester.getTopLeft(find.text('BILL TO')).dx;
+      final numberLeft = tester.getTopLeft(find.text('Invoice number')).dx;
+      expect(clientLeft, lessThan(100), reason: 'the left pane starts at the edge, not in a narrow centred column');
+      expect(numberLeft, greaterThan(1440 - 400 - 40), reason: 'the number, dates, tax and totals sit in the right-hand panel');
+      expect(tester.getTopLeft(find.text('Grand total')).dx, greaterThan(1440 - 400 - 40));
+      final itemsRight = tester.getBottomRight(find.byType(LineItemsSection)).dx;
+      expect(itemsRight, greaterThan(900), reason: 'the items table is stretched across the left pane');
+    });
+
+    testWidgets('on a narrow screen everything stacks in one column', (tester) async {
+      await _pumpForm(tester, size: const Size(900, 2400));
+      final billTo = tester.getTopLeft(find.text('BILL TO'));
+      final number = tester.getTopLeft(find.text('Invoice number'));
+      expect(number.dy, greaterThan(billTo.dy), reason: 'the summary comes after the client and items');
+      expect((number.dx - billTo.dx).abs(), lessThan(40), reason: 'same column');
+    });
+  });
+
+  group('optional lines', () {
+    testWidgets('are added on demand, edited in place, and removed again', (tester) async {
+      await _pumpForm(tester, size: const Size(1440, 2000));
+      expect(find.text('Shipping charges'), findsNothing);
+      await tester.tap(find.text('Add shipping'));
+      await tester.pumpAndSettle();
+      expect(find.text('Shipping charges'), findsOneWidget);
+      expect(find.text('Add shipping'), findsNothing, reason: 'an added line is no longer offered');
+      await tester.enterText(find.widgetWithText(TextField, '0').first, '25');
+      await tester.pumpAndSettle();
+      expect(find.text('Shipping charges'), findsWidgets);        // the totals now list it too
+      await tester.tap(find.byTooltip('Remove shipping'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add shipping'), findsOneWidget);
+      expect(find.byTooltip('Remove shipping'), findsNothing);
+    });
+
+    testWidgets('retention starts at the organization preset when it is added, and removing it clears it', (tester) async {
+      await _pumpForm(tester, size: const Size(1440, 2000), preload: InvoiceFormPreload(org: _org(meta: {'default_retention_percent': 10.0}, dueDays: 15)));
+      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '10%')).selected, isTrue);
+      await tester.tap(find.byTooltip('Remove retention'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add retention'), findsOneWidget);
+      expect(find.textContaining('Retention held'), findsNothing);
+    });
+
+    testWidgets('an invoice that already uses some lines opens with them shown', (tester) async {
+      final doc = Document(id: 8, orgId: 1, kind: 'invoice', reference: 'INV-0008', status: DocumentStatus.draft, discountValue: 5, shippingCharges: 12);
+      await _pumpForm(tester, doc: doc, size: const Size(1440, 2000), preload: InvoiceFormPreload(org: _org()));
+      expect(find.byTooltip('Remove discount'), findsOneWidget);
+      expect(find.byTooltip('Remove shipping'), findsOneWidget);
+      expect(find.text('Add discount'), findsNothing);
+      expect(find.text('Add adjustment'), findsOneWidget);
     });
   });
 

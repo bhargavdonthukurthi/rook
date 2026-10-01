@@ -2446,7 +2446,9 @@ class _WebLineItemsTableState extends State<_WebLineItemsTable> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Wrap(
+                // Flexible, so the buttons wrap onto a second line instead of overflowing when the table is narrow.
+                Flexible(
+                  child: Wrap(
                   spacing: 8,
                   children: [
                     TextButton.icon(
@@ -2474,7 +2476,9 @@ class _WebLineItemsTableState extends State<_WebLineItemsTable> {
                       ),
                     ),
                   ],
+                  ),
                 ),
+                const SizedBox(width: 12),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

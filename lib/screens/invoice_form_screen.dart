@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../main.dart' show auth;
@@ -104,8 +103,8 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   bool _busy = false;
   bool _didSave = false;
   bool _defaultsApplied = false;
-  // Bumped when defaults arrive after the first build so the "More options" panel re-evaluates whether to start open.
-  int _defaultsVersion = 0;
+  // Optional lines (retention, discount, shipping, adjustment, round off) the invoice shows; others stay behind "Add ...".
+  final Set<String> _extras = {};
 
   List<Client> _clients = [];
   Client? _selectedClient;
@@ -126,12 +125,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   bool get _canIssue => _preIssue && (auth.isAdmin || _status != DocumentStatus.pendingApproval);
   String get _issueLabel => auth.isAdmin ? 'Save & issue' : 'Submit for approval';
 
-  bool get _hasAdvancedValues =>
-      _inv.retentionPercent > 0 ||
-      _inv.discountValue > 0 ||
-      _inv.shippingCharges > 0 ||
-      _inv.adjustment != 0 ||
-      _inv.roundOff != 0;
 
   @override
   void initState() {
@@ -170,6 +163,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     _inv.paymentTerms = initialTerms;
 
     if (widget.initialClient != null && doc == null) _pickClient(widget.initialClient);
+    _syncExtras();
 
     final pre = widget.preload;
     if (pre != null) {
@@ -220,7 +214,6 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     _org = org;
     if (widget.doc != null || _defaultsApplied) return;
     _defaultsApplied = true;
-    _defaultsVersion++;
     final d = InvoiceDefaults.fromOrganization(org);
     if (_inv.bankDetails.isEmpty) _inv.bankDetails = d.bankDetails;
     _selectedPreset = _PaymentTermPreset.forDays(d.dueDays);
@@ -228,6 +221,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     if (d.retentionPercent > 0) {
       _inv.retentionPercent = d.retentionPercent;
       _inv.retentionReleaseDate = _inv.issueDate.add(const Duration(days: 365));
+      _extras.add('retention');
       _recalculate();
     }
     _paymentTerms.text = d.paymentTerms;
@@ -686,6 +680,25 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         hint: _isNew ? 'Assigned when you save' : null,
       );
 
+  /// A flat, bordered surface: the form uses these instead of titled, shadowed cards so more fits on screen.
+  Widget _surface({required Widget child, EdgeInsets padding = const EdgeInsets.all(18)}) => Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: child,
+      );
+
+  Widget _sectionLabel(String text) => Text(
+        text.toUpperCase(),
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: AppTheme.muted),
+      );
+
+  // ---------------------------------------------------------------- left column
+
+  /// Who the invoice is for, and (optionally) which project, side by side on a wide screen.
   Widget _clientCard() {
     final picker = AppDropdownField<Client?>(
       label: 'Client',
@@ -713,92 +726,115 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     );
 
     final showSummary = _selectedClient != null && !_editClientManually;
-    return SectionCard(
-      title: 'Client',
-      icon: Icons.business_outlined,
-      subtitle: 'Who is this invoice for?',
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        picker,
-        const SizedBox(height: 12),
-        if (showSummary) ...[
-          Container(
-            key: const ValueKey('client-summary'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.subtle,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_clientName.text, style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.text)),
-              if (_clientEmail.text.isNotEmpty)
-                Text(_clientEmail.text, style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
-              if (_clientAddr.text.isNotEmpty)
-                Text(_clientAddr.text, style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
-            ]),
+    final clientColumn = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      picker,
+      const SizedBox(height: 10),
+      if (showSummary) ...[
+        Container(
+          key: const ValueKey('client-summary'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppTheme.subtle,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppTheme.border),
           ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_clientName.text, style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.text)),
+            if (_clientEmail.text.isNotEmpty) Text(_clientEmail.text, style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
+            if (_clientAddr.text.isNotEmpty) Text(_clientAddr.text, style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
+          ]),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => setState(() => _editClientManually = true),
+            child: const Text('Edit these details for this invoice'),
+          ),
+        ),
+      ] else ...[
+        TField(label: 'Client name', controller: _clientName, onChanged: (v) => _inv.clientName = v),
+        const SizedBox(height: 10),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: TField(
+              label: 'Client email',
+              controller: _clientEmail,
+              keyboard: TextInputType.emailAddress,
+              onChanged: (v) => _inv.clientEmail = v,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TField(
+              label: 'Address',
+              controller: _clientAddr,
+              lines: 2,
+              keyboard: TextInputType.multiline,
+              onChanged: (v) => _inv.clientAddress = v,
+            ),
+          ),
+        ]),
+        if (_selectedClient != null)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
-              onPressed: () => setState(() => _editClientManually = true),
-              child: const Text('Edit these details for this invoice'),
+              onPressed: () => setState(() => _pickClient(_selectedClient)),
+              child: const Text('Use the saved client details'),
             ),
           ),
-        ] else ...[
-          TField(label: 'Client name', controller: _clientName, onChanged: (v) => _inv.clientName = v),
-          const SizedBox(height: 12),
-          TField(
-            label: 'Client email',
-            controller: _clientEmail,
-            keyboard: TextInputType.emailAddress,
-            onChanged: (v) => _inv.clientEmail = v,
-          ),
-          const SizedBox(height: 12),
-          TField(
-            label: 'Address',
-            controller: _clientAddr,
-            lines: 2,
-            keyboard: TextInputType.multiline,
-            onChanged: (v) => _inv.clientAddress = v,
-          ),
-          if (_selectedClient != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: () => setState(() => _pickClient(_selectedClient)),
-                child: const Text('Use the saved client details'),
-              ),
+      ],
+    ]);
+
+    final projectColumn = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      AppDropdownField<int?>(
+        label: 'Project (optional)',
+        value: _inv.projectId,
+        items: [
+          const DropdownMenuItem<int?>(value: null, child: Text('Not linked to a project')),
+          ..._projects.map((p) => DropdownMenuItem<int?>(value: p.id, child: Text(p.name))),
+          if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
+            DropdownMenuItem<int?>(
+              value: _inv.projectId,
+              child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project (loading...)'),
             ),
         ],
-        const SizedBox(height: 12),
-        AppDropdownField<int?>(
-          label: 'Project (optional)',
-          value: _inv.projectId,
-          items: [
-            const DropdownMenuItem<int?>(value: null, child: Text('Not linked to a project')),
-            ..._projects.map((p) => DropdownMenuItem<int?>(value: p.id, child: Text(p.name))),
-            if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
-              DropdownMenuItem<int?>(
-                value: _inv.projectId,
-                child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project (loading...)'),
-              ),
-          ],
-          onChanged: (pId) => setState(() {
-            _inv.projectId = pId;
-            final match = pId == null ? const <Project>[] : _projects.where((proj) => proj.id == pId).toList();
-            if (match.isNotEmpty) {
-              _project.text = match.first.name;
-              _inv.project = match.first.name;
-            }
-          }),
+        onChanged: (pId) => setState(() {
+          _inv.projectId = pId;
+          final match = pId == null ? const <Project>[] : _projects.where((proj) => proj.id == pId).toList();
+          if (match.isNotEmpty) {
+            _project.text = match.first.name;
+            _inv.project = match.first.name;
+          }
+        }),
+      ),
+      if (_inv.projectId == null) ...[
+        const SizedBox(height: 10),
+        TField(label: 'Project name (optional)', controller: _project, onChanged: (v) => _inv.project = v),
+      ],
+    ]);
+
+    return _surface(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _sectionLabel('Bill to'),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) => constraints.maxWidth >= 640
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(flex: 3, child: clientColumn),
+                  const SizedBox(width: 20),
+                  Expanded(flex: 2, child: projectColumn),
+                ])
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [clientColumn, const SizedBox(height: 14), projectColumn]),
         ),
-        if (_inv.projectId == null) ...[
-          const SizedBox(height: 12),
-          TField(label: 'Project name (optional)', controller: _project, onChanged: (v) => _inv.project = v),
-        ],
       ]),
     );
   }
+
+  Widget _notesCard() => _surface(
+        child: TField(label: 'Notes for the client', controller: _notes, lines: 3, onChanged: (v) => _inv.notes = v),
+      );
+
+  // ---------------------------------------------------------------- right panel
 
   Widget _taxField() {
     if (_taxRates.isEmpty) {
@@ -825,7 +861,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         onChanged: (v) => setState(() => _chooseTax(v ?? _noTax)),
       ),
       if (_taxChoice == _customTax) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         TField(
           label: 'Tax %',
           controller: _tax,
@@ -839,239 +875,245 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     ]);
   }
 
-  Widget _termsCard() {
-    return SectionCard(
-      title: 'Dates, terms & tax',
-      icon: Icons.event_note_outlined,
-      subtitle: 'Filled in from your organization settings',
+  Widget _datesBlock() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: _lockable(DateField(
+            label: 'Issue date',
+            value: _inv.issueDate,
+            onChanged: (d) => setState(() {
+              _inv.issueDate = d;
+              if (_selectedPreset.days != null) _inv.dueDate = d.add(Duration(days: _selectedPreset.days!));
+            }),
+          )),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: DateField(
+            label: 'Due date',
+            value: _inv.dueDate,
+            onChanged: (d) => setState(() {
+              _inv.dueDate = d;
+              _selectedPreset = _PaymentTermPreset.forDays(d.difference(_inv.issueDate).inDays);
+            }),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('Terms', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.muted)),
+          for (final preset in _PaymentTermPreset.values)
+            ChoiceChip(
+              label: Text(preset.label,
+                  style: TextStyle(fontSize: 11.5, fontWeight: _selectedPreset == preset ? FontWeight.w600 : FontWeight.w500)),
+              selected: _selectedPreset == preset,
+              onSelected: (val) {
+                if (val) _applyPaymentTermPreset(preset);
+              },
+              selectedColor: AppTheme.primary.withValues(alpha: 0.12),
+              labelStyle: TextStyle(color: _selectedPreset == preset ? AppTheme.primary : AppTheme.text),
+              visualDensity: VisualDensity.compact,
+            ),
+        ],
+      ),
+    ]);
+  }
+
+  // Optional lines (retention, discount, shipping, ...) appear only once the user adds them, so the common invoice stays short.
+  static const Map<String, String> _extraLabels = {
+    'retention': 'Retention',
+    'discount': 'Discount',
+    'shipping': 'Shipping',
+    'adjustment': 'Adjustment',
+    'roundOff': 'Round off',
+  };
+
+  void _syncExtras() {
+    if (_inv.retentionPercent > 0) _extras.add('retention');
+    if (_inv.discountValue > 0) _extras.add('discount');
+    if (_inv.shippingCharges > 0) _extras.add('shipping');
+    if (_inv.adjustment != 0) _extras.add('adjustment');
+    if (_inv.roundOff != 0) _extras.add('roundOff');
+  }
+
+  void _addExtra(String key) {
+    if (key == 'retention') {
+      final preset = _org == null ? 0.0 : InvoiceDefaults.fromOrganization(_org!).retentionPercent;
+      _onRetentionChanged(preset > 0 ? preset : 5);
+    }
+    setState(() => _extras.add(key));
+  }
+
+  void _removeExtra(String key) {
+    switch (key) {
+      case 'retention':
+        _onRetentionChanged(0);
+      case 'discount':
+        _inv.discountValue = 0;
+        _discount.text = '0';
+      case 'shipping':
+        _inv.shippingCharges = 0;
+        _shipping.text = '0';
+      case 'adjustment':
+        _inv.adjustment = 0;
+        _adjustment.text = '0';
+      case 'roundOff':
+        _inv.roundOff = 0;
+        _roundOff.text = '0';
+    }
+    setState(() {
+      _extras.remove(key);
+      _recalculate();
+    });
+  }
+
+  Widget _extraEditor(String key) {
+    final label = _extraLabels[key]!;
+    final Widget body = switch (key) {
+      'retention' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Wrap(spacing: 6, children: [
+            for (final rate in const [5.0, 10.0, 15.0])
+              ChoiceChip(
+                label: Text('${rate.toStringAsFixed(0)}%',
+                    style: TextStyle(fontSize: 11.5, fontWeight: (_inv.retentionPercent - rate).abs() < 0.01 ? FontWeight.w700 : FontWeight.w500)),
+                selected: (_inv.retentionPercent - rate).abs() < 0.01,
+                onSelected: (val) {
+                  if (val) _onRetentionChanged(rate);
+                },
+                selectedColor: AppTheme.primary.withValues(alpha: 0.12),
+                labelStyle: TextStyle(color: (_inv.retentionPercent - rate).abs() < 0.01 ? AppTheme.primary : AppTheme.text),
+                visualDensity: VisualDensity.compact,
+              ),
+          ]),
+          const SizedBox(height: 8),
+          DateField(
+            label: 'Release date',
+            value: _inv.retentionReleaseDate ?? DateTime.now().add(const Duration(days: 365)),
+            onChanged: (d) => setState(() => _inv.retentionReleaseDate = d),
+          ),
+        ]),
+      'discount' => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 2,
+            child: TField(
+              label: 'Discount',
+              controller: _discount,
+              keyboard: TextInputType.number,
+              onChanged: (v) => setState(() {
+                _inv.discountValue = double.tryParse(v) ?? 0;
+                _recalculate();
+              }),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: AppDropdownField<bool>(
+              label: 'Type',
+              value: _inv.discountIsPercent,
+              items: [
+                const DropdownMenuItem(value: true, child: Text('%')),
+                DropdownMenuItem(value: false, child: Text(_effectiveCurrency)),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _inv.discountIsPercent = v;
+                  _recalculate();
+                });
+              },
+            ),
+          ),
+        ]),
+      'shipping' => TField(
+          label: 'Shipping charges',
+          controller: _shipping,
+          keyboard: TextInputType.number,
+          onChanged: (v) => setState(() {
+            _inv.shippingCharges = double.tryParse(v) ?? 0;
+            _recalculate();
+          }),
+        ),
+      'adjustment' => TField(
+          label: 'Adjustment (+/-)',
+          controller: _adjustment,
+          keyboard: const TextInputType.numberWithOptions(signed: true, decimal: true),
+          onChanged: (v) => setState(() {
+            _inv.adjustment = double.tryParse(v) ?? 0;
+            _recalculate();
+          }),
+        ),
+      _ => TField(
+          label: 'Round off (+/-)',
+          controller: _roundOff,
+          keyboard: const TextInputType.numberWithOptions(signed: true, decimal: true),
+          onChanged: (v) => setState(() {
+            _inv.roundOff = double.tryParse(v) ?? 0;
+            _recalculate();
+          }),
+        ),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(
-            child: _lockable(DateField(
-              label: 'Issue date',
-              value: _inv.issueDate,
-              onChanged: (d) => setState(() {
-                _inv.issueDate = d;
-                if (_selectedPreset.days != null) _inv.dueDate = d.add(Duration(days: _selectedPreset.days!));
-              }),
-            )),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: DateField(
-              label: 'Due date',
-              value: _inv.dueDate,
-              onChanged: (d) => setState(() {
-                _inv.dueDate = d;
-                _selectedPreset = _PaymentTermPreset.forDays(d.difference(_inv.issueDate).inDays);
-              }),
+          _sectionLabel(label),
+          const Spacer(),
+          InkWell(
+            onTap: () => _removeExtra(key),
+            borderRadius: BorderRadius.circular(12),
+            child: Tooltip(
+              message: 'Remove ${label.toLowerCase()}',
+              child: Padding(padding: const EdgeInsets.all(2), child: Icon(Icons.close, size: 16, color: AppTheme.muted)),
             ),
           ),
         ]),
-        const SizedBox(height: 10),
-        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-          Text('Terms:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.muted)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: _PaymentTermPreset.values.map((preset) {
-                  final isSelected = _selectedPreset == preset;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(preset.label,
-                          style: TextStyle(fontSize: 11.5, fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500)),
-                      selected: isSelected,
-                      onSelected: (val) {
-                        if (val) _applyPaymentTermPreset(preset);
-                      },
-                      selectedColor: AppTheme.primary.withValues(alpha: 0.12),
-                      labelStyle: TextStyle(color: isSelected ? AppTheme.primary : AppTheme.text),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-          ),
-        ]),
-        const SizedBox(height: 12),
-        TField(label: 'Payment terms', controller: _paymentTerms, lines: 2, onChanged: (v) => _inv.paymentTerms = v),
-        const SizedBox(height: 12),
-        _lockable(_taxField()),
-        const SizedBox(height: 12),
-        TField(label: 'Notes for the client', controller: _notes, lines: 2, onChanged: (v) => _inv.notes = v),
+        const SizedBox(height: 6),
+        body,
       ]),
     );
   }
 
-  Widget _retentionBlock() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        const Text('Retention withholding:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-        const Spacer(),
-        Wrap(
-          spacing: 6,
-          children: [0.0, 5.0, 10.0, 15.0].map((rate) {
-            final selected = (_inv.retentionPercent - rate).abs() < 0.01;
-            return ChoiceChip(
-              label: Text(rate == 0 ? 'None' : '${rate.toStringAsFixed(0)}%',
-                  style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
-              selected: selected,
-              onSelected: (val) {
-                if (val) _onRetentionChanged(rate);
-              },
-              selectedColor: AppTheme.primary.withValues(alpha: 0.12),
-              labelStyle: TextStyle(color: selected ? AppTheme.primary : AppTheme.text),
+  Widget _extrasSection() {
+    final inactive = [for (final key in _extraLabels.keys) if (!_extras.contains(key)) key];
+    return _lockable(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final key in _extraLabels.keys)
+        if (_extras.contains(key)) _extraEditor(key),
+      if (inactive.isNotEmpty)
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          for (final key in inactive)
+            ActionChip(
+              avatar: Icon(Icons.add, size: 14, color: AppTheme.muted),
+              label: Text('Add ${_extraLabels[key]!.toLowerCase()}', style: const TextStyle(fontSize: 11.5)),
               visualDensity: VisualDensity.compact,
-            );
-          }).toList(),
-        ),
-      ]),
-      if (_inv.retentionPercent > 0) ...[
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFF8B5CF6).withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.2)),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text('Progress payment (${(100 - _inv.retentionPercent).toStringAsFixed(0)}%)',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-              Text(Formatters.currency(_inv.total - _inv.retentionAmount, currency: _effectiveCurrency),
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AppTheme.success)),
-            ]),
-            const SizedBox(height: 4),
-            Text('Due ${DateFormat.yMMMd().format(_inv.dueDate)}', style: TextStyle(fontSize: 11, color: AppTheme.muted)),
-            const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Divider(height: 1)),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text('Retention held (${_inv.retentionPercent.toStringAsFixed(0)}%)',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: Color(0xFF8B5CF6))),
-              Text(Formatters.currency(_inv.retentionAmount, currency: _effectiveCurrency),
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF8B5CF6))),
-            ]),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        DateField(
-          label: 'Retention release date',
-          value: _inv.retentionReleaseDate ?? DateTime.now().add(const Duration(days: 365)),
-          onChanged: (d) => setState(() => _inv.retentionReleaseDate = d),
-        ),
-      ],
-    ]);
-  }
-
-  Widget _adjustmentsBlock() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(
-          flex: 2,
-          child: TField(
-            label: 'Discount',
-            controller: _discount,
-            keyboard: TextInputType.number,
-            onChanged: (v) => setState(() {
-              _inv.discountValue = double.tryParse(v) ?? 0;
-              _recalculate();
-            }),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: AppDropdownField<bool>(
-            label: 'Type',
-            value: _inv.discountIsPercent,
-            items: [
-              const DropdownMenuItem(value: true, child: Text('%')),
-              DropdownMenuItem(value: false, child: Text(_effectiveCurrency)),
-            ],
-            onChanged: (v) {
-              if (v == null) return;
-              setState(() {
-                _inv.discountIsPercent = v;
-                _recalculate();
-              });
-            },
-          ),
-        ),
-      ]),
-      const SizedBox(height: 12),
-      TField(
-        label: 'Shipping charges',
-        controller: _shipping,
-        keyboard: TextInputType.number,
-        onChanged: (v) => setState(() {
-          _inv.shippingCharges = double.tryParse(v) ?? 0;
-          _recalculate();
-        }),
-      ),
-      const SizedBox(height: 12),
-      Row(children: [
-        Expanded(
-          child: TField(
-            label: 'Adjustment (+/-)',
-            controller: _adjustment,
-            keyboard: const TextInputType.numberWithOptions(signed: true, decimal: true),
-            onChanged: (v) => setState(() {
-              _inv.adjustment = double.tryParse(v) ?? 0;
-              _recalculate();
-            }),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: TField(
-            label: 'Round off (+/-)',
-            controller: _roundOff,
-            keyboard: const TextInputType.numberWithOptions(signed: true, decimal: true),
-            onChanged: (v) => setState(() {
-              _inv.roundOff = double.tryParse(v) ?? 0;
-              _recalculate();
-            }),
-          ),
-        ),
-      ]),
-    ]);
-  }
-
-  Widget _moreOptionsCard() {
-    return SectionCard(
-      title: 'More options',
-      icon: Icons.tune_outlined,
-      subtitle: 'Retention, discount, shipping and adjustments',
-      // ExpansionTile paints on the nearest Material; the card's coloured box would hide (and assert about) its ink.
-      child: _lockable(Material(
-        type: MaterialType.transparency,
-        child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          key: ValueKey('more-options-$_defaultsVersion'),
-          initiallyExpanded: _hasAdvancedValues,
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: EdgeInsets.zero,
-          title: Text(
-            _hasAdvancedValues ? 'Options in use' : 'Retention, discount, shipping, adjustments (optional)',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: _hasAdvancedValues ? AppTheme.primary : AppTheme.muted,
+              onPressed: () => _addExtra(key),
             ),
-          ),
-          children: [
-            const SizedBox(height: 8),
-            _retentionBlock(),
-            const SizedBox(height: 16),
-            _adjustmentsBlock(),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ))),
+        ]),
+    ]));
+  }
+
+  /// Everything that sets the invoice's terms and money, in one column beside the items: number, dates, tax, extras, totals.
+  Widget _summaryPanel() {
+    return _surface(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _numberField(),
+        const SizedBox(height: 12),
+        _datesBlock(),
+        const SizedBox(height: 12),
+        _lockable(_taxField()),
+        const SizedBox(height: 12),
+        const Divider(height: 1),
+        const SizedBox(height: 12),
+        _extrasSection(),
+        const SizedBox(height: 4),
+        _totalsCard(),
+        const SizedBox(height: 12),
+        TField(label: 'Payment terms', controller: _paymentTerms, lines: 2, onChanged: (v) => _inv.paymentTerms = v),
+      ]),
     );
   }
 
@@ -1195,65 +1237,77 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       bottomNavigationBar: isWide
           ? null
           : DocumentActionBar(leading: totalText, actions: buttons),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, isWide ? 20 : AppMobile.scrollBottomClearance),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_moneyLocked) _lockedBanner(),
-                if (!isWide && !_isNew && auth.isAdmin) ...[
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: StatusDropdown(
-                      value: _status,
-                      statuses: _statusDropdownOptions,
-                      onChanged: (_busy || !_canChangeStatus) ? null : _changeStatus,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpace.sm),
-                ],
-                _numberField(),
-                const SizedBox(height: 16),
-                _lockable(_clientCard()),
-                const SizedBox(height: 16),
-                _lockable(LineItemsSection(
-                  currencySymbol: _effectiveCurrency,
-                  isCustomTable: _inv.isCustomTable,
-                  standardTableLabel: _inv.tableLabel,
-                  onStandardTableLabelChanged: (val) => setState(() => _inv.tableLabel = val),
-                  onModeChanged: (val) => setState(() {
-                    _inv.isCustomTable = val;
-                    if (val) _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true);
-                  }),
-                  getAllTables: () => [
-                    _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true),
-                    ...?_inv.additionalTables,
-                  ],
-                  onTablesChanged: (list) => setState(() {
-                    _inv.customTable = list.first;
-                    _inv.additionalTables = list.length > 1 ? list.sublist(1) : null;
-                  }),
-                  items: _inv.items,
-                  onChanged: () => setState(() {}),
-                )),
-                const SizedBox(height: 16),
-                _termsCard(),
-                const SizedBox(height: 16),
-                _moreOptionsCard(),
-                const SizedBox(height: 16),
-                _totalsCard(),
-                if (_storageKey != null) ...[
-                  const SizedBox(height: 16),
-                  _StorageInfo(storageKey: _storageKey!),
-                ],
-              ],
+      body: LayoutBuilder(builder: (context, constraints) {
+        // Wide: the work (client, items, notes) on the left, the terms and money in a fixed panel on the right.
+        final twoPane = constraints.maxWidth >= 1000;
+        final main = <Widget>[
+          if (_moneyLocked) _lockedBanner(),
+          if (!isWide && !_isNew && auth.isAdmin) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: StatusDropdown(
+                value: _status,
+                statuses: _statusDropdownOptions,
+                onChanged: (_busy || !_canChangeStatus) ? null : _changeStatus,
+              ),
             ),
-          ),
-        ),
-      ),
+            const SizedBox(height: AppSpace.sm),
+          ],
+          _lockable(_clientCard()),
+          const SizedBox(height: 14),
+          _lockable(LineItemsSection(
+            currencySymbol: _effectiveCurrency,
+            isCustomTable: _inv.isCustomTable,
+            standardTableLabel: _inv.tableLabel,
+            onStandardTableLabelChanged: (val) => setState(() => _inv.tableLabel = val),
+            onModeChanged: (val) => setState(() {
+              _inv.isCustomTable = val;
+              if (val) _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true);
+            }),
+            getAllTables: () => [
+              _inv.customTable ??= CustomTable.defaultTable(boxedTotal: true),
+              ...?_inv.additionalTables,
+            ],
+            onTablesChanged: (list) => setState(() {
+              _inv.customTable = list.first;
+              _inv.additionalTables = list.length > 1 ? list.sublist(1) : null;
+            }),
+            items: _inv.items,
+            onChanged: () => setState(() {}),
+          )),
+          const SizedBox(height: 14),
+          _notesCard(),
+          if (_storageKey != null) ...[
+            const SizedBox(height: 14),
+            _StorageInfo(storageKey: _storageKey!),
+          ],
+        ];
+        if (twoPane) {
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 20, 12, 28),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: main),
+              ),
+            ),
+            SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 20, 24, 28),
+                child: _summaryPanel(),
+              ),
+            ),
+          ]);
+        }
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, isWide ? 24 : AppMobile.scrollBottomClearance),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ...main,
+            const SizedBox(height: 14),
+            _summaryPanel(),
+          ]),
+        );
+      }),
     );
   }
 
@@ -1263,14 +1317,19 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
-              color: color ?? (isBold ? AppTheme.text : AppTheme.muted),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
+                color: color ?? (isBold ? AppTheme.text : AppTheme.muted),
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Text(
             value,
             style: TextStyle(
