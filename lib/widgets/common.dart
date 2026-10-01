@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
+import 'sheet_cells.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../screens/line_item_edit_screen.dart';
@@ -1958,6 +1959,9 @@ class LineItemsSection extends StatelessWidget {
   final ValueChanged<List<CustomTable>> onTablesChanged;
   final List<LineItem> items;
   final VoidCallback onChanged;
+  // Called instead of [onChanged] when a cell of the desktop custom table is edited. A caller that only needs to refresh
+  // its totals can pass something much cheaper than rebuilding the whole screen; if null, [onChanged] is used.
+  final VoidCallback? onCellsChanged;
   final String currencySymbol;
   final String? standardTableLabel;
   final ValueChanged<String>? onStandardTableLabelChanged;
@@ -1970,6 +1974,7 @@ class LineItemsSection extends StatelessWidget {
     required this.onTablesChanged,
     required this.items,
     required this.onChanged,
+    this.onCellsChanged,
     this.currencySymbol = '₹',
     this.standardTableLabel,
     this.onStandardTableLabelChanged,
@@ -2042,6 +2047,7 @@ class LineItemsSection extends StatelessWidget {
                     tables: tables,
                     currencySymbol: currencySymbol,
                     onChanged: onChanged,
+                    onCellsChanged: onCellsChanged,
                     onTablesChanged: onTablesChanged,
                   );
                 }
@@ -2856,12 +2862,14 @@ class _WebCustomTablesView extends StatelessWidget {
   final List<CustomTable> tables;
   final String currencySymbol;
   final VoidCallback onChanged;
+  final VoidCallback? onCellsChanged;
   final ValueChanged<List<CustomTable>> onTablesChanged;
 
   const _WebCustomTablesView({
     required this.tables,
     required this.currencySymbol,
     required this.onChanged,
+    this.onCellsChanged,
     required this.onTablesChanged,
   });
 
@@ -2877,6 +2885,7 @@ class _WebCustomTablesView extends StatelessWidget {
             tableIndex: tIdx + 1,
             currencySymbol: currencySymbol,
             onChanged: onChanged,
+            onCellsChanged: onCellsChanged,
             onRemoveTable: tables.length > 1
                 ? () => onTablesChanged([...tables]..removeAt(tIdx))
                 : null,
@@ -2922,6 +2931,7 @@ class _WebCustomTableCard extends StatefulWidget {
   final int tableIndex;
   final String currencySymbol;
   final VoidCallback onChanged;
+  final VoidCallback? onCellsChanged;
   final VoidCallback? onRemoveTable;
 
   const _WebCustomTableCard({
@@ -2929,6 +2939,7 @@ class _WebCustomTableCard extends StatefulWidget {
     required this.tableIndex,
     required this.currencySymbol,
     required this.onChanged,
+    this.onCellsChanged,
     this.onRemoveTable,
   });
 
@@ -2959,17 +2970,59 @@ class _WebCustomTableCard extends StatefulWidget {
 
 class _WebCustomTableCardState extends State<_WebCustomTableCard> {
   late final TextEditingController _titleController;
-  static const double _actionColWidth = 84.0;
+  static const double _actionColWidth = 110.0;
+  // Past this many rows the body is built lazily inside a scroll area instead of all at once.
+  static const int _virtualizeAfterRows = 30;
+  // Bumped on every cell edit so only the subtotal in the footer repaints, not the whole table.
+  final ValueNotifier<int> _edits = ValueNotifier<int>(0);
+  late final SheetController _sheet = SheetController(widget.table);
+  final ScrollController _bodyScroll = ScrollController();
+
+  void _cellEdited() {
+    _edits.value++;
+    (widget.onCellsChanged ?? widget.onChanged)();
+  }
+
+  double _viewportHeight(BuildContext context) => (MediaQuery.sizeOf(context).height * 0.65).clamp(360.0, 900.0);
+
+  Widget _rowAt(int rIdx, List<double> colWidths, double totalColsWidth) => _WebCustomTableRow(
+        key: ObjectKey(widget.table.rows[rIdx]),
+        rowIndex: rIdx,
+        table: widget.table,
+        colWidths: colWidths,
+        totalColsWidth: totalColsWidth,
+        actionColWidth: _actionColWidth,
+        currencySymbol: widget.currencySymbol,
+        onChanged: _cellEdited,
+        onDelete: () => _deleteRow(rIdx),
+        onConvertToHeaderRow: () => _convertToHeaderRow(rIdx),
+        onSplitHeaderRow: () => _splitHeaderRow(rIdx),
+        onToggleMergeLeft: (c) => _toggleMergeLeft(rIdx, c),
+        onToggleMergeTop: (c) => _toggleMergeTop(rIdx, c),
+        sheet: _sheet,
+        onInsertAbove: () => _insertRow(rIdx),
+        onInsertBelow: () => _insertRow(rIdx + 1),
+        onDuplicate: () => _duplicateRow(rIdx),
+        onMoveUp: () => _moveRow(rIdx, -1),
+        onMoveDown: () => _moveRow(rIdx, 1),
+      );
 
   @override
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.table.label ?? '');
+    _sheet.addRow = _addRowFromKeyboard;
+    _sheet.structureChanged = () {
+      setState(() {});
+      _edits.value++;
+      widget.onChanged();
+    };
   }
 
   @override
   void didUpdateWidget(covariant _WebCustomTableCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _sheet.table = widget.table;
     if (widget.table.label != _titleController.text) {
       _titleController.text = widget.table.label ?? '';
     }
@@ -2978,6 +3031,9 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
   @override
   void dispose() {
     _titleController.dispose();
+    _edits.dispose();
+    _sheet.dispose();
+    _bodyScroll.dispose();
     super.dispose();
   }
 
@@ -3027,6 +3083,46 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
     widget.onChanged();
   }
 
+  // Enter / Tab on the last cell: add a row and keep typing. A long (scrolling) table jumps to its end so the new row is built.
+  void _addRowFromKeyboard() {
+    _addRow();
+    if (widget.table.rows.length > _virtualizeAfterRows) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_bodyScroll.hasClients) _bodyScroll.jumpTo(_bodyScroll.position.maxScrollExtent);
+      });
+    }
+  }
+
+  void _insertRow(int at) {
+    _sheet.deactivate();
+    setState(() {
+      widget.table.rows.insert(at.clamp(0, widget.table.rows.length), List.filled(widget.table.headers.length, ''));
+    });
+    widget.onChanged();
+  }
+
+  void _duplicateRow(int index) {
+    _sheet.deactivate();
+    setState(() {
+      // A copy of a cell that was merged into the row above ("^^") would point at the wrong row, so it becomes empty.
+      final copy = [for (final v in widget.table.rows[index]) v == '^^' ? '' : v];
+      widget.table.rows.insert(index + 1, copy);
+    });
+    widget.onChanged();
+  }
+
+  void _moveRow(int index, int delta) {
+    final target = index + delta;
+    if (target < 0 || target >= widget.table.rows.length) return;
+    _sheet.deactivate();
+    setState(() {
+      final rows = widget.table.rows;
+      final moved = rows.removeAt(index);
+      rows.insert(target, moved);
+    });
+    widget.onChanged();
+  }
+
   void _addHeaderRow() {
     setState(() {
       widget.table.addHeaderRow();
@@ -3035,6 +3131,7 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
   }
 
   void _deleteRow(int rIdx) {
+    _sheet.deactivate();
     setState(() {
       widget.table.rows.removeAt(rIdx);
     });
@@ -3042,6 +3139,7 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
   }
 
   void _convertToHeaderRow(int rIdx) {
+    _sheet.deactivate();
     setState(() {
       widget.table.convertToHeaderRow(rIdx);
     });
@@ -3307,23 +3405,19 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                             ),
                           ),
                         )
-                      else
-                        for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++)
-                          _WebCustomTableRow(
-                            key: ObjectKey(widget.table.rows[rIdx]),
-                            rowIndex: rIdx,
-                            table: widget.table,
-                            colWidths: colWidths,
-                            totalColsWidth: totalColsWidth,
-                            actionColWidth: _actionColWidth,
-                            currencySymbol: widget.currencySymbol,
-                            onChanged: widget.onChanged,
-                            onDelete: () => _deleteRow(rIdx),
-                            onConvertToHeaderRow: () => _convertToHeaderRow(rIdx),
-                            onSplitHeaderRow: () => _splitHeaderRow(rIdx),
-                            onToggleMergeLeft: (c) => _toggleMergeLeft(rIdx, c),
-                            onToggleMergeTop: (c) => _toggleMergeTop(rIdx, c),
+                      else if (widget.table.rows.length > _virtualizeAfterRows)
+                        // A big table: only the rows near the visible part are built, so typing and scrolling stay fast.
+                        SizedBox(
+                          height: _viewportHeight(context),
+                          child: ListView.builder(
+                            controller: _bodyScroll,
+                            itemCount: widget.table.rows.length,
+                            addAutomaticKeepAlives: false,
+                            itemBuilder: (context, rIdx) => _rowAt(rIdx, colWidths, totalColsWidth),
                           ),
+                        )
+                      else
+                        for (int rIdx = 0; rIdx < widget.table.rows.length; rIdx++) _rowAt(rIdx, colWidths, totalColsWidth),
                     ],
                   ),
                 ),
@@ -3365,13 +3459,16 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text('Table Subtotal: ', style: TextStyle(fontSize: 12.5, color: AppTheme.muted, fontWeight: FontWeight.w500)),
-                    Text(
-                      numFmt.format(widget.table.subtotal),
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.accent,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    ValueListenableBuilder<int>(
+                      valueListenable: _edits,
+                      builder: (context, _, __) => Text(
+                        numFmt.format(widget.table.subtotal),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.accent,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ],
@@ -3420,6 +3517,12 @@ class _WebCustomTableRow extends StatefulWidget {
   final VoidCallback onSplitHeaderRow;
   final void Function(int colIdx) onToggleMergeLeft;
   final void Function(int colIdx) onToggleMergeTop;
+  final SheetController sheet;
+  final VoidCallback onInsertAbove;
+  final VoidCallback onInsertBelow;
+  final VoidCallback onDuplicate;
+  final VoidCallback onMoveUp;
+  final VoidCallback onMoveDown;
 
   const _WebCustomTableRow({
     super.key,
@@ -3435,6 +3538,12 @@ class _WebCustomTableRow extends StatefulWidget {
     required this.onSplitHeaderRow,
     required this.onToggleMergeLeft,
     required this.onToggleMergeTop,
+    required this.sheet,
+    required this.onInsertAbove,
+    required this.onInsertBelow,
+    required this.onDuplicate,
+    required this.onMoveUp,
+    required this.onMoveDown,
   });
 
   @override
@@ -3442,53 +3551,28 @@ class _WebCustomTableRow extends StatefulWidget {
 }
 
 class _WebCustomTableRowState extends State<_WebCustomTableRow> {
-  late final List<TextEditingController> _controllers;
+  // Only a write-up (header) line keeps a text controller. Ordinary cells are edited through the sheet, one at a time.
+  TextEditingController? _header;
   int? _hoveredCol;
 
-  @override
-  void initState() {
-    super.initState();
-    _controllers = List.generate(
-      widget.table.headers.length,
-      (cIdx) {
-        final (startR, _) = widget.table.verticalMergeSpan(widget.rowIndex, cIdx);
-        final (startC, _) = widget.table.horizontalMergeSpan(startR, cIdx);
-        final rawVal = (startR < widget.table.rows.length && startC < widget.table.rows[startR].length)
-            ? widget.table.rows[startR][startC]
-            : '';
-        final val = (rawVal == '<<' || rawVal == '^^') ? '' : rawVal;
-        return TextEditingController(text: val);
-      },
-    );
+  String _headerValue() {
+    final line = widget.table.rows[widget.rowIndex];
+    final raw = line.isNotEmpty ? line[0] : '';
+    return (raw == '<<' || raw == '^^') ? '' : raw;
   }
+
+  TextEditingController get _headerController => _header ??= TextEditingController(text: _headerValue());
 
   @override
   void didUpdateWidget(covariant _WebCustomTableRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    while (_controllers.length < widget.table.headers.length) {
-      _controllers.add(TextEditingController());
-    }
-    while (_controllers.length > widget.table.headers.length) {
-      _controllers.removeLast().dispose();
-    }
-    for (int i = 0; i < widget.table.headers.length; i++) {
-      final (startR, _) = widget.table.verticalMergeSpan(widget.rowIndex, i);
-      final (startC, _) = widget.table.horizontalMergeSpan(startR, i);
-      final rawVal = (startR < widget.table.rows.length && startC < widget.table.rows[startR].length)
-          ? widget.table.rows[startR][startC]
-          : '';
-      final val = (rawVal == '<<' || rawVal == '^^') ? '' : rawVal;
-      if (i < _controllers.length && _controllers[i].text != val) {
-        _controllers[i].text = val;
-      }
-    }
+    final h = _header;
+    if (h != null && h.text != _headerValue()) h.text = _headerValue();
   }
 
   @override
   void dispose() {
-    for (final c in _controllers) {
-      c.dispose();
-    }
+    _header?.dispose();
     super.dispose();
   }
 
@@ -3532,7 +3616,7 @@ class _WebCustomTableRowState extends State<_WebCustomTableRow> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextField(
-                        controller: _controllers.isNotEmpty ? _controllers[0] : null,
+                        controller: _headerController,
                         maxLines: null,
                         minLines: 1,
                         keyboardType: TextInputType.multiline,
@@ -3685,35 +3769,18 @@ class _WebCustomTableRowState extends State<_WebCustomTableRow> {
                                 ),
                               ),
                             )
-                          : Align(
+                          : SheetCell(
+                              sheet: widget.sheet,
+                              row: widget.rowIndex,
+                              col: col,
+                              dataRow: startRow,
+                              textAlign: textAlign,
                               alignment: cellAlignment,
-                              child: TextField(
-                                controller: col < _controllers.length ? _controllers[col] : null,
-                                textAlign: textAlign,
-                                maxLines: null,
-                                minLines: 1,
-                                keyboardType: TextInputType.multiline,
-                                decoration: InputDecoration(
-                                  hintText: widget.table.headers[col],
-                                  hintStyle: TextStyle(fontSize: 12, color: AppTheme.muted.withValues(alpha: 0.45)),
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                                ),
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: AppTheme.text,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                                onChanged: (v) {
-                                  while (widget.table.rows[startRow].length <= col) {
-                                    widget.table.rows[startRow].add('');
-                                  }
-                                  widget.table.rows[startRow][col] = v;
-                                  setState(() {});
-                                  widget.onChanged();
-                                },
-                              ),
+                              hint: widget.table.headers[col],
+                              onEdited: () {
+                                setState(() {});
+                                widget.onChanged();
+                              },
                             )),
                 ),
                 if (isHovered && !isAutoAmt) ...[
@@ -3808,6 +3875,38 @@ class _WebCustomTableRowState extends State<_WebCustomTableRow> {
                     constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                     visualDensity: VisualDensity.compact,
                     onPressed: widget.onConvertToHeaderRow,
+                  ),
+                  SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: PopupMenuButton<String>(
+                      tooltip: 'Row options',
+                      padding: EdgeInsets.zero,
+                      iconSize: 16,
+                      icon: Icon(Icons.more_vert, size: 16, color: AppTheme.muted),
+                      constraints: const BoxConstraints(minWidth: 170),
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'above':
+                            widget.onInsertAbove();
+                          case 'below':
+                            widget.onInsertBelow();
+                          case 'duplicate':
+                            widget.onDuplicate();
+                          case 'up':
+                            widget.onMoveUp();
+                          case 'down':
+                            widget.onMoveDown();
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        const PopupMenuItem(value: 'above', child: Text('Insert row above')),
+                        const PopupMenuItem(value: 'below', child: Text('Insert row below')),
+                        const PopupMenuItem(value: 'duplicate', child: Text('Duplicate row')),
+                        PopupMenuItem(value: 'up', enabled: widget.rowIndex > 0, child: const Text('Move up')),
+                        PopupMenuItem(value: 'down', enabled: widget.rowIndex < widget.table.rows.length - 1, child: const Text('Move down')),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 2),
                   IconButton(

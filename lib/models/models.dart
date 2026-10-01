@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import '../utils/money.dart';
 
+// One shared pattern: building a RegExp per cell on every total made large tables slow.
+final RegExp _nonNumericChars = RegExp(r'[^0-9.-]');
+
 int? parseIntOrNull(dynamic value) {
   if (value == null) return null;
   if (value is int) return value;
@@ -198,7 +201,7 @@ class CustomTable {
     if (rowIndex < 0 || rowIndex >= rows.length) return 0;
     final row = rows[rowIndex];
     if (colIndex < 0 || colIndex >= row.length) return 0;
-    return double.tryParse(row[colIndex].replaceAll(RegExp(r'[^0-9.-]'), '')) ?? 0;
+    return double.tryParse(row[colIndex].replaceAll(_nonNumericChars, '')) ?? 0;
   }
 
   double computedAmountForRow(int rowIndex) {
@@ -924,6 +927,13 @@ class Document {
   double get tax => fromMinor(breakdown.tax, _exponent);
   double get computedTotal => fromMinor(breakdown.total, _exponent);
 
+  /// Extra labelled fields the user added to this document ("PO number: 4521"), stored in meta_json so no schema change is needed.
+  List<(String, String)> get customFieldPairs => [
+        for (final e in (metaJson['custom_fields'] as List? ?? const []))
+          if (e is Map && '${e['label'] ?? ''}'.trim().isNotEmpty && '${e['value'] ?? ''}'.trim().isNotEmpty)
+            ('${e['label']}'.trim(), '${e['value']}'.trim()),
+      ];
+
   String get clientDisplayName {
     final d = (metaJson['client_display_name'] as String?)?.trim() ?? '';
     return d.isNotEmpty ? d : clientName;
@@ -1088,6 +1098,101 @@ class Document {
       shippingCharges: (r['shipping_charges'] as num?)?.toDouble() ?? 0,
       adjustment: (r['adjustment'] as num?)?.toDouble() ?? 0,
       roundOff: (r['round_off'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  /// Everything the invoice form edits, as plain JSON, for the local draft kept on this device (see DraftStore).
+  Map<String, dynamic> toDraftJson() => {
+        'id': id,
+        'org_id': orgId,
+        'client_id': clientId,
+        'project_id': projectId,
+        'kind': kind,
+        'reference': reference,
+        'client_name': clientName,
+        'client_email': clientEmail,
+        'client_address': clientAddress,
+        'status': status.dbValue,
+        'issue_date': issueDate.toIso8601String(),
+        'due_date': dueDate?.toIso8601String(),
+        'notes': notes,
+        'tax_percent': taxPercent,
+        'items': [
+          for (final i in items)
+            {'description': i.description, 'quantity': i.quantity, 'unit_price': i.unitPrice, 'type': i.type.dbValue},
+        ],
+        'project': project,
+        'payment_terms': paymentTerms,
+        'bank_details': bankDetails,
+        'pdf_layout': pdfLayout,
+        'subject': subject,
+        'salutation': salutation,
+        'meta_json': metaJson,
+        'is_custom_table': isCustomTable,
+        'custom_table': customTable == null ? null : _tableToMap(customTable!),
+        'additional_tables': additionalTables?.map(_tableToMap).toList(),
+        'retention_percent': retentionPercent,
+        'retention_amount': retentionAmount,
+        'retention_release_date': retentionReleaseDate?.toIso8601String(),
+        'retention_status': retentionStatus,
+        'discount_value': discountValue,
+        'discount_is_percent': discountIsPercent,
+        'shipping_charges': shippingCharges,
+        'adjustment': adjustment,
+        'round_off': roundOff,
+        'show_subtotal': showSubtotal,
+        'currency_code': currencyCode,
+        'storage_key': storageKey,
+      };
+
+  factory Document.fromDraftJson(Map<String, dynamic> j) {
+    double d(String key) => (j[key] as num?)?.toDouble() ?? 0;
+    return Document(
+      id: parseIntOrNull(j['id']),
+      orgId: parseIntOrNull(j['org_id']) ?? 0,
+      clientId: parseIntOrNull(j['client_id']),
+      projectId: parseIntOrNull(j['project_id']),
+      kind: (j['kind'] ?? 'invoice') as String,
+      reference: (j['reference'] ?? '') as String,
+      clientName: (j['client_name'] ?? '') as String,
+      clientEmail: (j['client_email'] ?? '') as String,
+      clientAddress: (j['client_address'] ?? '') as String,
+      status: DocumentStatus.fromDb(j['status'] as String?),
+      issueDate: DateTime.tryParse('${j['issue_date'] ?? ''}'),
+      dueDate: DateTime.tryParse('${j['due_date'] ?? ''}'),
+      notes: (j['notes'] ?? '') as String,
+      taxPercent: d('tax_percent'),
+      items: [
+        for (final i in (j['items'] as List? ?? const []))
+          LineItem(
+            description: ((i as Map)['description'] ?? '') as String,
+            quantity: (i['quantity'] as num?)?.toDouble() ?? 1,
+            unitPrice: (i['unit_price'] as num?)?.toDouble() ?? 0,
+            type: LineItemType.fromDb(i['type'] as String?),
+          ),
+      ],
+      storageKey: j['storage_key'] as String?,
+      project: (j['project'] ?? '') as String,
+      paymentTerms: (j['payment_terms'] ?? '') as String,
+      bankDetails: (j['bank_details'] ?? '') as String,
+      pdfLayout: (j['pdf_layout'] ?? 'letterhead') as String,
+      subject: (j['subject'] ?? '') as String,
+      salutation: (j['salutation'] ?? '') as String,
+      metaJson: Map<String, dynamic>.from((j['meta_json'] as Map?) ?? const {}),
+      isCustomTable: j['is_custom_table'] == true,
+      customTable: j['custom_table'] == null ? null : _tableFromMap(j['custom_table'] as Map),
+      additionalTables: (j['additional_tables'] as List?)?.map((e) => _tableFromMap(e as Map)).toList(),
+      retentionPercent: d('retention_percent'),
+      retentionAmount: d('retention_amount'),
+      retentionReleaseDate: DateTime.tryParse('${j['retention_release_date'] ?? ''}'),
+      retentionStatus: (j['retention_status'] ?? 'held') as String,
+      discountValue: d('discount_value'),
+      discountIsPercent: j['discount_is_percent'] != false,
+      shippingCharges: d('shipping_charges'),
+      adjustment: d('adjustment'),
+      roundOff: d('round_off'),
+      showSubtotal: j['show_subtotal'] != false,
+      currencyCode: (j['currency_code'] ?? '') as String,
     );
   }
 

@@ -214,4 +214,22 @@ void main() {
       expect(symbolForCode(null), '');
     });
   });
+
+  group('custom fields on a document', () {
+    test('are read from meta_json, trimmed, and incomplete rows are ignored', () {
+      final doc = Document(orgId: 1, kind: 'invoice', metaJson: {
+        'custom_fields': [
+          {'label': ' PO number ', 'value': ' 4521 '},
+          {'label': 'Site', 'value': ''},
+          {'label': '', 'value': 'orphan'},
+          'not a map',
+        ],
+      });
+      expect(doc.customFieldPairs, [('PO number', '4521')]);
+    });
+
+    test('a document with none has an empty list', () {
+      expect(Document(orgId: 1, kind: 'invoice').customFieldPairs, isEmpty);
+    });
+  });
 }

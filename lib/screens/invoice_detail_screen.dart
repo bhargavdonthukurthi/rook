@@ -97,6 +97,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         org,
         _doc.toInvoice(),
         subject: _doc.subject,
+        extraFields: _doc.customFieldPairs,
         showSubtotal: _doc.showSubtotal,
         pageFormat: format,
       );
@@ -534,6 +535,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                           _Field('Email', _doc.clientEmail),
                         if (_doc.clientAddress.isNotEmpty)
                           _Field('Address', _doc.clientAddress),
+                        if (_doc.subject.trim().isNotEmpty) _Field('Subject', _doc.subject),
+                        for (final (label, value) in _doc.customFieldPairs) _Field(label, value),
                       ],
                     ),
                   ),

@@ -1,15 +1,21 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../main.dart' show auth;
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/draft_store.dart';
 import '../services/formatters.dart';
 import '../services/pdf_service.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../utils/invoice_defaults.dart';
+import '../utils/money.dart';
 import '../widgets/common.dart';
 
 enum _PaymentTermPreset {
@@ -58,11 +64,25 @@ class InvoiceFormGateway {
   Future<DocumentTransitions> transitions(int id) => Database.getDocumentTransitions(id);
 
   /// Renders the invoice as a PDF and stores it against the document. Returns where it was stored.
-  Future<String?> storePdf(int id, Invoice invoice, {required String subject, required bool showSubtotal, required String currency}) async {
+  Future<String?> storePdf(int id, Invoice invoice,
+      {required String subject, required bool showSubtotal, required String currency, List<(String, String)> extraFields = const []}) async {
     final org = await Database.getOrganization() ?? Organization();
-    final bytes = await PdfService.invoice(org, invoice, subject: subject, showSubtotal: showSubtotal, currency: currency);
+    final bytes = await PdfService.invoice(org, invoice, subject: subject, extraFields: extraFields, showSubtotal: showSubtotal, currency: currency);
     final uploaded = await Database.uploadDocumentPdf(id, bytes, '${invoice.invoiceNumber}.pdf');
     return uploaded.storageKey;
+  }
+}
+
+/// One user-added field ("PO number" = "4521"): an editable label and value.
+class _CustomFieldRow {
+  final TextEditingController label;
+  final TextEditingController value;
+  _CustomFieldRow({String label = '', String value = ''})
+      : label = TextEditingController(text: label),
+        value = TextEditingController(text: value);
+  void dispose() {
+    label.dispose();
+    value.dispose();
   }
 }
 
@@ -75,7 +95,19 @@ class InvoiceFormScreen extends StatefulWidget {
   final Client? initialClient;
   final InvoiceFormPreload? preload;
   final InvoiceFormGateway gateway;
-  const InvoiceFormScreen({super.key, this.doc, this.initialClient, this.preload, this.gateway = const InvoiceFormGateway()});
+  // How often the form checks for unsaved changes and keeps a draft on this device.
+  final Duration autosaveInterval;
+  // True when this form was opened from a local draft: its content is not on the server yet.
+  final bool restoredFromDraft;
+  const InvoiceFormScreen({
+    super.key,
+    this.doc,
+    this.initialClient,
+    this.preload,
+    this.gateway = const InvoiceFormGateway(),
+    this.autosaveInterval = const Duration(seconds: 4),
+    this.restoredFromDraft = false,
+  });
 
   @override
   State<InvoiceFormScreen> createState() => _InvoiceFormScreenState();
@@ -105,6 +137,27 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   bool _defaultsApplied = false;
   // Optional lines (retention, discount, shipping, adjustment, round off) the invoice shows; others stay behind "Add ...".
   final Set<String> _extras = {};
+  // Optional details: a subject line and any number of labelled fields, added on demand like the optional lines.
+  late final TextEditingController _subject;
+  bool _showSubject = false;
+  final List<_CustomFieldRow> _fields = [];
+  final FocusNode _projectFocus = FocusNode();
+  // The money breakdown is computed once and reused for everything on screen; it is dropped whenever something changes.
+  MoneyBreakdown? _breakdownCache;
+  // Cell edits in a big table bump this so only the totals repaint, instead of rebuilding the whole form.
+  final ValueNotifier<int> _totalsRev = ValueNotifier<int>(0);
+
+  // Unsaved-work protection: once the user interacts, a draft of the form is kept on this device every few seconds and
+  // leaving with unsaved changes asks first. `_baseline` is what the server has (or the form held when editing began).
+  Timer? _autosaveTimer;
+  bool _touched = false;
+  String? _baseline;
+  String? _lastDraftSnapshot;
+  DraftEntry? _pendingDraft;
+  final ValueNotifier<String> _saveStatus = ValueNotifier<String>('');
+
+  MoneyBreakdown get _b => _breakdownCache ??= _inv.breakdown;
+  double _m(int minor) => fromMinor(minor, exponentForCurrency(_effectiveCurrency));
 
   List<Client> _clients = [];
   Client? _selectedClient;
@@ -161,9 +214,25 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     _project = TextEditingController(text: _inv.project);
     _paymentTerms = TextEditingController(text: initialTerms);
     _inv.paymentTerms = initialTerms;
+    _subject = TextEditingController(text: doc?.subject ?? '');
+    _showSubject = _subject.text.trim().isNotEmpty;
+    if (doc != null) {
+      for (final (label, value) in doc.customFieldPairs) {
+        _fields.add(_CustomFieldRow(label: label, value: value));
+      }
+    }
 
     if (widget.initialClient != null && doc == null) _pickClient(widget.initialClient);
     _syncExtras();
+
+    if (widget.restoredFromDraft) {
+      _touched = true;
+      _baseline = '';        // nothing of this is on the server yet, so it counts as unsaved from the start
+      _saveStatus.value = 'Restored from a draft on this device · not saved yet';
+    } else {
+      _loadPendingDraft();
+    }
+    _autosaveTimer = Timer.periodic(widget.autosaveInterval, (_) => _autosaveTick());
 
     final pre = widget.preload;
     if (pre != null) {
@@ -197,6 +266,14 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     _roundOff.dispose();
     _project.dispose();
     _paymentTerms.dispose();
+    _subject.dispose();
+    for (final f in _fields) {
+      f.dispose();
+    }
+    _projectFocus.dispose();
+    _totalsRev.dispose();
+    _autosaveTimer?.cancel();
+    _saveStatus.dispose();
     super.dispose();
   }
 
@@ -212,6 +289,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   /// Remembers the organization and, for a brand-new invoice, starts it from the organization's own defaults.
   void _useOrganization(Organization org) {
     _org = org;
+    if (_inv.currency.isEmpty) _inv.currency = org.currency;
     if (widget.doc != null || _defaultsApplied) return;
     _defaultsApplied = true;
     final d = InvoiceDefaults.fromOrganization(org);
@@ -321,13 +399,16 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   // ---------------------------------------------------------------- calculations
 
   void _recalculate() {
-    if (_inv.retentionPercent > 0) {
-      _inv.retentionAmount = _inv.total * (_inv.retentionPercent / 100);
-      _inv.balanceDue = _inv.total - _inv.retentionAmount;
-    } else {
-      _inv.retentionAmount = 0;
-      _inv.balanceDue = _inv.total;
-    }
+    _breakdownCache = null;
+    final b = _b;
+    _inv.retentionAmount = _m(b.retention);
+    _inv.balanceDue = _m(b.balance);
+  }
+
+  /// A cell of the custom table was edited: refresh the money, and only the money.
+  void _onCellsChanged() {
+    _recalculate();
+    _totalsRev.value++;
   }
 
   void _applyPaymentTermPreset(_PaymentTermPreset preset) {
@@ -357,7 +438,12 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 
   // ---------------------------------------------------------------- saving
 
-  Document _buildDoc() => Document(
+  Document _buildDoc() {
+    _breakdownCache = null;
+    return _buildDocument();
+  }
+
+  Document _buildDocument() => Document(
         id: _existingId,
         orgId: Session.requireOrgId(),
         clientId: _selectedClient?.id,
@@ -379,7 +465,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         paymentTerms: _paymentTerms.text.trim(),
         bankDetails: _inv.bankDetails,
         pdfLayout: _inv.pdfLayout,
-        subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+        subject: _subject.text.trim(),
         salutation: widget.doc?.salutation ?? (widget.doc?.metaJson['salutation'] as String? ?? ''),
         showSubtotal: widget.doc?.showSubtotal ?? true,
         metaJson: {
@@ -387,12 +473,13 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
           if (_selectedClient != null) 'client_display_name': _selectedClient!.displayName,
           'currency': _effectiveCurrency,
           'table_label': _inv.tableLabel,
+          'custom_fields': [for (final (label, value) in _pdfExtraFields) {'label': label, 'value': value}],
         },
         isCustomTable: _inv.isCustomTable,
         customTable: _inv.customTable,
         additionalTables: _inv.additionalTables,
         retentionPercent: _inv.retentionPercent,
-        retentionAmount: _inv.total * (_inv.retentionPercent / 100),
+        retentionAmount: _m(_b.retention),
         retentionReleaseDate: _inv.retentionReleaseDate,
         retentionStatus: _inv.retentionStatus,
         discountValue: _inv.discountValue,
@@ -402,6 +489,179 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         roundOff: _inv.roundOff,
         currencyCode: widget.doc?.currencyCode ?? '',
       );
+
+  // ---------------------------------------------------------------- local draft and unsaved-changes guard
+
+  String get _draftKey => DraftStore.keyFor(Session.orgId, _existingId);
+
+  String _clock(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  String _snapshot() {
+    _breakdownCache = null;
+    return jsonEncode(_buildDocument().toDraftJson());
+  }
+
+  bool get _hasUnsavedChanges => _touched && _snapshot() != _baseline;
+
+  /// Called on the first click or key press in the form: remember what the form held just before the user changed anything.
+  void _markTouched() {
+    if (_touched) return;
+    _baseline ??= _snapshot();
+    setState(() => _touched = true);
+  }
+
+  void _autosaveTick() {
+    if (!_touched || _busy || !mounted) return;
+    final snapshot = _snapshot();
+    if (snapshot == _baseline) {
+      if (_lastDraftSnapshot != null) {
+        _lastDraftSnapshot = null;
+        DraftStore.clear(_draftKey);           // the user undid their edits: nothing to keep
+      }
+      return;
+    }
+    if (snapshot == _lastDraftSnapshot) return;
+    _lastDraftSnapshot = snapshot;
+    DraftStore.save(
+      _draftKey,
+      _buildDocument().toDraftJson(),
+      baseUpdatedAt: _existingId == null ? null : widget.doc?.updatedAt.toUtc().toIso8601String(),
+    );
+    _saveStatus.value = 'Unsaved changes · kept on this device at ${_clock(DateTime.now())}';
+  }
+
+  Future<void> _loadPendingDraft() async {
+    final entry = await DraftStore.load(_draftKey);
+    if (entry != null && mounted) setState(() => _pendingDraft = entry);
+  }
+
+  void _restoreDraft() {
+    final entry = _pendingDraft;
+    if (entry == null) return;
+    final restored = Document.fromDraftJson(entry.doc);
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InvoiceFormScreen(
+          doc: restored,
+          gateway: widget.gateway,
+          preload: widget.preload,
+          autosaveInterval: widget.autosaveInterval,
+          restoredFromDraft: true,
+        ),
+        fullscreenDialog: true,
+      ),
+    );
+  }
+
+  Future<void> _discardDraft() async {
+    await DraftStore.clear(_draftKey);
+    if (mounted) setState(() => _pendingDraft = null);
+  }
+
+  /// Back arrow, browser back and the system back gesture all come here.
+  Future<void> _leave() async {
+    if (!_hasUnsavedChanges) {
+      Navigator.pop(context, _didSave);
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Leave with unsaved changes?'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: const Text('These changes are not saved to your account yet. Save them now, or discard them. '
+              'Until then a copy is kept on this device.'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'stay'), child: const Text('Keep editing')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'discard'),
+            child: Text('Discard changes', style: TextStyle(color: AppTheme.danger)),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: Text(_preIssue ? 'Save draft' : 'Save changes')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'discard') {
+      await DraftStore.clear(_draftKey);
+      if (mounted) Navigator.pop(context, _didSave);
+    } else if (choice == 'save') {
+      if (_preIssue) {
+        await _save();
+      } else {
+        await _saveChanges(close: false);
+      }
+      if (mounted && !_hasUnsavedChanges) Navigator.pop(context, true);
+    }
+  }
+
+  /// Ctrl+S (or Cmd+S): save without leaving the form.
+  void _shortcutSave() {
+    if (_busy) return;
+    _preIssue ? _save() : _saveChanges(close: false);
+  }
+
+  Widget _guarded(Widget child) {
+    return PopScope(
+      canPop: !_touched,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _shortcutSave,
+          const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _shortcutSave,
+        },
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: (node, event) {
+            _markTouched();
+            return KeyEventResult.ignored;
+          },
+          child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => _markTouched(), child: child),
+        ),
+      ),
+    );
+  }
+
+  Widget _restoreBanner() {
+    final entry = _pendingDraft!;
+    final changedSince = _existingId != null &&
+        entry.baseUpdatedAt != null &&
+        entry.baseUpdatedAt != widget.doc?.updatedAt.toUtc().toIso8601String();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppTheme.warningSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
+      ),
+      child: Row(children: [
+        Icon(Icons.restore, size: 20, color: AppTheme.warning),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'You have unsaved changes from ${_clock(entry.savedAt)} on this device.'
+            '${changedSince ? ' This invoice has been changed since then, so restoring will replace those newer changes.' : ''}',
+            style: TextStyle(fontSize: 13, color: AppTheme.text),
+          ),
+        ),
+        const SizedBox(width: 10),
+        TextButton(onPressed: _discardDraft, child: const Text('Discard')),
+        FilledButton(onPressed: _restoreDraft, child: const Text('Restore')),
+      ]),
+    );
+  }
+
+  /// The labelled fields to print and save: only rows that have both a label and a value.
+  List<(String, String)> get _pdfExtraFields => [
+        for (final f in _fields)
+          if (f.label.text.trim().isNotEmpty && f.value.text.trim().isNotEmpty) (f.label.text.trim(), f.value.text.trim()),
+      ];
 
   /// Creates or updates the invoice and adopts the number the server assigned.
   Future<Document> _persist() async {
@@ -414,6 +674,12 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       _inv.invoiceNumber = saved.reference;
     }
     _didSave = true;
+    _baseline = _snapshot();
+    _lastDraftSnapshot = null;
+    // Housekeeping only: never let local storage hold up (or fail) a real save.
+    unawaited(DraftStore.clear(DraftStore.keyFor(Session.orgId, null)));
+    unawaited(DraftStore.clear(_draftKey));
+    _saveStatus.value = 'Saved ${_clock(DateTime.now())}';
     return saved;
   }
 
@@ -479,14 +745,14 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   }
 
   /// Saves edits to an invoice that has already been issued (notes, due date, terms; amounts are locked by the server).
-  Future<void> _saveChanges() async {
+  Future<void> _saveChanges({bool close = true}) async {
     setState(() => _busy = true);
     try {
       await _persist();
       await _uploadPdf();
       if (!mounted) return;
       showSnack(context, 'Changes saved');
-      Navigator.pop(context, true);
+      if (close) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) showSnack(context, 'Error: $e');
     } finally {
@@ -498,9 +764,10 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     _storageKey = await widget.gateway.storePdf(
       _existingId!,
       _inv,
-      subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+      subject: _subject.text.trim(),
       showSubtotal: widget.doc?.showSubtotal ?? true,
       currency: _effectiveCurrency,
+      extraFields: _pdfExtraFields,
     ) ?? _storageKey;
   }
 
@@ -587,7 +854,8 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                       return await PdfService.invoice(
                         org,
                         _inv,
-                        subject: widget.doc?.subject ?? (widget.doc?.metaJson['subject'] as String? ?? ''),
+                        subject: _subject.text.trim(),
+                        extraFields: _pdfExtraFields,
                         showSubtotal: widget.doc?.showSubtotal ?? true,
                         pageFormat: format,
                       );
@@ -785,39 +1053,14 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       ],
     ]);
 
-    final projectColumn = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AppDropdownField<int?>(
-        label: 'Project (optional)',
-        value: _inv.projectId,
-        items: [
-          const DropdownMenuItem<int?>(value: null, child: Text('Not linked to a project')),
-          ..._projects.map((p) => DropdownMenuItem<int?>(value: p.id, child: Text(p.name))),
-          if (_inv.projectId != null && !_projects.any((p) => p.id == _inv.projectId))
-            DropdownMenuItem<int?>(
-              value: _inv.projectId,
-              child: Text(_inv.project.isNotEmpty ? _inv.project : 'Project (loading...)'),
-            ),
-        ],
-        onChanged: (pId) => setState(() {
-          _inv.projectId = pId;
-          final match = pId == null ? const <Project>[] : _projects.where((proj) => proj.id == pId).toList();
-          if (match.isNotEmpty) {
-            _project.text = match.first.name;
-            _inv.project = match.first.name;
-          }
-        }),
-      ),
-      if (_inv.projectId == null) ...[
-        const SizedBox(height: 10),
-        TField(label: 'Project name (optional)', controller: _project, onChanged: (v) => _inv.project = v),
-      ],
-    ]);
+    final projectColumn = _projectField();
 
     return _surface(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _sectionLabel('Bill to'),
         const SizedBox(height: 10),
-        LayoutBuilder(
+        // Who and which project are locked once the invoice is issued; the details below stay editable.
+        _lockable(LayoutBuilder(
           builder: (context, constraints) => constraints.maxWidth >= 640
               ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(flex: 3, child: clientColumn),
@@ -825,9 +1068,139 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                   Expanded(flex: 2, child: projectColumn),
                 ])
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [clientColumn, const SizedBox(height: 14), projectColumn]),
-        ),
+        )),
+        const SizedBox(height: 12),
+        _detailsSection(),
       ]),
     );
+  }
+
+  /// One field for the project: pick a saved project to link the invoice to it, or just type a name to print on the invoice.
+  Widget _projectField() {
+    final linked = _inv.projectId != null && _projects.any((p) => p.id == _inv.projectId);
+    return LayoutBuilder(
+      builder: (context, constraints) => RawAutocomplete<Project>(
+        textEditingController: _project,
+        focusNode: _projectFocus,
+        displayStringForOption: (p) => p.name,
+        optionsBuilder: (value) {
+          final q = value.text.trim().toLowerCase();
+          return _projects.where((p) => q.isEmpty || p.name.toLowerCase().contains(q));
+        },
+        onSelected: (p) => setState(() {
+          _inv.projectId = p.id;
+          _inv.project = p.name;
+        }),
+        fieldViewBuilder: (context, controller, focusNode, onSubmitted) => Focus(
+          focusNode: focusNode,
+          child: TField(
+            label: 'Project (optional)',
+            controller: controller,
+            hint: _projects.isEmpty ? 'Type a project name' : 'Pick a saved project, or type a name',
+            suffix: linked
+                ? Tooltip(message: 'Linked to a saved project', child: Icon(Icons.link, size: 18, color: AppTheme.success))
+                : null,
+            onChanged: (v) {
+              _inv.project = v;
+              final current = _projects.where((p) => p.id == _inv.projectId);
+              // Typing something different from the linked project's name turns it back into a plain label.
+              if (current.isNotEmpty && current.first.name != v) setState(() => _inv.projectId = null);
+            },
+          ),
+        ),
+        optionsViewBuilder: (context, onSelected, options) => Align(
+          alignment: Alignment.topLeft,
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              width: constraints.maxWidth,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  shrinkWrap: true,
+                  children: [
+                    for (final p in options) ListTile(dense: true, title: Text(p.name), onTap: () => onSelected(p)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------- optional details (subject, labelled fields)
+
+  void _addCustomField([String label = '']) => setState(() => _fields.add(_CustomFieldRow(label: label)));
+
+  void _removeCustomField(_CustomFieldRow row) {
+    setState(() => _fields.remove(row));
+    row.dispose();
+  }
+
+  /// A subject line and any labelled fields ("PO number", "Site", ...), shown only once added. They print on the PDF under the project.
+  Widget _detailsSection() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (_showSubject) ...[
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: TField(label: 'Subject', controller: _subject, hint: 'e.g. Progress billing for Tower A, phase 2')),
+          const SizedBox(width: 6),
+          Padding(
+            padding: const EdgeInsets.only(top: 22),
+            child: IconButton(
+              tooltip: 'Remove subject',
+              icon: Icon(Icons.close, size: 18, color: AppTheme.muted),
+              onPressed: () => setState(() {
+                _showSubject = false;
+                _subject.clear();
+              }),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 10),
+      ],
+      for (final row in _fields) ...[
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(flex: 2, child: TField(label: 'Field name', controller: row.label, hint: 'e.g. PO number')),
+          const SizedBox(width: 10),
+          Expanded(flex: 3, child: TField(label: 'Value', controller: row.value, hint: 'Value')),
+          const SizedBox(width: 6),
+          Padding(
+            padding: const EdgeInsets.only(top: 22),
+            child: IconButton(
+              tooltip: 'Remove field',
+              icon: Icon(Icons.close, size: 18, color: AppTheme.muted),
+              onPressed: () => _removeCustomField(row),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 10),
+      ],
+      Wrap(spacing: 6, runSpacing: 4, children: [
+        if (!_showSubject)
+          ActionChip(
+            avatar: Icon(Icons.add, size: 14, color: AppTheme.muted),
+            label: const Text('Add subject', style: TextStyle(fontSize: 11.5)),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _showSubject = true),
+          ),
+        ActionChip(
+          avatar: Icon(Icons.add, size: 14, color: AppTheme.muted),
+          label: const Text('Add PO number', style: TextStyle(fontSize: 11.5)),
+          visualDensity: VisualDensity.compact,
+          onPressed: () => _addCustomField('PO number'),
+        ),
+        ActionChip(
+          avatar: Icon(Icons.add, size: 14, color: AppTheme.muted),
+          label: const Text('Add field', style: TextStyle(fontSize: 11.5)),
+          visualDensity: VisualDensity.compact,
+          onPressed: _addCustomField,
+        ),
+      ]),
+    ]);
   }
 
   Widget _notesCard() => _surface(
@@ -1117,7 +1490,10 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     );
   }
 
-  Widget _totalsCard() {
+  Widget _totalsCard() => ValueListenableBuilder<int>(valueListenable: _totalsRev, builder: (context, _, __) => _totalsBox());
+
+  Widget _totalsBox() {
+    final b = _b;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1126,15 +1502,15 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         border: Border.all(color: AppTheme.border),
       ),
       child: Column(children: [
-        _calcRow('Subtotal', Formatters.currency(_inv.subtotal, currency: _effectiveCurrency)),
+        _calcRow('Subtotal', Formatters.currency(_m(b.subtotal), currency: _effectiveCurrency)),
         if (_inv.discountValue > 0)
           _calcRow(
             'Discount (${_inv.discountIsPercent ? "${_inv.discountValue.toStringAsFixed(0)}%" : Formatters.currency(_inv.discountValue, currency: _effectiveCurrency)})',
-            '-${Formatters.currency(_inv.discountAmount, currency: _effectiveCurrency)}',
+            '-${Formatters.currency(_m(b.discount), currency: _effectiveCurrency)}',
             isNegative: true,
           ),
         if (_inv.taxPercent > 0)
-          _calcRow('Tax (${_inv.taxPercent.toStringAsFixed(1)}%)', '+${Formatters.currency(_inv.tax, currency: _effectiveCurrency)}'),
+          _calcRow('Tax (${_inv.taxPercent.toStringAsFixed(1)}%)', '+${Formatters.currency(_m(b.tax), currency: _effectiveCurrency)}'),
         if (_inv.shippingCharges > 0)
           _calcRow('Shipping charges', '+${Formatters.currency(_inv.shippingCharges, currency: _effectiveCurrency)}'),
         if (_inv.adjustment != 0)
@@ -1142,16 +1518,16 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         if (_inv.roundOff != 0)
           _calcRow('Round off', '${_inv.roundOff > 0 ? "+" : ""}${Formatters.currency(_inv.roundOff, currency: _effectiveCurrency)}'),
         const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Divider(height: 1)),
-        _calcRow('Grand total', Formatters.currency(_inv.total, currency: _effectiveCurrency), isBold: true),
+        _calcRow('Grand total', Formatters.currency(_m(b.total), currency: _effectiveCurrency), isBold: true),
         if (_inv.retentionPercent > 0) ...[
           const SizedBox(height: 6),
           _calcRow(
             'Retention held (${_inv.retentionPercent.toStringAsFixed(1)}%)',
-            '-${Formatters.currency(_inv.retentionAmount, currency: _effectiveCurrency)}',
+            '-${Formatters.currency(_m(b.retention), currency: _effectiveCurrency)}',
             color: const Color(0xFF8B5CF6),
           ),
           const SizedBox(height: 2),
-          _calcRow('Payable now', Formatters.currency(_inv.total - _inv.retentionAmount, currency: _effectiveCurrency),
+          _calcRow('Payable now', Formatters.currency(_m(b.balance), currency: _effectiveCurrency),
               isBold: true, color: AppTheme.success),
         ],
       ]),
@@ -1188,34 +1564,52 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _breakdownCache = null;
     final isWide = MediaQuery.of(context).size.width >= AppMobile.mediumMax;
-    final totalText = Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: isWide ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          'Total: ${Formatters.currency(_inv.total, currency: _effectiveCurrency)}',
-          style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.text, fontSize: 13),
-        ),
-        if (_inv.retentionPercent > 0)
-          Text(
-            'Net due: ${Formatters.currency(_inv.total - _inv.retentionAmount, currency: _effectiveCurrency)}',
-            style: TextStyle(color: AppTheme.success, fontSize: 10, fontWeight: FontWeight.w600),
-          ),
-      ],
+    final totalText = ValueListenableBuilder<int>(
+      valueListenable: _totalsRev,
+      builder: (context, _, __) {
+        final b = _b;
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: isWide ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Total: ${Formatters.currency(_m(b.total), currency: _effectiveCurrency)}',
+              style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.text, fontSize: 13),
+            ),
+            if (_inv.retentionPercent > 0)
+              Text(
+                'Net due: ${Formatters.currency(_m(b.balance), currency: _effectiveCurrency)}',
+                style: TextStyle(color: AppTheme.success, fontSize: 10, fontWeight: FontWeight.w600),
+              ),
+          ],
+        );
+      },
     );
     final buttons = _actionButtons(compact: !isWide);
-    return Scaffold(
+    return _guarded(Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
         titleSpacing: 0,
-        leading: IconButton(icon: const Icon(Icons.arrow_back, size: 20), onPressed: () => Navigator.pop(context, _didSave)),
-        title: Text(
-          _isNew ? 'New invoice' : (_number.text.isEmpty ? 'Edit invoice' : 'Invoice ${_number.text}'),
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppTheme.text),
+        leading: IconButton(icon: const Icon(Icons.arrow_back, size: 20), onPressed: _leave),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _isNew ? 'New invoice' : (_number.text.isEmpty ? 'Edit invoice' : 'Invoice ${_number.text}'),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppTheme.text),
+            ),
+            ValueListenableBuilder<String>(
+              valueListenable: _saveStatus,
+              builder: (context, status, _) =>
+                  status.isEmpty ? const SizedBox.shrink() : Text(status, style: TextStyle(fontSize: 11, color: AppTheme.muted)),
+            ),
+          ],
         ),
         bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1)),
         actions: !isWide
@@ -1241,6 +1635,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
         // Wide: the work (client, items, notes) on the left, the terms and money in a fixed panel on the right.
         final twoPane = constraints.maxWidth >= 1000;
         final main = <Widget>[
+          if (_pendingDraft != null) _restoreBanner(),
           if (_moneyLocked) _lockedBanner(),
           if (!isWide && !_isNew && auth.isAdmin) ...[
             Align(
@@ -1253,7 +1648,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
             ),
             const SizedBox(height: AppSpace.sm),
           ],
-          _lockable(_clientCard()),
+          _clientCard(),
           const SizedBox(height: 14),
           _lockable(LineItemsSection(
             currencySymbol: _effectiveCurrency,
@@ -1274,6 +1669,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
             }),
             items: _inv.items,
             onChanged: () => setState(() {}),
+            onCellsChanged: _onCellsChanged,
           )),
           const SizedBox(height: 14),
           _notesCard(),
@@ -1308,7 +1704,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
           ]),
         );
       }),
-    );
+    ));
   }
 
   Widget _calcRow(String label, String value, {bool isBold = false, bool isNegative = false, Color? color}) {

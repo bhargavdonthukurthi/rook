@@ -1,4 +1,6 @@
 import 'package:intl/intl.dart';
+
+import '../utils/money.dart';
 import 'session.dart';
 
 /// Centralized, high-precision currency and number formatting.
@@ -25,11 +27,12 @@ class Formatters {
 
   /// Formats an amount with currency symbol and 2 decimal places.
   /// e.g. "AED 15,395.00" or "$15,395.00"
-  static String currency(num amount, {String? currency, int decimalDigits = 2}) {
+  static String currency(num amount, {String? currency, int? decimalDigits}) {
     final sym = symbol(currency);
     final fmt = NumberFormat.currency(
       symbol: sym,
-      decimalDigits: decimalDigits,
+      // Unless told otherwise, show the number of decimals the currency itself has (0 for yen, 3 for dinars, 2 for most).
+      decimalDigits: decimalDigits ?? exponentForCurrency(resolveCurrency(currency)),
     );
     return fmt.format(amount);
   }
