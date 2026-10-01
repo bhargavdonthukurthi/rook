@@ -74,6 +74,7 @@ class PdfService {
     Organization org,
     Invoice inv, {
     String subject = '',
+    List<(String, String)> extraFields = const [],
     bool? showSubtotal,
     String? currency,
     PdfPageFormat? pageFormat,
@@ -93,6 +94,7 @@ class PdfService {
       recipientEmail: inv.clientEmail,
       recipientAddress: inv.clientAddress,
       subject: subject,
+      extraFields: extraFields,
       items: inv.items,
       subtotal: inv.subtotal,
       tax: inv.tax,
@@ -393,6 +395,7 @@ class PdfService {
     required String recipientAddress,
     String salutation = '',
     String subject = '',
+    List<(String, String)> extraFields = const [],
     required List<LineItem> items,
     required double subtotal,
     required double tax,
@@ -634,6 +637,16 @@ class PdfService {
           ),
           pw.SizedBox(height: 15),
         ],
+
+        // --- Extra labelled fields the user added (PO number, site, ...) ---
+        for (final field in extraFields)
+          if (field.$1.trim().isNotEmpty && field.$2.trim().isNotEmpty) ...[
+            pw.Text(
+              '${_safeText(field.$1)}: ${_safeText(field.$2)}',
+              style: pw.TextStyle(font: fontBold, fontSize: 11),
+            ),
+            pw.SizedBox(height: 6),
+          ],
 
         // --- Items Table ---
         ..._buildItemsTable(
