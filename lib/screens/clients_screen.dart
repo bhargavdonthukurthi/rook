@@ -12,6 +12,7 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/mobile/entity_list_tile.dart';
+import 'invoice_form_screen.dart';
 import 'quote_detail_screen.dart';
 
 class ClientsScreen extends StatefulWidget {
@@ -334,7 +335,17 @@ class _ClientsScreenState extends State<ClientsScreen> {
     );
     if (action == 'edit') {
       await _editClient(c);
+    } else if (action == 'invoice') {
+      await _newInvoiceFor(c);
     }
+  }
+
+  /// A new invoice with this client already chosen.
+  Future<void> _newInvoiceFor(Client c) async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => InvoiceFormScreen(initialClient: c), fullscreenDialog: true),
+    );
   }
 
   Future<void> _editClient(Client c) async {
@@ -588,18 +599,24 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
   Future<void> _loadData() async {
     if (widget.client.id == null) return;
     try {
-      final projs = await Database.listProjectsForClient(widget.client.id!);
-      final docs = await Database.listDocumentsForClient(widget.client.id!);
+      // Each section is loaded only if its module is on, and independently: a switched-off module leaves its section
+      // empty instead of blanking the whole overview.
+      final enabled = (await Database.getEnabledModules().catchError((_) => <String>['projects', 'quotes', 'invoices'])).toSet();
+      final id = widget.client.id!;
+      final projs = await Database.optionalModuleList(enabled.contains('projects'), () => Database.listProjectsForClient(id));
+      final quotes = await Database.optionalModuleList(enabled.contains('quotes'), () => Database.listDocumentsForClient(id, invoices: false));
+      final invoices = await Database.optionalModuleList(enabled.contains('invoices'), () => Database.listDocumentsForClient(id, quotes: false));
       final org = await Database.getOrganization();
+      if (!mounted) return;
       setState(() {
         _projects = projs;
-        _invoices = docs.where((d) => d.kind == 'invoice').toList();
-        _quotes = docs.where((d) => d.kind == 'quote').toList();
+        _quotes = quotes;
+        _invoices = invoices;
         _org = org;
         _loading = false;
       });
     } catch (e) {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -712,6 +729,12 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
               child: const Text('Close'),
             ),
             if (widget.canEdit) ...[
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(context, 'invoice'),
+                icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                label: const Text('New invoice'),
+              ),
               const SizedBox(width: 12),
               ElevatedButton.icon(
                 onPressed: () => Navigator.pop(context, 'edit'),

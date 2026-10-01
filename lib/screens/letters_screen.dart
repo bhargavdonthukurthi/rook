@@ -524,6 +524,27 @@ class _LettersScreenState extends State<LettersScreen> {
       }
       setState(() => _busy = true);
       try {
+        // The list may hold masked records; letters must carry the real numbers (or leave them blank, never a placeholder).
+        final printable = await Database.revealForDocuments(selectedList);
+        final withoutId = printable.where((e) => e.piiHidden).length;
+        if (withoutId > 0 && mounted) {
+          final go = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('ID numbers are hidden'),
+              content: Text('For your role the ID / passport number of $withoutId worker(s) is hidden, so it will be left blank on '
+                  'this letter. Ask an owner or admin to generate it if the numbers are needed.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Generate anyway')),
+              ],
+            ),
+          );
+          if (go != true) {
+            if (mounted) setState(() => _busy = false);
+            return;
+          }
+        }
         final org = _org ?? Organization(name: _company.text);
         final undertaking = UndertakingLetter(
           clientName: _clientName.text.trim(),
@@ -531,7 +552,7 @@ class _LettersScreenState extends State<LettersScreen> {
           poBox: _poBox.text.trim(),
           attn: _attn.text.trim(),
           issueDate: _issueDate,
-          selectedEmployees: selectedList,
+          selectedEmployees: printable,
           companyName: org.name,
           hrName: _hr.text,
         );

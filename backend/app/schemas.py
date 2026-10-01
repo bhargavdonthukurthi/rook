@@ -44,9 +44,14 @@ class FirebaseExchangeRequest(APIModel):
     id_token: str
 
 
+DocumentStatusValue = Literal[
+    "draft", "open", "pending_approval", "approved", "overdue", "partially_paid", "paid", "paid_retention", "void", "rejected"]
+BusinessType = Literal["subcontractor", "agency", "professional", "retail", "custom"]
+
+
 class OrganizationPayload(MetaJsonMixin):
     name: str = Field(min_length=1, max_length=255)
-    business_type: Literal["subcontractor", "agency", "professional", "retail", "custom"] = "custom"
+    business_type: BusinessType = "custom"
     enabled_modules: list[str] | None = None
     tagline: str = ""
     industry: str = ""
@@ -122,7 +127,7 @@ class ProjectPayload(MetaJsonMixin):
     end_date: str | None = None
 
 
-class MilestonePayload(APIModel):
+class MilestonePayload(MetaJsonMixin):
     title: str = ""
     billing_percentage: float = 0
     amount: float = 0
@@ -130,7 +135,7 @@ class MilestonePayload(APIModel):
     invoice_id: int | None = None
 
 
-class ExpensePayload(APIModel):
+class ExpensePayload(MetaJsonMixin):
     type: str = "Labor"
     description: str = ""
     amount: float = 0
@@ -170,7 +175,7 @@ class DocumentPayload(MetaJsonMixin):
     recipient: str = ""
     client_email: str = ""
     client_address: str = ""
-    status: str = "draft"
+    status: DocumentStatusValue = "draft"
     issue_date: str
     due_date: str | None = None
     notes: str = ""
@@ -190,6 +195,12 @@ class DocumentPayload(MetaJsonMixin):
     shipping_charges: float = 0
     adjustment: float = 0
     round_off: float = 0
+    # Optional optimistic-concurrency token: the `updated_at` (or `created_at`
+    # if never updated) the client last saw. When sent on an update and it no
+    # longer matches, the save is rejected with 409 instead of overwriting.
+    expected_updated_at: str | None = None
+    # ISO code or symbol; defaults to the organization's currency and is fixed once the invoice is issued.
+    currency: str | None = Field(default=None, max_length=16)
 
 
 class PaymentPayload(MetaJsonMixin):
@@ -245,9 +256,20 @@ class ResetPasswordPayload(APIModel):
 
 
 class StatusPayload(APIModel):
-    status: Literal["draft", "open", "pending_approval", "overdue", "partially_paid", "approved", "paid", "paid_retention"]
+    status: DocumentStatusValue
 
 
 class ModuleUpdatePayload(APIModel):
     enabled_modules: list[str]
 
+
+class ApiKeyPayload(APIModel):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[str] = Field(min_length=1)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ApplyPresetPayload(APIModel):
+    business_type: BusinessType
+    enabled_modules: list[str] | None = None
+    dry_run: bool = False

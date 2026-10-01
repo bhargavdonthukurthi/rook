@@ -59,21 +59,28 @@ class Database {
         'is_default': value.isDefault,
       };
 
+  @visibleForTesting
+  static Map<String, dynamic> employeePayload(Employee value) => _employeePayload(value);
+
   static Map<String, dynamic> _employeePayload(Employee value) => {
         'name': value.name,
         'email': value.email,
         'phone': value.phone,
         'role': value.role,
         'department': value.department,
-        'salary': value.salary,
         'joining_date': value.joiningDate.toIso8601String(),
         'status': value.status,
         'nationality': value.nationality,
-        'national_id': value.nationalId,
-        'passport_number': value.passportNumber,
-        'date_of_birth': value.dateOfBirth?.toIso8601String(),
         'passport_expiry': value.passportExpiry?.toIso8601String(),
         'meta_json': value.metaJson,
+        // A masked or unreadable record carries placeholders, so its personal fields are left out entirely:
+        // the server keeps the stored values for any field that is not sent.
+        if (!value.piiHidden) ...{
+          'salary': value.salary,
+          'national_id': value.nationalId,
+          'passport_number': value.passportNumber,
+          'date_of_birth': value.dateOfBirth?.toIso8601String(),
+        },
       };
 
   static Map<String, dynamic> _clientPayload(Client value) => {
@@ -152,6 +159,8 @@ class Database {
       'client_id': value.clientId,
       'project_id': value.projectId,
       'kind': value.kind,
+      // Symbol or code; the server normalizes it and keeps the document's currency fixed once it is issued.
+      'currency': value.currency.isNotEmpty ? value.currency : (value.currencyCode.isNotEmpty ? value.currencyCode : null),
       'reference': value.reference,
       'recipient': value.clientName,
       'client_email': value.clientEmail,
@@ -279,6 +288,63 @@ class Database {
 
   static Future<void> deleteEmployee(int id) => ApiClient.delete('${_orgPath()}/employees/$id');
 
+  /// The unmasked record (owner/admin only). Every call is recorded in the audit log.
+  static Future<Employee> getEmployeePii(int id) async =>
+      Employee.fromRow(_row(await ApiClient.get('${_orgPath()}/employees/$id/pii')));
+
+  /// The employees as they must appear on a document: masked records are replaced by their real values when the caller may
+  /// see them (owner/admin; each reveal is audited). Anyone else keeps the masked record, whose [Employee.documentId] is blank.
+  static Future<List<Employee>> revealForDocuments(List<Employee> employees, {Future<Employee> Function(int id)? fetch}) async {
+    final load = fetch ?? getEmployeePii;
+    return [
+      for (final e in employees)
+        if (e.piiMasked && e.id != null && Session.canManage) await load(e.id!) else e,
+    ];
+  }
+
+  // -------------------- Automation drafts ---------------------------------
+
+  static Future<List<NotificationDraft>> listNotificationDrafts({String status = 'pending'}) async =>
+      _rows(await ApiClient.get('${_orgPath()}/notification-drafts', query: {'status': status}))
+          .map(NotificationDraft.fromRow)
+          .toList();
+
+  static Future<NotificationDraft> decideNotificationDraft(int id, {required bool approve}) async =>
+      NotificationDraft.fromRow(
+          _row(await ApiClient.post('${_orgPath()}/notification-drafts/$id/${approve ? 'approve' : 'dismiss'}')));
+
+  // -------------------- API keys ------------------------------------------
+
+  static Future<List<ApiKeyScope>> listApiKeyScopes() async =>
+      _rows(await ApiClient.get('${_orgPath()}/api-keys/scopes')).map(ApiKeyScope.fromRow).toList();
+
+  static Future<List<ApiKeyInfo>> listApiKeys() async =>
+      _rows(await ApiClient.get('${_orgPath()}/api-keys')).map(ApiKeyInfo.fromRow).toList();
+
+  static Future<ApiKeyInfo> createApiKey({required String name, required List<String> scopes, int? expiresInDays}) async =>
+      ApiKeyInfo.fromRow(_row(await ApiClient.post('${_orgPath()}/api-keys', body: {
+        'name': name,
+        'scopes': scopes,
+        if (expiresInDays != null) 'expires_in_days': expiresInDays,
+      })));
+
+  static Future<void> revokeApiKey(int id) => ApiClient.delete('${_orgPath()}/api-keys/$id');
+
+  // -------------------- Export and organization lifecycle -----------------
+
+  /// Everything the organization owns, as JSON bytes (owner only; audited).
+  static Future<Uint8List> exportOrganization({bool includeFiles = false}) =>
+      ApiClient.download('${_orgPath()}/export${includeFiles ? '?include_files=true' : ''}');
+
+  /// Soft delete: the organization disappears now and is purged after the grace period unless restored.
+  static Future<void> deleteOrganization(String confirmSlug) =>
+      ApiClient.delete('${_orgPath()}?confirm=${Uri.encodeQueryComponent(confirmSlug)}');
+
+  static Future<List<DeletedOrganization>> listDeletedOrganizations() async =>
+      _rows(await ApiClient.get('/deleted-organizations')).map(DeletedOrganization.fromRow).toList();
+
+  static Future<void> restoreOrganization(int id) => ApiClient.post('/deleted-organizations/$id/restore');
+
   static Future<List<Attachment>> listAttachments(String ownerType, int ownerId) async {
     if (ownerType != 'employee') throw UnsupportedError('Only employee attachments are supported');
     return _rows(await ApiClient.get('${_orgPath()}/employees/$ownerId/attachments')).map(Attachment.fromRow).toList();
@@ -309,11 +375,24 @@ class Database {
       Client.fromRow(_row(await ApiClient.put('${_orgPath()}/clients/${value.id}', body: _clientPayload(value))));
   static Future<void> deleteClient(int id) => ApiClient.delete('${_orgPath()}/clients/$id');
 
-  static Future<List<Document>> listDocumentsForClient(int clientId) async {
-    final query = {'kind': 'quote', 'client_id': '$clientId'};
-    final quotes = _rows(await ApiClient.get('${_orgPath()}/documents', query: query));
-    final invoices = _rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'invoice', 'client_id': '$clientId'}));
-    return [...quotes, ...invoices].map(Document.fromRow).toList();
+  static Future<List<Document>> listDocumentsForClient(int clientId, {bool quotes = true, bool invoices = true}) async {
+    final rows = [
+      if (quotes) ..._rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'quote', 'client_id': '$clientId'})),
+      if (invoices) ..._rows(await ApiClient.get('${_orgPath()}/documents', query: {'kind': 'invoice', 'client_id': '$clientId'})),
+    ];
+    return rows.map(Document.fromRow).toList();
+  }
+
+  /// Loads a list that belongs to another module. Returns an empty list instead of failing when that module is switched off
+  /// (not asked for, or the server answers 403), so one disabled module never blanks a screen that merely mentions it.
+  static Future<List<T>> optionalModuleList<T>(bool enabled, Future<List<T>> Function() load) async {
+    if (!enabled) return const [];
+    try {
+      return await load();
+    } on ApiException catch (e) {
+      if (e.statusCode == 403) return const [];
+      rethrow;
+    }
   }
 
   // -------------------- Documents / invoices ------------------------------
@@ -347,6 +426,8 @@ class Database {
       Document.fromRow(_row(await ApiClient.put('${_orgPath()}/documents/${value.id}', body: _documentPayload(value))));
   static Future<void> updateDocumentStatus(int id, DocumentStatus status) async =>
       ApiClient.patch('${_orgPath()}/documents/$id/status', body: {'status': status.dbValue});
+  static Future<DocumentTransitions> getDocumentTransitions(int id) async =>
+      DocumentTransitions.fromJson(_row(await ApiClient.get('${_orgPath()}/documents/$id/transitions')));
   static Future<Document> uploadDocumentPdf(int id, List<int> bytes, String filename) async =>
       Document.fromRow(_row(await ApiClient.upload('${_orgPath()}/documents/$id/pdf', bytes: Uint8List.fromList(bytes), filename: filename, contentType: 'application/pdf')));
   static Future<Uint8List> downloadDocumentPdf(int id) => ApiClient.download('${_orgPath()}/documents/$id/pdf');
@@ -358,7 +439,9 @@ class Database {
     double outstanding = 0, dueToday = 0, due30 = 0, overdue = 0, totalDays = 0;
     var paidCount = 0;
     for (final invoice in invoices) {
-      if (invoice.status != DocumentStatus.paid && invoice.status != DocumentStatus.draft) {
+      if (invoice.status != DocumentStatus.paid &&
+          invoice.status != DocumentStatus.draft &&
+          invoice.status != DocumentStatus.voided) {
         outstanding += invoice.balanceDue;
         final due = invoice.dueDate;
         if (due != null) {

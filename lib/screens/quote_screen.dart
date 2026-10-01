@@ -12,13 +12,6 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 
-const _quoteStatuses = [
-  DocumentStatus.draft,
-  DocumentStatus.open,
-  DocumentStatus.pendingApproval,
-  DocumentStatus.approved,
-];
-
 class QuoteFormScreen extends StatefulWidget {
   final Document? doc; // null = new quote
   const QuoteFormScreen({super.key, this.doc});
@@ -39,6 +32,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
   late final TextEditingController _tax;
   late final TextEditingController _project;
   late DocumentStatus _status;
+  DocumentTransitions? _transitions;
 
   int? _existingId;
   String? _storageKey;
@@ -62,6 +56,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _existingId = doc.id;
       _storageKey = doc.storageKey;
       _status = doc.status;
+      _loadTransitions();
     } else {
       _quote = Quote(showSubtotal: false);
       _status = DocumentStatus.draft;
@@ -79,9 +74,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         text: _quote.taxPercent == 0 ? '0' : _quote.taxPercent.toString());
     _project = TextEditingController(text: _quote.project);
 
-    if (doc == null) {
-      _autoNumber();
-    }
+    // A new quote has no number yet: the server assigns the next one from the organization's settings when it is saved.
     _loadClients();
     _loadProjects();
     _loadOrg();
@@ -123,18 +116,6 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
             _selectedClient = match.first;
           }
         }
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _autoNumber() async {
-    try {
-      final docs = await Database.listDocuments('quote');
-      final n = docs.length + 1;
-      final num = 'Q-${DateTime.now().year}-${n.toString().padLeft(4, '0')}';
-      if (!mounted) return;
-      setState(() {
-        _number.text = num;
       });
     } catch (_) {}
   }
@@ -218,10 +199,12 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         final updated = await Database.updateDocument(doc);
         _existingId = updated.id;
         _storageKey = updated.storageKey;
+        if (updated.reference.isNotEmpty) _number.text = updated.reference;
       } else {
         final saved = await Database.createDocument(doc);
         _existingId = saved.id;
         _storageKey = saved.storageKey;
+        if (saved.reference.isNotEmpty) _number.text = saved.reference;
       }
       _didSave = true;
       if (mounted) showSnack(context, 'Quote saved');
@@ -243,11 +226,19 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
       _quote.currency = _effectiveCurrency;
       _quote.subject = _subject.text.trim();
       _quote.salutation = _salutation.text.trim();
+      if (_existingId == null) {
+        // Save first so the quote has its number before the PDF is drawn.
+        final created = await Database.createDocument(_buildDoc());
+        _existingId = created.id;
+        _storageKey = created.storageKey;
+        if (created.reference.isNotEmpty) {
+          _number.text = created.reference;
+          _quote.reference = created.reference;
+        }
+      }
       final org = await Database.getOrganization() ?? Organization();
       final bytes = await PdfService.quote(org, _quote, currency: _effectiveCurrency);
-      final ref = _number.text.trim().isEmpty
-          ? 'Q-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch % 100000}'
-          : _number.text.trim();
+      final ref = _number.text.trim().isEmpty ? 'quote' : _number.text.trim();
       final path = await PdfSaver.saveAndOpen(bytes, 'quote_$ref.pdf');
       
       final doc = _buildDoc();
@@ -255,10 +246,12 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
         final updated = await Database.updateDocument(doc);
         _existingId = updated.id;
         _storageKey = updated.storageKey;
+        if (updated.reference.isNotEmpty) _number.text = updated.reference;
       } else {
         final saved = await Database.createDocument(doc);
         _existingId = saved.id;
         _storageKey = saved.storageKey;
+        if (saved.reference.isNotEmpty) _number.text = saved.reference;
       }
       _didSave = true;
       if (!mounted) return;
@@ -272,6 +265,21 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     }
   }
 
+  List<DocumentStatus> get _statusDropdownOptions => [
+        _status,
+        ...(_transitions?.allowed ?? const <DocumentStatus>[]).where((s) => s != _status),
+      ];
+
+  bool get _canChangeStatus => (_transitions?.allowed ?? const <DocumentStatus>[]).isNotEmpty;
+
+  Future<void> _loadTransitions() async {
+    if (_existingId == null) return;
+    try {
+      final t = await Database.getDocumentTransitions(_existingId!);
+      if (mounted) setState(() => _transitions = t);
+    } catch (_) {}
+  }
+
   Future<void> _changeStatus(DocumentStatus s) async {
     if (_existingId == null) {
       showSnack(context, 'Save the quote first before changing status');
@@ -281,6 +289,7 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
     try {
       await Database.updateDocumentStatus(_existingId!, s);
       setState(() => _status = s);
+      await _loadTransitions();
       _didSave = true;
       if (mounted) showSnack(context, 'Status updated to ${s.label}');
     } catch (e) {
@@ -393,8 +402,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
           if (_existingId != null && auth.isAdmin)
             StatusDropdown(
               value: _status,
-              statuses: _quoteStatuses,
-              onChanged: _busy ? null : _changeStatus,
+              statuses: _statusDropdownOptions,
+              onChanged: (_busy || !_canChangeStatus) ? null : _changeStatus,
             ),
           const SizedBox(width: 8),
           OutlinedButton.icon(
@@ -508,6 +517,8 @@ class _QuoteFormScreenState extends State<QuoteFormScreen> {
                               child: TField(
                                 label: 'Quote #',
                                 controller: _number,
+                                readOnly: true,
+                                hint: _existingId == null ? 'Assigned when you save' : null,
                               ),
                             ),
                             const SizedBox(width: 12),

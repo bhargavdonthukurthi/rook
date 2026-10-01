@@ -697,7 +697,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Widget _buildRetentionTab() {
     final pId = _activeProject!.id!;
     return FutureBuilder<List<Document>>(
-      future: Database.listDocuments('invoice'),
+      future: Database.optionalModuleList(true, () => Database.listDocuments('invoice')),
       builder: (context, snap) {
         final all = snap.data ?? [];
         final list = all.where((d) => d.projectId == pId && d.retentionPercent > 0 && (d.status == DocumentStatus.paidRetention || d.status == DocumentStatus.paid)).toList();
@@ -802,8 +802,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
     return FutureBuilder<List<Document>>(
       future: () async {
-        final invoices = await Database.listDocuments('invoice');
-        final quotes = await Database.listDocuments('quote');
+        // Either module may be switched off; list whichever is available.
+        final invoices = await Database.optionalModuleList(true, () => Database.listDocuments('invoice'));
+        final quotes = await Database.optionalModuleList(true, () => Database.listDocuments('quote'));
         return [...invoices, ...quotes].where((d) => d.projectId == pId).toList();
       }(),
       builder: (context, snap) {
@@ -1065,7 +1066,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       clientId: p.clientId,
       projectId: p.id,
       kind: 'invoice',
-      reference: 'INV-${m.id ?? 0}-${DateTime.now().millisecondsSinceEpoch % 1000}',
+      reference: '', // the server numbers the invoice from the organization's prefix and counter
       clientName: client?.name ?? '',
       clientEmail: client?.email ?? '',
       clientAddress: client?.address ?? '',

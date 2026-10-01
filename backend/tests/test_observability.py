@@ -125,20 +125,33 @@ async def test_http_request_middleware_tracking() -> None:
     assert "duration_ms" in req_event
 
 
+async def _super_admin(world) -> int:
+    await world.db.execute("UPDATE users SET is_super_admin = 1 WHERE id = ?", [world.a.owner_id])
+    return world.a.owner_id
+
+
 @pytest.mark.asyncio
-async def test_custom_event_route() -> None:
+async def test_diagnostic_routes_are_not_public(world) -> None:
+    for method, url in (("POST", "/api/v1/observability/test-event"), ("GET", "/api/v1/observability/test-error")):
+        anonymous = await world.request(method, url, None, **({"json": {"event_name": "x"}} if method == "POST" else {}))
+        ordinary_user = await world.request(method, url, world.a.owner_id, **({"json": {"event_name": "x"}} if method == "POST" else {}))
+        assert anonymous.status_code == 401, url
+        assert ordinary_user.status_code == 403, url
+
+
+@pytest.mark.asyncio
+async def test_custom_event_route(world) -> None:
     dispatched: list[dict] = []
     service = get_observability()
+    admin_id = await _super_admin(world)
 
     with patch.object(service, "dispatch_event", side_effect=lambda evt: dispatched.append(evt)):
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            resp = await client.post(
-                "/api/v1/observability/test-event",
-                json={"event_name": "app.test_metric", "severity": "info", "data": {"clicks": 5}},
-            )
-            assert resp.status_code == 200
-            assert resp.json() == {"status": "dispatched", "event_name": "app.test_metric"}
+        resp = await world.request(
+            "POST", "/api/v1/observability/test-event", admin_id,
+            json={"event_name": "app.test_metric", "severity": "info", "data": {"clicks": 5}},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "dispatched", "event_name": "app.test_metric"}
 
     custom_evt = next((e for e in dispatched if e.get("event_type") == "app.test_metric"), None)
     assert custom_evt is not None
@@ -146,16 +159,15 @@ async def test_custom_event_route() -> None:
 
 
 @pytest.mark.asyncio
-async def test_unhandled_500_exception_capture() -> None:
+async def test_unhandled_500_exception_capture(world) -> None:
     dispatched: list[dict] = []
     service = get_observability()
+    admin_id = await _super_admin(world)
 
     with patch.object(service, "dispatch_event", side_effect=lambda evt: dispatched.append(evt)):
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            resp = await client.get("/api/v1/observability/test-error")
-            assert resp.status_code == 500
-            assert resp.json() == {"detail": "Internal server error"}
+        resp = await world.request("GET", "/api/v1/observability/test-error", admin_id)
+        assert resp.status_code == 500
+        assert resp.json() == {"detail": "Internal server error"}
 
     err_events = [e for e in dispatched if e.get("severity") == "error"]
     assert len(err_events) >= 1

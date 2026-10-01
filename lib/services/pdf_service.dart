@@ -1112,9 +1112,7 @@ class PdfService {
                   _tableCell(letter.selectedEmployees[i].name.toLowerCase(), fontNormal),
                   _tableCell(letter.selectedEmployees[i].role.toLowerCase(), fontNormal),
                   _tableCell(
-                    letter.selectedEmployees[i].passportNumber.isNotEmpty
-                        ? letter.selectedEmployees[i].passportNumber
-                        : letter.selectedEmployees[i].nationalId,
+                    letter.selectedEmployees[i].documentId,
                     fontNormal,
                     align: pw.TextAlign.center,
                   ),
@@ -1365,6 +1363,7 @@ class PdfService {
     double shippingCharges = 0,
     double adjustment = 0,
     double roundOff = 0,
+    double? exactTotal,
   }) {
     if (!includeSubtotalRow) {
       return const [];
@@ -1394,7 +1393,9 @@ class PdfService {
       lines.add((label: 'Round Off', val: roundOff, isNegative: false, extraText: ''));
     }
 
-    final double grossTotal = subtotal - discountAmount + tax + shippingCharges + adjustment + roundOff;
+    // The document's own total (computed once, in whole minor units, by the shared money code) wins; adding the rounded parts
+    // back together here could differ from it by a minor unit.
+    final double grossTotal = exactTotal ?? (subtotal - discountAmount + tax + shippingCharges + adjustment + roundOff);
 
     if (retentionPercent > 0) {
       lines.add((label: 'Gross Total', val: grossTotal, isNegative: false, extraText: ''));
@@ -1437,6 +1438,7 @@ class PdfService {
     double shippingCharges = 0,
     double adjustment = 0,
     double roundOff = 0,
+    double? exactTotal,
   }) {
     final lines = _summaryLines(
       subtotal: subtotal,
@@ -1453,6 +1455,7 @@ class PdfService {
       shippingCharges: shippingCharges,
       adjustment: adjustment,
       roundOff: roundOff,
+      exactTotal: exactTotal,
     );
     if (lines.isEmpty) return pw.SizedBox();
     final lastIdx = lines.length - 1;
@@ -1631,6 +1634,7 @@ class PdfService {
             shippingCharges: shippingCharges,
             adjustment: adjustment,
             roundOff: roundOff,
+            exactTotal: total != 0 ? total : null,
           );
         } else if (showSubtotal && currentTable.showSubtotal) {
           summaryRows = [
@@ -1985,6 +1989,7 @@ class PdfService {
       shippingCharges: shippingCharges,
       adjustment: adjustment,
       roundOff: roundOff,
+      exactTotal: total != 0 ? total : null,
     );
 
     pw.Widget tableWidget;

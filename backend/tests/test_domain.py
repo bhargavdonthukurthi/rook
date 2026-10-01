@@ -1,6 +1,14 @@
 import json
 
+import pytest
+
 from app.domain import compute_document_totals, document_item_json
+from app.money import from_minor, to_minor
+
+
+def money(value: float) -> float:
+    # Two-decimal rounding, expressed through the minor-unit primitives (app/money.py) that replaced domain.money().
+    return from_minor(to_minor(value, 2), 2)
 from app.schemas import DocumentPayload
 
 
@@ -241,3 +249,47 @@ async def test_turso_client_raises_503_when_unconfigured() -> None:
     assert exc_info.value.status_code == 503
     await client.close()
 
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (0.1 + 0.2, 0.3),          # binary noise: 0.30000000000000004
+    (2.675, 2.68),             # stored as 2.67499999...; a human expects half-up
+    (-2.675, -2.68),           # symmetric, half away from zero
+    (1.005, 1.01),
+    (0.0, 0.0),
+    (10, 10.0),
+    (213.35000000000002, 213.35),
+    (19.994, 19.99),
+    (19.996, 20.0),
+])
+def test_money_rounds_to_two_places_half_away_from_zero(raw: float, expected: float) -> None:
+    assert money(raw) == expected
+
+
+def test_money_never_returns_negative_zero() -> None:
+    assert str(money(-0.0)) == "0.0"
+    assert str(money(-0.001)) == "0.0" or money(-0.001) == 0
+
+
+def test_compute_document_totals_returns_two_decimal_values_for_awkward_inputs() -> None:
+    # 33.333% discount on 100 and 7.5% tax used to leave long float tails.
+    payload = DocumentPayload.model_validate({
+        "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z",
+        "tax_percent": 7.5, "discount_value": 33.333, "discount_is_percent": True, "retention_percent": 10,
+    })
+    tax, total, retention, balance = compute_document_totals(100.0, payload)
+    assert tax == 5.0            # net 66.67 * 0.075 = 5.00025 -> 5.0
+    assert total == 71.67
+    assert retention == 7.17
+    assert balance == 64.5       # total - retention, rounded
+
+
+def test_compute_document_totals_keeps_total_and_balance_consistent() -> None:
+    payload = DocumentPayload.model_validate({
+        "kind": "invoice", "issue_date": "2026-01-01T00:00:00Z", "tax_percent": 5, "retention_percent": 5,
+    })
+    for subtotal in (0.1 + 0.2, 99.99, 1234.567, 0.0):
+        _, total, retention, balance = compute_document_totals(subtotal, payload)
+        assert balance == money(total - retention)
+        for value in (total, retention, balance):
+            assert value == money(value)

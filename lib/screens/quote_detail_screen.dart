@@ -12,12 +12,6 @@ import 'invoice_detail_screen.dart';
 import 'invoice_form_screen.dart';
 import 'quote_screen.dart';
 
-const _quoteStatuses = [
-  DocumentStatus.draft,
-  DocumentStatus.open,
-  DocumentStatus.approved,
-];
-
 class QuoteDetailScreen extends StatefulWidget {
   final Document doc;
   const QuoteDetailScreen({super.key, required this.doc});
@@ -30,11 +24,22 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   late Document _doc;
   bool _didChange = false;
   bool _statusBusy = false;
+  DocumentTransitions? _transitions;
 
   @override
   void initState() {
     super.initState();
     _doc = widget.doc;
+    _loadTransitions();
+  }
+
+  /// Asks the server which statuses this quote may move to next.
+  Future<void> _loadTransitions() async {
+    if (_doc.id == null) return;
+    try {
+      final t = await Database.getDocumentTransitions(_doc.id!);
+      if (mounted) setState(() => _transitions = t);
+    } catch (_) {}
   }
 
   Future<Uint8List> _buildPdf(PdfPageFormat format) async {
@@ -69,6 +74,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
         _doc.updatedAt = DateTime.now();
         _didChange = true;
       });
+      await _loadTransitions();
       if (mounted) showSnack(context, 'Status → ${s.label}');
     } catch (e) {
       if (mounted) showSnack(context, 'Error: $e');
@@ -98,9 +104,8 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   }
 
   Future<void> _convertToInvoice() async {
-    final org = await Database.getOrganization() ?? Organization();
-    final defaultRef = '${org.invoiceNumberPrefix}${DateTime.now().year}-${(org.nextInvoiceNumber).toString().padLeft(4, '0')}';
-    final invNumController = TextEditingController(text: defaultRef);
+    // Blank by default: the server numbers the invoice from the organization's prefix and counter.
+    final invNumController = TextEditingController();
 
     if (!mounted) return;
     final action = await showDialog<String>(
@@ -174,7 +179,8 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               TextField(
                 controller: invNumController,
                 decoration: const InputDecoration(
-                  labelText: 'Target Invoice Number',
+                  labelText: 'Invoice number (optional)',
+                  hintText: 'Leave blank to number it automatically',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -201,9 +207,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
 
     if (action == null || !mounted) return;
 
-    final targetInvoiceNumber = invNumController.text.trim().isNotEmpty
-        ? invNumController.text.trim()
-        : defaultRef;
+    final targetInvoiceNumber = invNumController.text.trim();
 
     final draftInvoice = Document(
       orgId: _doc.orgId,
@@ -416,9 +420,10 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
                 else
                   PopupMenuButton<DocumentStatus>(
                     tooltip: 'Change status',
+                    enabled: (_transitions?.allowed ?? const <DocumentStatus>[]).isNotEmpty,
                     onSelected: _changeStatus,
                     itemBuilder: (_) => [
-                      for (final s in _quoteStatuses)
+                      for (final s in _transitions?.allowed ?? const <DocumentStatus>[])
                         PopupMenuItem(
                           value: s,
                           child: Text('Mark as ${s.label}'),

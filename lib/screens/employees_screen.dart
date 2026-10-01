@@ -359,6 +359,17 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   }
 
   Future<void> _editEmployee(Employee e) async {
+    // Personal details are hidden in lists; an owner or admin editing a record sees the real values (each reveal is audited).
+    // Everyone else edits the rest of the record and the hidden fields are left untouched on the server.
+    if (e.piiMasked && Session.canManage && e.id != null) {
+      try {
+        e = await Database.getEmployeePii(e.id!);
+      } catch (err) {
+        if (mounted) showSnack(context, 'Could not load personal details: $err');
+        return;
+      }
+    }
+    if (!mounted) return;
     final saved = await showResponsiveDialog<Employee>(context, (_) => _EmployeeDialog(existing: e));
     if (saved != null) {
       try {
@@ -1113,10 +1124,33 @@ class _EmployeeCard extends StatelessWidget {
 
 // ── Read-only employee overview dialog ───────────────────────────────────────
 
-class _EmployeeOverviewDialog extends StatelessWidget {
+class _EmployeeOverviewDialog extends StatefulWidget {
   final Employee employee;
   final bool canEdit;
   const _EmployeeOverviewDialog({required this.employee, required this.canEdit});
+
+  @override
+  State<_EmployeeOverviewDialog> createState() => _EmployeeOverviewDialogState();
+}
+
+class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
+  Employee? _revealed;
+  bool _revealing = false;
+
+  Employee get employee => _revealed ?? widget.employee;
+  bool get canEdit => widget.canEdit;
+
+  Future<void> _reveal() async {
+    setState(() => _revealing = true);
+    try {
+      final full = await Database.getEmployeePii(widget.employee.id!);
+      if (mounted) setState(() => _revealed = full);
+    } catch (e) {
+      if (mounted) showSnack(context, 'Could not load personal details: $e');
+    } finally {
+      if (mounted) setState(() => _revealing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1178,17 +1212,32 @@ class _EmployeeOverviewDialog extends StatelessWidget {
                     if (employee.workLocation.isNotEmpty)
                       _detailRow('Work Location', employee.workLocation),
                     _detailRow('Salary',
-                        employee.salary == 0 ? '' : employee.salary.toString()),
+                        employee.piiHidden ? 'Hidden' : (employee.salary == 0 ? '' : employee.salary.toString())),
                     _detailRow('Joining date', df.format(employee.joiningDate)),
                     const SizedBox(height: 16),
                     _section('Identity & documents'),
                     _detailRow('Date of birth',
-                        employee.dateOfBirth == null
-                            ? ''
-                            : df.format(employee.dateOfBirth!)),
+                        employee.piiHidden
+                            ? 'Hidden'
+                            : (employee.dateOfBirth == null ? '' : df.format(employee.dateOfBirth!))),
                     _detailRow('Nationality', employee.nationality),
                     _detailRow('National ID', employee.nationalId),
                     _detailRow('Passport number', employee.passportNumber),
+                    if (employee.piiMasked && _revealed == null && Session.canManage && widget.employee.id != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _revealing ? null : _reveal,
+                          icon: const Icon(Icons.visibility_outlined, size: 16),
+                          label: Text(_revealing ? 'Loading…' : 'Reveal personal details'),
+                        ),
+                      ),
+                    if (employee.piiUnavailable)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text('Personal details cannot be read right now. Ask your administrator to check the encryption key.',
+                            style: TextStyle(fontSize: 12, color: AppTheme.warning)),
+                      ),
                     _detailRow('Passport expiry',
                         employee.passportExpiry == null
                             ? ''
@@ -1799,6 +1848,8 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                     const SizedBox(height: 12),
                     Row(children: [
                       Expanded(child: TField(label: 'Salary', controller: _salary,
+                          readOnly: _e.piiHidden,
+                          hint: _e.piiHidden ? 'Hidden' : null,
                           keyboard: TextInputType.number,
                           onChanged: (v) => _e.salary = double.tryParse(v) ?? 0)),
                       const SizedBox(width: 12),
@@ -1820,12 +1871,27 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                     ),
                     const SizedBox(height: 20),
                     _section('Identity & documents'),
+                    if (_e.piiHidden) ...[
+                      Text(
+                        _e.piiUnavailable
+                            ? 'Personal details cannot be read right now, so they are not editable and will not be changed.'
+                            : 'Salary, date of birth, national ID and passport number are hidden for your role and will not be changed.',
+                        style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     Row(children: [
                       Expanded(
-                        child: _OptionalDateField(
-                          label: 'Date of birth',
-                          value: _e.dateOfBirth,
-                          onChanged: (d) => setState(() => _e.dateOfBirth = d),
+                        child: IgnorePointer(
+                          ignoring: _e.piiHidden,
+                          child: Opacity(
+                            opacity: _e.piiHidden ? 0.5 : 1,
+                            child: _OptionalDateField(
+                              label: 'Date of birth',
+                              value: _e.piiHidden ? null : _e.dateOfBirth,
+                              onChanged: (d) => setState(() => _e.dateOfBirth = d),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -1838,6 +1904,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                     const SizedBox(height: 12),
                     TField(label: 'National ID / SSN / Aadhaar',
                         controller: _nationalId,
+                        readOnly: _e.piiHidden,
                         hint: 'Government-issued ID number',
                         onChanged: (v) => _e.nationalId = v),
                     const SizedBox(height: 12),
@@ -1845,6 +1912,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                       Expanded(
                         child: TField(label: 'Passport number',
                             controller: _passport,
+                            readOnly: _e.piiHidden,
                             onChanged: (v) => _e.passportNumber = v),
                       ),
                       const SizedBox(width: 12),

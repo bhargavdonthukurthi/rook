@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -77,14 +78,36 @@ async def rotate_refresh_token(settings: Settings, db: TursoPipelineClient, sess
     return await issue_tokens(settings, db, int(session["user_id"]))
 
 
-def verify_firebase_token(settings: Settings, id_token: str) -> dict[str, Any]:
+FIREBASE_CERT_FETCH_TIMEOUT_SECONDS = 5.0
+FIREBASE_VERIFY_TIMEOUT_SECONDS = 10.0
+
+
+def _verify_firebase_token_sync(settings: Settings, id_token: str) -> dict[str, Any]:
     from google.auth.transport import requests as google_requests
     from google.oauth2 import id_token as google_id_token
 
+    class _TimeoutRequest(google_requests.Request):
+        # google-auth's default per-call timeout is 120s -- far too long to hold a worker on.
+        def __call__(self, url, method="GET", body=None, headers=None, timeout=FIREBASE_CERT_FETCH_TIMEOUT_SECONDS, **kwargs):
+            return super().__call__(url, method=method, body=body, headers=headers, timeout=timeout, **kwargs)
+
+    return google_id_token.verify_firebase_token(
+        id_token, _TimeoutRequest(), audience=settings.firebase_project_id
+    )
+
+
+async def verify_firebase_token(settings: Settings, id_token: str) -> dict[str, Any]:
+    from google.auth.exceptions import TransportError
+
+    unavailable = HTTPException(status_code=503, detail="Google sign-in is temporarily unavailable. Please try again shortly.")
     try:
-        return google_id_token.verify_firebase_token(
-            id_token, google_requests.Request(), audience=settings.firebase_project_id
+        # Runs in a thread: the cert fetch is blocking network I/O and must not stall the event loop.
+        return await asyncio.wait_for(
+            asyncio.to_thread(_verify_firebase_token_sync, settings, id_token),
+            timeout=FIREBASE_VERIFY_TIMEOUT_SECONDS,
         )
+    except (asyncio.TimeoutError, TransportError) as exc:
+        raise unavailable from exc
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Invalid Firebase token") from exc
 

@@ -19,7 +19,9 @@ class FakeTursoClient:
     mask exactly the class of bug this test suite exists to catch.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, transactional: bool = False) -> None:
+        # Mirrors TursoPipelineClient.transactional_batches: when True, batch() is all-or-nothing.
+        self.transactional_batches = transactional
         self._conn = sqlite3.connect(":memory:")
         self._conn.row_factory = sqlite3.Row
         self._conn.isolation_level = None  # autocommit -- each statement lands immediately
@@ -44,6 +46,31 @@ class FakeTursoClient:
         return ExecuteResult(affected_rows=cursor.rowcount if cursor.rowcount >= 0 else 0,
                               last_insert_id=cursor.lastrowid)
 
-    async def batch(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> None:
-        for sql, args in statements:
-            self._conn.execute(sql, tuple(args))
+    async def query_all(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[list[dict[str, Any]]]:
+        statements = list(statements)
+        if not statements:
+            return []
+        self._conn.execute("BEGIN")
+        try:
+            return [[dict(row) for row in self._conn.execute(sql, tuple(args)).fetchall()] for sql, args in statements]
+        finally:
+            self._conn.execute("COMMIT")
+
+    async def batch(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[ExecuteResult]:
+        statements = list(statements)
+        transactional = self.transactional_batches and len(statements) > 1
+        results: list[ExecuteResult] = []
+        if transactional:
+            self._conn.execute("BEGIN")
+        try:
+            for sql, args in statements:
+                cursor = self._conn.execute(sql, tuple(args))
+                results.append(ExecuteResult(affected_rows=cursor.rowcount if cursor.rowcount >= 0 else 0,
+                                             last_insert_id=cursor.lastrowid))
+        except Exception:
+            if transactional:
+                self._conn.execute("ROLLBACK")
+            raise
+        if transactional:
+            self._conn.execute("COMMIT")
+        return results

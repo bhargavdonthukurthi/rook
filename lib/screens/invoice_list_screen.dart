@@ -35,7 +35,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   }
 
   static bool _isOverdue(Document d) {
-    if (d.status == DocumentStatus.paid) return false;
+    if (d.status == DocumentStatus.paid || d.status == DocumentStatus.voided) return false;
     if (d.dueDate == null) return false;
     return d.dueDate!.isBefore(DateTime.now());
   }
@@ -606,7 +606,7 @@ class _InvoiceRow extends StatelessWidget {
   }
 
   bool _isDueRed(Document d) {
-    if (d.status == DocumentStatus.paid) return false;
+    if (d.status == DocumentStatus.paid || d.status == DocumentStatus.voided) return false;
     if (d.dueDate == null) return false;
     return d.dueDate!.isBefore(DateTime.now());
   }
@@ -667,6 +667,8 @@ class StatusBadge extends StatelessWidget {
         DocumentStatus.approved => AppTheme.success,
         DocumentStatus.paid => AppTheme.success,
         DocumentStatus.paidRetention => const Color(0xFF8B5CF6),
+        DocumentStatus.voided => AppTheme.muted,
+        DocumentStatus.rejected => AppTheme.danger,
       };
 
   @override

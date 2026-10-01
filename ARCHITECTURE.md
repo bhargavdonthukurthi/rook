@@ -53,7 +53,7 @@ To maximize development velocity and specialized intelligence:
 1. **The Base is Immutable**: Multi-tenancy, authentication, organization branding, role-based access control, the module registry, and the event stream form the permanent foundation.
 2. **Operational Capabilities are Pluggable**: Invoicing, Quotes, Projects, HR, and Doc Stamper are independent modules that can be activated or deactivated per organization.
 3. **HR is an Optional Module, Not The Base**:
-   * *Team & Accounts* (who has an app login: Owner, Admin, Member, Viewer) belongs to the Base Engine.
+   * *Team & Accounts* (who has an app login: Owner, Admin, Member, Viewer) belongs to the Base Engine. It is registered as the `team` module but is **non-toggleable**: always enabled and never hidden by a preset (§6.1), because an owner must always be able to invite and manage logins.
    * *HR & People* (Employee roster, salaries, passport/ID tracking, and HR letter templates) is an optional module that solo contractors or small shops can disable to eliminate UI clutter.
 4. **Safe Soft-Toggles (Zero Data Loss)**: Disabling a module hides it completely from the UI navigation, but preserves all database records intact. Re-enabling the module instantly restores the data.
 5. **Infinite Extensibility (The Stripe/Shopify Model)**: Every primary table uses a **Hybrid Relational + JSON Metadata** model (`meta_json`). Core financial math is strictly typed and indexed; custom industry fields and AI-extracted data live freely in JSON.
@@ -108,7 +108,7 @@ Different industries operate on fundamentally different document pipelines. Rook
   * `default_payment_terms`: `"Net 30 Days. 5% Retention withheld until practical completion."`
   * `retention_percent`: 5.0
   * `retention_status`: `'held'`
-  * Milestone progress billing enabled.
+  * `features.milestone_billing`: true (stored in `orgs.meta_json.features`, see §4.2).
 
 ---
 
@@ -166,7 +166,7 @@ Different industries operate on fundamentally different document pipelines. Rook
 * **Pre-Configured Defaults**:
   * `default_due_days`: 14
   * `default_payment_terms`: `"Payment due within 14 days of invoice date."`
-  * Official seal stamping enabled.
+  * `features.seal_stamping`: true (see §4.2).
 
 ---
 
@@ -180,7 +180,7 @@ Different industries operate on fundamentally different document pipelines. Rook
   [Direct Invoice / Quick Sale] ──► [Instant Payment (Cash / UPI / Card)] ──► [Thermal Print / WhatsApp PDF]
   ```
 * **Active Modules**: `dashboard`, `clients`, `invoices`, `payments`.
-* **Hidden Modules**: `quotes`, `projects`, `employees`, `letters`, `doc_stamper`, `team`.
+* **Hidden Modules**: `quotes`, `projects`, `employees`, `letters`, `doc_stamper`.
 * **Pre-Configured Defaults**:
   * `default_due_days`: 0
   * `default_payment_terms`: `"Due upon receipt."`
@@ -189,14 +189,18 @@ Different industries operate on fundamentally different document pipelines. Rook
 
 ### Archetype 5: Custom Setup
 * All 10 modules enabled by default with open toggle controls for multi-discipline firms.
+* **Pre-Configured Defaults**: `default_due_days`: 15, `default_payment_terms`: empty, `retention_percent`: 0.0, no feature flags.
 
 ---
 
 ### 4.1 Archetypes Are Reapplicable Templates, Not a Permanent Identity
 `business_type` is a label captured at onboarding for analytics and to pick a starting template — it is never read by billing, permissions, or document logic at runtime. The only thing that reads it is the **preset**, and a preset can be re-applied at any time from Settings, not just at signup:
-* Re-applying a preset (e.g. "Apply Agency Preset") previews the exact changes first — which modules would turn on/off, which `default_*` fields on `orgs` would change — before the admin confirms.
+* Re-applying a preset (e.g. "Apply Agency Preset") previews the exact changes first — which modules would turn on/off, which `default_*` fields on `orgs` would change — before the admin confirms. The API supports this as `POST .../apply-preset` with `dry_run: true`, which returns the diff (`modules_enabled`, `modules_disabled`, `defaults_changed`, `features_changed`) and writes nothing.
 * It only ever changes **go-forward defaults**. It never rewrites `total`, `retention_percent`, or any other field already stamped onto an existing `document` row.
 * A business that doesn't fit one archetype (e.g. does subcontracting *and* retail counter sales) is not a special case to design around later — it's `custom`, today, on day one: all modules enabled, no preset applied, every default independently editable. Custom is a first-class starting point, not a fallback for people who "did onboarding wrong."
+
+### 4.2 Preset Feature Flags
+Some archetype behaviours are not modules (e.g. milestone progress billing, official seal stamping on letters). They are boolean flags under `orgs.meta_json.features`, set by the preset and freely editable afterwards. Code reads them only through one helper (`org_feature(org, "milestone_billing")`); a missing key means `false`. Flags never change stored documents (§4.1).
 
 ---
 
@@ -224,7 +228,7 @@ To ensure the backend holds true for **$N$ future modules** without breaking or 
 #### 1. `orgs` (Organizations)
 * **Strict Columns**: `id`, `slug`, `name`, `currency`, `brand_color`, `tax_id`, `created_at`, `updated_at`.
 * **New Column**: `business_type TEXT NOT NULL DEFAULT 'custom'` (`subcontractor`, `agency`, `professional`, `retail`, `custom`). Defaults to `custom`, not a bare `'general'` that no archetype defines — every org, including ones that existed before this column did, must land on a real, defined archetype. See §8 Phase 1 for the required backfill.
-* **New Column**: `plan_id TEXT NOT NULL DEFAULT 'trial'` (forward-compatible entitlement hook — see §6.3. No billing provider is wired up yet; this column exists so adding one later is a policy change, not a schema migration.)
+* **New Column**: `plan_id TEXT NOT NULL DEFAULT 'trial'` (forward-compatible entitlement hook — see §6.3. No billing provider is wired up yet; this column exists so adding one later is a policy change, not a schema migration.) **Server-assigned only**: it is never accepted from client payloads (`extra="forbid"`), otherwise an org admin could upgrade their own entitlement through the ordinary org-update endpoint.
 * **New Column**: `meta_json TEXT NOT NULL DEFAULT '{}'` (stores onboarding state, custom branding properties, module preferences; capped and audited — see §5.3).
 
 #### 2. `org_modules` (Entitlements Registry)
@@ -246,6 +250,9 @@ To ensure the backend holds true for **$N$ future modules** without breaking or 
 #### 6. `invoice_payments` (Settlement Records)
 * **Strict Columns**: `id`, `org_id`, `invoice_id`, `amount`, `payment_date`, `method`.
 * **New Column**: `meta_json TEXT NOT NULL DEFAULT '{}'` (bank transaction reference, cheque clearing date, gateway payload).
+
+#### 7. Other primary tables
+`employees` (Migration 10) and `letters` already carry `meta_json`. `project_milestones`, `project_expenses` and `attachments` gained it in Migration 11 (Phase 6). Deliberately excluded: `users`, `org_members`, `auth_sessions` and `events` (identity, security and audit tables must stay strictly typed).
 
 ### 5.2 Turso / SQLite Generated Columns & Instant Indexing
 In SQLite/libSQL, if any field inside `meta_json` requires high-speed searching or filtering in the future, SQLite allows defining a **Virtual Generated Column** with a standard B-tree index without any data migration:
@@ -273,9 +280,11 @@ CREATE INDEX idx_documents_work_order ON documents(json_extract(meta_json, '$.wo
 | `invoices` | Invoices | `InvoiceListScreen` | Progress invoices, retention withholding, tax calculations, PDF generator. |
 | `payments` | Payments | `PaymentsScreen` | Settlement logging, invoice allocation, balance due calculation. |
 | `employees` | Employees | `EmployeesScreen` | Staff roster, salaries, nationality, passport expiry tracking. |
-| `team` | Team & Accounts | `TeamScreen` | App user logins, permissions (`owner`, `admin`, `member`, `viewer`). |
+| `team` | Team & Accounts | `TeamScreen` | **Base module — always enabled, not toggleable.** App user logins, permissions (`owner`, `admin`, `member`, `viewer`). |
 | `letters` | Letters | `LettersScreen` | HR letter generation (Offer, Experience, Relieving, Appraisal). |
 | `doc_stamper` | Doc Stamper | `DocStamperScreen` | Digital company seal and signature placement on uploaded PDFs. |
+
+Nine modules are toggleable; `team` is the tenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
 
 ### 6.2 Module State Management in Flutter
 In `lib/screens/home_shell.dart`, navigation items are dynamically filtered using `Database.getEnabledModules()`:
@@ -290,7 +299,7 @@ When an administrator toggles a module in **Settings $\to$ Modules & Features**:
 ### 6.3 Entitlement vs. Visibility
 `org_modules.enabled` and `orgs.plan_id` answer two different questions, and the module-management endpoint must check both, not just one:
 * **Visibility** (`org_modules.enabled`) — "does this org *want* to see this module?" A pure UX preference. This is the soft-toggle described in §3's "Safe Soft-Toggles" tenet and stays exactly as designed: freely settable by any org admin, never destructive.
-* **Entitlement** (derived from `orgs.plan_id` via a `PLAN_MODULE_MAP`, the same shape as `CURRENT_MODULE_IDS`) — "is this org's plan *allowed* to use this module at all?" `PUT /api/v1/organizations/{org_id}/modules` must reject enabling a module outside the caller's plan, even though every org's `plan_id` is `'trial'` today and every plan maps to every module. The check existing from day one — rather than being bolted on once billing becomes real — is what makes "charge for modules later" a change to `PLAN_MODULE_MAP`, not a rebuild of the entitlement model while it's live under real orgs.
+* **Entitlement** (derived from `orgs.plan_id` via a `PLAN_MODULE_MAP`, the same shape as `CURRENT_MODULE_IDS`) — "is this org's plan *allowed* to use this module at all?" `PUT /api/v1/organizations/{org_id}/modules` must reject enabling a module outside the caller's plan, even though every org's `plan_id` is `'trial'` today and every plan maps to every module. **Enforcement point:** both checks run server-side on every module-scoped route through the request-context layer (§10.1), not only in the UI. A disabled or non-entitled module returns 403 from the API. The check existing from day one — rather than being bolted on once billing becomes real — is what makes "charge for modules later" a change to `PLAN_MODULE_MAP`, not a rebuild of the entitlement model while it's live under real orgs.
 
 ---
 
@@ -323,10 +332,16 @@ Every backend route adheres to strict Pydantic schemas, enabling standard Model 
 * `release_retention`: `POST /api/v1/organizations/{org_id}/invoices/{invoice_id}/retention-release`
 
 ### 7.2 The Event Bus (The "Eyes")
-Every user and automated action emits a record to the `events` table:
+Every state change emits a record to the `events` table. Emission is owned by the **domain layer**, never by route handlers, and is written in the same atomic batch as the change it describes (§10.2). Envelope v2:
 ```sql
-events (org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id, created_at)
+events (id, org_id, event_type, event_version, entity_type, entity_id, payload_json,
+        actor_type, actor_id, created_by_user_id, idempotency_key, correlation_id,
+        ip_address, user_agent, created_at)
+-- actor_type: 'user' | 'agent' | 'system'
+-- consumers keep a cursor: event_consumers (consumer TEXT PRIMARY KEY, last_event_id INTEGER)
 ```
+Event names are `entity.verb_past_tense` (`document.created`, `payment.recorded`, `retention.released`). The full catalogue lives in §10.2 and is the contract that automations and agents build against.
+
 Background AI agents subscribe to this stream:
 * **Overdue Follow-up**: Detects `invoice.overdue_by_7_days` $\to$ drafts a polite WhatsApp/email reminder for 1-click human approval.
 * **Retention Alert**: Detects project handover date $\to$ alerts contractor: *"Oak Street retention of $4,500 is due for release. Click here to generate the release invoice."*
@@ -337,6 +352,7 @@ Financial integrity is strictly preserved:
 * The AI **extracts, drafts, and suggests**.
 * The human **confirms and signs**.
 * No invoice, quote, or legal document is transmitted to a client without explicit user confirmation.
+* This is enforced in code, not just policy: an `agent` actor can create and edit documents only in `draft`, and moving a document out of `draft` requires a `user` actor (§10.4, §10.5).
 
 ---
 
@@ -348,6 +364,14 @@ flowchart TD
     P2 --> P3["Phase 3: Settings Module Manager (Gemini)"]
     P3 --> P4["Phase 4: Core Entity Loop Hardening (Full Stack)"]
     P4 --> P5["Phase 5: AI Tools & Event Automations (Claude & Gemini)"]
+    P5 --> P6["Phase 6: Spec Alignment & Cheap Fixes"]
+    P6 --> P7["Phase 7: Request Context & Tenancy Test Matrix"]
+    P7 --> P8["Phase 8: Domain-Owned Events & Outbox"]
+    P6 --> P10["Phase 10: Money Model (minor units)"]
+    P8 --> P9["Phase 9: Document Lifecycle State Machine"]
+    P8 --> P11["Phase 11: Agent Identity & Idempotency"]
+    P8 --> P12["Phase 12: Automation Worker"]
+    P13["Phase 13: Operational Baseline (any time)"]
 ```
 
 ### **Phase 1: Backend Foundation & Extensible Schema (Primary: Claude)**
@@ -356,7 +380,7 @@ flowchart TD
    * Add `meta_json TEXT NOT NULL DEFAULT '{}'` to `clients`, `projects`, `documents`, and `invoice_payments`.
    * **Backfill existing orgs explicitly** — the same pattern Migration 6 already used for `org_modules` (see §9's Migration Safety row): every org that exists before this migration runs must end up with `business_type = 'custom'` and its `enabled_modules` left exactly as `org_modules` already has them. The migration must be invisible to current usage, not just safe for new signups.
 2. **Pydantic Schemas (`backend/app/schemas.py`)**:
-   * Add `business_type: str | None`, `plan_id: str | None`, and `meta_json: dict[str, Any]` across payloads.
+   * Add `business_type` (constrained to the five archetypes) and `meta_json: dict[str, Any]` across payloads. `plan_id` is intentionally **not** a payload field (§5.1).
    * Add a size validator on `meta_json` (reject serialized payloads above ~16KB — see §5.3).
    * Add `ModuleUpdatePayload` (`enabled_modules: list[str]`).
 3. **Module Management Endpoints (`backend/app/main.py`)**:
@@ -389,6 +413,33 @@ flowchart TD
 2. Verify event emission into the `events` table for all state changes.
 3. Lay the foundation for in-app voice/chat actions and proactive retention/overdue reminders.
 
+### **Phase 6: Spec Alignment & Cheap Fixes (Claude, Gemini for UI)**
+1. The server force-enables the base `team` module on every `org_modules` write (§6.1).
+2. `apply-preset` accepts `dry_run` and returns the diff without writing (§4.1); Settings shows it before confirming.
+3. Presets carry feature flags (§4.2), stored in `orgs.meta_json.features`.
+4. Migration 11 adds `meta_json` to `project_milestones`, `project_expenses`, `attachments` (§5.1).
+
+### **Phase 7: Request Context & Tenancy Test Matrix (Claude)**
+Implement §10.1: one dependency resolves org, membership, role, module visibility and plan entitlement for every org-scoped route. Add the cross-tenant, role and disabled-module test matrix, plus a test that fails when an org-scoped route lacks the dependency.
+
+### **Phase 8: Domain-Owned Events & Outbox (Claude)**
+Implement §10.2: unit-of-work commits state change and event atomically (requires transactional batches enabled in production), envelope v2, consumer cursors, and full catalogue coverage of mutating routes.
+
+### **Phase 9: Document Lifecycle State Machine (Claude, Gemini for UI)**
+Implement §10.4: an inventory of existing statuses first, then an enforced transition table, money fields locked after issue, void-and-reissue, and the agent draft gate.
+
+### **Phase 10: Money Model (Claude, Gemini)**
+Implement §10.3 as an expand/contract migration: minor-unit columns and per-document currency, dual-write, client switch-over, then stop writing the legacy REAL columns.
+
+### **Phase 11: Agent Identity & Idempotency (Claude)**
+Implement §10.5: scoped API keys, `Idempotency-Key` replay, stable operation ids and a generated tools spec.
+
+### **Phase 12: Automation Worker (Claude)**
+Implement §10.6: a separate worker process running detectors that emit system events and create approval-gated drafts.
+
+### **Phase 13: Operational Baseline (Claude, Gemini, operator)**
+Implement §11: backups and restore drills, staging, PII encryption, tenant export and offboarding, and the offline-sync spike.
+
 ---
 
 ## 9. Verification & Acceptance Criteria
@@ -404,3 +455,188 @@ flowchart TD
 | **Preset Reapplication** | Re-applying a preset never mutates history | Apply a preset, create an invoice, re-apply a different preset $\to$ verify the existing invoice's stored fields are untouched |
 | **Metadata Guardrail** | Oversized `meta_json` is rejected, not truncated silently | POST a >16KB `meta_json` payload $\to$ verify a 422, not a silently truncated write |
 | **UI Stability** | Zero `RenderFlex` overflow errors | Test all screens on 360dp mobile and 1440dp desktop viewports |
+| **Request Context** | Every org-scoped route enforces membership, role, module and entitlement | Matrix test: outsider gets 403/404, viewer cannot mutate, disabled module gets 403; coverage test fails if a route lacks the dependency |
+| **Event Coverage** | Every mutating route emits its catalogued event atomically with the change | Catalogue-completeness test; failed write leaves neither row nor event |
+| **Lifecycle** | Illegal status transitions are rejected and issued money fields are immutable | Table-driven transition tests: illegal move returns 422; editing an issued document's totals returns 422 |
+| **Money** | Amounts are exact and currency-aware | Round-trip integer minor units for 0-, 2- and 3-decimal currencies; totals identical between server and Dart fixtures |
+| **Idempotency** | A retried create never duplicates | Same `Idempotency-Key` and body replays the stored response; same key with a different body returns 422 |
+| **Agent Gate** | An agent can draft but never issue | Agent-key request moving a document out of `draft` is rejected |
+| **Tenant Export** | An owner can export all of an org's data | Export archive contains every table's rows for that org and none from another |
+| **Backup Restore** | Backups are restorable within target | Quarterly drill restores to a scratch database and passes a row-count and checksum check |
+
+---
+
+## 10. Platform Architecture Decisions
+
+Each subsection is a decision record. **Status** says whether it is implemented; §12 tracks implementation.
+
+### 10.1 Request Context (Status: implemented in Phase 7)
+**Problem.** Every org-scoped route repeats `org_id`, the user and a manual `require_org` call. Module and plan checks exist on only a few routes, so disabled or non-entitled modules stay reachable through the API.
+
+**Decision.** One FastAPI dependency, `org_context(module=None, roles=READ_ROLES)`, returns an `OrgContext(org_id, user, role, plan_id, enabled_modules, actor, db)`. It resolves membership, enforces the role, module visibility and plan entitlement (§6.3), and force-includes the base `team` module. Routes that serve several modules (documents, by `kind`) call `ctx.require_module(...)` once the kind is known.
+
+**Rules.**
+1. No org-scoped route takes a bare `org_id: int` with a manual check. A test introspects every route containing `{org_id}` and fails if the dependency is missing.
+2. Queries stay tenant-scoped (`WHERE org_id = ?`, `verify_child`); the context adds a check, it does not replace one.
+3. All database access for an org goes through `ctx.db`, so a future per-tenant database router (§10.7) is a change in one place.
+4. **Module enforcement rollout.** `MODULE_ENFORCEMENT` is `log` by default: a request to a disabled or non-entitled module is logged (`module.access_denied_shadow`) but allowed, because some clients still call modules an org has switched off. Set it to `enforce` once the logs are clean. The employees routes are always enforced. `GET .../clients/{id}/overview` already returns only what the org's enabled modules cover.
+5. **Member management rules.** Roles rank viewer < member < admin < owner. A non-owner can manage only members ranked strictly below them and can grant only roles ranked strictly below their own; only an owner can create, promote, demote, remove or reset an owner; an organization always keeps at least one owner. A password can be reset only for an account that belongs to this organization and no other (user accounts are global, so otherwise adding someone's email as a member would hand over their account).
+6. An organization whose `status` is not `active` is invisible to the API (404), even to its members.
+
+### 10.2 Domain-Owned Events & Outbox (Status: implemented in Phase 8)
+**Problem.** Events were recorded by route handlers on a minority of mutating routes, in a separate call from the change, so they could be missing or disagree with the data.
+
+**Decision.**
+1. Domain functions own event emission, never routes (`app/events.py`, `UnitOfWork`). A unit of work collects a change's statements and its events. With transactional batches enabled (`TURSO_TRANSACTIONAL_BATCHES=true`, §11) they commit as one atomic batch: if the event cannot be written, the change is not either. With them disabled, the statements run in order and stop at the first failure (as before) and the events are written last, so a crash between the two can lose an event.
+2. Envelope v2 (§7.2): `event_version`, `actor_type` (`user`/`agent`/`system`), `actor_id`, `idempotency_key`, `correlation_id`. The acting user, IP, user agent and a per-request correlation id are set once when the request authenticates and travel in a context variable, so domain functions do not each take an actor parameter. Calls with no request (jobs, scripts, tests) are attributed to the `system` actor.
+3. Consumers track a cursor in `event_consumers(consumer, last_event_id)`; delivery is at-least-once, so handlers must be idempotent. Indexes on `(event_type, id)` and `(entity_type, entity_id)`.
+4. Payloads carry facts (ids, statuses, before/after amounts), never PII or secrets: tests assert that passwords, emails and employee identity fields never appear in an event. Events are immutable; only a retention job may purge old ones.
+5. Emitting a name that is not in `events.EVENT_TYPES` is an error, and a test fails if any mutating route does not declare and record a catalogued event, so the catalogue below is enforced, not aspirational.
+6. Derived state written in the same change (a payment's effect on the invoice balance and status) is computed before the write and committed in the same batch. Only the authentication routes still write outside a domain function.
+
+**Catalogue (event names are the contract).**
+* Organization: `org.created`, `org.settings_changed`, `org.modules_updated`, `org.preset_applied`, `org.member_added`, `org.role_changed`, `org.password_reset`, `org.member_removed`.
+* Records: `client.*`, `project.*`, `milestone.*`, `expense.*`, `employee.*`, `tax_rate.*` with `created`, `updated`, `deleted`; `letter.created`, `letter.deleted`; `attachment.created`, `attachment.deleted`.
+* Documents: `document.created`, `document.updated`, `document.status_changed`, `document.pdf_generated`; `quote.converted_to_invoice`, `quote.converted_to_project`; `invoice.milestone_billed`. (`document.voided` arrives with the lifecycle work, Phase 9.)
+* Money: `payment.recorded`, `payment.deleted`, `retention.released`.
+* Authentication: `auth.login_success`, `auth.login_failed`, `auth.logout`, `auth.token_refreshed`.
+* System detectors (Phase 12): `invoice.overdue`, `retention.due`, `budget.threshold_crossed`.
+
+### 10.3 Money Model (Status: implemented in Phase 10, expand phase)
+**Problem.** Amounts were floats rounded to 2 decimals by a `money()` helper, with no currency on the document; a currency with 0 or 3 decimals could not be represented, sums accumulated binary noise, and payment checks needed a one-cent tolerance.
+
+**Model (`backend/app/money.py`, mirrored by `lib/utils/money.dart`).**
+* Each document has a `currency` (ISO 4217; resolved from the request, then `meta_json.currency`, then the document's previous value, then the org's currency, symbols such as `₹` being mapped to codes). It is fixed once an invoice is issued. Decimal places come from a currency table: AED, INR, USD, EUR, GBP, SAR and most others = 2; JPY, KRW, VND = 0; KWD, BHD, OMR = 3.
+* Amounts are stored as integer minor units in `*_minor` columns: `subtotal`, `discount_amount`, `tax_amount`, `shipping_charges`, `adjustment`, `round_off`, `total`, `retention_amount`, `balance_due` on `documents`, and `amount_minor` on `invoice_payments`.
+* Each money input becomes minor units once (half away from zero); each line, and each custom-table row, is rounded once; sums are exact integer arithmetic.
+* Percentages (discount, tax, retention) are held in thousandths of a percent (inputs beyond three decimals are rounded) and applied with integer half-away-from-zero math. The Dart side uses `BigInt` for this so Flutter web stays exact.
+* Payments compare in minor units: no tolerance, and a payment that rounds to zero is rejected. A balance of one minor unit is not settled.
+* One document has one currency. The dashboard reports `by_currency` (invoiced and outstanding per currency) and never adds across currencies; exchange rates are out of scope.
+
+**Migration (expand/contract).** Migration 14 adds the columns and backfills legacy rows from the decimals already stored, using each row's currency exponent (currency from `meta_json.currency`, else the org's, else INR). The breakdown columns that cannot be derived exactly (`subtotal`, `discount_amount`, `tax_amount`) stay NULL on legacy rows until the document is next saved. The REAL columns remain as mirrors, written as `minor / 10^exponent`, so existing clients keep working; the API returns both forms.
+
+**Server and app agree by construction.** `backend/scripts/generate_money_fixtures.py` writes `test/fixtures/money_cases.json`; the Python tests fail if it is stale and `test/money_parity_test.dart` runs the same cases through the Dart code.
+
+**Behaviour changes to know about.** Per-line rounding and thousandths percentages can move a total by a minor unit compared with the old subtotal-level rounding; the one-cent payment tolerance is gone.
+
+**Also in minor units (migration 17).** Project contract values, milestone amounts and expenses keep `*_minor` columns (in the organization's currency) beside their decimal mirrors; the dashboard and per-project profitability add them as integers, count only invoices in the organization's own currency towards a project's revenue, and the budget alert compares `spent * 100 >= threshold * contract` in whole numbers. The PDF's gross total is the document's own total rather than a re-sum of its rounded parts, and a document created elsewhere (an API client) shows the symbol of the currency the server recorded.
+
+**Still decimal, deliberately.** Salary (sealed inside the encrypted PII blob and never summed), the org-level legacy totals on the dashboard (`total_invoiced` etc., sums of already-rounded mirrors; use `by_currency` for anything that must be exact), and the REAL mirror columns themselves, which keep being written so older app builds keep working. Stop writing them only after every client reads `*_minor`.
+
+### 10.4 Document Lifecycle (Status: implemented in Phase 9)
+**Problem.** `status` was a free-form string, so any transition was accepted (a paid invoice could be reopened and edited, an invoice could be created as `paid` with nothing paid, a quote could be `overdue`), and there was no natural point for an agent to stop.
+
+**Statuses.** Invoice: `draft`, `open`, `pending_approval` (the *pre-issue* states, all editable), `approved` (issued, payable), `overdue` (a manual marker on an issued invoice), `partially_paid`, `paid`, `paid_retention` (payment-driven), `void` (terminal). Quote: `draft`, `open`, `pending_approval`, `approved` (terminal), `rejected`. `open` means sent to the client; `pending_approval` means waiting for internal approval.
+
+**Transitions (manual).**
+| Kind | From | May move to |
+| :--- | :--- | :--- |
+| Invoice | `draft` / `open` / `pending_approval` | the other two pre-issue states, or `approved` |
+| Invoice | `approved` | `overdue`, `void` |
+| Invoice | `overdue` | `approved`, `void` |
+| Invoice | `partially_paid`, `paid`, `paid_retention`, `void` | nothing (payment-driven states change only by recording or removing payments) |
+| Quote | `draft` / `open` / `pending_approval` | the other two, `approved`, `rejected` |
+| Quote | `rejected` | `draft` |
+| Quote | `approved` | nothing (set by conversion or approval) |
+
+**Rules (enforced in `domain.py`, mirrored by `GET .../documents/{id}/transitions`).**
+1. Only these transitions are accepted, on both the status endpoint and document save; anything else is 422. Status values are validated by the schema, so an unknown string is rejected at the door.
+2. A new document can start only in a pre-issue state; starting as `approved` needs an owner or admin.
+3. Issuing (`approved`), `overdue`, `void` and `rejected` need an owner or admin; agents never leave the pre-issue states (§7.3, §10.5).
+4. Payment-driven statuses are set only from recorded payments, never by a client. An edit that sends a different status for a payment-driven invoice is ignored for that field.
+5. Once an invoice leaves the pre-issue states its client, project, reference, recipient, contact details, issue date, items, tax, discount, shipping, adjustment, round-off and retention percentage are immutable (422 naming the fields). Notes, due date, payment terms, bank details, PDF layout, retention schedule and `meta_json` stay editable. Corrections are done by voiding and reissuing. Credit notes are deferred: adding a `kind` requires rebuilding the `documents` table because of its CHECK constraint.
+6. Payments can be recorded only on `approved`, `overdue`, `partially_paid` and `paid_retention` invoices.
+7. Voiding needs an invoice with no payments. It zeroes the balance, frees any milestone it billed (back to `Pending`), and emits `document.status_changed` and `document.voided`. Voided invoices are excluded from invoiced, outstanding, revenue and retention totals.
+8. Rows that hold a status the table does not know, or a payment-driven status with no payments, can be repaired by an owner or admin into a clean state (`draft`, `open`, `pending_approval` or `approved`); a report of such rows comes from `scripts/audit_document_statuses.py`.
+9. Every transition emits `document.status_changed` with `from` and `to`.
+
+### 10.5 Agent Identity & Idempotency (Status: implemented in Phase 11)
+1. **Keys.** An owner or admin creates a key (`POST .../api-keys` with a name, scopes and an optional expiry). The plaintext `rk_live_...` value is returned once; only its SHA-256 hash is stored (`api_keys`). Keys are bound to one organization, can be revoked (`DELETE .../api-keys/{id}`), expire if given a lifetime, stop working when the person who created them leaves the organization, and are capped at 20 active per organization. A key is sent as `Authorization: Bearer rk_live_...`.
+2. **Identity.** A key request runs as `actor_type='agent'` with the key id as the actor; events, the audit log and rate limits use that identity. Records an agent creates carry the key creator's user id as the accountable person. Keys never reveal other organizations (a key used against another org gets 404) and cannot use account-level endpoints (`/auth/me`, `/organizations`).
+3. **Scopes** (`app/scopes.py`) are resource-and-action pairs: `org:read`, `dashboard:read`, `clients:read|write`, `projects:read|write`, `documents:read|draft`, `payments:read|record`. Every org route not listed there is human-only, so agents can never manage members, modules, settings, API keys, employees or letters, can never delete anything, and can never issue, void or reject a document (they create and edit drafts, and record payments on issued invoices). A test asserts that no agent-reachable route needs more than member rights.
+4. **Rate limit.** 120 requests per minute per key (`AGENT_RATE_LIMIT_PER_MINUTE`, 0 disables), answered with 429 and `Retry-After`. It is held in memory, which is correct for one API process; move it to shared storage before running several.
+5. **Idempotency.** Any org-scoped `POST` accepts an `Idempotency-Key` header (up to 200 characters). The first request runs and its successful response is stored (`idempotency_keys`); a repeat with the same key and identical body returns that response with `Idempotent-Replay: true`, a different body returns 422, and a request still running returns 409. Keys are private to the caller and organization, failed requests are not remembered, records older than 14 days are purged (long enough for an offline client to retry safely), and API-key creation is never stored because its response holds a secret.
+6. **Tool contract.** Operation ids are the handler names (`list_clients`, `create_client`, `record_payment`, ...), unique and stable. `GET .../agent-tools` returns the tools a key may call with their JSON schemas, filtered by its scopes (people see all, and can filter with `?scopes=`); the organization id is implied by the key.
+
+Example:
+```
+curl -H "Authorization: Bearer rk_live_..." -H "Idempotency-Key: 9f2c-invoice-17" \
+     -H "Content-Type: application/json" \
+     -d '{"kind":"invoice","issue_date":"2026-10-01T00:00:00Z","items":[{"description":"Design","quantity":1,"unit_price":500}]}' \
+     https://<host>/api/v1/organizations/<org_id>/documents
+```
+
+### 10.6 Automation Worker (Status: implemented in Phase 12)
+**Shape.** A separate process (`python -m app.worker`, its own `worker` compose service, same image, no published port). `app/automation.py` holds the logic and `app/worker.py` the loop: one pass every `WORKER_POLL_SECONDS` (default 300), then a heartbeat file that the container healthcheck reads. A pass that raises is logged and the loop continues.
+
+**Single instance.** A row in `worker_leases` (`WORKER_LEASE_SECONDS`, default 900) is taken with a conditional update; a second worker finds the lease held and does nothing. The holder renews on every pass and releases on shutdown; a crashed worker's lease simply expires.
+
+**Detectors** emit *system* events (`actor_type='system'`, no user, a correlation id per pass) once per dedupe key, stored in the event's `idempotency_key` and enforced by a unique index on `(org_id, event_type, idempotency_key)`. They skip suspended organizations and organizations whose relevant module is off, and their payloads carry facts only (no names or emails).
+| Event | Looks at | Dedupe key | Fires when |
+| :--- | :--- | :--- | :--- |
+| `invoice.overdue` | issued invoices with a balance (`approved`, `overdue`, `partially_paid`) | `invoice.overdue:{id}:{days}` | days past `due_date` reach the highest of `OVERDUE_REMINDER_DAYS` (default 1, 7, 14) not yet reported |
+| `retention.due` | held retention on issued invoices | `retention.due:{id}` | `retention_release_date` has arrived |
+| `budget.threshold_crossed` | active projects with a contract value | `budget.threshold_crossed:{project_id}:{percent}` | logged expenses reach the highest of `BUDGET_ALERT_PERCENTS` (default 80, 100) not yet reported |
+
+**Consumer.** `notification_drafts` reads the three event types through its cursor in `event_consumers` and inserts a pending row in `notification_drafts` (`invoice_reminder`, `retention_alert`, `budget_alert`) keyed `event:{id}`, so redelivery is harmless. No draft is made for an invoice that was settled or voided after the event, and a pending reminder is marked `expired` once its invoice is paid or voided.
+
+**People decide.** `GET .../notification-drafts` (owner, admin, member; pending by default) and `POST .../notification-drafts/{id}/approve|dismiss` (owner, admin; `409` if already decided). Both decisions record `notification_draft.approved` / `.dismissed` as the person. The routes are human-only: API keys cannot see or decide drafts. **The worker never sends anything externally** (§7.3); approving records a decision for a person to act on, and the sending step is a later, separate feature.
+
+**Known limits.** `overdue` stays a manual status; the worker does not change it. Deciding a draft is a compare-and-set: if two people decide at once the first stands, the second gets a 409, and only the winner records an event (the event is written conditionally in the same batch). Polling, not push: a new overdue invoice is noticed on the next pass.
+
+### 10.7 Deferred: Database Per Tenant
+Turso supports many databases, which would give stronger isolation, trivial export and offboarding, and no noisy neighbours. The costs are running each migration across every database, cross-tenant admin queries and connection routing. Revisit at roughly 100 organizations or the first compliance requirement; §10.1's `ctx.db` is the seam that keeps that change local.
+
+---
+
+## 11. Non-Functional Requirements
+
+| Area | Requirement |
+| :--- | :--- |
+| **Backups & recovery** | Turso point-in-time recovery plus a nightly logical export to object storage (30-day retention). Targets: RPO 1 hour, RTO 4 hours. A restore drill runs quarterly against a scratch database. |
+| **Environments** | Local, staging (deployed from `develop`, its own Turso branch and compose project) and production (from `main`). Migrations always run in staging first. |
+| **CI gates** | Backend tests, Flutter analyze (no errors or warnings) and Flutter tests must pass before any deploy. |
+| **Transactions** | Production runs with transactional batches enabled once verified against Turso; §10.2 atomicity depends on it. |
+| **Secrets** | Only in CI secrets and the server `.env`; nothing sensitive in the repository. A rotation runbook covers the JWT secret (invalidates sessions) and the Turso token. |
+| **Edge & network** | Traffic is proxied by Cloudflare; the origin accepts only Cloudflare ranges; the real client address comes from `CF-Connecting-IP`; the API port is never published; nginx rate-limits authentication endpoints; the API docs page is not public. |
+| **PII** | National ID, passport number, date of birth and salary are encrypted at the application layer (key in `PII_ENCRYPTION_KEY`), masked in list responses, and revealed only through an explicit permission that emits `employee.pii_viewed`. |
+| **Tenant lifecycle** | Owners can export all of an org's data. Deleting an org is a soft delete with a 30-day grace period, then a purge job. |
+| **Offline** | Field crews may have poor connectivity. A spike will define queue-and-sync for append-only entities first (expenses, site photos), using `expected_updated_at` for conflict detection; invoices stay online-only. |
+| **Observability** | Structured logs to Axiom; alerts on elevated 5xx rate and on authentication-exchange failures; targets: p95 API latency under 500 ms. |
+| **Performance** | Each Turso statement is an HTTP round trip, so multi-statement operations must use batches and dashboard endpoints must use aggregate queries. |
+
+---
+
+## 12. Implementation Status (as of 2026-09-30)
+
+This table is updated at every release. "Implemented" means covered by tests in `backend/tests/`.
+
+| Capability | Status | Notes |
+| :--- | :--- | :--- |
+| Tenant scoping (`org_id`, membership) | Implemented | 475-test matrix over every org-scoped route: anonymous, non-member, role floor, foreign ids in paths and bodies, modules |
+| Request context layer (§10.1) | Implemented | `org_context` dependency on all 66 org-scoped routes; a test fails if a new route lacks it |
+| Member management rules | Implemented | Role hierarchy, last-owner protection, no cross-org password reset (fixed account-takeover path) |
+| Module registry & `PUT .../modules` | Implemented | `team` is a force-enabled base module (Phase 6) |
+| Server-side module enforcement | Implemented, shadow mode | All module routes check visibility and entitlement; `MODULE_ENFORCEMENT=log` by default, employees strict |
+| Plan entitlement | Enforced in the request context | Every plan is still `trial` (all modules) |
+| Business presets & `apply-preset` | Implemented | `dry_run` preview and preset feature flags in place (Phase 6) |
+| `meta_json` extensibility envelope | Implemented | 12 tables with size cap; milestones, expenses, attachments added in Migration 11 |
+| Event stream | Implemented | Every mutating route records a catalogued event via the domain layer, with actor, IP and correlation id. Atomic with the change once transactional batches are enabled in production |
+| Event consumers / automation worker | Implemented | `app/worker.py` + `app/automation.py`: lease, three detectors, draft consumer with cursor, approve/dismiss routes, `worker` compose service. Review screen in Settings -> Notifications (approve, dismiss, open in email, copy). Verified with a fake clock only; not yet run against real Turso or in Docker |
+| Money | Implemented | Integer minor units + per-document currency, dual-written with REAL mirrors (migrations 14 and 17: documents, payments, projects, milestones, expenses), payments exact, profitability and budget alerts in whole numbers, dashboard grouped by currency, Dart parity via shared fixtures, PDF total from the document total. Salary and the legacy REAL columns remain by design (§10.3) |
+| Document numbering | Implemented | The server assigns invoice and quote numbers from the organization's prefix and counter (one `UPDATE ... RETURNING`, safe under concurrency, never reused); a hand-typed number cannot repeat within an organization and kind. The invoice and quote forms, quote conversion and milestone billing all use it |
+| Invoice creation flow | Implemented | New invoice starts from organization defaults (due days, terms, retention, bank details), named tax rates, client/project pickers without duplicate fields, an options panel that opens only when used, honest `Save draft` / `Save & issue` (members: `Submit for approval`) with confirmation, a locked state with void/duplicate for issued invoices, Duplicate on an invoice and New invoice on a client. Verified by widget tests with a faked server, not by running the app |
+| Verified against a real libSQL server | Partly | `ROOK_TEST_LIBSQL_URL` runs the `db`-based tests and `tests/test_libsql_integration.py` against `ghcr.io/tursodatabase/libsql-server` (same HTTP protocol as Turso): transactional batches roll back, `UPDATE ... RETURNING`, `INSERT OR IGNORE`, the partial unique index, `changes()`-guarded events, snapshot reads and backup/restore all pass. It found and fixed one real bug (unpadded base64 for binary columns). Not Turso Cloud itself, and not the Docker images or the GitHub workflows |
+| Document lifecycle | Implemented | Enforced transition table, money lock after issue, `void`/`rejected`, allowed-transitions endpoint, Flutter menus driven by it. Existing rows are not rewritten; run the audit script to find any that violate the rules |
+| Agent identity & idempotency | Implemented | Scoped, revocable API keys; `Idempotency-Key` replay; per-key rate limit; scope-filtered tools endpoint. Management screen in Settings -> Integrations & API (create with scope picker, key shown once, revoke) |
+| Transactional batches | Implemented, disabled | Off until verified against a real Turso database; event atomicity (§10.2) depends on it |
+| Auth rate limiting | Implemented | nginx, per real client IP |
+| Firebase sign-in resilience | Implemented | Async, time-bounded; 503 on provider trouble |
+| Optimistic concurrency (documents) | Implemented | Optional `expected_updated_at`, 409 on stale |
+| Backups | Implemented, not yet enabled | Worker takes an encrypted nightly logical backup with 30-day retention (`app/backup.py`); `scripts/run_backup.py`, `scripts/restore_backup.py` for the drill. Off until `BACKUP_ENCRYPTION_KEY` is set; no restore drill has been run yet |
+| Staging environment | Implemented, not deployed | `docker-compose.staging.yml`, `deploy-staging.yml` (needs `STAGING_BACKEND_ENV`, `STAGING_API_BASE_URL` secrets and a Turso database) |
+| PII encryption | Implemented, off until keyed | `employees.pii_enc` (Fernet, rotatable); masking (`PII_MASKING`) and `GET .../employees/{id}/pii` exist and the employee screens now handle masked records (reveal button, read-only hidden fields, hidden fields never written back), and letters now fetch the real ID numbers (or print nothing for people who may not see them); roll out in the order given in `docs/OPERATIONS.md` §4 (new app build first, then `PII_MASKING=true`); `scripts/encrypt_employee_pii.py` seals existing rows |
+| Tenant export & offboarding | Implemented | Owner export, slug-confirmed soft delete, restore within 30 days, worker purge (`app/tenant.py`). Flutter: Settings -> Data & Export (export to JSON, delete with slug confirmation) and a Restore panel on the organization picker and create screens |
+| API docs gating | Implemented | Docs, redoc and OpenAPI schema off unless development/test (or `ENABLE_API_DOCS`); nginx also returns 404 for them |
+| Secret rotation, restore drill, alerts | Runbook only | `docs/OPERATIONS.md`; Axiom monitors and the drill are operator tasks |
+| Offline sync | Proposal | `docs/offline-sync-spike.md`; the server side it needs (14-day idempotency keys) is in place. Not built |
