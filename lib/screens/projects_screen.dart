@@ -30,7 +30,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Organization? _org;
   String _search = '';
   int _viewMode = 0; // 0: cards, 1: table, 2: portfolio
-  bool get _isTableView => _viewMode == 1;
 
   @override
   void initState() {
