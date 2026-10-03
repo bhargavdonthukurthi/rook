@@ -26,18 +26,11 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   Organization? _org;
-  List<Document> _recentDocs = [];
-  double _monthBilling = 0;
-  List<Document> _retentionAlerts = [];
   final double _billingTarget = 500000; // ₹5,00,000 monthly target
   bool _loading = true;
   String? _error;
 
-  double _totalExpenses = 0;
-  List<Map<String, dynamic>> _projectsProfit = [];
-  double _totalOutstanding = 0;
-  double _totalRetentionLocked = 0;
-  double _totalInvoiced = 0;
+  DashboardSummary _dashboardSummary = DashboardSummary();
 
   @override
   void initState() {
@@ -57,43 +50,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final org = results[0] as Organization?;
       final dashboard = results[1] as Map<String, dynamic>;
 
-      List<Document> recentDocs = [];
-      double monthBilling = 0;
-      List<Document> retentionAlerts = [];
-      double totalExpenses = 0;
-      List<Map<String, dynamic>> projectsProfit = [];
-      double totalOutstanding = 0;
-      double totalRetentionLocked = 0;
-      double totalInvoiced = 0;
-
+      DashboardSummary summary = DashboardSummary();
       if (org != null) {
-        final rawRecent = (dashboard['recent_documents'] as List<dynamic>?) ?? [];
-        recentDocs = rawRecent.map((r) => Document.fromRow(Map<String, dynamic>.from(r as Map))).take(4).toList();
-
-        final rawRetentions = (dashboard['upcoming_retentions'] as List<dynamic>?) ?? [];
-        retentionAlerts = rawRetentions.map((r) => Document.fromRow(Map<String, dynamic>.from(r as Map))).toList();
-
-        final rawProfit = (dashboard['projects_profitability'] as List<dynamic>?) ?? [];
-        projectsProfit = rawProfit.map((r) => Map<String, dynamic>.from(r as Map)).toList();
-
-        totalExpenses = ((dashboard['total_expenses'] as num?) ?? 0).toDouble();
-        monthBilling = ((dashboard['month_billing'] as num?) ?? 0).toDouble();
-        totalInvoiced = ((dashboard['total_invoiced'] as num?) ?? 0).toDouble();
-        totalOutstanding = ((dashboard['total_outstanding'] as num?) ?? 0).toDouble();
-        totalRetentionLocked = ((dashboard['total_retention_locked'] as num?) ?? 0).toDouble();
+        summary = DashboardSummary.fromJson(dashboard);
       }
 
       if (!mounted) return;
       setState(() {
         _org = org;
-        _recentDocs = recentDocs;
-        _monthBilling = monthBilling;
-        _retentionAlerts = retentionAlerts;
-        _totalExpenses = totalExpenses;
-        _projectsProfit = projectsProfit;
-        _totalOutstanding = totalOutstanding;
-        _totalRetentionLocked = totalRetentionLocked;
-        _totalInvoiced = totalInvoiced;
+        _dashboardSummary = summary;
         _loading = false;
       });
     } catch (e) {
@@ -156,14 +121,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 // Attention strip -- surfaced above the KPIs since matured,
                 // unreleased retention is the one thing here that's actually
                 // time-sensitive.
-                _RetentionAlertsStrip(alerts: _retentionAlerts, currencySymbol: _org?.currency ?? '₹'),
+                _RetentionAlertsStrip(alerts: _dashboardSummary.upcomingRetentions, currencySymbol: _org?.currency ?? '₹'),
 
                 // Top KPIs Indicators Row
                 _MetricsRow(
-                  totalInvoiced: _totalInvoiced,
-                  totalExpenses: _totalExpenses,
-                  totalOutstanding: _totalOutstanding,
-                  totalRetentionLocked: _totalRetentionLocked,
+                  totalInvoiced: _dashboardSummary.totalInvoiced,
+                  totalExpenses: _dashboardSummary.totalExpenses,
+                  totalOutstanding: _dashboardSummary.totalOutstanding,
+                  totalRetentionLocked: _dashboardSummary.totalRetentionLocked,
                   currencySymbol: _org?.currency ?? '₹',
                 ),
                 const SizedBox(height: 28),
@@ -177,22 +142,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _FinancialOverviewChart(
-                        totalInvoiced: _totalInvoiced,
-                        totalExpenses: _totalExpenses,
-                        totalOutstanding: _totalOutstanding,
-                        totalRetentionLocked: _totalRetentionLocked,
+                        totalInvoiced: _dashboardSummary.totalInvoiced,
+                        totalExpenses: _dashboardSummary.totalExpenses,
+                        totalOutstanding: _dashboardSummary.totalOutstanding,
+                        totalRetentionLocked: _dashboardSummary.totalRetentionLocked,
                         currencySymbol: _org?.currency ?? '₹',
                       ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.04, end: 0),
                       const SizedBox(height: 24),
 
                       // Goals Widget
                       _GoalTracker(
-                          monthBilling: _monthBilling, target: _billingTarget, currencySymbol: _org?.currency ?? '₹'),
+                          monthBilling: _dashboardSummary.monthBilling, target: _billingTarget, currencySymbol: _org?.currency ?? '₹'),
                       const SizedBox(height: 24),
 
                       // Project Profitability Summary Matrix
                       _ProjectPerformanceMatrix(
-                        projectsProfit: _projectsProfit,
+                        projectsProfitability: _dashboardSummary.projectsProfitability,
                         currencySymbol: _org?.currency ?? '₹',
                       ),
                     ],
@@ -203,7 +168,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     children: [
                       // Recent Documents Feed
                       _RecentActivity(
-                        documents: _recentDocs,
+                        documents: _dashboardSummary.recentDocuments,
                         onViewDoc: (doc) {
                           final moduleId = doc.kind == 'quote' ? 'quotes' : 'invoices';
                           HomeShellController.of(context)?.selectModule(moduleId);
@@ -268,22 +233,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: AppSpace.lg),
           ],
 
-          _RetentionAlertsStrip(alerts: _retentionAlerts, currencySymbol: currency),
+          _RetentionAlertsStrip(alerts: _dashboardSummary.upcomingRetentions, currencySymbol: currency),
 
           _MobileMetricGrid(
-            totalInvoiced: _totalInvoiced,
-            totalOutstanding: _totalOutstanding,
-            monthBilling: _monthBilling,
-            totalRetentionLocked: _totalRetentionLocked,
+            totalInvoiced: _dashboardSummary.totalInvoiced,
+            totalOutstanding: _dashboardSummary.totalOutstanding,
+            monthBilling: _dashboardSummary.monthBilling,
+            totalRetentionLocked: _dashboardSummary.totalRetentionLocked,
             currencySymbol: currency,
           ),
           const SizedBox(height: AppSpace.xl),
 
           _FinancialOverviewChart(
-            totalInvoiced: _totalInvoiced,
-            totalExpenses: _totalExpenses,
-            totalOutstanding: _totalOutstanding,
-            totalRetentionLocked: _totalRetentionLocked,
+            totalInvoiced: _dashboardSummary.totalInvoiced,
+            totalExpenses: _dashboardSummary.totalExpenses,
+            totalOutstanding: _dashboardSummary.totalOutstanding,
+            totalRetentionLocked: _dashboardSummary.totalRetentionLocked,
             currencySymbol: currency,
           ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.04, end: 0),
           const SizedBox(height: AppSpace.xl),
@@ -309,14 +274,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(height: AppSpace.xl),
 
           _MobileGoalCard(
-            monthBilling: _monthBilling,
+            monthBilling: _dashboardSummary.monthBilling,
             target: _billingTarget,
             currencySymbol: currency,
           ),
           const SizedBox(height: AppSpace.xl),
 
           _MobileRecentActivity(
-            documents: _recentDocs,
+            documents: _dashboardSummary.recentDocuments,
             currencySymbol: currency,
             onViewAll: () => HomeShellController.of(context)?.selectModule('invoices'),
             onSelectDoc: (doc) async {
@@ -1439,11 +1404,11 @@ class _GoalTracker extends StatelessWidget {
 }
 
 class _ProjectPerformanceMatrix extends StatelessWidget {
-  final List<Map<String, dynamic>> projectsProfit;
+  final List<ProjectProfitability> projectsProfitability;
   final String currencySymbol;
 
   const _ProjectPerformanceMatrix({
-    required this.projectsProfit,
+    required this.projectsProfitability,
     required this.currencySymbol,
   });
 
@@ -1457,7 +1422,7 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (projectsProfit.isEmpty)
+          if (projectsProfitability.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: Center(
@@ -1487,13 +1452,13 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
             const SizedBox(height: 20),
             LayoutBuilder(builder: (context, constraints) {
               final isWide = constraints.maxWidth >= AppMobile.mediumMax;
-              final count = projectsProfit.length.clamp(0, 5); // show top 5 projects
+              final count = projectsProfitability.length.clamp(0, 5); // show top 5 projects
 
               if (!isWide) {
                 return Column(
                   children: [
                     for (int idx = 0; idx < count; idx++) ...[
-                      _phoneRow(context, projectsProfit[idx], currency),
+                      _phoneRow(context, projectsProfitability[idx], currency),
                       if (idx < count - 1) entityListDivider(),
                     ],
                   ],
@@ -1543,11 +1508,11 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
                     itemCount: count,
                     separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
                     itemBuilder: (context, idx) {
-                      final p = projectsProfit[idx];
-                      final String name = p['name'] ?? 'Unknown Project';
-                      final double contract = (p['contract_value'] as num?)?.toDouble() ?? 0.0;
-                      final double revenue = (p['revenue'] as num?)?.toDouble() ?? 0.0;
-                      final double cost = (p['cost'] as num?)?.toDouble() ?? 0.0;
+                      final ProjectProfitability p = projectsProfitability[idx];
+                      final String name = p.projectName;
+                      final double contract = p.contractValue;
+                      final double revenue = p.revenue;
+                      final double cost = p.cost;
 
                       final double profit = revenue - cost;
                       final double margin = revenue > 0 ? (profit / revenue) * 100 : (cost > 0 ? -100.0 : 0.0);
@@ -1575,7 +1540,7 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      p['status'] ?? 'Active',
+                                      p.isAtRisk ? 'At Risk' : (p.isOverBudget ? 'Over Budget' : 'Active'),
                                       style: TextStyle(color: AppTheme.muted, fontSize: 11),
                                     ),
                                   ],
@@ -1641,10 +1606,10 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
     );
   }
 
-  Widget _phoneRow(BuildContext context, Map<String, dynamic> p, NumberFormat currency) {
-    final String name = p['name'] ?? 'Unknown Project';
-    final double revenue = (p['revenue'] as num?)?.toDouble() ?? 0.0;
-    final double cost = (p['cost'] as num?)?.toDouble() ?? 0.0;
+  Widget _phoneRow(BuildContext context, ProjectProfitability p, NumberFormat currency) {
+    final String name = p.projectName;
+    final double revenue = p.revenue;
+    final double cost = p.cost;
     final double profit = revenue - cost;
     final double margin = revenue > 0 ? (profit / revenue) * 100 : (cost > 0 ? -100.0 : 0.0);
     final bool isPositive = margin >= 0;
@@ -1652,7 +1617,7 @@ class _ProjectPerformanceMatrix extends StatelessWidget {
     return EntityListTile(
       leadingIcon: Icons.assignment_outlined,
       title: name,
-      subtitle: p['status'] ?? 'Active',
+      subtitle: p.isAtRisk ? 'At Risk' : (p.isOverBudget ? 'Over Budget' : 'Active'),
       onTap: () => HomeShellController.of(context)?.selectModule('projects'),
       trailing: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -2598,4 +2563,3 @@ class _FinancialOverviewChart extends StatelessWidget {
     );
   }
 }
-

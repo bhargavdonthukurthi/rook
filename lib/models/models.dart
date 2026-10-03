@@ -1804,6 +1804,51 @@ class OrgRef {
       );
 }
 
+
+class DashboardSummary {
+  final List<Document> recentDocuments;
+  final List<Document> upcomingRetentions;
+  final List<ProjectProfitability> projectsProfitability;
+  final double totalExpenses;
+  final double monthBilling;
+  final double totalInvoiced;
+  final double totalOutstanding;
+  final double totalRetentionLocked;
+
+  DashboardSummary({
+    this.recentDocuments = const [],
+    this.upcomingRetentions = const [],
+    this.projectsProfitability = const [],
+    this.totalExpenses = 0,
+    this.monthBilling = 0,
+    this.totalInvoiced = 0,
+    this.totalOutstanding = 0,
+    this.totalRetentionLocked = 0,
+  });
+
+  factory DashboardSummary.fromJson(Map<String, dynamic> dashboard) {
+    final rawRecent = (dashboard['recent_documents'] as List<dynamic>?) ?? [];
+    final recentDocs = rawRecent.map((r) => Document.fromRow(Map<String, dynamic>.from(r as Map))).take(4).toList();
+
+    final rawRetentions = (dashboard['upcoming_retentions'] as List<dynamic>?) ?? [];
+    final retentionAlerts = rawRetentions.map((r) => Document.fromRow(Map<String, dynamic>.from(r as Map))).toList();
+
+    final rawProfit = (dashboard['projects_profitability'] as List<dynamic>?) ?? [];
+    final projectsProfit = rawProfit.map((r) => ProjectProfitability.fromMap(Map<String, dynamic>.from(r as Map))).toList();
+
+    return DashboardSummary(
+      recentDocuments: recentDocs,
+      upcomingRetentions: retentionAlerts,
+      projectsProfitability: projectsProfit,
+      totalExpenses: ((dashboard['total_expenses'] as num?) ?? 0).toDouble(),
+      monthBilling: ((dashboard['month_billing'] as num?) ?? 0).toDouble(),
+      totalInvoiced: ((dashboard['total_invoiced'] as num?) ?? 0).toDouble(),
+      totalOutstanding: ((dashboard['total_outstanding'] as num?) ?? 0).toDouble(),
+      totalRetentionLocked: ((dashboard['total_retention_locked'] as num?) ?? 0).toDouble(),
+    );
+  }
+}
+
 class DashboardStats {
   final int employees, quotes, invoices;
   const DashboardStats({this.employees = 0, this.quotes = 0, this.invoices = 0});
@@ -4009,4 +4054,3 @@ class PayrollRun {
     );
   }
 }
-
