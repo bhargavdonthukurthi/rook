@@ -1614,7 +1614,7 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     buildDefaultDragHandles: false,
-                    onReorderItem: _reorderRow,
+                    onReorder: _reorderRow,
                     children: [
                       for (int rowIdx = 0; rowIdx < widget.table.rows.length; rowIdx++)
                         KeyedSubtree(
