@@ -64,24 +64,41 @@ class Database {
 
   static Map<String, dynamic> _employeePayload(Employee value) => {
         'name': value.name,
+        'first_name': value.firstName,
+        'last_name': value.lastName,
+        'middle_name': value.middleName,
+        'preferred_name': value.preferredName,
         'email': value.email,
+        'personal_email': value.personalEmail,
         'phone': value.phone,
+        'alternate_phone': value.alternatePhone,
         'role': value.role,
         'department': value.department,
-        'joining_date': value.joiningDate.toIso8601String(),
+        'joining_date': value.joiningDate.toIso8601String().substring(0, 10),
         'status': value.status,
         'nationality': value.nationality,
-        'passport_expiry': value.passportExpiry?.toIso8601String(),
+        'passport_expiry': value.passportExpiry?.toIso8601String().substring(0, 10),
+        if (value.probationEndDate != null) 'probation_end_date': value.probationEndDate!.toIso8601String().substring(0, 10),
+        if (value.noticeStartDate != null) 'notice_start_date': value.noticeStartDate!.toIso8601String().substring(0, 10),
+        'worker_type': value.workerType,
+        'contractor_type': value.contractorType,
+        'employee_code': value.employeeCode,
+        'employment_type': value.employmentType,
+        if (value.managerId != null) 'manager_id': value.managerId,
+        'work_location': value.workLocation,
+        'address': value.address,
+        if (value.leavingDate != null) 'leaving_date': value.leavingDate!.toIso8601String().substring(0, 10),
+        if (value.terminationReason.isNotEmpty) 'termination_reason': value.terminationReason,
         'meta_json': value.metaJson,
-        // A masked or unreadable record carries placeholders, so its personal fields are left out entirely:
-        // the server keeps the stored values for any field that is not sent.
         if (!value.piiHidden) ...{
           'salary': value.salary,
           'national_id': value.nationalId,
           'passport_number': value.passportNumber,
-          'date_of_birth': value.dateOfBirth?.toIso8601String(),
+          if (value.dateOfBirth != null) 'date_of_birth': value.dateOfBirth!.toIso8601String().substring(0, 10),
         },
       };
+
+  static Map<String, dynamic> _compensationPayload(Compensation value) => value.toJson();
 
   static Map<String, dynamic> _clientPayload(Client value) => {
         'name': value.name,
@@ -288,6 +305,50 @@ class Database {
 
   static Future<void> deleteEmployee(int id) => ApiClient.delete('${_orgPath()}/employees/$id');
 
+  static Future<Employee> getEmployee(int id) async =>
+      Employee.fromRow(_row(await ApiClient.get('${_orgPath()}/employees/$id')));
+
+  static Future<Employee> terminateEmployee(
+    int id, {
+    required String leavingDate,
+    String terminationReason = '',
+    int? reassignReportsToManagerId,
+    String notes = '',
+  }) async {
+    final body = {
+      'leaving_date': leavingDate,
+      'termination_reason': terminationReason,
+      if (reassignReportsToManagerId != null) 'reassign_reports_to_manager_id': reassignReportsToManagerId,
+      'notes': notes,
+    };
+    return Employee.fromRow(_row(await ApiClient.post('${_orgPath()}/employees/$id/terminate', body: body)));
+  }
+
+  static Future<Employee> archiveEmployee(int id) async =>
+      Employee.fromRow(_row(await ApiClient.post('${_orgPath()}/employees/$id/archive')));
+
+  static Future<Employee> restoreEmployee(int id) async =>
+      Employee.fromRow(_row(await ApiClient.post('${_orgPath()}/employees/$id/restore')));
+
+  static Future<List<EmployeeAssignment>> listEmployeeAssignments(int employeeId) async =>
+      _rows(await ApiClient.get('${_orgPath()}/employees/$employeeId/assignments'))
+          .map(EmployeeAssignment.fromJson)
+          .toList();
+
+  static Future<List<EmployeeDocument>> listEmployeeDocuments(int employeeId) async =>
+      _rows(await ApiClient.get('${_orgPath()}/employees/$employeeId/documents'))
+          .map(EmployeeDocument.fromJson)
+          .toList();
+
+  static Future<EmployeeDocument> saveEmployeeDocument(int employeeId, Map<String, dynamic> docData) async =>
+      EmployeeDocument.fromJson(_row(await ApiClient.post('${_orgPath()}/employees/$employeeId/documents', body: docData)));
+
+  static Future<void> deleteEmployeeDocument(int employeeId, int docId) =>
+      ApiClient.delete('${_orgPath()}/employees/$employeeId/documents/$docId');
+
+  static Future<List<Department>> listDepartments() async =>
+      _rows(await ApiClient.get('${_orgPath()}/departments')).map(Department.fromJson).toList();
+
   /// The unmasked record (owner/admin only). Every call is recorded in the audit log.
   static Future<Employee> getEmployeePii(int id) async =>
       Employee.fromRow(_row(await ApiClient.get('${_orgPath()}/employees/$id/pii')));
@@ -300,6 +361,588 @@ class Database {
       for (final e in employees)
         if (e.piiMasked && e.id != null && Session.canManage) await load(e.id!) else e,
     ];
+  }
+
+  // -------------------- Employee Compensations ----------------------------
+
+  static Future<List<Compensation>> listCompensations(int employeeId) async =>
+      _rows(await ApiClient.get('${_orgPath()}/employees/$employeeId/compensations'))
+          .map(Compensation.fromRow)
+          .toList();
+
+  static Future<Compensation?> getActiveCompensation(int employeeId, {DateTime? date}) async {
+    final query = date != null ? {'date': date.toIso8601String().substring(0, 10)} : null;
+    final row = _row(await ApiClient.get('${_orgPath()}/employees/$employeeId/compensations/active', query: query));
+    return row.isEmpty ? null : Compensation.fromRow(row);
+  }
+
+  static Future<Compensation> saveCompensation(int employeeId, Compensation value) async {
+    final path = value.id == null
+        ? '${_orgPath()}/employees/$employeeId/compensations'
+        : '${_orgPath()}/employees/$employeeId/compensations/${value.id}';
+    final res = value.id == null
+        ? await ApiClient.post(path, body: _compensationPayload(value))
+        : await ApiClient.put(path, body: _compensationPayload(value));
+    return Compensation.fromRow(_row(res));
+  }
+
+  static Future<void> deleteCompensation(int employeeId, int compId) =>
+      ApiClient.delete('${_orgPath()}/employees/$employeeId/compensations/$compId');
+
+  // -------------------- Timesheets ----------------------------------------
+
+  static Future<List<TimesheetEntry>> listTimesheets({
+    int? employeeId,
+    int? projectId,
+    String? startDate,
+    String? endDate,
+    String? status,
+  }) async {
+    final query = <String, String>{
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+      if (projectId != null) 'project_id': projectId.toString(),
+      if (startDate != null) 'start_date': startDate,
+      if (endDate != null) 'end_date': endDate,
+      if (status != null && status != 'ALL') 'status': status,
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/timesheets', query: query.isEmpty ? null : query))
+        .map(TimesheetEntry.fromRow)
+        .toList();
+  }
+
+  static Future<TimesheetEntry> getTimesheet(int id) async =>
+      TimesheetEntry.fromRow(_row(await ApiClient.get('${_orgPath()}/timesheets/$id')));
+
+  static Future<TimesheetEntry> saveTimesheet(TimesheetEntry value) async {
+    final path = value.id == null ? '${_orgPath()}/timesheets' : '${_orgPath()}/timesheets/${value.id}';
+    final payload = value.toJson();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return TimesheetEntry.fromRow(_row(res));
+  }
+
+  static Future<void> deleteTimesheet(int id) =>
+      ApiClient.delete('${_orgPath()}/timesheets/$id');
+
+  static Future<Map<String, dynamic>> updateTimesheetStatus(
+    List<int> timesheetIds,
+    String status, {
+    String rejectionReason = '',
+  }) async {
+    final res = await ApiClient.post(
+      '${_orgPath()}/timesheets/status',
+      body: {
+        'timesheet_ids': timesheetIds,
+        'status': status,
+        if (rejectionReason.isNotEmpty) 'rejection_reason': rejectionReason,
+      },
+    );
+    return _row(res);
+  }
+
+  static Future<TimesheetSummary> getTimesheetsSummary({
+    int? employeeId,
+    int? projectId,
+    String? startDate,
+    String? endDate,
+  }) async {
+    final query = <String, String>{
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+      if (projectId != null) 'project_id': projectId.toString(),
+      if (startDate != null) 'start_date': startDate,
+      if (endDate != null) 'end_date': endDate,
+    };
+    return TimesheetSummary.fromMap(
+        _row(await ApiClient.get('${_orgPath()}/timesheets/summary', query: query.isEmpty ? null : query)));
+  }
+
+  // -------------------- Contracts & Billing -------------------------------
+
+  static Future<List<Contract>> listContracts({int? projectId, String? status}) async {
+    final query = <String, String>{
+      if (projectId != null) 'project_id': projectId.toString(),
+      if (status != null && status != 'ALL') 'status': status,
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/contracts', query: query.isEmpty ? null : query))
+        .map(Contract.fromRow)
+        .toList();
+  }
+
+  static Future<Contract> getContract(int id) async =>
+      Contract.fromRow(_row(await ApiClient.get('${_orgPath()}/contracts/$id')));
+
+  static Future<Contract> saveContract(Contract value) async {
+    final path = value.id == null ? '${_orgPath()}/contracts' : '${_orgPath()}/contracts/${value.id}';
+    final payload = value.toPayload();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return Contract.fromRow(_row(res));
+  }
+
+  static Future<void> deleteContract(int id) =>
+      ApiClient.delete('${_orgPath()}/contracts/$id');
+
+  static Future<List<ContractItem>> listContractItems(int contractId) async =>
+      _rows(await ApiClient.get('${_orgPath()}/contracts/$contractId/items'))
+          .map(ContractItem.fromRow)
+          .toList();
+
+  static Future<ContractItem> saveContractItem(int contractId, ContractItem value) async {
+    final path = value.id == null
+        ? '${_orgPath()}/contracts/$contractId/items'
+        : '${_orgPath()}/contracts/$contractId/items/${value.id}';
+    final payload = value.toPayload();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return ContractItem.fromRow(_row(res));
+  }
+
+  static Future<void> deleteContractItem(int contractId, int itemId) =>
+      ApiClient.delete('${_orgPath()}/contracts/$contractId/items/$itemId');
+
+  static Future<List<ContractChangeOrder>> listChangeOrders(int contractId) async =>
+      _rows(await ApiClient.get('${_orgPath()}/contracts/$contractId/change-orders'))
+          .map(ContractChangeOrder.fromRow)
+          .toList();
+
+  static Future<ContractChangeOrder> saveChangeOrder(int contractId, ContractChangeOrder value) async {
+    final path = value.id == null
+        ? '${_orgPath()}/contracts/$contractId/change-orders'
+        : '${_orgPath()}/contracts/$contractId/change-orders/${value.id}';
+    final payload = value.toPayload();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return ContractChangeOrder.fromRow(_row(res));
+  }
+
+  static Future<ContractChangeOrder> updateChangeOrderStatus(
+    int contractId,
+    int changeOrderId,
+    String status,
+  ) async {
+    final res = await ApiClient.post(
+      '${_orgPath()}/contracts/$contractId/change-orders/$changeOrderId/status',
+      body: {'status': status},
+    );
+    return ContractChangeOrder.fromRow(_row(res));
+  }
+
+  static Future<void> deleteChangeOrder(int contractId, int changeOrderId) =>
+      ApiClient.delete('${_orgPath()}/contracts/$contractId/change-orders/$changeOrderId');
+
+  static Future<ContractUnbilledWork> getContractUnbilledWork(int contractId) async {
+    final res = _row(await ApiClient.get('${_orgPath()}/contracts/$contractId/unbilled-work'));
+    return ContractUnbilledWork.fromJson(res);
+  }
+
+  static Future<Map<String, dynamic>> generateContractInvoice({
+    required int contractId,
+    String? issueDate,
+    String? dueDate,
+    List<int> timesheetIds = const [],
+    List<int> milestoneIds = const [],
+    List<int> contractItemIds = const [],
+    Map<String, double> itemProgressPercentages = const {},
+    String notes = '',
+    bool applyRetention = true,
+  }) async {
+    final body = {
+      'contract_id': contractId,
+      if (issueDate != null) 'issue_date': issueDate,
+      if (dueDate != null) 'due_date': dueDate,
+      'timesheet_ids': timesheetIds,
+      'milestone_ids': milestoneIds,
+      'contract_item_ids': contractItemIds,
+      'item_progress_percentages': itemProgressPercentages,
+      'notes': notes,
+      'apply_retention': applyRetention,
+    };
+    final res = await ApiClient.post('${_orgPath()}/contracts/$contractId/generate-invoice', body: body);
+    return _row(res);
+  }
+
+  // -------------------- Employee Financial Management --------------------
+
+  // Advances
+  static Future<List<EmployeeAdvance>> listAdvances({int? employeeId, String? status}) async {
+    final query = <String, String>{
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+      if (status != null && status != 'ALL') 'status': status,
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/advances', query: query.isEmpty ? null : query))
+        .map(EmployeeAdvance.fromRow)
+        .toList();
+  }
+
+  static Future<EmployeeAdvance> getAdvance(int id) async =>
+      EmployeeAdvance.fromRow(_row(await ApiClient.get('${_orgPath()}/advances/$id')));
+
+  static Future<EmployeeAdvance> saveAdvance(EmployeeAdvance value) async {
+    final path = value.id == null
+        ? '${_orgPath()}/employees/${value.employeeId}/advances'
+        : '${_orgPath()}/advances/${value.id}';
+    final payload = value.toPayload();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return EmployeeAdvance.fromRow(_row(res));
+  }
+
+  static Future<EmployeeAdvance> disburseAdvance(
+    int id, {
+    String? paymentReference,
+    String? disbursedDate,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      if (paymentReference != null) 'payment_reference': paymentReference,
+      if (disbursedDate != null) 'disbursed_date': disbursedDate,
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/advances/$id/disburse', body: body);
+    return EmployeeAdvance.fromRow(_row(res));
+  }
+
+  static Future<EmployeeAdvance> repayAdvance(
+    int id, {
+    required int amountMinor,
+    String? paymentReference,
+    String? repaidDate,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      'amount_minor': amountMinor,
+      if (paymentReference != null) 'payment_reference': paymentReference,
+      if (repaidDate != null) 'repayment_date': repaidDate,
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/advances/$id/repay', body: body);
+    return EmployeeAdvance.fromRow(_row(res));
+  }
+
+  static Future<void> deleteAdvance(int id) =>
+      ApiClient.delete('${_orgPath()}/advances/$id');
+
+  // Loans
+  static Future<List<EmployeeLoan>> listLoans({int? employeeId, String? status}) async {
+    final query = <String, String>{
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+      if (status != null && status != 'ALL') 'status': status,
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/loans', query: query.isEmpty ? null : query))
+        .map(EmployeeLoan.fromRow)
+        .toList();
+  }
+
+  static Future<EmployeeLoan> getLoan(int id) async =>
+      EmployeeLoan.fromRow(_row(await ApiClient.get('${_orgPath()}/loans/$id')));
+
+  static Future<EmployeeLoan> saveLoan(EmployeeLoan value) async {
+    final path = value.id == null
+        ? '${_orgPath()}/employees/${value.employeeId}/loans'
+        : '${_orgPath()}/loans/${value.id}';
+    final payload = value.toPayload();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return EmployeeLoan.fromRow(_row(res));
+  }
+
+  static Future<EmployeeLoan> disburseLoan(
+    int id, {
+    String? paymentReference,
+    String? disbursedDate,
+    String? startDeductionDate,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      if (paymentReference != null) 'payment_reference': paymentReference,
+      if (disbursedDate != null) 'disbursed_date': disbursedDate,
+      if (startDeductionDate != null) 'start_deduction_date': startDeductionDate,
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/loans/$id/disburse', body: body);
+    return EmployeeLoan.fromRow(_row(res));
+  }
+
+  static Future<EmployeeLoan> repayLoan(
+    int id, {
+    required int amountMinor,
+    String? paymentReference,
+    String? repaidDate,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      'amount_minor': amountMinor,
+      if (paymentReference != null) 'payment_reference': paymentReference,
+      if (repaidDate != null) 'repayment_date': repaidDate,
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/loans/$id/repay', body: body);
+    return EmployeeLoan.fromRow(_row(res));
+  }
+
+  static Future<void> deleteLoan(int id) =>
+      ApiClient.delete('${_orgPath()}/loans/$id');
+
+  // Reimbursements
+  static Future<List<EmployeeReimbursement>> listReimbursements({
+    int? employeeId,
+    String? status,
+    int? projectId,
+  }) async {
+    final query = <String, String>{
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+      if (status != null && status != 'ALL') 'status': status,
+      if (projectId != null) 'project_id': projectId.toString(),
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/reimbursements', query: query.isEmpty ? null : query))
+        .map(EmployeeReimbursement.fromRow)
+        .toList();
+  }
+
+  static Future<EmployeeReimbursement> getReimbursement(int id) async =>
+      EmployeeReimbursement.fromRow(_row(await ApiClient.get('${_orgPath()}/reimbursements/$id')));
+
+  static Future<EmployeeReimbursement> saveReimbursement(EmployeeReimbursement value) async {
+    final path = value.id == null
+        ? '${_orgPath()}/employees/${value.employeeId}/reimbursements'
+        : '${_orgPath()}/reimbursements/${value.id}';
+    final payload = value.toPayload();
+    final res = value.id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return EmployeeReimbursement.fromRow(_row(res));
+  }
+
+  static Future<EmployeeReimbursement> submitReimbursement(int id) async {
+    final res = await ApiClient.post('${_orgPath()}/reimbursements/$id/submit');
+    return EmployeeReimbursement.fromRow(_row(res));
+  }
+
+  static Future<EmployeeReimbursement> approveReimbursement(int id, {String? notes}) async {
+    final body = <String, dynamic>{
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/reimbursements/$id/approve', body: body);
+    return EmployeeReimbursement.fromRow(_row(res));
+  }
+
+  static Future<EmployeeReimbursement> rejectReimbursement(int id, {required String reason}) async {
+    final body = <String, dynamic>{
+      'reason': reason,
+    };
+    final res = await ApiClient.post('${_orgPath()}/reimbursements/$id/reject', body: body);
+    return EmployeeReimbursement.fromRow(_row(res));
+  }
+
+  static Future<EmployeeReimbursement> payReimbursement(
+    int id, {
+    String paymentMethod = 'DIRECT',
+    String? paymentReference,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      'payment_method': paymentMethod,
+      if (paymentReference != null) 'payment_reference': paymentReference,
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/reimbursements/$id/pay', body: body);
+    return EmployeeReimbursement.fromRow(_row(res));
+  }
+
+  static Future<void> deleteReimbursement(int id) =>
+      ApiClient.delete('${_orgPath()}/reimbursements/$id');
+
+  // Ledger & Financial Summary
+  static Future<List<EmployeeLedgerEntry>> listEmployeeLedger(
+    int employeeId, {
+    String? entryType,
+    String? direction,
+  }) async {
+    final query = <String, String>{
+      if (entryType != null) 'entry_type': entryType,
+      if (direction != null) 'direction': direction,
+    };
+    return _rows(await ApiClient.get(
+      '${_orgPath()}/employees/$employeeId/ledger',
+      query: query.isEmpty ? null : query,
+    )).map(EmployeeLedgerEntry.fromRow).toList();
+  }
+
+  static Future<EmployeeFinancialSummary> getEmployeeFinancialSummary(int employeeId) async {
+    final res = _row(await ApiClient.get('${_orgPath()}/employees/$employeeId/financial-summary'));
+    return EmployeeFinancialSummary.fromRow(res);
+  }
+
+  // -------------------- Payroll & Payslips (Phase 5) --------------------
+
+  static Future<List<PayrollRun>> listPayrollRuns({String? status}) async {
+    final query = <String, String>{
+      if (status != null && status != 'ALL') 'status': status,
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/payroll-runs', query: query.isEmpty ? null : query))
+        .map(PayrollRun.fromRow)
+        .toList();
+  }
+
+  static Future<PayrollRun> getPayrollRun(int id) async =>
+      PayrollRun.fromRow(_row(await ApiClient.get('${_orgPath()}/payroll-runs/$id')));
+
+  static Future<PayrollRun> savePayrollRun({
+    int? id,
+    required String title,
+    required String periodStart,
+    required String periodEnd,
+    required String payDate,
+    String currency = '₹',
+    String notes = '',
+  }) async {
+    final path = id == null ? '${_orgPath()}/payroll-runs' : '${_orgPath()}/payroll-runs/$id';
+    final payload = {
+      'title': title,
+      'period_start': periodStart,
+      'period_end': periodEnd,
+      'pay_date': payDate,
+      'currency': currency,
+      'notes': notes,
+    };
+    final res = id == null
+        ? await ApiClient.post(path, body: payload)
+        : await ApiClient.put(path, body: payload);
+    return PayrollRun.fromRow(_row(res));
+  }
+
+  static Future<PayrollRun> calculatePayrollRun(
+    int id, {
+    List<int>? overrideEntryIds,
+    String? overrideReason,
+  }) async {
+    final body = <String, dynamic>{
+      if (overrideEntryIds != null && overrideEntryIds.isNotEmpty) 'override_entry_ids': overrideEntryIds,
+      if (overrideReason != null && overrideReason.isNotEmpty) 'override_reason': overrideReason,
+    };
+    final res = await ApiClient.post(
+      '${_orgPath()}/payroll-runs/$id/calculate',
+      body: body.isEmpty ? null : body,
+    );
+    return PayrollRun.fromRow(_row(res));
+  }
+
+  // --- Pay Groups ---
+  static Future<List<PayGroup>> listPayGroups() async {
+    return _rows(await ApiClient.get('${_orgPath()}/pay-groups'))
+        .map(PayGroup.fromRow)
+        .toList();
+  }
+
+  static Future<PayGroup> getPayGroup(int id) async {
+    final res = await ApiClient.get('${_orgPath()}/pay-groups/$id');
+    return PayGroup.fromRow(_row(res));
+  }
+
+  static Future<PayGroup> savePayGroup(PayGroup group) async {
+    final path = group.id == null ? '${_orgPath()}/pay-groups' : '${_orgPath()}/pay-groups/${group.id}';
+    final res = group.id == null
+        ? await ApiClient.post(path, body: group.toJson())
+        : await ApiClient.put(path, body: group.toJson());
+    return PayGroup.fromRow(_row(res));
+  }
+
+  static Future<void> deletePayGroup(int id) =>
+      ApiClient.delete('${_orgPath()}/pay-groups/$id');
+
+  // --- Pay Rate Rules ---
+  static Future<List<PayRateRule>> listPayRateRules({String? ruleType, bool? isActive}) async {
+    final query = <String, String>{
+      if (ruleType != null) 'rule_type': ruleType,
+      if (isActive != null) 'is_active': isActive.toString(),
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/pay-rate-rules', query: query.isEmpty ? null : query))
+        .map(PayRateRule.fromRow)
+        .toList();
+  }
+
+  static Future<PayRateRule> savePayRateRule(PayRateRule rule) async {
+    final res = await ApiClient.post('${_orgPath()}/pay-rate-rules', body: rule.toJson());
+    return PayRateRule.fromRow(_row(res));
+  }
+
+  static Future<void> deletePayRateRule(int id) =>
+      ApiClient.delete('${_orgPath()}/pay-rate-rules/$id');
+
+  // --- Employee Leaves ---
+  static Future<List<EmployeeLeave>> listLeaves({int? employeeId, String? status}) async {
+    final query = <String, String>{
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+      if (status != null) 'status': status,
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/leaves', query: query.isEmpty ? null : query))
+        .map(EmployeeLeave.fromRow)
+        .toList();
+  }
+
+  static Future<EmployeeLeave> createLeave(int employeeId, EmployeeLeave leave) async {
+    final res = await ApiClient.post('${_orgPath()}/employees/$employeeId/leaves', body: leave.toJson());
+    return EmployeeLeave.fromRow(_row(res));
+  }
+
+  static Future<EmployeeLeave> updateLeaveStatus(int leaveId, String status) async {
+    final res = await ApiClient.patch('${_orgPath()}/leaves/$leaveId/status', body: {'status': status});
+    return EmployeeLeave.fromRow(_row(res));
+  }
+
+  static Future<PayrollRun> approvePayrollRun(int id) async {
+    final res = await ApiClient.post('${_orgPath()}/payroll-runs/$id/approve');
+    return PayrollRun.fromRow(_row(res));
+  }
+
+  static Future<PayrollRun> payPayrollRun(
+    int id, {
+    String? paymentReference,
+    String? paidDate,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      if (paymentReference != null) 'payment_reference': paymentReference,
+      if (paidDate != null) 'paid_date': paidDate,
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.post('${_orgPath()}/payroll-runs/$id/pay', body: body);
+    return PayrollRun.fromRow(_row(res));
+  }
+
+  static Future<PayrollRun> cancelPayrollRun(int id) async {
+    final res = await ApiClient.post('${_orgPath()}/payroll-runs/$id/cancel');
+    return PayrollRun.fromRow(_row(res));
+  }
+
+  static Future<void> deletePayrollRun(int id) =>
+      ApiClient.delete('${_orgPath()}/payroll-runs/$id');
+
+  static Future<List<Payslip>> listPayslips({int? runId, int? employeeId}) async {
+    final query = <String, String>{
+      if (runId != null) 'run_id': runId.toString(),
+      if (employeeId != null) 'employee_id': employeeId.toString(),
+    };
+    return _rows(await ApiClient.get('${_orgPath()}/payslips', query: query.isEmpty ? null : query))
+        .map(Payslip.fromRow)
+        .toList();
+  }
+
+  static Future<Payslip> getPayslip(int id) async =>
+      Payslip.fromRow(_row(await ApiClient.get('${_orgPath()}/payslips/$id')));
+
+  static Future<Payslip> updatePayslip(int id, {String? notes}) async {
+    final body = <String, dynamic>{
+      if (notes != null) 'notes': notes,
+    };
+    final res = await ApiClient.put('${_orgPath()}/payslips/$id', body: body);
+    return Payslip.fromRow(_row(res));
   }
 
   // -------------------- Automation drafts ---------------------------------
@@ -562,9 +1205,13 @@ class Database {
       : _row(await ApiClient.put('${_orgPath()}/projects/${value.projectId}/expenses/${value.id}', body: _expensePayload(value))));
   static Future<List<ProjectExpense>> listExpenses(int projectId) async => _rows(await ApiClient.get('${_orgPath()}/projects/$projectId/expenses')).map(ProjectExpense.fromRow).toList();
   static Future<void> deleteExpense(int id) => ApiClient.delete('${_orgPath()}/expenses/$id');
-  static Future<Map<String, double>> getProjectProfitability(int projectId) async {
+  static Future<ProjectProfitability> getProjectProfitability(int projectId) async {
     final row = _row(await ApiClient.get('${_orgPath()}/projects/$projectId/profitability'));
-    return row.map((key, value) => MapEntry(key, (value as num).toDouble()));
+    return ProjectProfitability.fromMap(row);
+  }
+  static Future<PortfolioProfitabilitySummary> getPortfolioProfitability() async {
+    final row = _row(await ApiClient.get('${_orgPath()}/projects/profitability-summary'));
+    return PortfolioProfitabilitySummary.fromMap(row);
   }
   static Future<Map<String, dynamic>> getDashboard() async => _row(await ApiClient.get('${_orgPath()}/dashboard'));
   static Future<double> getTotalExpenses() async => ((_row(await ApiClient.get('${_orgPath()}/dashboard'))['total_expenses'] as num?) ?? 0).toDouble();

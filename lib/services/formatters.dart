@@ -56,6 +56,12 @@ class Formatters {
     );
   }
 
+  /// Formats a pure number with thousand separators (e.g. "15,395.00").
+  static String formatNumber(num amount, {int decimalDigits = 2}) {
+    final fmt = NumberFormat.currency(symbol: '', decimalDigits: decimalDigits);
+    return fmt.format(amount).trim();
+  }
+
   /// Standard date format: "Sep 26, 2026"
   static String date(DateTime? dt) {
     if (dt == null) return '';

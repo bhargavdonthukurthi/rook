@@ -19,9 +19,12 @@ from .events import UnitOfWork
 from .storage import ObjectStorage
 from .turso import TursoPipelineClient
 
-# Tables that carry org_id directly, in the order they are deleted (children before parents).
 ORG_TABLES = (
-    "notification_drafts", "invoice_payments", "attachments", "letters", "documents", "employees", "clients",
+    "notification_drafts", "invoice_payments", "attachments", "letters", "documents",
+    "payslips", "payroll_runs", "employee_leaves", "pay_rate_rules", "pay_groups",
+    "timesheets", "employee_reimbursements", "employee_loans", "employee_advances", "employee_ledger",
+    "employee_compensation", "employee_assignments", "employee_documents", "departments",
+    "employees", "clients", "contracts",
     "idempotency_keys", "api_keys", "events", "org_modules", "org_members", "tax_rates",
 )
 PROJECT_CHILDREN = ("project_expenses", "project_milestones")

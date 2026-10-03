@@ -16,8 +16,11 @@ import httpx
 from app import apikeys, auth, automation, domain, main
 from app.scopes import SCOPES
 from app.schemas import (
-    ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload, MilestonePayload,
-    OrganizationPayload, PaymentPayload, ProjectPayload, TaxRatePayload,
+    AdvancePayload, ChangeOrderPayload, ClientPayload, CompensationPayload,
+    ContractItemPayload, ContractPayload, DocumentPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload,
+    ExpensePayload, LetterPayload, LoanPayload, MilestonePayload,
+    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollRunPayload, ProjectPayload,
+    ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from app.settings import Settings
 from fake_turso import FakeTursoClient
@@ -40,9 +43,30 @@ class OrgData:
     invoice_id: int
     payment_id: int
     employee_id: int
+    disposable_employee_id: int
+    doc_id: int
     letter_id: int
     attachment_id: int
     tax_rate_id: int
+    comp_id: int
+    timesheet_id: int
+    contract_id: int
+    item_id: int
+    change_order_id: int
+    advance_id: int
+    disbursed_advance_id: int
+    loan_id: int
+    active_loan_id: int
+    claim_id: int
+    submitted_claim_id: int
+    approved_claim_id: int
+    run_id: int
+    calc_run_id: int
+    approved_run_id: int
+    payslip_id: int
+    group_id: int
+    rule_id: int
+    leave_id: int
     draft_invoice_id: int
     draft_payload: dict
     api_key_id: int
@@ -89,22 +113,240 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
     draft_invoice = await domain.save_document(db, org_id, owner, DocumentPayload.model_validate(draft_payload))
     payment = await domain.add_payment(db, org_id, invoice["id"], PaymentPayload.model_validate({"amount": 50, "payment_date": "2026-01-03"}))
     employee = await domain.save_employee(db, org_id, EmployeePayload.model_validate({"name": f"{tag} Employee", "joining_date": "2026-01-01"}))
+    emp_doc = await domain.save_employee_document(
+        db, org_id, employee["id"],
+        EmployeeDocumentPayload.model_validate({
+            "document_type": "PASSPORT",
+            "title": f"{tag} Passport",
+            "document_number": "P12345678",
+            "expiry_date": "2028-12-31",
+        }),
+        user_id=owner,
+    )
     letter = await domain.create_letter(db, org_id, owner, LetterPayload.model_validate(
         {"letter_type": "offer", "issue_date": "2026-01-01", "employee_id": employee["id"]}), None)
     attachment = await db.execute(
         "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, bytes) "
         "VALUES (?, 'employee', ?, 'a.txt', 'text/plain', 3, x'616263')", [org_id, employee["id"]])
     tax = await domain.save_tax_rate(db, org_id, TaxRatePayload.model_validate({"name": f"{tag} VAT", "percent": 5}))
+    comp = await domain.save_compensation(
+        db, org_id, employee["id"],
+        CompensationPayload.model_validate({
+            "pay_type": "monthly_salary",
+            "rate": 30000,
+            "effective_from": "2026-01-01",
+            "overtime_multiplier": 1.5,
+            "components": [{"component_type": "EARNING", "name": "Basic", "amount": 30000}],
+        }),
+    )
+    timesheet = await domain.save_timesheet(
+        db, org_id, owner,
+        TimesheetPayload.model_validate({
+            "employee_id": employee["id"],
+            "project_id": project["id"],
+            "work_date": "2026-01-05",
+            "total_hours": 8.0,
+            "billing_rate_minor": 5000,
+        }),
+    )
+    contract = await domain.save_contract(
+        db, org_id,
+        ContractPayload.model_validate({
+            "project_id": project["id"],
+            "client_id": client["id"],
+            "contract_number": f"{tag}-CNT-001",
+            "title": f"{tag} Contract",
+            "billing_model": "FIXED_PRICE",
+            "original_value_minor": 1000000,
+            "retention_percent": 10.0,
+            "status": "ACTIVE",
+            "start_date": "2026-01-01",
+        }),
+    )
+    contract_item = await domain.save_contract_item(
+        db, org_id, contract["id"],
+        ContractItemPayload.model_validate({
+            "item_number": "1.1",
+            "description": f"{tag} Initial Phase",
+            "unit_of_measure": "UNITS",
+            "quantity": 1.0,
+            "unit_rate_minor": 500000,
+        }),
+    )
+    change_order = await domain.save_change_order(
+        db, org_id, contract["id"],
+        ChangeOrderPayload.model_validate({
+            "change_order_number": f"{tag}-CO-01",
+            "title": f"{tag} Scope Addition",
+            "amount_minor": 100000,
+        }),
+    )
+    advance = await domain.save_advance(
+        db, org_id, employee["id"],
+        AdvancePayload.model_validate({
+            "advance_number": f"{tag}-ADV-01",
+            "amount_minor": 100000,
+            "status": "REQUESTED",
+        }),
+    )
+    disbursed_adv = await domain.save_advance(
+        db, org_id, employee["id"],
+        AdvancePayload.model_validate({
+            "advance_number": f"{tag}-ADV-DISB",
+            "amount_minor": 200000,
+            "status": "DISBURSED",
+            "disbursed_date": "2026-01-10",
+        }),
+    )
+    loan = await domain.save_loan(
+        db, org_id, employee["id"],
+        LoanPayload.model_validate({
+            "loan_number": f"{tag}-LN-01",
+            "principal_minor": 500000,
+            "term_months": 5,
+            "status": "REQUESTED",
+        }),
+    )
+    active_loan = await domain.save_loan(
+        db, org_id, employee["id"],
+        LoanPayload.model_validate({
+            "loan_number": f"{tag}-LN-ACT",
+            "principal_minor": 600000,
+            "term_months": 6,
+            "status": "ACTIVE",
+            "disbursed_date": "2026-01-10",
+        }),
+    )
+    claim = await domain.save_reimbursement(
+        db, org_id, employee["id"],
+        ReimbursementPayload.model_validate({
+            "claim_number": f"{tag}-EXP-01",
+            "expense_date": "2026-01-15",
+            "category": "TRAVEL",
+            "amount_minor": 50000,
+            "description": f"{tag} Travel Claim",
+        }),
+    )
+    sub_claim = await domain.save_reimbursement(
+        db, org_id, employee["id"],
+        ReimbursementPayload.model_validate({
+            "claim_number": f"{tag}-EXP-SUB",
+            "expense_date": "2026-01-16",
+            "category": "MEALS",
+            "amount_minor": 30000,
+            "description": f"{tag} Meal Claim",
+        }),
+    )
+    await domain.submit_reimbursement(db, org_id, int(sub_claim["id"]))
+
+    app_claim = await domain.save_reimbursement(
+        db, org_id, employee["id"],
+        ReimbursementPayload.model_validate({
+            "claim_number": f"{tag}-EXP-APP",
+            "expense_date": "2026-01-17",
+            "category": "SUPPLIES",
+            "amount_minor": 40000,
+            "description": f"{tag} Supplies Claim",
+        }),
+    )
+    await domain.submit_reimbursement(db, org_id, int(app_claim["id"]))
+    await domain.approve_reimbursement(db, org_id, int(app_claim["id"]))
+
+    payroll_run = await domain.save_payroll_run(
+        db, org_id,
+        PayrollRunPayload.model_validate({
+            "title": f"{tag} Draft Run",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "pay_date": "2026-02-05",
+        }),
+    )
+    calc_run = await domain.save_payroll_run(
+        db, org_id,
+        PayrollRunPayload.model_validate({
+            "title": f"{tag} Calculated Run",
+            "period_start": "2026-02-01",
+            "period_end": "2026-02-28",
+            "pay_date": "2026-03-05",
+        }),
+    )
+    await domain.calculate_payroll_run(db, org_id, int(calc_run["id"]))
+
+    app_run = await domain.save_payroll_run(
+        db, org_id,
+        PayrollRunPayload.model_validate({
+            "title": f"{tag} Approved Run",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-04-05",
+        }),
+    )
+    await domain.calculate_payroll_run(db, org_id, int(app_run["id"]))
+    await domain.approve_payroll_run(db, org_id, int(app_run["id"]))
+
+    payslips = await domain.list_payslips(db, org_id, run_id=int(calc_run["id"]))
+    payslip_id = int(payslips[0]["id"]) if payslips else 1
+
     await automation.create_draft(
         db, org_id=org_id, kind="invoice_reminder", title=f"{tag} reminder", body="Please pay", recipient=f"{tag}@example.com",
         entity_type="documents", entity_id=invoice["id"], dedupe_key="seed")
     draft_id = int((await db.one("SELECT id FROM notification_drafts WHERE org_id = ?", [org_id]))["id"])
     agent_key = await apikeys.create_api_key(db, org_id, owner, f"{tag} agent", list(SCOPES))
+    pay_group = await domain.save_pay_group(
+        db, org_id,
+        PayGroupPayload.model_validate({
+            "name": f"{tag} Standard Group",
+            "frequency": "MONTHLY",
+        }),
+    )
+    pay_rule = await domain.save_pay_rate_rule(
+        db, org_id,
+        PayRateRulePayload.model_validate({
+            "rule_type": "WORKER_PROJECT",
+            "rate_minor": 2500,
+            "project_id": project["id"],
+            "effective_from": "2026-01-01",
+        }),
+    )
+    leave = await domain.save_employee_leave(
+        db, org_id, employee["id"],
+        EmployeeLeavePayload.model_validate({
+            "leave_type": "UNPAID",
+            "start_date": "2026-03-01",
+            "end_date": "2026-03-02",
+            "days_count": 2.0,
+            "hours_count": 16.0,
+            "status": "APPROVED",
+        }),
+    )
+
+    disp_employee = await domain.save_employee(db, org_id, EmployeePayload.model_validate({"name": f"{tag} Disposable Employee", "joining_date": "2026-01-01"}))
+
     return OrgData(
         org_id=org_id, owner_id=owner, admin_id=admin, member_id=member, viewer_id=viewer,
         client_id=client["id"], project_id=project["id"], milestone_id=milestone["id"], expense_id=expense["id"],
         quote_id=quote["id"], invoice_id=invoice["id"], payment_id=payment["id"], employee_id=employee["id"],
+        disposable_employee_id=disp_employee["id"], doc_id=int(emp_doc["id"]),
         letter_id=letter["id"], attachment_id=int(attachment.last_insert_id), tax_rate_id=tax["id"],
+        comp_id=int(comp["id"]),
+        timesheet_id=int(timesheet["id"]),
+        contract_id=int(contract["id"]),
+        item_id=int(contract_item["id"]),
+        change_order_id=int(change_order["id"]),
+        advance_id=int(advance["id"]),
+        disbursed_advance_id=int(disbursed_adv["id"]),
+        loan_id=int(loan["id"]),
+        active_loan_id=int(active_loan["id"]),
+        claim_id=int(claim["id"]),
+        submitted_claim_id=int(sub_claim["id"]),
+        approved_claim_id=int(app_claim["id"]),
+        run_id=int(payroll_run["id"]),
+        calc_run_id=int(calc_run["id"]),
+        approved_run_id=int(app_run["id"]),
+        payslip_id=payslip_id,
+        group_id=int(pay_group["id"]),
+        rule_id=int(pay_rule["id"]),
+        leave_id=int(leave["id"]),
         draft_invoice_id=draft_invoice["id"], draft_payload=draft_payload,
         api_key_id=agent_key["id"], api_key=agent_key["key"], draft_id=draft_id, slug=org["slug"])
 

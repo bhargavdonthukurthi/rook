@@ -415,6 +415,30 @@ class AppTextStyles {
         fontFeatures: const [FontFeature.tabularFigures()],
       );
 
+  static TextStyle h1(Color color) => TextStyle(
+        fontFamily: 'Inter',
+        fontSize: 22,
+        fontWeight: FontWeight.w700,
+        color: color,
+        letterSpacing: -0.5,
+      );
+
+  static TextStyle h2(Color color) => TextStyle(
+        fontFamily: 'Inter',
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        color: color,
+        letterSpacing: -0.3,
+      );
+
+  static TextStyle h3(Color color) => TextStyle(
+        fontFamily: 'Inter',
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        color: color,
+        letterSpacing: -0.2,
+      );
+
   static TextStyle overline(Color color) => TextStyle(
         fontFamily: 'Inter',
         fontSize: 11,

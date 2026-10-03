@@ -366,54 +366,496 @@ class Invoice {
   double get total => fromMinor(breakdown.total, _exponent);
 }
 
+class CompensationComponent {
+  int? id;
+  int? compensationId;
+  String componentType; // EARNING, DEDUCTION, REIMBURSEMENT, BENEFIT
+  String name;
+  int amountMinor;
+  double percentage;
+  String frequency; // RECURRING, ONE_TIME
+  bool isTaxable;
+  Map<String, dynamic> metaJson;
+
+  CompensationComponent({
+    this.id,
+    this.compensationId,
+    this.componentType = 'EARNING',
+    this.name = '',
+    this.amountMinor = 0,
+    this.percentage = 0.0,
+    this.frequency = 'RECURRING',
+    this.isTaxable = true,
+    this.metaJson = const {},
+  });
+
+  double get amount => amountMinor / 100.0;
+  set amount(double val) => amountMinor = (val * 100).round();
+
+  factory CompensationComponent.fromRow(Map<String, dynamic> r) => CompensationComponent(
+        id: parseIntOrNull(r['id']),
+        compensationId: parseIntOrNull(r['compensation_id']),
+        componentType: (r['component_type'] ?? 'EARNING') as String,
+        name: (r['name'] ?? '') as String,
+        amountMinor: (r['amount_minor'] as num?)?.toInt() ?? 0,
+        percentage: (r['percentage'] as num?)?.toDouble() ?? 0.0,
+        frequency: (r['frequency'] ?? 'RECURRING') as String,
+        isTaxable: r['is_taxable'] == 1 || r['is_taxable'] == true,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map
+                ? Map<String, dynamic>.from(r['meta_json'] as Map)
+                : const {}),
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        'component_type': componentType,
+        'name': name,
+        'amount_minor': amountMinor,
+        'amount': amount,
+        'percentage': percentage,
+        'frequency': frequency,
+        'is_taxable': isTaxable,
+        'meta_json': metaJson,
+      };
+}
+
+class Compensation {
+  int? id;
+  int? orgId;
+  int? employeeId;
+  String payType; // monthly_salary, monthly_with_lop, hourly, daily, shift
+  int rateMinor;
+  String currency;
+  int overtimeRateMinor;
+  double overtimeMultiplier;
+  double standardHoursPerDay;
+  double standardHoursPerWeek;
+  int? payGroupId;
+  String status; // ACTIVE, SUPERSEDED, TERMINATED
+  DateTime effectiveFrom;
+  DateTime? effectiveTo;
+  String notes;
+  List<CompensationComponent> components;
+  Map<String, dynamic> metaJson;
+
+  Compensation({
+    this.id,
+    this.orgId,
+    this.employeeId,
+    this.payType = 'monthly_salary',
+    this.rateMinor = 0,
+    this.currency = '₹',
+    this.overtimeRateMinor = 0,
+    this.overtimeMultiplier = 1.5,
+    this.standardHoursPerDay = 8.0,
+    this.standardHoursPerWeek = 40.0,
+    this.payGroupId,
+    this.status = 'ACTIVE',
+    DateTime? effectiveFrom,
+    this.effectiveTo,
+    this.notes = '',
+    this.components = const [],
+    this.metaJson = const {},
+  }) : effectiveFrom = effectiveFrom ?? DateTime.now();
+
+  double get rate => rateMinor / 100.0;
+  set rate(double val) => rateMinor = (val * 100).round();
+
+  double get overtimeRate => overtimeRateMinor / 100.0;
+  set overtimeRate(double val) => overtimeRateMinor = (val * 100).round();
+
+  factory Compensation.fromRow(Map<String, dynamic> r) {
+    final compsRaw = r['components'] as List? ?? [];
+    return Compensation(
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']),
+      employeeId: parseIntOrNull(r['employee_id']),
+      payType: (r['pay_type'] ?? 'monthly_salary') as String,
+      rateMinor: (r['rate_minor'] as num?)?.toInt() ?? 0,
+      currency: (r['currency'] ?? '₹') as String,
+      overtimeRateMinor: (r['overtime_rate_minor'] as num?)?.toInt() ?? 0,
+      overtimeMultiplier: (r['overtime_multiplier'] as num?)?.toDouble() ?? 1.5,
+      standardHoursPerDay: (r['standard_hours_per_day'] as num?)?.toDouble() ?? 8.0,
+      standardHoursPerWeek: (r['standard_hours_per_week'] as num?)?.toDouble() ?? 40.0,
+      payGroupId: parseIntOrNull(r['pay_group_id']),
+      status: (r['status'] ?? 'ACTIVE') as String,
+      effectiveFrom: DateTime.tryParse(r['effective_from']?.toString() ?? '') ?? DateTime.now(),
+      effectiveTo: DateTime.tryParse(r['effective_to']?.toString() ?? ''),
+      notes: (r['notes'] ?? '') as String,
+      components: compsRaw
+          .map((c) => CompensationComponent.fromRow(c as Map<String, dynamic>))
+          .toList(),
+      metaJson: r['meta_json'] is String
+          ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+          : (r['meta_json'] is Map
+              ? Map<String, dynamic>.from(r['meta_json'] as Map)
+              : const {}),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        'pay_type': payType,
+        'rate_minor': rateMinor,
+        'rate': rate,
+        'currency': currency,
+        'overtime_rate_minor': overtimeRateMinor,
+        'overtime_rate': overtimeRate,
+        'overtime_multiplier': overtimeMultiplier,
+        'standard_hours_per_day': standardHoursPerDay,
+        'standard_hours_per_week': standardHoursPerWeek,
+        if (payGroupId != null) 'pay_group_id': payGroupId,
+        'status': status,
+        'effective_from': effectiveFrom.toIso8601String().substring(0, 10),
+        if (effectiveTo != null) 'effective_to': effectiveTo!.toIso8601String().substring(0, 10),
+        'notes': notes,
+        'components': components.map((c) => c.toJson()).toList(),
+        'meta_json': metaJson,
+      };
+}
+
+class PayGroup {
+  final int? id;
+  final int? orgId;
+  final String name;
+  final String frequency; // WEEKLY, BIWEEKLY, SEMI_MONTHLY, MONTHLY
+  final double standardHoursPerDay;
+  final double standardHoursPerWeek;
+  final String description;
+  final Map<String, dynamic> metaJson;
+
+  const PayGroup({
+    this.id,
+    this.orgId,
+    required this.name,
+    this.frequency = 'MONTHLY',
+    this.standardHoursPerDay = 8.0,
+    this.standardHoursPerWeek = 40.0,
+    this.description = '',
+    this.metaJson = const {},
+  });
+
+  factory PayGroup.fromRow(Map<String, dynamic> r) => PayGroup(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    name: (r['name'] ?? '') as String,
+    frequency: (r['frequency'] ?? 'MONTHLY') as String,
+    standardHoursPerDay: (r['standard_hours_per_day'] as num?)?.toDouble() ?? 8.0,
+    standardHoursPerWeek: (r['standard_hours_per_week'] as num?)?.toDouble() ?? 40.0,
+    description: (r['description'] ?? '') as String,
+    metaJson: r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+        : (r['meta_json'] is Map
+            ? Map<String, dynamic>.from(r['meta_json'] as Map)
+            : const {}),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
+    'name': name,
+    'frequency': frequency,
+    'standard_hours_per_day': standardHoursPerDay,
+    'standard_hours_per_week': standardHoursPerWeek,
+    'description': description,
+    'meta_json': metaJson,
+  };
+}
+
+class PayRateRule {
+  final int? id;
+  final int? orgId;
+  final String ruleType; // WORKER_PROJECT, WORKER_SITE, TRADE_ROLE, ORG_DEFAULT
+  final int? employeeId;
+  final int? projectId;
+  final String location;
+  final String role;
+  final int rateMinor;
+  final int overtimeRateMinor;
+  final String currency;
+  final String effectiveFrom;
+  final String? effectiveTo;
+  final String notes;
+  final Map<String, dynamic> metaJson;
+
+  const PayRateRule({
+    this.id,
+    this.orgId,
+    this.ruleType = 'WORKER_PROJECT',
+    this.employeeId,
+    this.projectId,
+    this.location = '',
+    this.role = '',
+    this.rateMinor = 0,
+    this.overtimeRateMinor = 0,
+    this.currency = '₹',
+    required this.effectiveFrom,
+    this.effectiveTo,
+    this.notes = '',
+    this.metaJson = const {},
+  });
+
+  double rate(String cur) => fromMinor(rateMinor, exponentForCurrency(cur));
+  double overtimeRate(String cur) => fromMinor(overtimeRateMinor, exponentForCurrency(cur));
+
+  factory PayRateRule.fromRow(Map<String, dynamic> r) => PayRateRule(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    ruleType: (r['rule_type'] ?? 'WORKER_PROJECT') as String,
+    employeeId: parseIntOrNull(r['employee_id']),
+    projectId: parseIntOrNull(r['project_id']),
+    location: (r['location'] ?? '') as String,
+    role: (r['role'] ?? '') as String,
+    rateMinor: (r['rate_minor'] as num?)?.toInt() ?? 0,
+    overtimeRateMinor: (r['overtime_rate_minor'] as num?)?.toInt() ?? 0,
+    currency: (r['currency'] ?? '₹') as String,
+    effectiveFrom: (r['effective_from'] ?? '') as String,
+    effectiveTo: r['effective_to'] as String?,
+    notes: (r['notes'] ?? '') as String,
+    metaJson: r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+        : (r['meta_json'] is Map
+            ? Map<String, dynamic>.from(r['meta_json'] as Map)
+            : const {}),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
+    'rule_type': ruleType,
+    if (employeeId != null) 'employee_id': employeeId,
+    if (projectId != null) 'project_id': projectId,
+    'location': location,
+    'role': role,
+    'rate_minor': rateMinor,
+    'rate': rateMinor / 100.0,
+    'overtime_rate_minor': overtimeRateMinor,
+    'overtime_rate': overtimeRateMinor / 100.0,
+    'currency': currency,
+    'effective_from': effectiveFrom,
+    if (effectiveTo != null) 'effective_to': effectiveTo,
+    'notes': notes,
+    'meta_json': metaJson,
+  };
+}
+
+class EmployeeLeave {
+  final int? id;
+  final int? orgId;
+  final int employeeId;
+  final String leaveType; // UNPAID, PAID, SICK, ANNUAL, CASUAL
+  final String startDate;
+  final String endDate;
+  final double daysCount;
+  final double hoursCount;
+  final String status; // DRAFT, REQUESTED, APPROVED, REJECTED
+  final String reason;
+  final int? approvedByUserId;
+  final String? approvedDate;
+  final Map<String, dynamic> metaJson;
+
+  const EmployeeLeave({
+    this.id,
+    this.orgId,
+    required this.employeeId,
+    this.leaveType = 'UNPAID',
+    required this.startDate,
+    required this.endDate,
+    this.daysCount = 1.0,
+    this.hoursCount = 8.0,
+    this.status = 'APPROVED',
+    this.reason = '',
+    this.approvedByUserId,
+    this.approvedDate,
+    this.metaJson = const {},
+  });
+
+  factory EmployeeLeave.fromRow(Map<String, dynamic> r) => EmployeeLeave(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+    leaveType: (r['leave_type'] ?? 'UNPAID') as String,
+    startDate: (r['start_date'] ?? '') as String,
+    endDate: (r['end_date'] ?? '') as String,
+    daysCount: (r['days_count'] as num?)?.toDouble() ?? 1.0,
+    hoursCount: (r['hours_count'] as num?)?.toDouble() ?? 8.0,
+    status: (r['status'] ?? 'APPROVED') as String,
+    reason: (r['reason'] ?? '') as String,
+    approvedByUserId: parseIntOrNull(r['approved_by_user_id']),
+    approvedDate: r['approved_date'] as String?,
+    metaJson: r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+        : (r['meta_json'] is Map
+            ? Map<String, dynamic>.from(r['meta_json'] as Map)
+            : const {}),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
+    'employee_id': employeeId,
+    'leave_type': leaveType,
+    'start_date': startDate,
+    'end_date': endDate,
+    'days_count': daysCount,
+    'hours_count': hoursCount,
+    'status': status,
+    'reason': reason,
+    'meta_json': metaJson,
+  };
+}
+
 class Employee {
   int? id;
-  String name, email, phone, role, department, status;
-  String nationality, nationalId, passportNumber;
+  String name;
+  String firstName;
+  String lastName;
+  String middleName;
+  String preferredName;
+  String email;
+  String personalEmail;
+  String phone;
+  String alternatePhone;
+  String role;
+  String department;
+  String status;
+  String nationality;
+  String nationalId;
+  String passportNumber;
   double salary;
   DateTime joiningDate;
+  DateTime? probationEndDate;
+  DateTime? noticeStartDate;
+  DateTime? terminationDate;
+  String terminationReason;
   DateTime? dateOfBirth;
   DateTime? passportExpiry;
   Map<String, dynamic> metaJson;
+
+  // Workforce & Hierarchy fields
+  String workerType; // employee, contractor
+  String contractorType; // subcontractor, etc.
+  String employeeCode;
+  String employmentType; // FULL_TIME, PART_TIME, CONTRACT, TEMPORARY, HOURLY
+  int? managerId;
+  String managerName;
+  String workLocation;
+  String address;
+  DateTime? leavingDate;
+  Compensation? activeCompensation;
+
+  // Aggregated metadata from backend
+  int documentsCount;
+  int expiringDocsCount;
+  int directReportsCount;
+
   // Set by the server: the personal fields below are hidden from this caller (masked list responses)
   // or cannot be decrypted. A record in either state must never write those fields back.
   bool piiMasked;
   bool piiUnavailable;
 
   Employee({
-    this.id, this.name = '', this.email = '', this.phone = '', this.role = '',
-    this.department = '', this.salary = 0, DateTime? joiningDate,
+    this.id,
+    this.name = '',
+    this.firstName = '',
+    this.lastName = '',
+    this.middleName = '',
+    this.preferredName = '',
+    this.email = '',
+    this.personalEmail = '',
+    this.phone = '',
+    this.alternatePhone = '',
+    this.role = '',
+    this.department = '',
+    this.salary = 0,
+    DateTime? joiningDate,
+    this.probationEndDate,
+    this.noticeStartDate,
+    this.terminationDate,
+    this.terminationReason = '',
     this.status = 'Active',
-    this.nationality = '', this.nationalId = '', this.passportNumber = '',
-    this.dateOfBirth, this.passportExpiry,
+    this.nationality = '',
+    this.nationalId = '',
+    this.passportNumber = '',
+    this.dateOfBirth,
+    this.passportExpiry,
+    this.workerType = 'employee',
+    this.contractorType = '',
+    this.employeeCode = '',
+    this.employmentType = 'FULL_TIME',
+    this.managerId,
+    this.managerName = '',
+    this.workLocation = '',
+    this.address = '',
+    this.leavingDate,
+    this.activeCompensation,
+    this.documentsCount = 0,
+    this.expiringDocsCount = 0,
+    this.directReportsCount = 0,
     this.metaJson = const {},
-    this.piiMasked = false, this.piiUnavailable = false,
+    this.piiMasked = false,
+    this.piiUnavailable = false,
   }) : joiningDate = joiningDate ?? DateTime.now();
 
-  factory Employee.fromRow(Map<String, dynamic> r) => Employee(
-        id: parseIntOrNull(r['id']),
+  factory Employee.fromRow(Map<String, dynamic> r) {
+    final rawFirst = (r['first_name'] ?? '') as String;
+    final rawLast = (r['last_name'] ?? '') as String;
+    final rawName = (r['name'] ?? '') as String;
+    String firstName = rawFirst;
+    String lastName = rawLast;
+    if (firstName.isEmpty && rawName.isNotEmpty) {
+      final parts = rawName.split(' ');
+      firstName = parts.first;
+      if (parts.length > 1) {
+        lastName = parts.sublist(1).join(' ');
+      }
+    }
 
-        name: (r['name'] ?? '') as String,
-        email: (r['email'] ?? '') as String,
-        phone: (r['phone'] ?? '') as String,
-        role: (r['role'] ?? '') as String,
-        department: (r['department'] ?? '') as String,
-        salary: (r['salary'] as num?)?.toDouble() ?? 0,
-        joiningDate: DateTime.tryParse(r['joining_date']?.toString() ?? '') ?? DateTime.now(),
-        status: (r['status'] ?? 'Active') as String,
-        nationality: (r['nationality'] ?? '') as String,
-        nationalId: (r['national_id'] ?? '') as String,
-        passportNumber: (r['passport_number'] ?? '') as String,
-        dateOfBirth: DateTime.tryParse(r['date_of_birth']?.toString() ?? ''),
-        passportExpiry: DateTime.tryParse(r['passport_expiry']?.toString() ?? ''),
-        metaJson: r['meta_json'] is String
-            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
-            : (r['meta_json'] is Map
-                ? Map<String, dynamic>.from(r['meta_json'] as Map)
-                : const {}),
-        piiMasked: r['pii_masked'] == true,
-        piiUnavailable: r['pii_unavailable'] == true,
-      );
+    return Employee(
+      id: parseIntOrNull(r['id']),
+      name: rawName,
+      firstName: firstName,
+      lastName: lastName,
+      middleName: (r['middle_name'] ?? '') as String,
+      preferredName: (r['preferred_name'] ?? '') as String,
+      email: (r['email'] ?? '') as String,
+      personalEmail: (r['personal_email'] ?? '') as String,
+      phone: (r['phone'] ?? '') as String,
+      alternatePhone: (r['alternate_phone'] ?? '') as String,
+      role: (r['role'] ?? '') as String,
+      department: (r['department'] ?? '') as String,
+      salary: (r['salary'] as num?)?.toDouble() ?? 0,
+      joiningDate: DateTime.tryParse(r['joining_date']?.toString() ?? '') ?? DateTime.now(),
+      probationEndDate: DateTime.tryParse(r['probation_end_date']?.toString() ?? ''),
+      noticeStartDate: DateTime.tryParse(r['notice_start_date']?.toString() ?? ''),
+      terminationDate: DateTime.tryParse(r['termination_date']?.toString() ?? ''),
+      terminationReason: (r['termination_reason'] ?? '') as String,
+      status: (r['status'] ?? 'Active') as String,
+      nationality: (r['nationality'] ?? '') as String,
+      nationalId: (r['national_id'] ?? '') as String,
+      passportNumber: (r['passport_number'] ?? '') as String,
+      dateOfBirth: DateTime.tryParse(r['date_of_birth']?.toString() ?? ''),
+      passportExpiry: DateTime.tryParse(r['passport_expiry']?.toString() ?? ''),
+      workerType: (r['worker_type'] ?? 'employee') as String,
+      contractorType: (r['contractor_type'] ?? '') as String,
+      employeeCode: (r['employee_code'] ?? '') as String,
+      employmentType: (r['employment_type'] ?? (r['meta_json'] is Map ? (r['meta_json']['employment_type'] ?? 'FULL_TIME') : 'FULL_TIME')) as String,
+      managerId: parseIntOrNull(r['manager_id']),
+      managerName: (r['manager_name'] ?? '') as String,
+      workLocation: (r['work_location'] ?? (r['meta_json'] is Map ? (r['meta_json']['work_location'] ?? '') : '')) as String,
+      address: (r['address'] ?? '') as String,
+      leavingDate: DateTime.tryParse(r['leaving_date']?.toString() ?? ''),
+      documentsCount: parseIntOrNull(r['documents_count']) ?? 0,
+      expiringDocsCount: parseIntOrNull(r['expiring_docs_count']) ?? 0,
+      directReportsCount: parseIntOrNull(r['direct_reports_count']) ?? 0,
+      metaJson: r['meta_json'] is String
+          ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+          : (r['meta_json'] is Map
+              ? Map<String, dynamic>.from(r['meta_json'] as Map)
+              : const {}),
+      piiMasked: r['pii_masked'] == true,
+      piiUnavailable: r['pii_unavailable'] == true,
+    );
+  }
 
   /// True when the salary, date of birth, national ID and passport number shown are not the real values.
   bool get piiHidden => piiMasked || piiUnavailable;
@@ -430,15 +872,655 @@ class Employee {
     return exp.difference(DateTime.now()).inDays <= 90;
   }
 
+  bool get isTerminated => status.toLowerCase() == 'terminated';
+  bool get isArchived => status.toLowerCase() == 'archived';
+  bool get isActive => status.toLowerCase() == 'active';
+  bool get isNotice => noticeStartDate != null || status.toLowerCase().contains('notice');
+  bool get isContractor => workerType.toLowerCase() == 'contractor' || workerType.toLowerCase() == 'subcontractor';
+
+  String get displayName {
+    if (preferredName.isNotEmpty) {
+      if (firstName.isNotEmpty && lastName.isNotEmpty) {
+        return '$firstName ($preferredName) $lastName';
+      }
+      return preferredName;
+    }
+    if (name.isNotEmpty) return name;
+    final combined = '$firstName $lastName'.trim();
+    return combined.isNotEmpty ? combined : 'Employee';
+  }
+
+  String get initials {
+    if (firstName.isNotEmpty && lastName.isNotEmpty) {
+      return '${firstName[0]}${lastName[0]}'.toUpperCase();
+    }
+    if (displayName.isNotEmpty) {
+      final parts = displayName.trim().split(' ');
+      if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+        return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+      }
+      return displayName[0].toUpperCase();
+    }
+    return 'E';
+  }
+
   String get emergencyContactName => (metaJson['emergency_contact_name'] ?? '') as String;
   String get emergencyContactPhone => (metaJson['emergency_contact_phone'] ?? '') as String;
   String get emergencyContactRelation => (metaJson['emergency_contact_relation'] ?? '') as String;
-  String get employmentType => (metaJson['employment_type'] ?? 'Full-time') as String;
-  String get workLocation => (metaJson['work_location'] ?? '') as String;
   String get bankName => (metaJson['bank_name'] ?? '') as String;
   String get accountNumber => (metaJson['account_number'] ?? '') as String;
   String get ifscCode => (metaJson['ifsc_code'] ?? '') as String;
   String get upiId => (metaJson['upi_id'] ?? '') as String;
+  String get currency => activeCompensation?.currency ?? (metaJson['currency'] as String?) ?? '';
+}
+
+class EmployeeDocument {
+  int? id;
+  int employeeId;
+  String documentType;
+  String title;
+  String documentNumberMasked;
+  DateTime? issueDate;
+  DateTime? expiryDate;
+  String status;
+  String temporalStatus;
+  bool isExpiringSoon;
+  bool isExpired;
+  int? daysRemaining;
+  String fileUrl;
+  int? attachmentId;
+  String notes;
+  Map<String, dynamic> metaJson;
+
+  EmployeeDocument({
+    this.id,
+    required this.employeeId,
+    required this.documentType,
+    required this.title,
+    this.documentNumberMasked = '',
+    this.issueDate,
+    this.expiryDate,
+    this.status = 'VERIFIED',
+    this.temporalStatus = 'VALID',
+    this.isExpiringSoon = false,
+    this.isExpired = false,
+    this.daysRemaining,
+    this.fileUrl = '',
+    this.attachmentId,
+    this.notes = '',
+    this.metaJson = const {},
+  });
+
+  factory EmployeeDocument.fromJson(Map<String, dynamic> json) => EmployeeDocument(
+        id: parseIntOrNull(json['id']),
+        employeeId: parseIntOrNull(json['employee_id']) ?? 0,
+        documentType: (json['document_type'] ?? '') as String,
+        title: (json['title'] ?? '') as String,
+        documentNumberMasked: (json['document_number_masked'] ?? '') as String,
+        issueDate: DateTime.tryParse(json['issue_date']?.toString() ?? ''),
+        expiryDate: DateTime.tryParse(json['expiry_date']?.toString() ?? ''),
+        status: (json['status'] ?? 'VERIFIED') as String,
+        temporalStatus: (json['temporal_status'] ?? 'VALID') as String,
+        isExpiringSoon: json['is_expiring_soon'] == true,
+        isExpired: json['is_expired'] == true,
+        daysRemaining: parseIntOrNull(json['days_remaining']),
+        fileUrl: (json['file_url'] ?? '') as String,
+        attachmentId: parseIntOrNull(json['attachment_id']),
+        notes: (json['notes'] ?? '') as String,
+        metaJson: json['meta_json'] is Map
+            ? Map<String, dynamic>.from(json['meta_json'] as Map)
+            : const {},
+      );
+
+  Map<String, dynamic> toJson() => {
+        'document_type': documentType,
+        'title': title,
+        'document_number': documentNumberMasked,
+        if (issueDate != null) 'issue_date': issueDate!.toIso8601String().substring(0, 10),
+        if (expiryDate != null) 'expiry_date': expiryDate!.toIso8601String().substring(0, 10),
+        'status': status,
+        'file_url': fileUrl,
+        if (attachmentId != null) 'attachment_id': attachmentId,
+        'notes': notes,
+        'meta_json': metaJson,
+      };
+}
+
+class EmployeeAssignment {
+  int? id;
+  int employeeId;
+  String jobTitle;
+  String department;
+  int? managerId;
+  String managerName;
+  String location;
+  String employmentType;
+  DateTime? effectiveFrom;
+  DateTime? effectiveTo;
+  String notes;
+
+  EmployeeAssignment({
+    this.id,
+    required this.employeeId,
+    required this.jobTitle,
+    this.department = '',
+    this.managerId,
+    this.managerName = '',
+    this.location = '',
+    this.employmentType = 'FULL_TIME',
+    this.effectiveFrom,
+    this.effectiveTo,
+    this.notes = '',
+  });
+
+  factory EmployeeAssignment.fromJson(Map<String, dynamic> json) => EmployeeAssignment(
+        id: parseIntOrNull(json['id']),
+        employeeId: parseIntOrNull(json['employee_id']) ?? 0,
+        jobTitle: (json['job_title'] ?? '') as String,
+        department: (json['department'] ?? '') as String,
+        managerId: parseIntOrNull(json['manager_id']),
+        managerName: (json['manager_name'] ?? '') as String,
+        location: (json['location'] ?? '') as String,
+        employmentType: (json['employment_type'] ?? 'FULL_TIME') as String,
+        effectiveFrom: DateTime.tryParse(json['effective_from']?.toString() ?? ''),
+        effectiveTo: DateTime.tryParse(json['effective_to']?.toString() ?? ''),
+        notes: (json['notes'] ?? '') as String,
+      );
+}
+
+class Department {
+  int? id;
+  String name;
+  String code;
+  bool isActive;
+
+  Department({
+    this.id,
+    required this.name,
+    this.code = '',
+    this.isActive = true,
+  });
+
+  factory Department.fromJson(Map<String, dynamic> json) => Department(
+        id: parseIntOrNull(json['id']),
+        name: (json['name'] ?? '') as String,
+        code: (json['code'] ?? '') as String,
+        isActive: json['is_active'] == 1 || json['is_active'] == true,
+      );
+}
+
+class TimesheetEntry {
+  int? id;
+  int? orgId;
+  int employeeId;
+  int? projectId;
+  int? contractId;
+  int? invoiceId;
+  DateTime? billedAt;
+  String workDate; // YYYY-MM-DD
+  String? startTime;
+  String? endTime;
+  int breakMinutes;
+  double totalHours;
+  double regularHours;
+  double overtimeHours;
+  bool isBillable;
+  String billingCategory;
+
+  int costRateMinor;
+  double get costRate => fromMinor(costRateMinor, 2);
+  String costPayType;
+  int costOvertimeRateMinor;
+  double get costOvertimeRate => fromMinor(costOvertimeRateMinor, 2);
+
+  int billingRateMinor;
+  double get billingRate => fromMinor(billingRateMinor, 2);
+  int billingOvertimeRateMinor;
+  double get billingOvertimeRate => fromMinor(billingOvertimeRateMinor, 2);
+
+  int costAmountMinor;
+  double get costAmount => fromMinor(costAmountMinor, 2);
+  int billableAmountMinor;
+  double get billableAmount => fromMinor(billableAmountMinor, 2);
+
+  String notes;
+  String location;
+  String status; // DRAFT, SUBMITTED, APPROVED, REJECTED, LOCKED
+  DateTime? submittedAt;
+  int? submittedByUserId;
+  DateTime? approvedAt;
+  int? approvedByUserId;
+  String rejectionReason;
+  Map<String, dynamic> metaJson;
+
+  String employeeName;
+  String employeeCode;
+  String workerType;
+  String projectName;
+
+  TimesheetEntry({
+    this.id,
+    this.orgId,
+    required this.employeeId,
+    this.projectId,
+    this.contractId,
+    this.invoiceId,
+    this.billedAt,
+    required this.workDate,
+    this.startTime,
+    this.endTime,
+    this.breakMinutes = 0,
+    required this.totalHours,
+    this.regularHours = 0,
+    this.overtimeHours = 0,
+    this.isBillable = true,
+    this.billingCategory = 'standard',
+    this.costRateMinor = 0,
+    this.costPayType = 'hourly',
+    this.costOvertimeRateMinor = 0,
+    this.billingRateMinor = 0,
+    this.billingOvertimeRateMinor = 0,
+    this.costAmountMinor = 0,
+    this.billableAmountMinor = 0,
+    this.notes = '',
+    this.location = '',
+    this.status = 'DRAFT',
+    this.submittedAt,
+    this.submittedByUserId,
+    this.approvedAt,
+    this.approvedByUserId,
+    this.rejectionReason = '',
+    this.metaJson = const {},
+    this.employeeName = '',
+    this.employeeCode = '',
+    this.workerType = 'employee',
+    this.projectName = '',
+  });
+
+  factory TimesheetEntry.fromRow(Map<String, dynamic> r) => TimesheetEntry(
+        id: parseIntOrNull(r['id']),
+        orgId: parseIntOrNull(r['org_id']),
+        employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+        projectId: parseIntOrNull(r['project_id']),
+        contractId: parseIntOrNull(r['contract_id']),
+        invoiceId: parseIntOrNull(r['invoice_id']),
+        billedAt: DateTime.tryParse(r['billed_at']?.toString() ?? ''),
+        workDate: (r['work_date'] ?? '') as String,
+        startTime: r['start_time'] as String?,
+        endTime: r['end_time'] as String?,
+        breakMinutes: (r['break_minutes'] as num?)?.toInt() ?? 0,
+        totalHours: (r['total_hours'] as num?)?.toDouble() ?? 0,
+        regularHours: (r['regular_hours'] as num?)?.toDouble() ?? 0,
+        overtimeHours: (r['overtime_hours'] as num?)?.toDouble() ?? 0,
+        isBillable: (r['is_billable'] == 1 || r['is_billable'] == true),
+        billingCategory: (r['billing_category'] ?? 'standard') as String,
+        costRateMinor: (r['cost_rate_minor'] as num?)?.toInt() ?? 0,
+        costPayType: (r['cost_pay_type'] ?? 'hourly') as String,
+        costOvertimeRateMinor: (r['cost_overtime_rate_minor'] as num?)?.toInt() ?? 0,
+        billingRateMinor: (r['billing_rate_minor'] as num?)?.toInt() ?? 0,
+        billingOvertimeRateMinor: (r['billing_overtime_rate_minor'] as num?)?.toInt() ?? 0,
+        costAmountMinor: (r['cost_amount_minor'] as num?)?.toInt() ?? 0,
+        billableAmountMinor: (r['billable_amount_minor'] as num?)?.toInt() ?? 0,
+        notes: (r['notes'] ?? '') as String,
+        location: (r['location'] ?? '') as String,
+        status: (r['status'] ?? 'DRAFT') as String,
+        submittedAt: DateTime.tryParse(r['submitted_at']?.toString() ?? ''),
+        submittedByUserId: parseIntOrNull(r['submitted_by_user_id']),
+        approvedAt: DateTime.tryParse(r['approved_at']?.toString() ?? ''),
+        approvedByUserId: parseIntOrNull(r['approved_by_user_id']),
+        rejectionReason: (r['rejection_reason'] ?? '') as String,
+        metaJson: r['meta_json'] is String
+            ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+            : (r['meta_json'] is Map ? Map<String, dynamic>.from(r['meta_json'] as Map) : const {}),
+        employeeName: (r['employee_name'] ?? '') as String,
+        employeeCode: (r['employee_code'] ?? '') as String,
+        workerType: (r['worker_type'] ?? 'employee') as String,
+        projectName: (r['project_name'] ?? '') as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        'employee_id': employeeId,
+        'project_id': projectId,
+        if (contractId != null) 'contract_id': contractId,
+        'work_date': workDate,
+        'start_time': startTime,
+        'end_time': endTime,
+        'break_minutes': breakMinutes,
+        'total_hours': totalHours,
+        if (regularHours > 0) 'regular_hours': regularHours,
+        if (overtimeHours > 0) 'overtime_hours': overtimeHours,
+        'is_billable': isBillable,
+        'billing_category': billingCategory,
+        if (billingRateMinor > 0) 'billing_rate_minor': billingRateMinor,
+        if (billingOvertimeRateMinor > 0) 'billing_overtime_rate_minor': billingOvertimeRateMinor,
+        'notes': notes,
+        'location': location,
+        'meta_json': metaJson,
+      };
+}
+
+class TimesheetSummary {
+  final int entriesCount;
+  final double totalHours;
+  final double regularHours;
+  final double overtimeHours;
+  final double billableHours;
+  final double nonBillableHours;
+  final double billableAmount;
+  final int billableAmountMinor;
+  final double? costAmount;
+  final int? costAmountMinor;
+  final Map<String, int> statusBreakdown;
+
+  const TimesheetSummary({
+    this.entriesCount = 0,
+    this.totalHours = 0,
+    this.regularHours = 0,
+    this.overtimeHours = 0,
+    this.billableHours = 0,
+    this.nonBillableHours = 0,
+    this.billableAmount = 0,
+    this.billableAmountMinor = 0,
+    this.costAmount,
+    this.costAmountMinor,
+    this.statusBreakdown = const {},
+  });
+
+  factory TimesheetSummary.fromMap(Map<String, dynamic> m) => TimesheetSummary(
+        entriesCount: (m['entries_count'] as num?)?.toInt() ?? 0,
+        totalHours: (m['total_hours'] as num?)?.toDouble() ?? 0,
+        regularHours: (m['regular_hours'] as num?)?.toDouble() ?? 0,
+        overtimeHours: (m['overtime_hours'] as num?)?.toDouble() ?? 0,
+        billableHours: (m['billable_hours'] as num?)?.toDouble() ?? 0,
+        nonBillableHours: (m['non_billable_hours'] as num?)?.toDouble() ?? 0,
+        billableAmount: (m['billable_amount'] as num?)?.toDouble() ?? 0,
+        billableAmountMinor: (m['billable_amount_minor'] as num?)?.toInt() ?? 0,
+        costAmount: (m['cost_amount'] as num?)?.toDouble(),
+        costAmountMinor: (m['cost_amount_minor'] as num?)?.toInt(),
+        statusBreakdown: (m['status_breakdown'] as Map?)?.map(
+              (k, v) => MapEntry(k.toString(), (v as num).toInt()),
+            ) ??
+            const {},
+      );
+}
+
+class Contract {
+  int? id;
+  int? orgId;
+  int projectId;
+  int? clientId;
+  String contractNumber;
+  String title;
+  String contractType; // CLIENT, SUBCONTRACTOR
+  String billingModel; // FIXED_PRICE, TIME_AND_MATERIALS, UNIT_PRICE, MILESTONE, PROGRESS_SOV, HYBRID
+  int originalValueMinor;
+  double get originalValue => fromMinor(originalValueMinor, exponentForCurrency(currency));
+  int revisedValueMinor;
+  double get revisedValue => fromMinor(revisedValueMinor, exponentForCurrency(currency));
+  int approvedChangeOrdersMinor;
+  double get approvedChangeOrders => fromMinor(approvedChangeOrdersMinor, exponentForCurrency(currency));
+  String currency;
+  double retentionPercent;
+  String status; // DRAFT, ACTIVE, COMPLETED, TERMINATED, SUSPENDED
+  String startDate; // YYYY-MM-DD
+  String? endDate;
+  String paymentTerms;
+  String billingFrequency;
+  String notes;
+  Map<String, dynamic> metaJson;
+  String projectName;
+  String clientName;
+  DateTime? createdAt;
+  DateTime? updatedAt;
+
+  Contract({
+    this.id,
+    this.orgId,
+    required this.projectId,
+    this.clientId,
+    required this.contractNumber,
+    required this.title,
+    this.contractType = 'CLIENT',
+    this.billingModel = 'FIXED_PRICE',
+    this.originalValueMinor = 0,
+    this.revisedValueMinor = 0,
+    this.approvedChangeOrdersMinor = 0,
+    this.currency = '₹',
+    this.retentionPercent = 0.0,
+    this.status = 'ACTIVE',
+    required this.startDate,
+    this.endDate,
+    this.paymentTerms = '',
+    this.billingFrequency = 'MONTHLY',
+    this.notes = '',
+    this.metaJson = const {},
+    this.projectName = '',
+    this.clientName = '',
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory Contract.fromRow(Map<String, dynamic> r) => Contract(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    projectId: parseIntOrNull(r['project_id']) ?? 0,
+    clientId: parseIntOrNull(r['client_id']),
+    contractNumber: (r['contract_number'] ?? '') as String,
+    title: (r['title'] ?? '') as String,
+    contractType: (r['contract_type'] ?? 'CLIENT') as String,
+    billingModel: (r['billing_model'] ?? 'FIXED_PRICE') as String,
+    originalValueMinor: (r['original_value_minor'] as num?)?.toInt() ?? 0,
+    revisedValueMinor: (r['revised_value_minor'] as num?)?.toInt() ?? (r['original_value_minor'] as num?)?.toInt() ?? 0,
+    approvedChangeOrdersMinor: (r['approved_change_orders_minor'] as num?)?.toInt() ?? 0,
+    currency: (r['currency'] ?? '₹') as String,
+    retentionPercent: (r['retention_percent'] as num?)?.toDouble() ?? 0.0,
+    status: (r['status'] ?? 'ACTIVE') as String,
+    startDate: (r['start_date'] ?? '') as String,
+    endDate: r['end_date'] as String?,
+    paymentTerms: (r['payment_terms'] ?? '') as String,
+    billingFrequency: (r['billing_frequency'] ?? 'MONTHLY') as String,
+    notes: (r['notes'] ?? '') as String,
+    metaJson: r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+        : (r['meta_json'] is Map ? Map<String, dynamic>.from(r['meta_json'] as Map) : const {}),
+    projectName: (r['project_name'] ?? '') as String,
+    clientName: (r['client_name'] ?? '') as String,
+    createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+    updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? ''),
+  );
+
+  Map<String, dynamic> toPayload() => {
+    'project_id': projectId,
+    if (clientId != null) 'client_id': clientId,
+    'contract_number': contractNumber,
+    'title': title,
+    'contract_type': contractType,
+    'billing_model': billingModel,
+    'original_value_minor': originalValueMinor,
+    'currency': currency,
+    'retention_percent': retentionPercent,
+    'status': status,
+    'start_date': startDate,
+    if (endDate != null && endDate!.isNotEmpty) 'end_date': endDate,
+    'payment_terms': paymentTerms,
+    'billing_frequency': billingFrequency,
+    'notes': notes,
+    'meta_json': metaJson,
+  };
+}
+
+class ContractItem {
+  int? id;
+  int? orgId;
+  int? contractId;
+  String itemNumber;
+  String description;
+  String itemType; // FIXED, TIME_MATERIAL, UNIT, MILESTONE, SOV
+  String unitOfMeasure;
+  double quantity;
+  int unitRateMinor;
+  double get unitRate => fromMinor(unitRateMinor, 2);
+  int totalAmountMinor;
+  double get totalAmount => fromMinor(totalAmountMinor, 2);
+  double progressPercent;
+  int billedAmountMinor;
+  double get billedAmount => fromMinor(billedAmountMinor, 2);
+  bool retentionApplicable;
+  String status; // PENDING, IN_PROGRESS, COMPLETED, BILLED
+  int sortOrder;
+  DateTime? createdAt;
+
+  ContractItem({
+    this.id,
+    this.orgId,
+    this.contractId,
+    this.itemNumber = '',
+    required this.description,
+    this.itemType = 'FIXED',
+    this.unitOfMeasure = 'UNITS',
+    this.quantity = 1.0,
+    this.unitRateMinor = 0,
+    this.totalAmountMinor = 0,
+    this.progressPercent = 0.0,
+    this.billedAmountMinor = 0,
+    this.retentionApplicable = true,
+    this.status = 'PENDING',
+    this.sortOrder = 0,
+    this.createdAt,
+  });
+
+  factory ContractItem.fromRow(Map<String, dynamic> r) => ContractItem(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    contractId: parseIntOrNull(r['contract_id']),
+    itemNumber: (r['item_number'] ?? '') as String,
+    description: (r['description'] ?? '') as String,
+    itemType: (r['item_type'] ?? 'FIXED') as String,
+    unitOfMeasure: (r['unit_of_measure'] ?? 'UNITS') as String,
+    quantity: (r['quantity'] as num?)?.toDouble() ?? 1.0,
+    unitRateMinor: (r['unit_rate_minor'] as num?)?.toInt() ?? 0,
+    totalAmountMinor: (r['total_amount_minor'] as num?)?.toInt() ?? 0,
+    progressPercent: (r['progress_percent'] as num?)?.toDouble() ?? 0.0,
+    billedAmountMinor: (r['billed_amount_minor'] as num?)?.toInt() ?? 0,
+    retentionApplicable: r['retention_applicable'] == 1 || r['retention_applicable'] == true,
+    status: (r['status'] ?? 'PENDING') as String,
+    sortOrder: (r['sort_order'] as num?)?.toInt() ?? 0,
+    createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+  );
+
+  Map<String, dynamic> toPayload() => {
+    'item_number': itemNumber,
+    'description': description,
+    'item_type': itemType,
+    'unit_of_measure': unitOfMeasure,
+    'quantity': quantity,
+    'unit_rate_minor': unitRateMinor,
+    'total_amount_minor': totalAmountMinor,
+    'progress_percent': progressPercent,
+    'retention_applicable': retentionApplicable,
+    'status': status,
+    'sort_order': sortOrder,
+  };
+}
+
+class ContractChangeOrder {
+  int? id;
+  int? orgId;
+  int? contractId;
+  String changeOrderNumber;
+  String title;
+  String description;
+  int amountMinor;
+  double get amount => fromMinor(amountMinor, 2);
+  int timeExtensionDays;
+  String status; // DRAFT, SUBMITTED, APPROVED, REJECTED, CANCELLED
+  String? requestedDate;
+  String? approvedDate;
+  int? approvedByUserId;
+  String? effectiveDate;
+  Map<String, dynamic> metaJson;
+  DateTime? createdAt;
+  DateTime? updatedAt;
+
+  ContractChangeOrder({
+    this.id,
+    this.orgId,
+    this.contractId,
+    required this.changeOrderNumber,
+    required this.title,
+    this.description = '',
+    this.amountMinor = 0,
+    this.timeExtensionDays = 0,
+    this.status = 'DRAFT',
+    this.requestedDate,
+    this.approvedDate,
+    this.approvedByUserId,
+    this.effectiveDate,
+    this.metaJson = const {},
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory ContractChangeOrder.fromRow(Map<String, dynamic> r) => ContractChangeOrder(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    contractId: parseIntOrNull(r['contract_id']),
+    changeOrderNumber: (r['change_order_number'] ?? '') as String,
+    title: (r['title'] ?? '') as String,
+    description: (r['description'] ?? '') as String,
+    amountMinor: (r['amount_minor'] as num?)?.toInt() ?? 0,
+    timeExtensionDays: (r['time_extension_days'] as num?)?.toInt() ?? 0,
+    status: (r['status'] ?? 'DRAFT') as String,
+    requestedDate: r['requested_date'] as String?,
+    approvedDate: r['approved_date'] as String?,
+    approvedByUserId: parseIntOrNull(r['approved_by_user_id']),
+    effectiveDate: r['effective_date'] as String?,
+    metaJson: r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
+        : (r['meta_json'] is Map ? Map<String, dynamic>.from(r['meta_json'] as Map) : const {}),
+    createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+    updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? ''),
+  );
+
+  Map<String, dynamic> toPayload() => {
+    'change_order_number': changeOrderNumber,
+    'title': title,
+    'description': description,
+    'amount_minor': amountMinor,
+    'time_extension_days': timeExtensionDays,
+    'status': status,
+    if (requestedDate != null && requestedDate!.isNotEmpty) 'requested_date': requestedDate,
+    if (effectiveDate != null && effectiveDate!.isNotEmpty) 'effective_date': effectiveDate,
+    'meta_json': metaJson,
+  };
+}
+
+class ContractUnbilledWork {
+  final Contract contract;
+  final List<TimesheetEntry> unbilledTimesheets;
+  final List<ProjectMilestone> unbilledMilestones;
+  final List<ContractItem> unbilledSovItems;
+
+  ContractUnbilledWork({
+    required this.contract,
+    required this.unbilledTimesheets,
+    required this.unbilledMilestones,
+    required this.unbilledSovItems,
+  });
+
+  factory ContractUnbilledWork.fromJson(Map<String, dynamic> json) => ContractUnbilledWork(
+    contract: Contract.fromRow(json['contract'] as Map<String, dynamic>? ?? {}),
+    unbilledTimesheets: ((json['unbilled_timesheets'] as List?) ?? [])
+        .map((e) => TimesheetEntry.fromRow(e as Map<String, dynamic>))
+        .toList(),
+    unbilledMilestones: ((json['unbilled_milestones'] as List?) ?? [])
+        .map((e) => ProjectMilestone.fromRow(e as Map<String, dynamic>))
+        .toList(),
+    unbilledSovItems: ((json['unbilled_sov_items'] as List?) ?? [])
+        .map((e) => ContractItem.fromRow(e as Map<String, dynamic>))
+        .toList(),
+  );
 }
 
 class OfferLetter {
@@ -1603,6 +2685,7 @@ class Project {
 class ProjectMilestone {
   int? id;
   int projectId;
+  int? contractId;
   String title;
   double billingPercentage;
   double amount;
@@ -1613,6 +2696,7 @@ class ProjectMilestone {
   ProjectMilestone({
     this.id,
     required this.projectId,
+    this.contractId,
     this.title = '',
     this.billingPercentage = 0,
     this.amount = 0,
@@ -1624,6 +2708,7 @@ class ProjectMilestone {
   factory ProjectMilestone.fromRow(Map<String, dynamic> r) => ProjectMilestone(
         id: parseIntOrNull(r['id']),
         projectId: parseIntOrNull(r['project_id']) ?? 0,
+        contractId: parseIntOrNull(r['contract_id']),
         title: (r['title'] ?? '') as String,
         billingPercentage: (r['billing_percentage'] as num?)?.toDouble() ?? 0,
         amount: (r['amount'] as num?)?.toDouble() ?? 0,
@@ -1660,6 +2745,379 @@ class ProjectExpense {
         amount: (r['amount'] as num?)?.toDouble() ?? 0,
         dateLogged: DateTime.tryParse(r['date_logged']?.toString() ?? '') ?? DateTime.now(),
       );
+}
+
+class CostBreakdown {
+  final int laborMinor;
+  final double labor;
+  final int timesheetLaborMinor;
+  final double timesheetLabor;
+  final int directLaborExpenseMinor;
+  final double directLaborExpense;
+  final int materialsMinor;
+  final double materials;
+  final int equipmentMinor;
+  final double equipment;
+  final int subcontractorMinor;
+  final double subcontractor;
+  final int reimbursementsMinor;
+  final double reimbursements;
+  final int travelMinor;
+  final double travel;
+  final int overheadMinor;
+  final double overhead;
+  final int otherMinor;
+  final double other;
+  final int totalMinor;
+  final double total;
+
+  const CostBreakdown({
+    this.laborMinor = 0,
+    this.labor = 0.0,
+    this.timesheetLaborMinor = 0,
+    this.timesheetLabor = 0.0,
+    this.directLaborExpenseMinor = 0,
+    this.directLaborExpense = 0.0,
+    this.materialsMinor = 0,
+    this.materials = 0.0,
+    this.equipmentMinor = 0,
+    this.equipment = 0.0,
+    this.subcontractorMinor = 0,
+    this.subcontractor = 0.0,
+    this.reimbursementsMinor = 0,
+    this.reimbursements = 0.0,
+    this.travelMinor = 0,
+    this.travel = 0.0,
+    this.overheadMinor = 0,
+    this.overhead = 0.0,
+    this.otherMinor = 0,
+    this.other = 0.0,
+    this.totalMinor = 0,
+    this.total = 0.0,
+  });
+
+  factory CostBreakdown.fromMap(Map<String, dynamic>? r) {
+    if (r == null) return const CostBreakdown();
+    return CostBreakdown(
+      laborMinor: (r['labor_minor'] as num?)?.toInt() ?? 0,
+      labor: (r['labor'] as num?)?.toDouble() ?? 0.0,
+      timesheetLaborMinor: (r['timesheet_labor_minor'] as num?)?.toInt() ?? 0,
+      timesheetLabor: (r['timesheet_labor'] as num?)?.toDouble() ?? 0.0,
+      directLaborExpenseMinor: (r['direct_labor_expense_minor'] as num?)?.toInt() ?? 0,
+      directLaborExpense: (r['direct_labor_expense'] as num?)?.toDouble() ?? 0.0,
+      materialsMinor: (r['materials_minor'] as num?)?.toInt() ?? 0,
+      materials: (r['materials'] as num?)?.toDouble() ?? 0.0,
+      equipmentMinor: (r['equipment_minor'] as num?)?.toInt() ?? 0,
+      equipment: (r['equipment'] as num?)?.toDouble() ?? 0.0,
+      subcontractorMinor: (r['subcontractor_minor'] as num?)?.toInt() ?? 0,
+      subcontractor: (r['subcontractor'] as num?)?.toDouble() ?? 0.0,
+      reimbursementsMinor: (r['reimbursements_minor'] as num?)?.toInt() ?? 0,
+      reimbursements: (r['reimbursements'] as num?)?.toDouble() ?? 0.0,
+      travelMinor: (r['travel_minor'] as num?)?.toInt() ?? 0,
+      travel: (r['travel'] as num?)?.toDouble() ?? 0.0,
+      overheadMinor: (r['overhead_minor'] as num?)?.toInt() ?? 0,
+      overhead: (r['overhead'] as num?)?.toDouble() ?? 0.0,
+      otherMinor: (r['other_minor'] as num?)?.toInt() ?? 0,
+      other: (r['other'] as num?)?.toDouble() ?? 0.0,
+      totalMinor: (r['total_minor'] as num?)?.toInt() ?? 0,
+      total: (r['total'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class LaborHoursSummary {
+  final double regularHours;
+  final double overtimeHours;
+  final double totalHours;
+
+  const LaborHoursSummary({
+    this.regularHours = 0.0,
+    this.overtimeHours = 0.0,
+    this.totalHours = 0.0,
+  });
+
+  factory LaborHoursSummary.fromMap(Map<String, dynamic>? r) {
+    if (r == null) return const LaborHoursSummary();
+    return LaborHoursSummary(
+      regularHours: (r['regular_hours'] as num?)?.toDouble() ?? 0.0,
+      overtimeHours: (r['overtime_hours'] as num?)?.toDouble() ?? 0.0,
+      totalHours: (r['total_hours'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class ProjectProfitability {
+  final int projectId;
+  final String projectName;
+  final String currency;
+  final double contractValue;
+  final int contractValueMinor;
+  final double revisedContractValue;
+  final int revisedContractValueMinor;
+  final double revenue;
+  final int revenueMinor;
+  final double cashCollected;
+  final int cashCollectedMinor;
+  final double outstandingReceivable;
+  final int outstandingReceivableMinor;
+  final double retentionHeld;
+  final int retentionHeldMinor;
+  final double unbilledWork;
+  final int unbilledWorkMinor;
+  final double cost;
+  final int costMinor;
+  final CostBreakdown costBreakdown;
+  final LaborHoursSummary laborHours;
+  final double subcontractorCommitments;
+  final int subcontractorCommitmentsMinor;
+  final double profit;
+  final int profitMinor;
+  final double grossMarginPercent;
+  final double projectedProfit;
+  final int projectedProfitMinor;
+  final double projectedMarginPercent;
+  final double costBurnRatePercent;
+  final double invoicedProgressPercent;
+  final double cashRealizationPercent;
+  final bool isOverBudget;
+  final bool isAtRisk;
+  final int invoicesCount;
+  final int expensesCount;
+  final int timesheetsCount;
+  final int reimbursementsCount;
+
+  const ProjectProfitability({
+    required this.projectId,
+    this.projectName = '',
+    this.currency = '₹',
+    this.contractValue = 0.0,
+    this.contractValueMinor = 0,
+    this.revisedContractValue = 0.0,
+    this.revisedContractValueMinor = 0,
+    this.revenue = 0.0,
+    this.revenueMinor = 0,
+    this.cashCollected = 0.0,
+    this.cashCollectedMinor = 0,
+    this.outstandingReceivable = 0.0,
+    this.outstandingReceivableMinor = 0,
+    this.retentionHeld = 0.0,
+    this.retentionHeldMinor = 0,
+    this.unbilledWork = 0.0,
+    this.unbilledWorkMinor = 0,
+    this.cost = 0.0,
+    this.costMinor = 0,
+    this.costBreakdown = const CostBreakdown(),
+    this.laborHours = const LaborHoursSummary(),
+    this.subcontractorCommitments = 0.0,
+    this.subcontractorCommitmentsMinor = 0,
+    this.profit = 0.0,
+    this.profitMinor = 0,
+    this.grossMarginPercent = 0.0,
+    this.projectedProfit = 0.0,
+    this.projectedProfitMinor = 0,
+    this.projectedMarginPercent = 0.0,
+    this.costBurnRatePercent = 0.0,
+    this.invoicedProgressPercent = 0.0,
+    this.cashRealizationPercent = 0.0,
+    this.isOverBudget = false,
+    this.isAtRisk = false,
+    this.invoicesCount = 0,
+    this.expensesCount = 0,
+    this.timesheetsCount = 0,
+    this.reimbursementsCount = 0,
+  });
+
+  factory ProjectProfitability.fromMap(Map<String, dynamic> r) {
+    return ProjectProfitability(
+      projectId: parseIntOrNull(r['project_id']) ?? 0,
+      projectName: (r['project_name'] ?? '') as String,
+      currency: (r['currency'] ?? '₹') as String,
+      contractValue: (r['contract_value'] as num?)?.toDouble() ?? 0.0,
+      contractValueMinor: (r['contract_value_minor'] as num?)?.toInt() ?? 0,
+      revisedContractValue: (r['revised_contract_value'] as num?)?.toDouble() ?? 0.0,
+      revisedContractValueMinor: (r['revised_contract_value_minor'] as num?)?.toInt() ?? 0,
+      revenue: (r['revenue'] as num?)?.toDouble() ?? 0.0,
+      revenueMinor: (r['revenue_minor'] as num?)?.toInt() ?? 0,
+      cashCollected: (r['cash_collected'] as num?)?.toDouble() ?? 0.0,
+      cashCollectedMinor: (r['cash_collected_minor'] as num?)?.toInt() ?? 0,
+      outstandingReceivable: (r['outstanding_receivable'] as num?)?.toDouble() ?? 0.0,
+      outstandingReceivableMinor: (r['outstanding_receivable_minor'] as num?)?.toInt() ?? 0,
+      retentionHeld: (r['retention_held'] as num?)?.toDouble() ?? 0.0,
+      retentionHeldMinor: (r['retention_held_minor'] as num?)?.toInt() ?? 0,
+      unbilledWork: (r['unbilled_work'] as num?)?.toDouble() ?? 0.0,
+      unbilledWorkMinor: (r['unbilled_work_minor'] as num?)?.toInt() ?? 0,
+      cost: (r['cost'] as num?)?.toDouble() ?? 0.0,
+      costMinor: (r['cost_minor'] as num?)?.toInt() ?? 0,
+      costBreakdown: CostBreakdown.fromMap(r['cost_breakdown'] as Map<String, dynamic>?),
+      laborHours: LaborHoursSummary.fromMap(r['labor_hours'] as Map<String, dynamic>?),
+      subcontractorCommitments: (r['subcontractor_commitments'] as num?)?.toDouble() ?? 0.0,
+      subcontractorCommitmentsMinor: (r['subcontractor_commitments_minor'] as num?)?.toInt() ?? 0,
+      profit: (r['profit'] as num?)?.toDouble() ?? 0.0,
+      profitMinor: (r['profit_minor'] as num?)?.toInt() ?? 0,
+      grossMarginPercent: (r['gross_margin_percent'] as num?)?.toDouble() ?? 0.0,
+      projectedProfit: (r['projected_profit'] as num?)?.toDouble() ?? 0.0,
+      projectedProfitMinor: (r['projected_profit_minor'] as num?)?.toInt() ?? 0,
+      projectedMarginPercent: (r['projected_margin_percent'] as num?)?.toDouble() ?? 0.0,
+      costBurnRatePercent: (r['cost_burn_rate_percent'] as num?)?.toDouble() ?? 0.0,
+      invoicedProgressPercent: (r['invoiced_progress_percent'] as num?)?.toDouble() ?? 0.0,
+      cashRealizationPercent: (r['cash_realization_percent'] as num?)?.toDouble() ?? 0.0,
+      isOverBudget: r['is_over_budget'] == true,
+      isAtRisk: r['is_at_risk'] == true,
+      invoicesCount: (r['invoices_count'] as num?)?.toInt() ?? 0,
+      expensesCount: (r['expenses_count'] as num?)?.toInt() ?? 0,
+      timesheetsCount: (r['timesheets_count'] as num?)?.toInt() ?? 0,
+      reimbursementsCount: (r['reimbursements_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PortfolioProjectProfitability {
+  final int id;
+  final String name;
+  final String status;
+  final String currency;
+  final double contractValue;
+  final int contractValueMinor;
+  final double revisedContractValue;
+  final int revisedContractValueMinor;
+  final double revenue;
+  final int revenueMinor;
+  final double cost;
+  final int costMinor;
+  final double profit;
+  final int profitMinor;
+  final double grossMarginPercent;
+  final double costBurnRatePercent;
+  final double invoicedProgressPercent;
+  final double cashCollected;
+  final int cashCollectedMinor;
+  final bool isOverBudget;
+  final bool isAtRisk;
+
+  const PortfolioProjectProfitability({
+    required this.id,
+    required this.name,
+    this.status = 'Active',
+    this.currency = '₹',
+    this.contractValue = 0.0,
+    this.contractValueMinor = 0,
+    this.revisedContractValue = 0.0,
+    this.revisedContractValueMinor = 0,
+    this.revenue = 0.0,
+    this.revenueMinor = 0,
+    this.cost = 0.0,
+    this.costMinor = 0,
+    this.profit = 0.0,
+    this.profitMinor = 0,
+    this.grossMarginPercent = 0.0,
+    this.costBurnRatePercent = 0.0,
+    this.invoicedProgressPercent = 0.0,
+    this.cashCollected = 0.0,
+    this.cashCollectedMinor = 0,
+    this.isOverBudget = false,
+    this.isAtRisk = false,
+  });
+
+  factory PortfolioProjectProfitability.fromMap(Map<String, dynamic> r) {
+    return PortfolioProjectProfitability(
+      id: parseIntOrNull(r['id']) ?? 0,
+      name: (r['name'] ?? '') as String,
+      status: (r['status'] ?? 'Active') as String,
+      currency: (r['currency'] ?? '₹') as String,
+      contractValue: (r['contract_value'] as num?)?.toDouble() ?? 0.0,
+      contractValueMinor: (r['contract_value_minor'] as num?)?.toInt() ?? 0,
+      revisedContractValue: (r['revised_contract_value'] as num?)?.toDouble() ?? 0.0,
+      revisedContractValueMinor: (r['revised_contract_value_minor'] as num?)?.toInt() ?? 0,
+      revenue: (r['revenue'] as num?)?.toDouble() ?? 0.0,
+      revenueMinor: (r['revenue_minor'] as num?)?.toInt() ?? 0,
+      cost: (r['cost'] as num?)?.toDouble() ?? 0.0,
+      costMinor: (r['cost_minor'] as num?)?.toInt() ?? 0,
+      profit: (r['profit'] as num?)?.toDouble() ?? 0.0,
+      profitMinor: (r['profit_minor'] as num?)?.toInt() ?? 0,
+      grossMarginPercent: (r['gross_margin_percent'] as num?)?.toDouble() ?? 0.0,
+      costBurnRatePercent: (r['cost_burn_rate_percent'] as num?)?.toDouble() ?? 0.0,
+      invoicedProgressPercent: (r['invoiced_progress_percent'] as num?)?.toDouble() ?? 0.0,
+      cashCollected: (r['cash_collected'] as num?)?.toDouble() ?? 0.0,
+      cashCollectedMinor: (r['cash_collected_minor'] as num?)?.toInt() ?? 0,
+      isOverBudget: r['is_over_budget'] == true,
+      isAtRisk: r['is_at_risk'] == true,
+    );
+  }
+}
+
+class PortfolioProfitabilitySummary {
+  final String currency;
+  final int totalProjects;
+  final int activeProjects;
+  final int atRiskProjectsCount;
+  final int overBudgetProjectsCount;
+  final double portfolioContractValue;
+  final int portfolioContractValueMinor;
+  final double portfolioRevisedContractValue;
+  final int portfolioRevisedContractValueMinor;
+  final double portfolioRevenue;
+  final int portfolioRevenueMinor;
+  final double portfolioCost;
+  final int portfolioCostMinor;
+  final double portfolioProfit;
+  final int portfolioProfitMinor;
+  final double portfolioMarginPercent;
+  final double portfolioCashCollected;
+  final int portfolioCashCollectedMinor;
+  final double portfolioBurnRatePercent;
+  final List<PortfolioProjectProfitability> projects;
+
+  const PortfolioProfitabilitySummary({
+    this.currency = '₹',
+    this.totalProjects = 0,
+    this.activeProjects = 0,
+    this.atRiskProjectsCount = 0,
+    this.overBudgetProjectsCount = 0,
+    this.portfolioContractValue = 0.0,
+    this.portfolioContractValueMinor = 0,
+    this.portfolioRevisedContractValue = 0.0,
+    this.portfolioRevisedContractValueMinor = 0,
+    this.portfolioRevenue = 0.0,
+    this.portfolioRevenueMinor = 0,
+    this.portfolioCost = 0.0,
+    this.portfolioCostMinor = 0,
+    this.portfolioProfit = 0.0,
+    this.portfolioProfitMinor = 0,
+    this.portfolioMarginPercent = 0.0,
+    this.portfolioCashCollected = 0.0,
+    this.portfolioCashCollectedMinor = 0,
+    this.portfolioBurnRatePercent = 0.0,
+    this.projects = const [],
+  });
+
+  factory PortfolioProfitabilitySummary.fromMap(Map<String, dynamic> r) {
+    final rawProjects = r['projects'] as List<dynamic>? ?? [];
+    return PortfolioProfitabilitySummary(
+      currency: (r['currency'] ?? '₹') as String,
+      totalProjects: (r['total_projects'] as num?)?.toInt() ?? 0,
+      activeProjects: (r['active_projects'] as num?)?.toInt() ?? 0,
+      atRiskProjectsCount: (r['at_risk_projects_count'] as num?)?.toInt() ?? 0,
+      overBudgetProjectsCount: (r['over_budget_projects_count'] as num?)?.toInt() ?? 0,
+      portfolioContractValue: (r['portfolio_contract_value'] as num?)?.toDouble() ?? 0.0,
+      portfolioContractValueMinor: (r['portfolio_contract_value_minor'] as num?)?.toInt() ?? 0,
+      portfolioRevisedContractValue: (r['portfolio_revised_contract_value'] as num?)?.toDouble() ?? 0.0,
+      portfolioRevisedContractValueMinor: (r['portfolio_revised_contract_value_minor'] as num?)?.toInt() ?? 0,
+      portfolioRevenue: (r['portfolio_revenue'] as num?)?.toDouble() ?? 0.0,
+      portfolioRevenueMinor: (r['portfolio_revenue_minor'] as num?)?.toInt() ?? 0,
+      portfolioCost: (r['portfolio_cost'] as num?)?.toDouble() ?? 0.0,
+      portfolioCostMinor: (r['portfolio_cost_minor'] as num?)?.toInt() ?? 0,
+      portfolioProfit: (r['portfolio_profit'] as num?)?.toDouble() ?? 0.0,
+      portfolioProfitMinor: (r['portfolio_profit_minor'] as num?)?.toInt() ?? 0,
+      portfolioMarginPercent: (r['portfolio_margin_percent'] as num?)?.toDouble() ?? 0.0,
+      portfolioCashCollected: (r['portfolio_cash_collected'] as num?)?.toDouble() ?? 0.0,
+      portfolioCashCollectedMinor: (r['portfolio_cash_collected_minor'] as num?)?.toInt() ?? 0,
+      portfolioBurnRatePercent: (r['portfolio_burn_rate_percent'] as num?)?.toDouble() ?? 0.0,
+      projects: rawProjects
+          .whereType<Map<String, dynamic>>()
+          .map(PortfolioProjectProfitability.fromMap)
+          .toList(),
+    );
+  }
 }
 
 class OrgMember {
@@ -1809,3 +3267,746 @@ class DeletedOrganization {
         purgeAfter: _parseServerTime(r['purge_after']),
       );
 }
+
+// ─────────────────────────────────────────────
+//  Phase 4: Employee Financial Management
+// ─────────────────────────────────────────────
+
+class EmployeeAdvance {
+  int? id;
+  int? orgId;
+  int employeeId;
+  String advanceNumber;
+  String advanceType; // SALARY, TRAVEL, EMERGENCY, SITE_DISBURSEMENT, OTHER
+  int amountMinor;
+  double get amount => fromMinor(amountMinor, exponentForCurrency(currency));
+  int disbursedAmountMinor;
+  double get disbursedAmount => fromMinor(disbursedAmountMinor, exponentForCurrency(currency));
+  int repaidAmountMinor;
+  double get repaidAmount => fromMinor(repaidAmountMinor, exponentForCurrency(currency));
+  int get remainingAmountMinor => amountMinor - repaidAmountMinor;
+  double get remainingAmount => fromMinor(remainingAmountMinor, exponentForCurrency(currency));
+  String currency;
+  String requestDate;
+  String? neededByDate;
+  String? disbursedDate;
+  String status; // REQUESTED, APPROVED, DISBURSED, PARTIALLY_REPAID, REPAID, CANCELLED
+  String recoveryMethod; // NEXT_PAYROLL, INSTALLMENTS, DIRECT
+  int installmentsCount;
+  String purpose;
+  int? disbursedByUserId;
+  String paymentReference;
+  String notes;
+  Map<String, dynamic> metaJson;
+  String employeeName;
+  String employeeCode;
+  DateTime? createdAt;
+  DateTime? updatedAt;
+
+  EmployeeAdvance({
+    this.id,
+    this.orgId,
+    required this.employeeId,
+    this.advanceNumber = '',
+    this.advanceType = 'SALARY',
+    this.amountMinor = 0,
+    this.disbursedAmountMinor = 0,
+    this.repaidAmountMinor = 0,
+    this.currency = '₹',
+    required this.requestDate,
+    this.neededByDate,
+    this.disbursedDate,
+    this.status = 'REQUESTED',
+    this.recoveryMethod = 'NEXT_PAYROLL',
+    this.installmentsCount = 1,
+    this.purpose = '',
+    this.disbursedByUserId,
+    this.paymentReference = '',
+    this.notes = '',
+    this.metaJson = const {},
+    this.employeeName = '',
+    this.employeeCode = '',
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory EmployeeAdvance.fromRow(Map<String, dynamic> r) {
+    final Map<String, dynamic> meta = r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const <String, dynamic>{})
+        : (r['meta_json'] is Map ? Map<String, dynamic>.from(r['meta_json'] as Map) : const <String, dynamic>{});
+    return EmployeeAdvance(
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']),
+      employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+      advanceNumber: (r['advance_number'] ?? '') as String,
+      advanceType: (r['advance_type'] ?? 'SALARY') as String,
+      amountMinor: (r['amount_minor'] as num?)?.toInt() ?? 0,
+      disbursedAmountMinor: (r['disbursed_amount_minor'] as num?)?.toInt() ?? 0,
+      repaidAmountMinor: (r['repaid_amount_minor'] as num?)?.toInt() ?? 0,
+      currency: (r['currency'] ?? meta['currency'] ?? '₹') as String,
+      requestDate: (r['request_date'] ?? meta['request_date'] ?? '') as String,
+      neededByDate: (r['needed_by_date'] ?? meta['needed_by_date']) as String?,
+      disbursedDate: r['disbursed_date'] as String?,
+      status: (r['status'] ?? 'REQUESTED') as String,
+      recoveryMethod: (r['recovery_method'] ?? 'NEXT_PAYROLL') as String,
+      installmentsCount: (r['installments_count'] as num?)?.toInt() ?? (meta['installments_count'] as num?)?.toInt() ?? 1,
+      purpose: (r['purpose'] ?? meta['purpose'] ?? '') as String,
+      disbursedByUserId: parseIntOrNull(r['disbursed_by_user_id']),
+      paymentReference: (r['payment_reference'] ?? meta['payment_reference'] ?? '') as String,
+      notes: (r['notes'] ?? '') as String,
+      metaJson: meta,
+      employeeName: (r['employee_name'] ?? '') as String,
+      employeeCode: (r['employee_code'] ?? '') as String,
+      createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+      updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? ''),
+    );
+  }
+
+  Map<String, dynamic> toPayload() => {
+    'employee_id': employeeId,
+    'advance_type': advanceType,
+    'amount_minor': amountMinor,
+    'currency': currency,
+    'request_date': requestDate,
+    if (neededByDate != null && neededByDate!.isNotEmpty) 'needed_by_date': neededByDate,
+    'recovery_method': recoveryMethod,
+    'installments_count': installmentsCount,
+    'purpose': purpose,
+    'notes': notes,
+    'meta_json': metaJson,
+  };
+}
+
+class EmployeeLoan {
+  int? id;
+  int? orgId;
+  int employeeId;
+  String loanNumber;
+  String loanType; // PERSONAL, HOUSING, VEHICLE, EDUCATION, EMERGENCY, OTHER
+  int principalAmountMinor;
+  double get principalAmount => fromMinor(principalAmountMinor, exponentForCurrency(currency));
+  double interestRatePercent;
+  int termMonths;
+  int monthlyInstallmentMinor;
+  double get monthlyInstallment => fromMinor(monthlyInstallmentMinor, exponentForCurrency(currency));
+  int totalRepayableMinor;
+  double get totalRepayable => fromMinor(totalRepayableMinor, exponentForCurrency(currency));
+  int totalRepaidMinor;
+  double get totalRepaid => fromMinor(totalRepaidMinor, exponentForCurrency(currency));
+  int balanceMinor;
+  double get balance => fromMinor(balanceMinor, exponentForCurrency(currency));
+  String currency;
+  String requestDate;
+  String? disbursedDate;
+  String? startDeductionDate;
+  String status; // REQUESTED, APPROVED, ACTIVE, PAID_OFF, DEFAULTED, CANCELLED
+  String purpose;
+  int? disbursedByUserId;
+  String paymentReference;
+  String notes;
+  Map<String, dynamic> metaJson;
+  String employeeName;
+  String employeeCode;
+  DateTime? createdAt;
+  DateTime? updatedAt;
+
+  EmployeeLoan({
+    this.id,
+    this.orgId,
+    required this.employeeId,
+    this.loanNumber = '',
+    this.loanType = 'PERSONAL',
+    this.principalAmountMinor = 0,
+    this.interestRatePercent = 0.0,
+    this.termMonths = 12,
+    this.monthlyInstallmentMinor = 0,
+    this.totalRepayableMinor = 0,
+    this.totalRepaidMinor = 0,
+    this.balanceMinor = 0,
+    this.currency = '₹',
+    required this.requestDate,
+    this.disbursedDate,
+    this.startDeductionDate,
+    this.status = 'REQUESTED',
+    this.purpose = '',
+    this.disbursedByUserId,
+    this.paymentReference = '',
+    this.notes = '',
+    this.metaJson = const {},
+    this.employeeName = '',
+    this.employeeCode = '',
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory EmployeeLoan.fromRow(Map<String, dynamic> r) {
+    final Map<String, dynamic> meta = r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const <String, dynamic>{})
+        : (r['meta_json'] is Map ? Map<String, dynamic>.from(r['meta_json'] as Map) : const <String, dynamic>{});
+    return EmployeeLoan(
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']),
+      employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+      loanNumber: (r['loan_number'] ?? '') as String,
+      loanType: (r['loan_type'] ?? meta['loan_type'] ?? 'PERSONAL') as String,
+      principalAmountMinor: (r['principal_minor'] as num?)?.toInt() ?? (r['principal_amount_minor'] as num?)?.toInt() ?? 0,
+      interestRatePercent: (r['interest_rate'] as num?)?.toDouble() ?? (r['interest_rate_percent'] as num?)?.toDouble() ?? 0.0,
+      termMonths: (r['term_months'] as num?)?.toInt() ?? 12,
+      monthlyInstallmentMinor: (r['monthly_installment_minor'] as num?)?.toInt() ?? 0,
+      totalRepayableMinor: (r['total_repayable_minor'] as num?)?.toInt() ?? 0,
+      totalRepaidMinor: (r['total_repaid_minor'] as num?)?.toInt() ?? 0,
+      balanceMinor: (r['balance_minor'] as num?)?.toInt() ?? 0,
+      currency: (r['currency'] ?? meta['currency'] ?? '₹') as String,
+      requestDate: (r['request_date'] ?? meta['request_date'] ?? '') as String,
+      disbursedDate: r['disbursed_date'] as String?,
+      startDeductionDate: (r['start_deduction_date'] ?? meta['start_deduction_date']) as String?,
+      status: (r['status'] ?? 'REQUESTED') as String,
+      purpose: (r['purpose'] ?? meta['purpose'] ?? '') as String,
+      disbursedByUserId: parseIntOrNull(r['disbursed_by_user_id']),
+      paymentReference: (r['payment_reference'] ?? meta['payment_reference'] ?? '') as String,
+      notes: (r['notes'] ?? '') as String,
+      metaJson: meta,
+      employeeName: (r['employee_name'] ?? '') as String,
+      employeeCode: (r['employee_code'] ?? '') as String,
+      createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+      updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? ''),
+    );
+  }
+
+  Map<String, dynamic> toPayload() => {
+    'employee_id': employeeId,
+    'loan_type': loanType,
+    'principal_minor': principalAmountMinor,
+    'principal_amount_minor': principalAmountMinor,
+    'interest_rate': interestRatePercent,
+    'interest_rate_percent': interestRatePercent,
+    'term_months': termMonths,
+    'currency': currency,
+    'request_date': requestDate,
+    if (startDeductionDate != null && startDeductionDate!.isNotEmpty) 'start_deduction_date': startDeductionDate,
+    'purpose': purpose,
+    'notes': notes,
+    'meta_json': metaJson,
+  };
+}
+
+class EmployeeReimbursement {
+  int? id;
+  int? orgId;
+  int employeeId;
+  String claimNumber;
+  String category; // TRAVEL, FUEL, MEALS, LODGING, TOOLS_MATERIALS, CLIENT_ENTERTAINMENT, MEDICAL, OTHER
+  String title;
+  String description;
+  int amountMinor;
+  double get amount => fromMinor(amountMinor, exponentForCurrency(currency));
+  String currency;
+  String expenseDate;
+  String receiptUrl;
+  int? projectId;
+  int? contractId;
+  bool isBillable;
+  String status; // DRAFT, SUBMITTED, APPROVED, REJECTED, PAID
+  DateTime? submittedAt;
+  DateTime? approvedAt;
+  int? approvedByUserId;
+  String rejectionReason;
+  String? paymentMethod; // PAYROLL, DIRECT
+  DateTime? paidAt;
+  String paymentReference;
+  String notes;
+  Map<String, dynamic> metaJson;
+  String employeeName;
+  String employeeCode;
+  String projectName;
+  DateTime? createdAt;
+  DateTime? updatedAt;
+
+  EmployeeReimbursement({
+    this.id,
+    this.orgId,
+    required this.employeeId,
+    this.claimNumber = '',
+    this.category = 'TRAVEL',
+    required this.title,
+    this.description = '',
+    this.amountMinor = 0,
+    this.currency = '₹',
+    required this.expenseDate,
+    this.receiptUrl = '',
+    this.projectId,
+    this.contractId,
+    this.isBillable = false,
+    this.status = 'DRAFT',
+    this.submittedAt,
+    this.approvedAt,
+    this.approvedByUserId,
+    this.rejectionReason = '',
+    this.paymentMethod,
+    this.paidAt,
+    this.paymentReference = '',
+    this.notes = '',
+    this.metaJson = const {},
+    this.employeeName = '',
+    this.employeeCode = '',
+    this.projectName = '',
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory EmployeeReimbursement.fromRow(Map<String, dynamic> r) {
+    final Map<String, dynamic> meta = r['meta_json'] is String
+        ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const <String, dynamic>{})
+        : (r['meta_json'] is Map ? Map<String, dynamic>.from(r['meta_json'] as Map) : const <String, dynamic>{});
+    return EmployeeReimbursement(
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']),
+      employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+      claimNumber: (r['claim_number'] ?? '') as String,
+      category: (r['category'] ?? 'TRAVEL') as String,
+      title: (r['title'] ?? meta['title'] ?? r['description'] ?? '') as String,
+      description: (r['description'] ?? meta['description'] ?? '') as String,
+      amountMinor: (r['amount_minor'] as num?)?.toInt() ?? 0,
+      currency: (r['currency'] ?? meta['currency'] ?? '₹') as String,
+      expenseDate: (r['expense_date'] ?? '') as String,
+      receiptUrl: (r['receipt_url'] ?? '') as String,
+      projectId: parseIntOrNull(r['project_id']),
+      contractId: parseIntOrNull(r['contract_id']),
+      isBillable: r['is_billable'] == 1 || r['is_billable'] == true,
+      status: (r['status'] ?? 'DRAFT') as String,
+      submittedAt: DateTime.tryParse(r['submitted_at']?.toString() ?? ''),
+      approvedAt: DateTime.tryParse(r['approved_at']?.toString() ?? ''),
+      approvedByUserId: parseIntOrNull(r['approved_by_user_id']),
+      rejectionReason: (r['rejection_reason'] ?? '') as String,
+      paymentMethod: r['payment_method'] as String?,
+      paidAt: DateTime.tryParse(r['paid_at']?.toString() ?? ''),
+      paymentReference: (r['payment_reference'] ?? meta['payment_reference'] ?? '') as String,
+      notes: (r['notes'] ?? '') as String,
+      metaJson: meta,
+      employeeName: (r['employee_name'] ?? '') as String,
+      employeeCode: (r['employee_code'] ?? '') as String,
+      projectName: (r['project_name'] ?? '') as String,
+      createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+      updatedAt: DateTime.tryParse(r['updated_at']?.toString() ?? ''),
+    );
+  }
+
+  Map<String, dynamic> toPayload() => {
+    'employee_id': employeeId,
+    'category': category,
+    'title': title,
+    'description': description.trim().isNotEmpty ? description.trim() : (title.trim().isNotEmpty ? title.trim() : category),
+    'amount_minor': amountMinor,
+    'currency': currency,
+    'expense_date': expenseDate,
+    'receipt_url': receiptUrl,
+    if (projectId != null) 'project_id': projectId,
+    if (contractId != null) 'contract_id': contractId,
+    'is_billable': isBillable,
+    'notes': notes,
+    'meta_json': metaJson,
+  };
+}
+
+class EmployeeLedgerEntry {
+  final int? id;
+  final int? orgId;
+  final int employeeId;
+  final String entryType; // ADVANCE_DISBURSEMENT, ADVANCE_REPAYMENT, LOAN_DISBURSEMENT, LOAN_REPAYMENT, REIMBURSEMENT_APPROVED, REIMBURSEMENT_PAID, PAYROLL_DEDUCTION, OTHER
+  final String? referenceType;
+  final int? referenceId;
+  final String direction; // DEBIT, CREDIT
+  final int amountMinor;
+  double get amount => fromMinor(amountMinor, exponentForCurrency(currency));
+  final int balanceAfterMinor;
+  double get balanceAfter => fromMinor(balanceAfterMinor, exponentForCurrency(currency));
+  final String currency;
+  final String entryDate;
+  final String description;
+  final int? createdById;
+  final DateTime? createdAt;
+  final String employeeName;
+  final String employeeCode;
+
+  const EmployeeLedgerEntry({
+    this.id,
+    this.orgId,
+    required this.employeeId,
+    required this.entryType,
+    this.referenceType,
+    this.referenceId,
+    required this.direction,
+    required this.amountMinor,
+    this.balanceAfterMinor = 0,
+    this.currency = '₹',
+    required this.entryDate,
+    this.description = '',
+    this.createdById,
+    this.createdAt,
+    this.employeeName = '',
+    this.employeeCode = '',
+  });
+
+  factory EmployeeLedgerEntry.fromRow(Map<String, dynamic> r) => EmployeeLedgerEntry(
+    id: parseIntOrNull(r['id']),
+    orgId: parseIntOrNull(r['org_id']),
+    employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+    entryType: (r['entry_type'] ?? '') as String,
+    referenceType: r['reference_type'] as String?,
+    referenceId: parseIntOrNull(r['reference_id']),
+    direction: (r['direction'] ?? 'DEBIT') as String,
+    amountMinor: (r['amount_minor'] as num?)?.toInt() ?? 0,
+    balanceAfterMinor: (r['balance_after_minor'] as num?)?.toInt() ?? 0,
+    currency: (r['currency'] ?? '₹') as String,
+    entryDate: (r['entry_date'] ?? '') as String,
+    description: (r['description'] ?? '') as String,
+    createdById: parseIntOrNull(r['created_by_id']),
+    createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+    employeeName: (r['employee_name'] ?? '') as String,
+    employeeCode: (r['employee_code'] ?? '') as String,
+  );
+}
+
+class EmployeeFinancialSummary {
+  final int employeeId;
+  final int totalAdvanceBalanceMinor;
+  double totalAdvanceBalance(String currency) => fromMinor(totalAdvanceBalanceMinor, exponentForCurrency(currency));
+  final int activeAdvancesCount;
+  final int totalLoanBalanceMinor;
+  double totalLoanBalance(String currency) => fromMinor(totalLoanBalanceMinor, exponentForCurrency(currency));
+  final int activeLoansCount;
+  final int totalPendingReimbursementMinor;
+  double totalPendingReimbursement(String currency) => fromMinor(totalPendingReimbursementMinor, exponentForCurrency(currency));
+  final int pendingReimbursementsCount;
+  final int netReceivableMinor;
+  double netReceivable(String currency) => fromMinor(netReceivableMinor, exponentForCurrency(currency));
+  final int pendingRequestsCount;
+
+  const EmployeeFinancialSummary({
+    required this.employeeId,
+    this.totalAdvanceBalanceMinor = 0,
+    this.activeAdvancesCount = 0,
+    this.totalLoanBalanceMinor = 0,
+    this.activeLoansCount = 0,
+    this.totalPendingReimbursementMinor = 0,
+    this.pendingReimbursementsCount = 0,
+    this.netReceivableMinor = 0,
+    this.pendingRequestsCount = 0,
+  });
+
+  factory EmployeeFinancialSummary.fromRow(Map<String, dynamic> r) => EmployeeFinancialSummary(
+    employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+    totalAdvanceBalanceMinor: (r['total_advance_balance_minor'] as num?)?.toInt() ?? 0,
+    activeAdvancesCount: (r['active_advances_count'] as num?)?.toInt() ?? 0,
+    totalLoanBalanceMinor: (r['total_loan_balance_minor'] as num?)?.toInt() ?? 0,
+    activeLoansCount: (r['active_loans_count'] as num?)?.toInt() ?? 0,
+    totalPendingReimbursementMinor: (r['total_pending_reimbursement_minor'] as num?)?.toInt() ?? 0,
+    pendingReimbursementsCount: (r['pending_reimbursements_count'] as num?)?.toInt() ?? 0,
+    netReceivableMinor: (r['net_receivable_minor'] as num?)?.toInt() ?? 0,
+    pendingRequestsCount: (r['pending_requests_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class PayslipLineItem {
+  final String category; // EARNING, DEDUCTION, REIMBURSEMENT
+  final String name;
+  final int amountMinor;
+  final String? referenceType;
+  final int? referenceId;
+  final String unit; // HOURS, DAYS, SHIFTS, FIXED
+  final double quantity;
+  final int baseRateMinor;
+  final double multiplier;
+  final int effectiveRateMinor;
+  final String rateSource;
+  final String ruleUsed;
+  final String sourceType;
+  final List<int> sourceIds;
+  final List<String> workDates;
+
+  const PayslipLineItem({
+    required this.category,
+    required this.name,
+    required this.amountMinor,
+    this.referenceType,
+    this.referenceId,
+    this.unit = 'FIXED',
+    this.quantity = 1.0,
+    this.baseRateMinor = 0,
+    this.multiplier = 1.0,
+    this.effectiveRateMinor = 0,
+    this.rateSource = '',
+    this.ruleUsed = '',
+    this.sourceType = '',
+    this.sourceIds = const [],
+    this.workDates = const [],
+  });
+
+  double amount(String currency) => fromMinor(amountMinor, exponentForCurrency(currency));
+  double baseRate(String currency) => fromMinor(baseRateMinor, exponentForCurrency(currency));
+  double effectiveRate(String currency) => fromMinor(effectiveRateMinor, exponentForCurrency(currency));
+
+  factory PayslipLineItem.fromMap(Map<String, dynamic> m) => PayslipLineItem(
+    category: (m['category'] ?? 'EARNING') as String,
+    name: (m['name'] ?? '') as String,
+    amountMinor: (m['amount_minor'] as num?)?.toInt() ?? 0,
+    referenceType: m['reference_type'] as String?,
+    referenceId: parseIntOrNull(m['reference_id']),
+    unit: (m['unit'] ?? 'FIXED') as String,
+    quantity: (m['quantity'] as num?)?.toDouble() ?? 1.0,
+    baseRateMinor: (m['base_rate_minor'] as num?)?.toInt() ?? 0,
+    multiplier: (m['multiplier'] as num?)?.toDouble() ?? 1.0,
+    effectiveRateMinor: (m['effective_rate_minor'] as num?)?.toInt() ?? 0,
+    rateSource: (m['rate_source'] ?? '') as String,
+    ruleUsed: (m['rule_used'] ?? '') as String,
+    sourceType: (m['source_type'] ?? '') as String,
+    sourceIds: (m['source_ids'] as List? ?? []).map((e) => parseIntOrNull(e) ?? 0).toList(),
+    workDates: (m['work_dates'] as List? ?? []).map((e) => e.toString()).toList(),
+  );
+
+  Map<String, dynamic> toMap() => {
+    'category': category,
+    'name': name,
+    'amount_minor': amountMinor,
+    'reference_type': referenceType,
+    'reference_id': referenceId,
+    'unit': unit,
+    'quantity': quantity,
+    'base_rate_minor': baseRateMinor,
+    'multiplier': multiplier,
+    'effective_rate_minor': effectiveRateMinor,
+    'rate_source': rateSource,
+    'rule_used': ruleUsed,
+    'source_type': sourceType,
+    'source_ids': sourceIds,
+    'work_dates': workDates,
+  };
+}
+
+class Payslip {
+  final int? id;
+  final int? orgId;
+  final int payrollRunId;
+  final int employeeId;
+  final String payslipNumber;
+  final String periodStart;
+  final String periodEnd;
+  final String payDate;
+  final String currency;
+  final int basicSalaryMinor;
+  final int allowancesMinor;
+  final int overtimePayMinor;
+  final int grossPayMinor;
+  final int statutoryDeductionsMinor;
+  final int advanceDeductionMinor;
+  final int loanDeductionMinor;
+  final int otherDeductionsMinor;
+  final int totalDeductionsMinor;
+  final int reimbursementsMinor;
+  final int netPayMinor;
+  final double regularHours;
+  final double overtimeHours;
+  final String status; // DRAFT, APPROVED, PAID, CANCELLED
+  final List<PayslipLineItem> lineItems;
+  final String notes;
+  final String employeeName;
+  final String employeeCode;
+  final String department;
+  final String role;
+
+  const Payslip({
+    this.id,
+    this.orgId,
+    required this.payrollRunId,
+    required this.employeeId,
+    this.payslipNumber = '',
+    required this.periodStart,
+    required this.periodEnd,
+    required this.payDate,
+    this.currency = '₹',
+    this.basicSalaryMinor = 0,
+    this.allowancesMinor = 0,
+    this.overtimePayMinor = 0,
+    this.grossPayMinor = 0,
+    this.statutoryDeductionsMinor = 0,
+    this.advanceDeductionMinor = 0,
+    this.loanDeductionMinor = 0,
+    this.otherDeductionsMinor = 0,
+    this.totalDeductionsMinor = 0,
+    this.reimbursementsMinor = 0,
+    this.netPayMinor = 0,
+    this.regularHours = 0,
+    this.overtimeHours = 0,
+    this.status = 'DRAFT',
+    this.lineItems = const [],
+    this.notes = '',
+    this.employeeName = '',
+    this.employeeCode = '',
+    this.department = '',
+    this.role = '',
+  });
+
+  double basicSalary(String cur) => fromMinor(basicSalaryMinor, exponentForCurrency(cur));
+  double allowances(String cur) => fromMinor(allowancesMinor, exponentForCurrency(cur));
+  double overtimePay(String cur) => fromMinor(overtimePayMinor, exponentForCurrency(cur));
+  double grossPay(String cur) => fromMinor(grossPayMinor, exponentForCurrency(cur));
+  double totalDeductions(String cur) => fromMinor(totalDeductionsMinor, exponentForCurrency(cur));
+  double reimbursements(String cur) => fromMinor(reimbursementsMinor, exponentForCurrency(cur));
+  double netPay(String cur) => fromMinor(netPayMinor, exponentForCurrency(cur));
+
+  factory Payslip.fromRow(Map<String, dynamic> r) {
+    List<PayslipLineItem> items = [];
+    final rawItems = r['line_items'] ?? r['line_items_json'];
+    if (rawItems is List) {
+      items = rawItems.map((e) => PayslipLineItem.fromMap(e as Map<String, dynamic>)).toList();
+    } else if (rawItems is String && rawItems.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawItems);
+        if (decoded is List) {
+          items = decoded.map((e) => PayslipLineItem.fromMap(e as Map<String, dynamic>)).toList();
+        }
+      } catch (_) {}
+    }
+
+    return Payslip(
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']),
+      payrollRunId: parseIntOrNull(r['payroll_run_id']) ?? 0,
+      employeeId: parseIntOrNull(r['employee_id']) ?? 0,
+      payslipNumber: (r['payslip_number'] ?? '') as String,
+      periodStart: (r['period_start'] ?? '') as String,
+      periodEnd: (r['period_end'] ?? '') as String,
+      payDate: (r['pay_date'] ?? '') as String,
+      currency: (r['currency'] ?? '₹') as String,
+      basicSalaryMinor: (r['basic_salary_minor'] as num?)?.toInt() ?? 0,
+      allowancesMinor: (r['allowances_minor'] as num?)?.toInt() ?? 0,
+      overtimePayMinor: (r['overtime_pay_minor'] as num?)?.toInt() ?? 0,
+      grossPayMinor: (r['gross_pay_minor'] as num?)?.toInt() ?? 0,
+      statutoryDeductionsMinor: (r['statutory_deductions_minor'] as num?)?.toInt() ?? 0,
+      advanceDeductionMinor: (r['advance_deduction_minor'] as num?)?.toInt() ?? 0,
+      loanDeductionMinor: (r['loan_deduction_minor'] as num?)?.toInt() ?? 0,
+      otherDeductionsMinor: (r['other_deductions_minor'] as num?)?.toInt() ?? 0,
+      totalDeductionsMinor: (r['total_deductions_minor'] as num?)?.toInt() ?? 0,
+      reimbursementsMinor: (r['reimbursements_minor'] as num?)?.toInt() ?? 0,
+      netPayMinor: (r['net_pay_minor'] as num?)?.toInt() ?? 0,
+      regularHours: (r['regular_hours'] as num?)?.toDouble() ?? 0,
+      overtimeHours: (r['overtime_hours'] as num?)?.toDouble() ?? 0,
+      status: (r['status'] ?? 'DRAFT') as String,
+      lineItems: items,
+      notes: (r['notes'] ?? '') as String,
+      employeeName: (r['employee_name'] ?? '') as String,
+      employeeCode: (r['employee_code'] ?? '') as String,
+      department: (r['department'] ?? '') as String,
+      role: (r['role'] ?? '') as String,
+    );
+  }
+}
+
+class PayrollRun {
+  final int? id;
+  final int? orgId;
+  final String runNumber;
+  final String title;
+  final String periodStart;
+  final String periodEnd;
+  final String payDate;
+  final String currency;
+  final String status; // DRAFT, CALCULATED, APPROVED, PAID, CANCELLED
+  final int totalGrossMinor;
+  final int totalDeductionsMinor;
+  final int totalReimbursementsMinor;
+  final int totalNetMinor;
+  final int employeesCount;
+  final String paymentReference;
+  final String? paidDate;
+  final String notes;
+  final List<Map<String, dynamic>> exceptions;
+  final List<Map<String, dynamic>> overrides;
+  final Map<String, dynamic> metaJson;
+
+  const PayrollRun({
+    this.id,
+    this.orgId,
+    this.runNumber = '',
+    required this.title,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.payDate,
+    this.currency = '₹',
+    this.status = 'DRAFT',
+    this.totalGrossMinor = 0,
+    this.totalDeductionsMinor = 0,
+    this.totalReimbursementsMinor = 0,
+    this.totalNetMinor = 0,
+    this.employeesCount = 0,
+    this.paymentReference = '',
+    this.paidDate,
+    this.notes = '',
+    this.exceptions = const [],
+    this.overrides = const [],
+    this.metaJson = const {},
+  });
+
+  double totalGross(String cur) => fromMinor(totalGrossMinor, exponentForCurrency(cur));
+  double totalDeductions(String cur) => fromMinor(totalDeductionsMinor, exponentForCurrency(cur));
+  double totalReimbursements(String cur) => fromMinor(totalReimbursementsMinor, exponentForCurrency(cur));
+  double totalNet(String cur) => fromMinor(totalNetMinor, exponentForCurrency(cur));
+
+  bool get isDraft => status == 'DRAFT';
+  bool get isCalculated => status == 'CALCULATED';
+  bool get isApproved => status == 'APPROVED';
+  bool get isPaid => status == 'PAID';
+  bool get isCancelled => status == 'CANCELLED';
+
+  bool get canCalculate => status == 'DRAFT' || status == 'CALCULATED';
+  bool get canApprove => status == 'CALCULATED';
+  bool get canPay => status == 'APPROVED';
+  bool get canCancel => status != 'PAID' && status != 'CANCELLED';
+  bool get canDelete => status == 'DRAFT' || status == 'CANCELLED';
+
+  factory PayrollRun.fromRow(Map<String, dynamic> r) {
+    Map<String, dynamic> meta = {};
+    if (r['meta_json'] is String && (r['meta_json'] as String).isNotEmpty) {
+      try {
+        meta = jsonDecode(r['meta_json']) as Map<String, dynamic>;
+      } catch (_) {}
+    } else if (r['meta_json'] is Map) {
+      meta = Map<String, dynamic>.from(r['meta_json'] as Map);
+    }
+    List<Map<String, dynamic>> excList = [];
+    if (r['exceptions'] is List) {
+      excList = (r['exceptions'] as List).whereType<Map<String, dynamic>>().toList();
+    } else if (meta['exceptions'] is List) {
+      excList = (meta['exceptions'] as List).whereType<Map<String, dynamic>>().toList();
+    }
+    List<Map<String, dynamic>> ovrList = [];
+    if (r['overrides'] is List) {
+      ovrList = (r['overrides'] as List).whereType<Map<String, dynamic>>().toList();
+    } else if (meta['overrides'] is List) {
+      ovrList = (meta['overrides'] as List).whereType<Map<String, dynamic>>().toList();
+    }
+    return PayrollRun(
+      id: parseIntOrNull(r['id']),
+      orgId: parseIntOrNull(r['org_id']),
+      runNumber: (r['run_number'] ?? '') as String,
+      title: (r['title'] ?? '') as String,
+      periodStart: (r['period_start'] ?? '') as String,
+      periodEnd: (r['period_end'] ?? '') as String,
+      payDate: (r['pay_date'] ?? '') as String,
+      currency: (r['currency'] ?? '₹') as String,
+      status: (r['status'] ?? 'DRAFT') as String,
+      totalGrossMinor: (r['total_gross_minor'] as num?)?.toInt() ?? 0,
+      totalDeductionsMinor: (r['total_deductions_minor'] as num?)?.toInt() ?? 0,
+      totalReimbursementsMinor: (r['total_reimbursements_minor'] as num?)?.toInt() ?? 0,
+      totalNetMinor: (r['total_net_minor'] as num?)?.toInt() ?? 0,
+      employeesCount: (r['employees_count'] as num?)?.toInt() ?? 0,
+      paymentReference: (r['payment_reference'] ?? '') as String,
+      paidDate: r['paid_date'] as String?,
+      notes: (r['notes'] ?? '') as String,
+      exceptions: excList,
+      overrides: ovrList,
+      metaJson: meta,
+    );
+  }
+}
+

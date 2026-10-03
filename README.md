@@ -30,4 +30,3 @@ docker compose up --build
 
 ### Production Deployment (Let's Encrypt / Certbot)
 For host VM deployment (Oracle Cloud VM, AWS EC2, etc.), refer to [`nginx.conf.example`](nginx.conf.example) to configure Nginx with automated Let's Encrypt certificates using Certbot.
-

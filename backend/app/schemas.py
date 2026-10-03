@@ -4,7 +4,7 @@ import json
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class APIModel(BaseModel):
@@ -89,20 +89,191 @@ class TaxRatePayload(APIModel):
     is_default: bool = False
 
 
-class EmployeePayload(MetaJsonMixin):
+WorkerType = Literal["employee", "subcontractor"]
+EmploymentType = Literal["FULL_TIME", "PART_TIME", "CONTRACT", "TEMPORARY", "HOURLY"]
+PayType = Literal[
+    "monthly_salary", "monthly_with_lop", "hourly", "daily", "shift",
+    "piece_rate", "project_fixed", "commission", "hybrid", "annual_salary",
+    "MONTHLY_SALARY", "MONTHLY_WITH_LOP", "HOURLY", "DAILY", "SHIFT",
+    "PIECE_RATE", "PROJECT_FIXED", "COMMISSION", "HYBRID", "ANNUAL_SALARY",
+]
+ComponentType = Literal["EARNING", "DEDUCTION", "REIMBURSEMENT", "BENEFIT"]
+ComponentFrequency = Literal["RECURRING", "ONE_TIME"]
+
+PayGroupFrequency = Literal["WEEKLY", "BIWEEKLY", "SEMI_MONTHLY", "MONTHLY"]
+PayRateRuleType = Literal["WORKER_PROJECT", "WORKER_SITE", "TRADE_ROLE", "ORG_DEFAULT"]
+LeaveType = Literal["UNPAID", "PAID", "SICK", "ANNUAL", "CASUAL"]
+LeaveStatus = Literal["DRAFT", "REQUESTED", "APPROVED", "REJECTED"]
+
+
+class PayGroupPayload(MetaJsonMixin):
+    name: str = Field(min_length=1, max_length=120)
+    frequency: PayGroupFrequency = "MONTHLY"
+    standard_hours_per_day: float = Field(default=8.0, ge=1.0, le=24.0)
+    standard_hours_per_week: float = Field(default=40.0, ge=1.0, le=168.0)
+    description: str = ""
+
+
+class PayRateRulePayload(MetaJsonMixin):
+    rule_type: PayRateRuleType = "WORKER_PROJECT"
+    employee_id: int | None = None
+    project_id: int | None = None
+    location: str = ""
+    role: str = ""
+    rate: float = 0
+    rate_minor: int | None = None
+    overtime_rate: float = 0
+    overtime_rate_minor: int | None = None
+    currency: str = ""
+    effective_from: str = Field(min_length=10, max_length=10)
+    effective_to: str | None = None
+    notes: str = ""
+
+
+class EmployeeLeavePayload(MetaJsonMixin):
+    leave_type: LeaveType = "UNPAID"
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    days_count: float = Field(default=1.0, ge=0.1)
+    hours_count: float = Field(default=8.0, ge=0.0)
+    status: LeaveStatus = "APPROVED"
+    reason: str = ""
+
+
+class CompensationComponentPayload(MetaJsonMixin):
+    component_type: ComponentType = "EARNING"
     name: str = Field(min_length=1)
+    amount: float = 0
+    amount_minor: int | None = None
+    percentage: float = 0
+    frequency: ComponentFrequency = "RECURRING"
+    is_taxable: bool = True
+
+
+class CompensationPayload(MetaJsonMixin):
+    pay_type: PayType = "monthly_salary"
+    rate: float = 0
+    rate_minor: int | None = None
+    currency: str = ""
+    overtime_rate: float = 0
+    overtime_rate_minor: int | None = None
+    overtime_multiplier: float = 1.5
+    standard_hours_per_day: float = 8.0
+    standard_hours_per_week: float = 40.0
+    pay_group_id: int | None = None
+    status: str = "ACTIVE"
+    effective_from: str
+    effective_to: str | None = None
+    notes: str = ""
+    components: list[CompensationComponentPayload] = Field(default_factory=list)
+
+
+
+class EmployeePayload(MetaJsonMixin):
+    name: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    middle_name: str = ""
+    preferred_name: str = ""
     email: str = ""
+    personal_email: str = ""
     phone: str = ""
+    alternate_phone: str = ""
     role: str = ""
     department: str = ""
     salary: float = 0
-    joining_date: str
+    joining_date: str = ""
+    probation_end_date: str | None = None
+    notice_start_date: str | None = None
+    leaving_date: str | None = None
     status: str = "Active"
     nationality: str = ""
     national_id: str = ""
     passport_number: str = ""
     date_of_birth: str | None = None
     passport_expiry: str | None = None
+    worker_type: WorkerType = "employee"
+    employee_code: str = ""
+    employment_type: EmploymentType = "FULL_TIME"
+    manager_id: int | None = None
+    work_location: str = ""
+    address: str = ""
+    compensation: CompensationPayload | None = None
+
+    @model_validator(mode="after")
+    def compute_full_name(self) -> EmployeePayload:
+        if not self.name.strip():
+            full = f"{self.first_name} {self.last_name}".strip()
+            if not full:
+                raise ValueError("Employee name or first_name must be provided")
+            self.name = full
+        elif not self.first_name:
+            parts = self.name.split()
+            self.first_name = parts[0] if parts else ""
+            self.last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
+        return self
+
+
+class EmployeeTerminatePayload(MetaJsonMixin):
+    leaving_date: str
+    termination_reason: str = ""
+    reassign_reports_to_manager_id: int | None = None
+    notes: str = ""
+
+
+class EmployeeDocumentPayload(MetaJsonMixin):
+    document_type: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    document_number: str = ""
+    issue_date: str | None = None
+    expiry_date: str | None = None
+    status: str = "VERIFIED"
+    file_url: str = ""
+    attachment_id: int | None = None
+    notes: str = ""
+
+
+class EmployeeAssignmentPayload(MetaJsonMixin):
+    job_title: str = Field(min_length=1)
+    department: str = ""
+    manager_id: int | None = None
+    location: str = ""
+    employment_type: EmploymentType = "FULL_TIME"
+    effective_from: str
+    effective_to: str | None = None
+    notes: str = ""
+
+
+TimesheetStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "RETURNED", "REJECTED", "LOCKED"]
+TimesheetBillingCategory = Literal["standard", "overtime", "travel", "on_call", "milestone"]
+
+
+class TimesheetPayload(MetaJsonMixin):
+    employee_id: int
+    project_id: int | None = None
+    contract_id: int | None = None
+    work_date: str = Field(min_length=10, max_length=10)
+    start_time: str | None = None
+    end_time: str | None = None
+    break_minutes: int = Field(default=0, ge=0)
+    total_hours: float = Field(default=0.0, ge=0, le=24)
+    regular_hours: float | None = Field(default=None, ge=0, le=24)
+    overtime_hours: float | None = Field(default=None, ge=0, le=24)
+
+    is_billable: bool = True
+    billing_category: str = "standard"
+    billing_rate_minor: int | None = Field(default=None, ge=0)
+    billing_overtime_rate_minor: int | None = Field(default=None, ge=0)
+    cost_rate_minor: int | None = Field(default=None, ge=0)
+    cost_overtime_rate_minor: int | None = Field(default=None, ge=0)
+    notes: str = ""
+    location: str = ""
+
+
+class TimesheetStatusPayload(APIModel):
+    timesheet_ids: list[int] = Field(min_length=1)
+    status: TimesheetStatus
+    rejection_reason: str = ""
 
 
 class ClientPayload(MetaJsonMixin):
@@ -273,3 +444,396 @@ class ApplyPresetPayload(APIModel):
     business_type: BusinessType
     enabled_modules: list[str] | None = None
     dry_run: bool = False
+
+
+ContractBillingModel = Literal[
+    "FIXED_PRICE", "TIME_AND_MATERIALS", "UNIT_PRICE", "MILESTONE", "PROGRESS_SOV", "HYBRID"
+]
+ContractType = Literal["CLIENT", "SUBCONTRACTOR"]
+ContractStatus = Literal["DRAFT", "ACTIVE", "COMPLETED", "TERMINATED", "SUSPENDED"]
+ContractItemType = Literal["FIXED", "TIME_MATERIAL", "UNIT", "MILESTONE", "SOV"]
+ContractItemStatus = Literal["PENDING", "IN_PROGRESS", "COMPLETED", "BILLED"]
+ChangeOrderStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "CANCELLED"]
+
+
+class ContractPayload(MetaJsonMixin):
+    project_id: int
+    client_id: int | None = None
+    contract_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    contract_type: ContractType = "CLIENT"
+    billing_model: ContractBillingModel = "FIXED_PRICE"
+    original_value_minor: int = Field(default=0, ge=0)
+    currency: str = "₹"
+    retention_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    status: ContractStatus = "ACTIVE"
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str | None = None
+    payment_terms: str = ""
+    billing_frequency: str = "MONTHLY"
+    notes: str = ""
+
+
+class ContractItemPayload(APIModel):
+    item_number: str = ""
+    description: str = Field(min_length=1, max_length=500)
+    item_type: ContractItemType = "FIXED"
+    unit_of_measure: str = "UNITS"
+    quantity: float = Field(default=1.0, gt=0)
+    unit_rate_minor: int = Field(default=0, ge=0)
+    total_amount_minor: int | None = None
+    progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    retention_applicable: bool = True
+    status: ContractItemStatus = "PENDING"
+    sort_order: int = 0
+
+
+class ChangeOrderPayload(MetaJsonMixin):
+    change_order_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = ""
+    amount_minor: int = Field(default=0)
+    time_extension_days: int = Field(default=0)
+    status: ChangeOrderStatus = "DRAFT"
+    requested_date: str | None = None
+    effective_date: str | None = None
+
+
+class ChangeOrderStatusPayload(APIModel):
+    status: ChangeOrderStatus
+
+
+class GenerateContractInvoicePayload(APIModel):
+    contract_id: int
+    issue_date: str | None = None
+    due_date: str | None = None
+    timesheet_ids: list[int] = Field(default_factory=list)
+    milestone_ids: list[int] = Field(default_factory=list)
+    contract_item_ids: list[int] = Field(default_factory=list)
+    item_progress_percentages: dict[str, float] = Field(default_factory=dict)
+    notes: str = ""
+    apply_retention: bool = True
+
+
+# --- Employee Financial Management (Phase 4) ---
+
+AdvanceType = Literal["SALARY", "SITE", "SITE_DISBURSEMENT", "EMERGENCY", "TRAVEL", "OTHER"]
+AdvanceStatus = Literal["REQUESTED", "APPROVED", "DISBURSED", "REPAID", "CANCELLED"]
+AdvanceRecoveryMethod = Literal["NEXT_PAYROLL", "INSTALLMENTS", "DIRECT"]
+LoanStatus = Literal["REQUESTED", "APPROVED", "ACTIVE", "PAID_OFF", "DEFAULTED", "CANCELLED"]
+ReimbursementCategory = Literal[
+    "TRAVEL", "FUEL", "MEALS", "MATERIALS", "SUPPLIES", "ACCOMMODATION", "PHONE", "OTHER",
+    "LODGING", "TOOLS_MATERIALS", "CLIENT_ENTERTAINMENT", "MEDICAL"
+]
+ReimbursementStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "PAID", "REJECTED"]
+ReimbursementPaymentMethod = Literal["PAYROLL", "DIRECT"]
+
+
+class AdvancePayload(MetaJsonMixin):
+    advance_number: str | None = None
+    advance_type: AdvanceType = "SALARY"
+    amount_minor: int = Field(gt=0)
+    disbursed_date: str | None = None
+    status: AdvanceStatus = "REQUESTED"
+    recovery_method: AdvanceRecoveryMethod = "NEXT_PAYROLL"
+    notes: str = ""
+    employee_id: int | None = None
+    currency: str | None = None
+    request_date: str | None = None
+    needed_by_date: str | None = None
+    installments_count: int | None = None
+    purpose: str | None = None
+
+
+class AdvanceDisbursePayload(APIModel):
+    disbursed_date: str | None = None
+    payment_reference: str = ""
+    notes: str = ""
+
+
+class AdvanceRepayPayload(APIModel):
+    amount_minor: int = Field(gt=0)
+    repayment_date: str | None = None
+    repaid_date: str | None = None
+    payment_reference: str = ""
+    notes: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_dates(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("repayment_date") and data.get("repaid_date"):
+                data["repayment_date"] = data["repaid_date"]
+        return data
+
+
+class LoanPayload(MetaJsonMixin):
+    loan_number: str | None = None
+    principal_minor: int = Field(gt=0)
+    principal_amount_minor: int | None = None
+    interest_rate: float = Field(default=0.0, ge=0.0)
+    interest_rate_percent: float | None = None
+    term_months: int = Field(default=12, ge=1, le=120)
+    monthly_installment_minor: int | None = None
+    disbursed_date: str | None = None
+    status: LoanStatus = "REQUESTED"
+    notes: str = ""
+    employee_id: int | None = None
+    loan_type: str | None = None
+    currency: str | None = None
+    request_date: str | None = None
+    start_deduction_date: str | None = None
+    purpose: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_loan_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if data.get("principal_minor") is None and data.get("principal_amount_minor") is not None:
+                data["principal_minor"] = data["principal_amount_minor"]
+            if "interest_rate" not in data and data.get("interest_rate_percent") is not None:
+                data["interest_rate"] = data["interest_rate_percent"]
+        return data
+
+
+class LoanDisbursePayload(APIModel):
+    disbursed_date: str | None = None
+    start_deduction_date: str | None = None
+    payment_reference: str = ""
+    notes: str = ""
+
+
+class LoanRepayPayload(APIModel):
+    amount_minor: int = Field(gt=0)
+    repayment_date: str | None = None
+    repaid_date: str | None = None
+    payment_reference: str = ""
+    notes: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_dates(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("repayment_date") and data.get("repaid_date"):
+                data["repayment_date"] = data["repaid_date"]
+        return data
+
+
+class ReimbursementPayload(MetaJsonMixin):
+    claim_number: str | None = None
+    expense_date: str = Field(min_length=10, max_length=10)
+    category: ReimbursementCategory = "TRAVEL"
+    amount_minor: int = Field(gt=0)
+    description: str = Field(default="", max_length=500)
+    receipt_url: str = ""
+    project_id: int | None = None
+    contract_id: int | None = None
+    is_billable: bool = False
+    employee_id: int | None = None
+    title: str | None = None
+    currency: str | None = None
+    notes: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_description(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            desc = (data.get("description") or "").strip()
+            title = (data.get("title") or "").strip()
+            cat = (data.get("category") or "Expense").strip()
+            if not desc:
+                data["description"] = title or cat
+        return data
+
+
+class ReimbursementRejectPayload(APIModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ReimbursementPayPayload(APIModel):
+    payment_method: ReimbursementPaymentMethod = "PAYROLL"
+    paid_date: str | None = None
+    payment_reference: str = ""
+    notes: str = ""
+
+
+# --- Payroll Engine (Phase 5) ---
+
+PayrollRunStatus = Literal["DRAFT", "CALCULATED", "APPROVED", "PAID", "CANCELLED"]
+PayslipStatus = Literal["DRAFT", "APPROVED", "PAID", "CANCELLED"]
+
+
+class PayrollRunPayload(MetaJsonMixin):
+    run_number: str | None = None
+    title: str = Field(min_length=1, max_length=120)
+    period_start: str = Field(min_length=10, max_length=10)
+    period_end: str = Field(min_length=10, max_length=10)
+    pay_date: str = Field(min_length=10, max_length=10)
+    currency: str = "₹"
+    notes: str = ""
+
+
+class PayrollRunCalculatePayload(APIModel):
+    override_entry_ids: list[int] = Field(default_factory=list)
+    override_reason: str = ""
+
+
+class PayrollPayPayload(APIModel):
+    payment_reference: str = Field(default="", max_length=120)
+    paid_date: str | None = None
+    notes: str = ""
+
+
+class PayslipLineItem(APIModel):
+    category: Literal["EARNING", "DEDUCTION", "REIMBURSEMENT"]
+    name: str
+    amount_minor: int
+    unit: str = "AMOUNT"
+    quantity: float = 1.0
+    base_rate_minor: int = 0
+    multiplier: float = 1.0
+    effective_rate_minor: int = 0
+    rate_source: str = ""
+    rule_used: str = ""
+    source_type: str = ""
+    source_ids: list[int] = Field(default_factory=list)
+    work_dates: list[str] = Field(default_factory=list)
+    reference_type: str | None = None
+    reference_id: int | None = None
+
+
+class PayslipUpdatePayload(MetaJsonMixin):
+    notes: str = ""
+    adjustments: list[PayslipLineItem] | None = None
+
+
+
+# ---- Phase 6: Project Costing & Financial Profitability Schemas ----
+
+class CostBreakdown(APIModel):
+    labor_minor: int = 0
+    labor: float = 0.0
+    timesheet_labor_minor: int = 0
+    timesheet_labor: float = 0.0
+    direct_labor_expense_minor: int = 0
+    direct_labor_expense: float = 0.0
+    materials_minor: int = 0
+    materials: float = 0.0
+    equipment_minor: int = 0
+    equipment: float = 0.0
+    subcontractor_minor: int = 0
+    subcontractor: float = 0.0
+    reimbursements_minor: int = 0
+    reimbursements: float = 0.0
+    travel_minor: int = 0
+    travel: float = 0.0
+    overhead_minor: int = 0
+    overhead: float = 0.0
+    other_minor: int = 0
+    other: float = 0.0
+    total_minor: int = 0
+    total: float = 0.0
+
+
+class LaborHoursSummary(APIModel):
+    regular_hours: float = 0.0
+    overtime_hours: float = 0.0
+    total_hours: float = 0.0
+
+
+class ProjectProfitabilityResponse(APIModel):
+    project_id: int
+    project_name: str = ""
+    currency: str
+    # Contract & Scope
+    contract_value: float = 0.0
+    contract_value_minor: int = 0
+    revised_contract_value: float = 0.0
+    revised_contract_value_minor: int = 0
+    # Revenue & Cash Realization
+    revenue: float = 0.0
+    revenue_minor: int = 0
+    cash_collected: float = 0.0
+    cash_collected_minor: int = 0
+    outstanding_receivable: float = 0.0
+    outstanding_receivable_minor: int = 0
+    retention_held: float = 0.0
+    retention_held_minor: int = 0
+    unbilled_work: float = 0.0
+    unbilled_work_minor: int = 0
+    # Costs
+    cost: float = 0.0
+    cost_minor: int = 0
+    cost_breakdown: CostBreakdown
+    labor_hours: LaborHoursSummary
+    subcontractor_commitments: float = 0.0
+    subcontractor_commitments_minor: int = 0
+    # Profits & Margins
+    profit: float = 0.0
+    profit_minor: int = 0
+    gross_margin_percent: float = 0.0
+    projected_profit: float = 0.0
+    projected_profit_minor: int = 0
+    projected_margin_percent: float = 0.0
+    cost_burn_rate_percent: float = 0.0
+    invoiced_progress_percent: float = 0.0
+    cash_realization_percent: float = 0.0
+    # Alerts & Health
+    is_over_budget: bool = False
+    is_at_risk: bool = False
+    # Counts
+    invoices_count: int = 0
+    expenses_count: int = 0
+    timesheets_count: int = 0
+    reimbursements_count: int = 0
+
+
+class PortfolioProjectItem(APIModel):
+    id: int
+    name: str
+    status: str
+    currency: str
+    contract_value: float = 0.0
+    contract_value_minor: int = 0
+    revised_contract_value: float = 0.0
+    revised_contract_value_minor: int = 0
+    revenue: float = 0.0
+    revenue_minor: int = 0
+    cost: float = 0.0
+    cost_minor: int = 0
+    profit: float = 0.0
+    profit_minor: int = 0
+    gross_margin_percent: float = 0.0
+    cost_burn_rate_percent: float = 0.0
+    invoiced_progress_percent: float = 0.0
+    cash_collected: float = 0.0
+    cash_collected_minor: int = 0
+    is_over_budget: bool = False
+    is_at_risk: bool = False
+
+
+class PortfolioProfitabilitySummary(APIModel):
+    currency: str
+    total_projects: int = 0
+    active_projects: int = 0
+    at_risk_projects_count: int = 0
+    over_budget_projects_count: int = 0
+    portfolio_contract_value: float = 0.0
+    portfolio_contract_value_minor: int = 0
+    portfolio_revised_contract_value: float = 0.0
+    portfolio_revised_contract_value_minor: int = 0
+    portfolio_revenue: float = 0.0
+    portfolio_revenue_minor: int = 0
+    portfolio_cost: float = 0.0
+    portfolio_cost_minor: int = 0
+    portfolio_profit: float = 0.0
+    portfolio_profit_minor: int = 0
+    portfolio_margin_percent: float = 0.0
+    portfolio_cash_collected: float = 0.0
+    portfolio_cash_collected_minor: int = 0
+    portfolio_burn_rate_percent: float = 0.0
+    projects: list[PortfolioProjectItem] = Field(default_factory=list)
+
+
+
+

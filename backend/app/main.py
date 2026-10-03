@@ -23,10 +23,17 @@ from .idempotency import IdempotentRoute
 from .migrations import migrate
 from .observability import AxiomLoggingMiddleware, get_observability, log_event, logger
 from .schemas import (
-    ApiKeyPayload, ApplyPresetPayload, ClientPayload, DocumentPayload, EmployeePayload, ExpensePayload, FirebaseExchangeRequest, LetterPayload,
-    LoginRequest, LogoutRequest, MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
-    OrganizationPayload, PaymentPayload, ProjectPayload, RefreshRequest, ResetPasswordPayload, StatusPayload,
-    TaxRatePayload, UpdateMemberRolePayload,
+    AdvanceDisbursePayload, AdvancePayload, AdvanceRepayPayload, ApiKeyPayload, ApplyPresetPayload,
+    ChangeOrderPayload, ChangeOrderStatusPayload, ClientPayload, CompensationPayload,
+    ContractItemPayload, ContractPayload, DocumentPayload,
+    EmployeeAssignmentPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload,
+    ExpensePayload, FirebaseExchangeRequest, GenerateContractInvoicePayload, LetterPayload,
+    LoanDisbursePayload, LoanPayload, LoanRepayPayload, LoginRequest, LogoutRequest,
+    MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
+    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
+    ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
+    ResetPasswordPayload, StatusPayload, TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
+    UpdateMemberRolePayload,
 )
 
 
@@ -474,11 +481,469 @@ async def get_employee_pii(org_id: int, employee_id: int, request: Request, user
     return await domain.get_employee_pii(db_for(request), org_id, employee_id)
 
 
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}", tags=["employees"])
+async def get_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.get_employee(db, org_id, employee_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/terminate", tags=["employees"])
+async def terminate_employee(org_id: int, employee_id: int, payload: EmployeeTerminatePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.terminate_employee(db, org_id, employee_id, payload, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/archive", tags=["employees"])
+async def archive_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.archive_employee(db, org_id, employee_id, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/restore", tags=["employees"])
+async def restore_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.restore_employee(db, org_id, employee_id, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/assignments", tags=["employees"])
+async def list_employee_assignments(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_employee_assignments(db, org_id, employee_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/documents", tags=["employees"])
+async def list_employee_documents(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_employee_documents(db, org_id, employee_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/documents", tags=["employees"])
+async def create_employee_document(org_id: int, employee_id: int, payload: EmployeeDocumentPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_employee_document(db, org_id, employee_id, payload, user_id=int(user["id"]))
+
+
+@app.delete("/api/v1/organizations/{org_id}/employees/{employee_id}/documents/{doc_id}", status_code=204, tags=["employees"])
+async def delete_employee_document(org_id: int, employee_id: int, doc_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
+    db = db_for(request)
+    await domain.delete_employee_document(db, org_id, employee_id, doc_id, user_id=int(user["id"]))
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/organizations/{org_id}/departments", tags=["employees"])
+async def list_departments(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_departments(db, org_id)
+
+
 @app.delete("/api/v1/organizations/{org_id}/employees/{employee_id}", status_code=204, tags=["employees"])
 async def delete_employee(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
     db = db_for(request)
     await domain.delete_employee(db, org_id, employee_id)
     return Response(status_code=204)
+
+
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/compensations", tags=["employees"])
+async def compensations(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    db = db_for(request)
+    await domain.verify_child(db, org_id, "employees", employee_id)
+    return await domain.list_compensations(db, org_id, employee_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/compensations", tags=["employees"])
+async def create_compensation(org_id: int, employee_id: int, payload: CompensationPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    await domain.verify_child(db, org_id, "employees", employee_id)
+    return await domain.save_compensation(db, org_id, employee_id, payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/active", tags=["employees"])
+async def active_compensation(org_id: int, employee_id: int, request: Request, date: str | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    await domain.verify_child(db, org_id, "employees", employee_id)
+    comp = await domain.get_active_compensation(db, org_id, employee_id, target_date=date)
+    return comp or {}
+
+
+@app.put("/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/{comp_id}", tags=["employees"])
+async def update_compensation(org_id: int, employee_id: int, comp_id: int, payload: CompensationPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    db = db_for(request)
+    await domain.verify_child(db, org_id, "employees", employee_id)
+    await domain.verify_child(db, org_id, "employee_compensation", comp_id)
+    return await domain.save_compensation(db, org_id, employee_id, payload, comp_id=comp_id)
+
+
+@app.delete("/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/{comp_id}", status_code=204, tags=["employees"])
+async def delete_compensation(org_id: int, employee_id: int, comp_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
+    db = db_for(request)
+    await domain.verify_child(db, org_id, "employees", employee_id)
+    await domain.verify_child(db, org_id, "employee_compensation", comp_id)
+    await domain.delete_compensation(db, org_id, employee_id, comp_id)
+    return Response(status_code=204)
+
+
+# ─────────────────────────────────────────────────────────────
+# Employee Financial Management (Phase 4):
+# Advances, Loans, Reimbursements, and Financial Ledger
+# ─────────────────────────────────────────────────────────────
+
+# --- Advances ---
+
+@app.get("/api/v1/organizations/{org_id}/advances", tags=["employee_financials"])
+async def list_advances(org_id: int, request: Request, employee_id: int | None = None, status: str | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    return await domain.list_advances(db_for(request), org_id, employee_id=employee_id, status=status)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/advances", tags=["employee_financials"])
+async def create_advance(org_id: int, employee_id: int, payload: AdvancePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.save_advance(db_for(request), org_id, employee_id, payload, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/advances/{advance_id}", tags=["employee_financials"])
+async def get_advance(org_id: int, advance_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.verify_child(db_for(request), org_id, "employee_advances", advance_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/advances/{advance_id}", tags=["employee_financials"])
+async def update_advance(org_id: int, advance_id: int, payload: AdvancePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    existing = await domain.verify_child(db_for(request), org_id, "employee_advances", advance_id)
+    return await domain.save_advance(db_for(request), org_id, existing["employee_id"], payload, advance_id=advance_id, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/advances/{advance_id}/disburse", tags=["employee_financials"])
+async def disburse_advance(org_id: int, advance_id: int, request: Request, payload: AdvanceDisbursePayload | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    disbursed_date = payload.disbursed_date if payload else None
+    return await domain.disburse_advance(db_for(request), org_id, advance_id, disbursed_date=disbursed_date, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/advances/{advance_id}/repay", tags=["employee_financials"])
+async def repay_advance(org_id: int, advance_id: int, payload: AdvanceRepayPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.repay_advance(db_for(request), org_id, advance_id, payload, user_id=int(user["id"]))
+
+
+@app.delete("/api/v1/organizations/{org_id}/advances/{advance_id}", status_code=204, tags=["employee_financials"])
+async def delete_advance(org_id: int, advance_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
+    await domain.delete_advance(db_for(request), org_id, advance_id)
+    return Response(status_code=204)
+
+
+# --- Loans ---
+
+@app.get("/api/v1/organizations/{org_id}/loans", tags=["employee_financials"])
+async def list_loans(org_id: int, request: Request, employee_id: int | None = None, status: str | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    return await domain.list_loans(db_for(request), org_id, employee_id=employee_id, status=status)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/loans", tags=["employee_financials"])
+async def create_loan(org_id: int, employee_id: int, payload: LoanPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.save_loan(db_for(request), org_id, employee_id, payload, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/loans/{loan_id}", tags=["employee_financials"])
+async def get_loan(org_id: int, loan_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.verify_child(db_for(request), org_id, "employee_loans", loan_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/loans/{loan_id}", tags=["employee_financials"])
+async def update_loan(org_id: int, loan_id: int, payload: LoanPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    existing = await domain.verify_child(db_for(request), org_id, "employee_loans", loan_id)
+    return await domain.save_loan(db_for(request), org_id, existing["employee_id"], payload, loan_id=loan_id, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/loans/{loan_id}/disburse", tags=["employee_financials"])
+async def disburse_loan(org_id: int, loan_id: int, request: Request, payload: LoanDisbursePayload | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    disbursed_date = payload.disbursed_date if payload else None
+    return await domain.disburse_loan(db_for(request), org_id, loan_id, disbursed_date=disbursed_date, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/loans/{loan_id}/repay", tags=["employee_financials"])
+async def repay_loan(org_id: int, loan_id: int, payload: LoanRepayPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.repay_loan(db_for(request), org_id, loan_id, payload, user_id=int(user["id"]))
+
+
+@app.delete("/api/v1/organizations/{org_id}/loans/{loan_id}", status_code=204, tags=["employee_financials"])
+async def delete_loan(org_id: int, loan_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
+    await domain.delete_loan(db_for(request), org_id, loan_id)
+    return Response(status_code=204)
+
+
+# --- Reimbursements ---
+
+@app.get("/api/v1/organizations/{org_id}/reimbursements", tags=["employee_financials"])
+async def list_reimbursements(org_id: int, request: Request, employee_id: int | None = None, status: str | None = None, project_id: int | None = None, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    return await domain.list_reimbursements(db_for(request), org_id, employee_id=employee_id, status=status, project_id=project_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/reimbursements", tags=["employee_financials"])
+async def create_reimbursement(org_id: int, employee_id: int, payload: ReimbursementPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.save_reimbursement(db_for(request), org_id, employee_id, payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/reimbursements/{claim_id}", tags=["employee_financials"])
+async def get_reimbursement(org_id: int, claim_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.verify_child(db_for(request), org_id, "employee_reimbursements", claim_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/reimbursements/{claim_id}", tags=["employee_financials"])
+async def update_reimbursement(org_id: int, claim_id: int, payload: ReimbursementPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    existing = await domain.verify_child(db_for(request), org_id, "employee_reimbursements", claim_id)
+    return await domain.save_reimbursement(db_for(request), org_id, existing["employee_id"], payload, claim_id=claim_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/reimbursements/{claim_id}/submit", tags=["employee_financials"])
+async def submit_reimbursement(org_id: int, claim_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.submit_reimbursement(db_for(request), org_id, claim_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/reimbursements/{claim_id}/approve", tags=["employee_financials"])
+async def approve_reimbursement(org_id: int, claim_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.approve_reimbursement(db_for(request), org_id, claim_id, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/reimbursements/{claim_id}/reject", tags=["employee_financials"])
+async def reject_reimbursement(org_id: int, claim_id: int, payload: ReimbursementRejectPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.reject_reimbursement(db_for(request), org_id, claim_id, reason=payload.reason)
+
+
+@app.post("/api/v1/organizations/{org_id}/reimbursements/{claim_id}/pay", tags=["employee_financials"])
+async def pay_reimbursement(org_id: int, claim_id: int, payload: ReimbursementPayPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.pay_reimbursement(db_for(request), org_id, claim_id, payload, user_id=int(user["id"]))
+
+
+@app.delete("/api/v1/organizations/{org_id}/reimbursements/{claim_id}", status_code=204, tags=["employee_financials"])
+async def delete_reimbursement(org_id: int, claim_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True))) -> Response:
+    await domain.delete_reimbursement(db_for(request), org_id, claim_id)
+    return Response(status_code=204)
+
+
+# --- Ledger & Financial Summary ---
+
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/financial-summary", tags=["employee_financials"])
+async def get_employee_financial_summary(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
+    return await domain.get_employee_financial_summary(db_for(request), org_id, employee_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/ledger", tags=["employee_financials"])
+async def get_employee_ledger(org_id: int, employee_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True))) -> list[dict[str, Any]]:
+    return await domain.list_employee_ledger(db_for(request), org_id, employee_id)
+
+
+# --- Payroll Engine (Phase 5) ---
+
+@app.get("/api/v1/organizations/{org_id}/payroll-runs", tags=["payroll"])
+async def list_payroll_runs(
+    org_id: int, request: Request, status: str | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> list[dict[str, Any]]:
+    return await domain.list_payroll_runs(db_for(request), org_id, status=status)
+
+
+@app.post("/api/v1/organizations/{org_id}/payroll-runs", tags=["payroll"])
+async def create_payroll_run(
+    org_id: int, payload: PayrollRunPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.save_payroll_run(db_for(request), org_id, payload, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/payroll-runs/{run_id}", tags=["payroll"])
+async def get_payroll_run(
+    org_id: int, run_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.get_payroll_run(db_for(request), org_id, run_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/payroll-runs/{run_id}", tags=["payroll"])
+async def update_payroll_run(
+    org_id: int, run_id: int, payload: PayrollRunPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.save_payroll_run(db_for(request), org_id, payload, run_id=run_id, user_id=int(user["id"]))
+
+
+@app.delete("/api/v1/organizations/{org_id}/payroll-runs/{run_id}", status_code=204, tags=["payroll"])
+async def delete_payroll_run(
+    org_id: int, run_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True)),
+) -> Response:
+    await domain.delete_payroll_run(db_for(request), org_id, run_id, user_id=int(user["id"]))
+    return Response(status_code=204)
+
+
+@app.post("/api/v1/organizations/{org_id}/payroll-runs/{run_id}/calculate", tags=["payroll"])
+async def calculate_payroll_run(
+    org_id: int, run_id: int, request: Request,
+    payload: PayrollRunCalculatePayload | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.calculate_payroll_run(db_for(request), org_id, run_id, payload=payload, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/payroll-runs/{run_id}/approve", tags=["payroll"])
+async def approve_payroll_run(
+    org_id: int, run_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.approve_payroll_run(db_for(request), org_id, run_id, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/payroll-runs/{run_id}/pay", tags=["payroll"])
+async def pay_payroll_run(
+    org_id: int, run_id: int, payload: PayrollPayPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.pay_payroll_run(db_for(request), org_id, run_id, payload, user_id=int(user["id"]))
+
+
+@app.post("/api/v1/organizations/{org_id}/payroll-runs/{run_id}/cancel", tags=["payroll"])
+async def cancel_payroll_run(
+    org_id: int, run_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.cancel_payroll_run(db_for(request), org_id, run_id, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/payslips", tags=["payroll"])
+async def list_payslips(
+    org_id: int, request: Request, run_id: int | None = None, employee_id: int | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> list[dict[str, Any]]:
+    return await domain.list_payslips(db_for(request), org_id, run_id=run_id, employee_id=employee_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/payslips/{payslip_id}", tags=["payroll"])
+async def get_payslip(
+    org_id: int, payslip_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.get_payslip(db_for(request), org_id, payslip_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/payslips/{payslip_id}", tags=["payroll"])
+async def update_payslip(
+    org_id: int, payslip_id: int, payload: PayslipUpdatePayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.update_payslip(db_for(request), org_id, payslip_id, payload, user_id=int(user["id"]))
+
+
+# --- Pay Groups ---
+@app.get("/api/v1/organizations/{org_id}/pay-groups", tags=["payroll"])
+async def list_pay_groups(
+    org_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> list[dict[str, Any]]:
+    return await domain.list_pay_groups(db_for(request), org_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/pay-groups", tags=["payroll"])
+async def create_pay_group(
+    org_id: int, payload: PayGroupPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.save_pay_group(db_for(request), org_id, payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/pay-groups/{group_id}", tags=["payroll"])
+async def get_pay_group(
+    org_id: int, group_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.get_pay_group(db_for(request), org_id, group_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/pay-groups/{group_id}", tags=["payroll"])
+async def update_pay_group(
+    org_id: int, group_id: int, payload: PayGroupPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.save_pay_group(db_for(request), org_id, payload, group_id=group_id)
+
+
+@app.delete("/api/v1/organizations/{org_id}/pay-groups/{group_id}", status_code=204, tags=["payroll"])
+async def delete_pay_group(
+    org_id: int, group_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True)),
+):
+    await domain.delete_pay_group(db_for(request), org_id, group_id)
+    return Response(status_code=204)
+
+
+# --- Pay Rate Rules ---
+@app.get("/api/v1/organizations/{org_id}/pay-rate-rules", tags=["payroll"])
+async def list_pay_rate_rules(
+    org_id: int, request: Request, rule_type: str | None = None, is_active: bool | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> list[dict[str, Any]]:
+    return await domain.list_pay_rate_rules(db_for(request), org_id, rule_type=rule_type, is_active=is_active)
+
+
+@app.post("/api/v1/organizations/{org_id}/pay-rate-rules", tags=["payroll"])
+async def create_pay_rate_rule(
+    org_id: int, payload: PayRateRulePayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.save_pay_rate_rule(db_for(request), org_id, payload)
+
+
+@app.delete("/api/v1/organizations/{org_id}/pay-rate-rules/{rule_id}", status_code=204, tags=["payroll"])
+async def delete_pay_rate_rule(
+    org_id: int, rule_id: int, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('employees',), strict_modules=True)),
+):
+    await domain.delete_pay_rate_rule(db_for(request), org_id, rule_id)
+    return Response(status_code=204)
+
+
+# --- Employee Leaves ---
+@app.get("/api/v1/organizations/{org_id}/leaves", tags=["employees"])
+async def list_leaves(
+    org_id: int, request: Request, employee_id: int | None = None, status: str | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> list[dict[str, Any]]:
+    return await domain.list_employee_leaves(db_for(request), org_id, employee_id=employee_id, status=status)
+
+
+@app.post("/api/v1/organizations/{org_id}/employees/{employee_id}/leaves", tags=["employees"])
+async def create_employee_leave(
+    org_id: int, employee_id: int, payload: EmployeeLeavePayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.save_employee_leave(db_for(request), org_id, employee_id, payload)
+
+
+@app.patch("/api/v1/organizations/{org_id}/leaves/{leave_id}/status", tags=["employees"])
+async def update_leave_status(
+    org_id: int, leave_id: int, payload: StatusPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
+) -> dict[str, Any]:
+    return await domain.update_leave_status(db_for(request), org_id, int(user["id"]), leave_id, payload.status)
+
+
 
 
 @app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/attachments", tags=["attachments"])
@@ -538,6 +1003,348 @@ async def delete_attachment(org_id: int, attachment_id: int, request: Request, u
     return Response(status_code=204)
 
 
+# ----- Timesheets ----------------------------------------------------------
+
+@app.get("/api/v1/organizations/{org_id}/timesheets", tags=["timesheets"])
+async def list_timesheets(
+    org_id: int,
+    request: Request,
+    employee_id: int | None = None,
+    project_id: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    status: str | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',))),
+) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_timesheets(
+        db, org_id, employee_id=employee_id, project_id=project_id,
+        start_date=start_date, end_date=end_date, status=status,
+        is_admin=(ctx.role in domain.MANAGE_ROLES)
+    )
+
+
+@app.post("/api/v1/organizations/{org_id}/timesheets", tags=["timesheets"])
+async def create_timesheet(
+    org_id: int,
+    payload: TimesheetPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_timesheet(
+        db, org_id, user["id"], payload,
+        is_admin=(ctx.role in domain.MANAGE_ROLES)
+    )
+
+
+@app.get("/api/v1/organizations/{org_id}/timesheets/summary", tags=["timesheets"])
+async def get_timesheets_summary(
+    org_id: int,
+    request: Request,
+    employee_id: int | None = None,
+    project_id: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.get_timesheets_summary(
+        db, org_id, employee_id=employee_id, project_id=project_id,
+        start_date=start_date, end_date=end_date,
+        is_admin=(ctx.role in domain.MANAGE_ROLES)
+    )
+
+
+@app.get("/api/v1/organizations/{org_id}/timesheets/{timesheet_id}", tags=["timesheets"])
+async def get_timesheet(
+    org_id: int,
+    timesheet_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.get_timesheet(db, org_id, timesheet_id, is_admin=(ctx.role in domain.MANAGE_ROLES))
+
+
+@app.put("/api/v1/organizations/{org_id}/timesheets/{timesheet_id}", tags=["timesheets"])
+async def update_timesheet(
+    org_id: int,
+    timesheet_id: int,
+    payload: TimesheetPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_timesheet(
+        db, org_id, user["id"], payload,
+        timesheet_id=timesheet_id,
+        is_admin=(ctx.role in domain.MANAGE_ROLES)
+    )
+
+
+@app.delete("/api/v1/organizations/{org_id}/timesheets/{timesheet_id}", status_code=204, tags=["timesheets"])
+async def delete_timesheet(
+    org_id: int,
+    timesheet_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',))),
+) -> Response:
+    db = db_for(request)
+    await domain.delete_timesheet(
+        db, org_id, user["id"], timesheet_id,
+        is_admin=(ctx.role in domain.MANAGE_ROLES)
+    )
+    return Response(status_code=204)
+
+
+@app.post("/api/v1/organizations/{org_id}/timesheets/status", tags=["timesheets"])
+async def update_timesheet_status(
+    org_id: int,
+    payload: TimesheetStatusPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    if payload.status == "SUBMITTED":
+        count = await domain.submit_timesheets(db, org_id, user["id"], payload.timesheet_ids)
+    elif payload.status == "APPROVED":
+        if ctx.role not in domain.MANAGE_ROLES:
+            raise HTTPException(status_code=403, detail="Only administrators can approve timesheets")
+        count = await domain.approve_timesheets(db, org_id, user["id"], payload.timesheet_ids)
+    elif payload.status == "REJECTED":
+        if ctx.role not in domain.MANAGE_ROLES:
+            raise HTTPException(status_code=403, detail="Only administrators can reject timesheets")
+        count = await domain.reject_timesheets(db, org_id, user["id"], payload.timesheet_ids, payload.rejection_reason)
+    elif payload.status == "LOCKED":
+        if ctx.role not in domain.MANAGE_ROLES:
+            raise HTTPException(status_code=403, detail="Only administrators can lock timesheets")
+        count = await domain.lock_timesheets(db, org_id, user["id"], payload.timesheet_ids)
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported status transition to {payload.status}")
+    return {"updated": count, "status": payload.status}
+
+
+# ─────────────────────────────────────────────────────────────
+# Contracts (Phase 3)
+# ─────────────────────────────────────────────────────────────
+
+@app.get("/api/v1/organizations/{org_id}/contracts", tags=["contracts"])
+async def list_contracts(
+    org_id: int,
+    request: Request,
+    project_id: int | None = None,
+    status: str | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_contracts(db, org_id, project_id=project_id, status=status)
+
+
+@app.post("/api/v1/organizations/{org_id}/contracts", tags=["contracts"])
+async def create_contract(
+    org_id: int,
+    payload: ContractPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_contract(db, org_id, payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/contracts/{contract_id}", tags=["contracts"])
+async def get_contract(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.get_contract(db, org_id, contract_id)
+
+
+@app.put("/api/v1/organizations/{org_id}/contracts/{contract_id}", tags=["contracts"])
+async def update_contract(
+    org_id: int,
+    contract_id: int,
+    payload: ContractPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_contract(db, org_id, payload, contract_id=contract_id)
+
+
+@app.delete("/api/v1/organizations/{org_id}/contracts/{contract_id}", tags=["contracts"])
+async def delete_contract(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',))),
+) -> dict[str, str]:
+    db = db_for(request)
+    await domain.delete_contract(db, org_id, contract_id)
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/organizations/{org_id}/contracts/{contract_id}/items", tags=["contracts"])
+async def list_contract_items(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_contract_items(db, org_id, contract_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/contracts/{contract_id}/items", tags=["contracts"])
+async def create_contract_item(
+    org_id: int,
+    contract_id: int,
+    payload: ContractItemPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_contract_item(db, org_id, contract_id, payload)
+
+
+@app.put("/api/v1/organizations/{org_id}/contracts/{contract_id}/items/{item_id}", tags=["contracts"])
+async def update_contract_item(
+    org_id: int,
+    contract_id: int,
+    item_id: int,
+    payload: ContractItemPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_contract_item(db, org_id, contract_id, payload, item_id=item_id)
+
+
+@app.delete("/api/v1/organizations/{org_id}/contracts/{contract_id}/items/{item_id}", tags=["contracts"])
+async def delete_contract_item(
+    org_id: int,
+    contract_id: int,
+    item_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',))),
+) -> dict[str, str]:
+    db = db_for(request)
+    await domain.delete_contract_item(db, org_id, item_id)
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders", tags=["contracts"])
+async def list_change_orders(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> list[dict[str, Any]]:
+    db = db_for(request)
+    return await domain.list_change_orders(db, org_id, contract_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders", tags=["contracts"])
+async def create_change_order(
+    org_id: int,
+    contract_id: int,
+    payload: ChangeOrderPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_change_order(db, org_id, contract_id, payload)
+
+
+@app.put("/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}", tags=["contracts"])
+async def update_change_order(
+    org_id: int,
+    contract_id: int,
+    change_order_id: int,
+    payload: ChangeOrderPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.save_change_order(db, org_id, contract_id, payload, change_order_id=change_order_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}/status", tags=["contracts"])
+async def update_change_order_status(
+    org_id: int,
+    contract_id: int,
+    change_order_id: int,
+    payload: ChangeOrderStatusPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.update_change_order_status(db, org_id, change_order_id, payload.status, user_id=user["id"])
+
+
+@app.delete("/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}", tags=["contracts"])
+async def delete_change_order(
+    org_id: int,
+    contract_id: int,
+    change_order_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('projects',))),
+) -> dict[str, str]:
+    db = db_for(request)
+    await domain.delete_change_order(db, org_id, change_order_id)
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/organizations/{org_id}/contracts/{contract_id}/unbilled-work", tags=["contracts"])
+async def get_contract_unbilled_work(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    return await domain.get_unbilled_work(db, org_id, contract_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/contracts/{contract_id}/generate-invoice", tags=["contracts"])
+async def generate_contract_invoice(
+    org_id: int,
+    contract_id: int,
+    payload: GenerateContractInvoicePayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects', 'invoices'))),
+) -> dict[str, Any]:
+    db = db_for(request)
+    payload.contract_id = contract_id
+    return await domain.generate_contract_invoice(db, org_id, user["id"], payload)
+
+
 @app.get("/api/v1/organizations/{org_id}/clients", tags=["clients"])
 async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
     return await domain.list_clients(db_for(request), org_id)
@@ -583,6 +1390,11 @@ async def list_projects(org_id: int, request: Request, client_id: int | None = N
 @app.post("/api/v1/organizations/{org_id}/projects", tags=["projects"])
 async def create_project(org_id: int, payload: ProjectPayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',)))) -> dict[str, Any]:
     return await domain.save_project(db_for(request), org_id, payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/projects/profitability-summary", tags=["projects"])
+async def get_portfolio_profitability_summary(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',)))) -> dict[str, Any]:
+    return await domain.portfolio_profitability_summary(db_for(request), org_id)
 
 
 @app.get("/api/v1/organizations/{org_id}/projects/{project_id}", tags=["projects"])

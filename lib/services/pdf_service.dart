@@ -17,6 +17,7 @@ class PdfService {
     String reference = '',
     String? currency,
     PdfPageFormat? pageFormat,
+    List<(String, String)> extraFields = const [],
   }) {
     final ref = reference.isNotEmpty
         ? reference
@@ -67,6 +68,7 @@ class PdfService {
       standardTableLabel: q.tableLabel,
       showSubtotal: q.showSubtotal,
       pageFormat: pageFormat,
+      extraFields: extraFields,
     );
   }
 

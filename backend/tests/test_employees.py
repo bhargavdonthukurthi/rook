@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+import pytest
+from app import domain
+from app.schemas import EmployeeDocumentPayload, EmployeePayload, EmployeeTerminatePayload
+
+
+@pytest.mark.asyncio
+async def test_cross_tenant_manager_rejection(world):
+    """A manager from Organization B cannot be assigned to an employee in Organization A."""
+    org_a = world.a.org_id
+    owner_a = world.a.owner_id
+    emp_b_id = world.b.employee_id
+
+    payload = {
+        "name": "Intruder Employee",
+        "email": "intruder@example.com",
+        "manager_id": emp_b_id,
+        "joining_date": "2026-01-01",
+    }
+    res = await world.request("POST", f"/api/v1/organizations/{org_a}/employees", owner_a, json=payload)
+    assert res.status_code == 400
+    assert "Reporting manager does not exist in this organization" in res.text
+
+
+@pytest.mark.asyncio
+async def test_cycle_prevention_self_and_transitive(world):
+    """Validation prevents cycles: A -> A, A -> B -> A, and A -> B -> C -> A."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # Create Employee A
+    res_a = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Alice Smith",
+        "role": "Director",
+        "joining_date": "2026-01-01",
+    })
+    assert res_a.status_code == 200
+    id_a = res_a.json()["id"]
+
+    # 1. Test A -> A self-reference
+    res_self = await world.request("PUT", f"/api/v1/organizations/{org_id}/employees/{id_a}", owner_id, json={
+        "name": "Alice Smith",
+        "manager_id": id_a,
+    })
+    assert res_self.status_code == 400
+    assert "cannot report to themselves" in res_self.text.lower()
+
+    # Create Employee B reporting to A
+    res_b = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Bob Jones",
+        "manager_id": id_a,
+        "role": "Manager",
+        "joining_date": "2026-01-01",
+    })
+    assert res_b.status_code == 200
+    id_b = res_b.json()["id"]
+
+    # 2. Test A -> B -> A (Bob reports to Alice, making Alice report to Bob would form a cycle)
+    res_cycle_2 = await world.request("PUT", f"/api/v1/organizations/{org_id}/employees/{id_a}", owner_id, json={
+        "name": "Alice Smith",
+        "manager_id": id_b,
+    })
+    assert res_cycle_2.status_code == 400
+    assert "circular reporting hierarchy" in res_cycle_2.text.lower()
+
+    # Create Employee C reporting to B (A -> B -> C)
+    res_c = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Charlie Brown",
+        "manager_id": id_b,
+        "role": "Lead Engineer",
+        "joining_date": "2026-01-01",
+    })
+    assert res_c.status_code == 200
+    id_c = res_c.json()["id"]
+
+    # 3. Test A -> B -> C -> A (Alice reporting to Charlie)
+    res_cycle_3 = await world.request("PUT", f"/api/v1/organizations/{org_id}/employees/{id_a}", owner_id, json={
+        "name": "Alice Smith",
+        "manager_id": id_c,
+    })
+    assert res_cycle_3.status_code == 400
+    assert "circular reporting hierarchy" in res_cycle_3.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_safe_delete_blocking_and_success(world):
+    """Hard delete is blocked when dependencies exist, but succeeds when record has no history."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # Attempting to delete world.a.employee_id (which has compensations/timesheets/letters) must fail
+    res_blocked = await world.request("DELETE", f"/api/v1/organizations/{org_id}/employees/{world.a.employee_id}", owner_id)
+    assert res_blocked.status_code == 400
+    assert "Cannot delete employee with operational or financial history" in res_blocked.text
+
+    # Deleting an employee with no history succeeds
+    res_new = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Temporary Hire",
+        "joining_date": "2026-01-01",
+    })
+    assert res_new.status_code == 200
+    temp_id = res_new.json()["id"]
+
+    res_del = await world.request("DELETE", f"/api/v1/organizations/{org_id}/employees/{temp_id}", owner_id)
+    assert res_del.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_termination_with_direct_reports_reassignment(world):
+    """Terminating a manager automatically reassigns direct reports when specified."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # Create Manager M1
+    res_m1 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Manager One",
+        "role": "Engineering Manager",
+        "joining_date": "2025-01-01",
+    })
+    id_m1 = res_m1.json()["id"]
+
+    # Create Manager M2
+    res_m2 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Manager Two",
+        "role": "Engineering Manager",
+        "joining_date": "2025-01-01",
+    })
+    id_m2 = res_m2.json()["id"]
+
+    # Create 2 team members reporting to M1
+    res_d1 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Direct Report 1",
+        "manager_id": id_m1,
+        "joining_date": "2025-06-01",
+    })
+    id_d1 = res_d1.json()["id"]
+
+    res_d2 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Direct Report 2",
+        "manager_id": id_m1,
+        "joining_date": "2025-06-01",
+    })
+    id_d2 = res_d2.json()["id"]
+
+    # Terminate M1 and reassign reports to M2
+    term_payload = {
+        "leaving_date": "2026-05-31",
+        "termination_reason": "Relocation",
+        "reassign_reports_to_manager_id": id_m2,
+        "notes": "Handover completed to M2",
+    }
+    res_term = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{id_m1}/terminate", owner_id, json=term_payload)
+    assert res_term.status_code == 200
+    m1_data = res_term.json()
+    assert m1_data["status"] == "Terminated"
+    assert m1_data["leaving_date"] == "2026-05-31"
+
+    # Verify D1 and D2 now report to M2
+    res_check_d1 = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{id_d1}", owner_id)
+    assert res_check_d1.json()["manager_id"] == id_m2
+    assert res_check_d1.json()["manager_name"] == "Manager Two"
+
+    res_check_d2 = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{id_d2}", owner_id)
+    assert res_check_d2.json()["manager_id"] == id_m2
+
+
+@pytest.mark.asyncio
+async def test_archive_and_restore_lifecycle(world):
+    """Archiving hides employee from active lists without deleting; restore recovers to Active."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    res_emp = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Lifecycle Member",
+        "joining_date": "2026-01-01",
+    })
+    emp_id = res_emp.json()["id"]
+
+    # Archive
+    res_arch = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/archive", owner_id)
+    assert res_arch.status_code == 200
+    assert res_arch.json()["status"] == "Archived"
+
+    # Restore
+    res_rest = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/restore", owner_id)
+    assert res_rest.status_code == 200
+    assert res_rest.json()["status"] == "Active"
+
+
+@pytest.mark.asyncio
+async def test_employee_documents_masking_and_temporal_expiry(world):
+    """Employee documents mask numbers server-side and calculate temporal expiry status."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+    emp_id = world.a.employee_id
+
+    today = datetime.now(UTC).date()
+    exp_soon_date = (today + timedelta(days=15)).strftime("%Y-%m-%d")
+    valid_date = (today + timedelta(days=90)).strftime("%Y-%m-%d")
+    expired_date = (today - timedelta(days=10)).strftime("%Y-%m-%d")
+
+    # Add 1 valid, 1 expiring soon, 1 expired
+    doc1 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id, json={
+        "document_type": "PASSPORT",
+        "title": "Main Passport",
+        "document_number": "J12345678",
+        "expiry_date": valid_date,
+    })
+    assert doc1.status_code == 200
+    d1_json = doc1.json()
+    assert d1_json["document_number_masked"] == "•••• 5678"
+    assert d1_json["temporal_status"] == "VALID"
+    assert not d1_json["is_expiring_soon"]
+    assert not d1_json["is_expired"]
+
+    doc2 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id, json={
+        "document_type": "VISA",
+        "title": "Residence Visa",
+        "document_number": "784-1990-1234567-1",
+        "expiry_date": exp_soon_date,
+    })
+    assert doc2.status_code == 200
+    d2_json = doc2.json()
+    assert d2_json["document_number_masked"] == "•••• 67-1"
+    assert d2_json["temporal_status"] == "EXPIRING_SOON"
+    assert d2_json["is_expiring_soon"]
+    assert not d2_json["is_expired"]
+
+    doc3 = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id, json={
+        "document_type": "CERTIFICATE",
+        "title": "Safety Card",
+        "document_number": "SAFE-9988",
+        "expiry_date": expired_date,
+    })
+    assert doc3.status_code == 200
+    d3_json = doc3.json()
+    assert d3_json["temporal_status"] == "EXPIRED"
+    assert not d3_json["is_expiring_soon"]
+    assert d3_json["is_expired"]
+
+    # Verify list documents endpoint returns all enriched fields
+    res_list = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id)
+    assert res_list.status_code == 200
+    docs = res_list.json()
+    types = [d["document_type"] for d in docs]
+    assert "PASSPORT" in types
+    assert "VISA" in types
+    assert "CERTIFICATE" in types
+
+    # Delete doc3
+    doc3_id = d3_json["id"]
+    res_del_doc = await world.request("DELETE", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents/{doc3_id}", owner_id)
+    assert res_del_doc.status_code == 204

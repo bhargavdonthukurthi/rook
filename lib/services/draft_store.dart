@@ -17,7 +17,8 @@ class DraftEntry {
 class DraftStore {
   DraftStore._();
 
-  static String keyFor(int? orgId, int? documentId) => 'invoice_draft:${orgId ?? 0}:${documentId ?? 'new'}';
+  static String keyFor(int? orgId, int? documentId, {String kind = 'invoice'}) =>
+      '${kind}_draft:${orgId ?? 0}:${documentId ?? 'new'}';
 
   static Future<void> save(String key, Map<String, dynamic> doc, {String? baseUpdatedAt, DateTime? now}) async {
     try {

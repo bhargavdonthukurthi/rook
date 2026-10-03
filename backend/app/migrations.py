@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from .turso import TursoPipelineClient
 
 
@@ -155,6 +157,123 @@ async def _backfill_project_money_minor(db: TursoPipelineClient) -> None:
             f"UPDATE project_expenses SET amount_minor = CAST(ROUND(amount * {scale}) AS INTEGER) WHERE project_id IN ({project_ids})", [row["currency"]])
         await db.execute(
             f"UPDATE project_milestones SET amount_minor = CAST(ROUND(amount * {scale}) AS INTEGER) WHERE project_id IN ({project_ids})", [row["currency"]])
+
+
+async def _backfill_employee_compensation(db: TursoPipelineClient) -> None:
+    """Creates initial compensation records for existing employees with a salary."""
+    from .money import DEFAULT_CURRENCY, currency_exponent, normalize_currency
+
+    employees = await db.query(
+        "SELECT e.id, e.org_id, e.salary, e.joining_date, o.currency AS org_currency "
+        "FROM employees e LEFT JOIN orgs o ON o.id = e.org_id "
+        "WHERE e.salary IS NOT NULL AND e.salary > 0 AND "
+        "e.id NOT IN (SELECT DISTINCT employee_id FROM employee_compensation)"
+    )
+    for emp in employees:
+        currency = normalize_currency(emp.get("org_currency")) or DEFAULT_CURRENCY
+        scale = 10 ** currency_exponent(currency)
+        rate_minor = int(round(float(emp["salary"]) * scale))
+        eff_from = emp.get("joining_date") or datetime.now(UTC).strftime("%Y-%m-%d")
+        res = await db.execute(
+            "INSERT INTO employee_compensation (org_id, employee_id, pay_type, rate_minor, currency, overtime_rate_minor, overtime_multiplier, effective_from) "
+            "VALUES (?, ?, 'monthly_salary', ?, ?, CAST(ROUND(? * 1.5) AS INTEGER), 1.5, ?)",
+            [emp["org_id"], emp["id"], rate_minor, currency, rate_minor // 160 if rate_minor > 0 else 0, eff_from]
+        )
+        if res.last_insert_id:
+            await db.execute(
+                "INSERT INTO compensation_components (org_id, compensation_id, component_type, name, amount_minor, frequency) "
+                "VALUES (?, ?, 'EARNING', 'Basic Salary', ?, 'RECURRING')",
+                [emp["org_id"], res.last_insert_id, rate_minor]
+            )
+
+
+def _mask_identifier(value: str) -> str:
+    text = (value or "").strip()
+    if not text or "•" in text:
+        return text
+    return f"•••• {text[-4:]}" if len(text) >= 4 else "••••"
+
+
+async def _backfill_employee_master_data(db: TursoPipelineClient) -> None:
+    """Migration 23 backfill. Assumptions about legacy rows (none are required to hold):
+
+    * ``name`` may be blank or a single word -> first/last split is best effort ("Employee" when blank).
+    * ``employee_code`` may be blank or duplicated inside an org -> blanks get the next ``EMP-0001`` style number for
+      that org; duplicates keep the first occurrence and later ones get a fresh number (required before the unique index).
+    * ``manager_id`` may point at a missing employee, another org's employee or the employee itself -> cleared.
+    * ``worker_type`` 'subcontractor' becomes 'contractor' with ``contractor_type`` 'subcontractor'.
+    * ``department`` is free text -> each distinct name becomes an active department row.
+    * Identity numbers are never copied: document records hold only a masked hint and the expiry date. The full values
+      stay in the (optionally encrypted) employee PII columns.
+    """
+    from . import pii
+
+    await db.execute(
+        "UPDATE employees SET worker_type = 'contractor', contractor_type = 'subcontractor' WHERE worker_type = 'subcontractor'")
+    await db.execute("UPDATE employees SET worker_type = 'employee' WHERE worker_type IS NULL OR worker_type NOT IN ('employee', 'contractor')")
+    # Reporting lines that cannot be valid are cleared rather than trusted.
+    await db.execute(
+        "UPDATE employees SET manager_id = NULL WHERE manager_id IS NOT NULL AND (manager_id = id OR NOT EXISTS ("
+        "SELECT 1 FROM employees m WHERE m.id = employees.manager_id AND m.org_id = employees.org_id))")
+
+    employees = await db.query(
+        "SELECT id, org_id, name, employee_code, role, department, manager_id, work_location, employment_type, joining_date, "
+        "passport_number, passport_expiry, national_id, pii_enc FROM employees ORDER BY org_id, id")
+    vault = pii.vault()
+    used_codes: dict[int, set[str]] = {}
+    next_number: dict[int, int] = {}
+    for emp in employees:
+        used_codes.setdefault(int(emp["org_id"]), set())
+    for emp in employees:
+        emp_id, org_id = int(emp["id"]), int(emp["org_id"])
+        raw_name = (emp.get("name") or "").strip()
+        parts = raw_name.split()
+        first = parts[0] if parts else "Employee"
+        last = " ".join(parts[1:])
+
+        codes = used_codes[org_id]
+        code = (emp.get("employee_code") or "").strip()
+        if not code or code.upper() in codes:
+            number = next_number.get(org_id, 1)
+            while f"EMP-{number:04d}" in codes:
+                number += 1
+            code = f"EMP-{number:04d}"
+            next_number[org_id] = number + 1
+        codes.add(code.upper())
+        await db.execute("UPDATE employees SET first_name = ?, last_name = ?, employee_code = ? WHERE id = ?", [first, last, code, emp_id])
+
+        has_assignment = await db.one("SELECT id FROM employee_assignments WHERE org_id = ? AND employee_id = ? LIMIT 1", [org_id, emp_id])
+        if not has_assignment:
+            eff_from = (emp.get("joining_date") or datetime.now(UTC).strftime("%Y-%m-%d"))[:10]
+            await db.execute(
+                '''INSERT INTO employee_assignments (org_id, employee_id, job_title, department, manager_id, location, employment_type, effective_from, notes)
+                VALUES (?, ?, ?, ?, (SELECT manager_id FROM employees WHERE id = ?), ?, ?, ?, 'Imported from the employee record')''',
+                [org_id, emp_id, emp.get("role") or "", emp.get("department") or "", emp_id,
+                 emp.get("work_location") or "", emp.get("employment_type") or "FULL_TIME", eff_from])
+
+        identity = {"passport_number": emp.get("passport_number") or "", "national_id": emp.get("national_id") or ""}
+        if emp.get("pii_enc"):
+            try:
+                opened = vault.open(emp["pii_enc"])
+                identity = {k: opened.get(k) or "" for k in identity}
+            except Exception:
+                pass  # unreadable with the current key: the expiry-only record below is still useful
+        has_docs = await db.one("SELECT id FROM employee_documents WHERE org_id = ? AND employee_id = ? LIMIT 1", [org_id, emp_id])
+        if not has_docs:
+            if identity["passport_number"] or emp.get("passport_expiry"):
+                await db.execute(
+                    '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked, expiry_date, status, notes)
+                    VALUES (?, ?, 'PASSPORT', 'Passport', ?, ?, 'UNVERIFIED', 'Imported from the employee record')''',
+                    [org_id, emp_id, _mask_identifier(identity["passport_number"]), (emp.get("passport_expiry") or None)])
+            if identity["national_id"]:
+                await db.execute(
+                    '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked, status, notes)
+                    VALUES (?, ?, 'NATIONAL_ID', 'National ID', ?, 'UNVERIFIED', 'Imported from the employee record')''',
+                    [org_id, emp_id, _mask_identifier(identity["national_id"])])
+
+        dept_name = (emp.get("department") or "").strip()
+        if dept_name:
+            await db.execute("INSERT OR IGNORE INTO departments (org_id, name) VALUES (?, ?)", [org_id, dept_name])
 
 
 async def migrate(db: TursoPipelineClient) -> None:
@@ -433,3 +552,360 @@ async def migrate(db: TursoPipelineClient) -> None:
                     raise
         await _backfill_project_money_minor(db)
         await db.execute("INSERT INTO schema_migrations (version) VALUES (17)")
+    if 18 not in versions:
+        # Workforce & Compensation foundation (Phase 1):
+        # 1. Enhanced worker attributes on employees (worker type, code, employment type, manager, address, leaving date)
+        # 2. Effective-dated employee compensation with minor-unit rates
+        # 3. Modular compensation components (earnings, deductions, allowances)
+        for statement in (
+            "ALTER TABLE employees ADD COLUMN worker_type TEXT NOT NULL DEFAULT 'employee'",
+            "ALTER TABLE employees ADD COLUMN employee_code TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN employment_type TEXT NOT NULL DEFAULT 'FULL_TIME'",
+            "ALTER TABLE employees ADD COLUMN manager_id INTEGER",
+            "ALTER TABLE employees ADD COLUMN work_location TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN address TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN leaving_date TEXT",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_compensation (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            pay_type TEXT NOT NULL DEFAULT 'monthly_salary', rate_minor INTEGER NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT '₹', overtime_rate_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_multiplier REAL NOT NULL DEFAULT 1.5, effective_from TEXT NOT NULL, effective_to TEXT,
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_employee_comp_lookup ON employee_compensation(org_id, employee_id, effective_from)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS compensation_components (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, compensation_id INTEGER NOT NULL,
+            component_type TEXT NOT NULL, name TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+            percentage REAL NOT NULL DEFAULT 0, frequency TEXT NOT NULL DEFAULT 'RECURRING',
+            is_taxable INTEGER NOT NULL DEFAULT 1, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_comp_components_comp ON compensation_components(org_id, compensation_id)")
+
+        await _backfill_employee_compensation(db)
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (18)")
+    if 19 not in versions:
+        # Timesheets, Work Records & Rate Snapshots (Phase 2):
+        # Operational work records bridging workers to projects, tracking hours, regular vs overtime,
+        # and maintaining independent rate snapshots for worker labor cost vs client billing.
+        await db.execute('''CREATE TABLE IF NOT EXISTS timesheets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            project_id INTEGER, work_date TEXT NOT NULL, start_time TEXT, end_time TEXT,
+            break_minutes INTEGER NOT NULL DEFAULT 0, total_hours REAL NOT NULL DEFAULT 0,
+            regular_hours REAL NOT NULL DEFAULT 0, overtime_hours REAL NOT NULL DEFAULT 0,
+            is_billable INTEGER NOT NULL DEFAULT 1, billing_category TEXT NOT NULL DEFAULT 'standard',
+            cost_rate_minor INTEGER NOT NULL DEFAULT 0, cost_pay_type TEXT NOT NULL DEFAULT 'hourly',
+            cost_overtime_rate_minor INTEGER NOT NULL DEFAULT 0, billing_rate_minor INTEGER NOT NULL DEFAULT 0,
+            billing_overtime_rate_minor INTEGER NOT NULL DEFAULT 0, cost_amount_minor INTEGER NOT NULL DEFAULT 0,
+            billable_amount_minor INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+            location TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'DRAFT',
+            submitted_at TEXT, submitted_by_user_id INTEGER, approved_at TEXT, approved_by_user_id INTEGER,
+            rejection_reason TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_timesheets_org_date ON timesheets(org_id, work_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_timesheets_emp_date ON timesheets(org_id, employee_id, work_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_timesheets_proj_date ON timesheets(org_id, project_id, work_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_timesheets_status ON timesheets(org_id, status)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (19)")
+    if 20 not in versions:
+        # Contract Billing Engine, Change Orders & Duplicate Billing Prevention (Phase 3):
+        # 1. Multi-model contracts (FIXED_PRICE, TIME_AND_MATERIALS, UNIT_PRICE, MILESTONE, PROGRESS_SOV, HYBRID)
+        # 2. Schedule of values line items (contract_items)
+        # 3. Change orders / variations (contract_change_orders)
+        # 4. Invoicing source relationship tracking (invoice_line_sources) with unique constraints against duplicate billing
+        # 5. Contract links on timesheets, project_milestones, and documents
+        await db.execute('''CREATE TABLE IF NOT EXISTS contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER NOT NULL,
+            client_id INTEGER, contract_number TEXT NOT NULL, title TEXT NOT NULL,
+            contract_type TEXT NOT NULL DEFAULT 'CLIENT', billing_model TEXT NOT NULL DEFAULT 'FIXED_PRICE',
+            original_value_minor INTEGER NOT NULL DEFAULT 0, revised_value_minor INTEGER NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT '₹', retention_percent REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'ACTIVE', start_date TEXT NOT NULL, end_date TEXT,
+            payment_terms TEXT NOT NULL DEFAULT '', billing_frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_contracts_org_proj ON contracts(org_id, project_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_contracts_org_status ON contracts(org_id, status)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS contract_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, contract_id INTEGER NOT NULL,
+            item_number TEXT NOT NULL DEFAULT '', description TEXT NOT NULL,
+            item_type TEXT NOT NULL DEFAULT 'FIXED', unit_of_measure TEXT NOT NULL DEFAULT 'UNITS',
+            quantity REAL NOT NULL DEFAULT 1.0, unit_rate_minor INTEGER NOT NULL DEFAULT 0,
+            total_amount_minor INTEGER NOT NULL DEFAULT 0, progress_percent REAL NOT NULL DEFAULT 0.0,
+            billed_amount_minor INTEGER NOT NULL DEFAULT 0, retention_applicable INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'PENDING', sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_contract_items_lookup ON contract_items(org_id, contract_id)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS contract_change_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, contract_id INTEGER NOT NULL,
+            change_order_number TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+            amount_minor INTEGER NOT NULL DEFAULT 0, time_extension_days INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'DRAFT', requested_date TEXT, approved_date TEXT,
+            approved_by_user_id INTEGER, effective_date TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_change_orders_lookup ON contract_change_orders(org_id, contract_id)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS invoice_line_sources (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL,
+            line_index INTEGER NOT NULL DEFAULT 0, source_type TEXT NOT NULL, source_id INTEGER NOT NULL,
+            amount_minor INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, source_type, source_id)
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_line_sources_invoice ON invoice_line_sources(org_id, invoice_id)")
+
+        for statement in (
+            "ALTER TABLE timesheets ADD COLUMN contract_id INTEGER",
+            "ALTER TABLE timesheets ADD COLUMN invoice_id INTEGER",
+            "ALTER TABLE timesheets ADD COLUMN billed_at TEXT",
+            "ALTER TABLE project_milestones ADD COLUMN contract_id INTEGER",
+            "ALTER TABLE documents ADD COLUMN contract_id INTEGER",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (20)")
+    if 21 not in versions:
+        # Employee Financial Management (Phase 4):
+        # 1. Salary, site, and travel advances (employee_advances)
+        # 2. Company loans and EMI schedules (employee_loans)
+        # 3. Expense reimbursements and out-of-pocket claims (employee_reimbursements)
+        # 4. Audit-grade financial transaction ledger (employee_ledger)
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_advances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            advance_number TEXT NOT NULL, advance_type TEXT NOT NULL DEFAULT 'SALARY',
+            amount_minor INTEGER NOT NULL DEFAULT 0, disbursed_date TEXT,
+            status TEXT NOT NULL DEFAULT 'REQUESTED', approved_by_user_id INTEGER,
+            approved_date TEXT, repaid_amount_minor INTEGER NOT NULL DEFAULT 0,
+            recovery_method TEXT NOT NULL DEFAULT 'NEXT_PAYROLL', notes TEXT NOT NULL DEFAULT '',
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_advances_org_emp ON employee_advances(org_id, employee_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_advances_org_status ON employee_advances(org_id, status)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_loans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            loan_number TEXT NOT NULL, principal_minor INTEGER NOT NULL DEFAULT 0,
+            interest_rate REAL NOT NULL DEFAULT 0.0, term_months INTEGER NOT NULL DEFAULT 12,
+            monthly_installment_minor INTEGER NOT NULL DEFAULT 0, disbursed_date TEXT,
+            status TEXT NOT NULL DEFAULT 'REQUESTED', total_repaid_minor INTEGER NOT NULL DEFAULT 0,
+            balance_minor INTEGER NOT NULL DEFAULT 0, approved_by_user_id INTEGER,
+            approved_date TEXT, notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_loans_org_emp ON employee_loans(org_id, employee_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_loans_org_status ON employee_loans(org_id, status)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_reimbursements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            claim_number TEXT NOT NULL, expense_date TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'TRAVEL', amount_minor INTEGER NOT NULL DEFAULT 0,
+            description TEXT NOT NULL DEFAULT '', receipt_url TEXT NOT NULL DEFAULT '',
+            project_id INTEGER, contract_id INTEGER, is_billable INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'DRAFT', approved_by_user_id INTEGER,
+            approved_date TEXT, rejection_reason TEXT NOT NULL DEFAULT '',
+            payment_method TEXT NOT NULL DEFAULT 'PAYROLL', paid_date TEXT,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_reimbursements_org_emp ON employee_reimbursements(org_id, employee_id, expense_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_reimbursements_org_status ON employee_reimbursements(org_id, status)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_reimbursements_org_proj ON employee_reimbursements(org_id, project_id)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            entry_date TEXT NOT NULL, entry_type TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+            direction TEXT NOT NULL, reference_type TEXT NOT NULL DEFAULT '',
+            reference_id INTEGER, notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_emp_ledger_emp_date ON employee_ledger(org_id, employee_id, entry_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_emp_ledger_ref ON employee_ledger(org_id, reference_type, reference_id)")
+
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (21)")
+    if 22 not in versions:
+        # Payroll Engine (Phase 5):
+        # 1. Payroll runs (payroll_runs)
+        # 2. Itemized employee payslips (payslips)
+        await db.execute('''CREATE TABLE IF NOT EXISTS payroll_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            run_number TEXT NOT NULL, title TEXT NOT NULL,
+            period_start TEXT NOT NULL, period_end TEXT NOT NULL, pay_date TEXT NOT NULL,
+            currency TEXT NOT NULL DEFAULT '₹',
+            total_gross_minor INTEGER NOT NULL DEFAULT 0,
+            total_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            total_reimbursements_minor INTEGER NOT NULL DEFAULT 0,
+            total_net_minor INTEGER NOT NULL DEFAULT 0,
+            employees_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'DRAFT',
+            approved_by_user_id INTEGER, approved_date TEXT,
+            paid_date TEXT, payment_reference TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payroll_runs_org ON payroll_runs(org_id, status)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payroll_runs_period ON payroll_runs(org_id, period_start, period_end)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS payslips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            payroll_run_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            payslip_number TEXT NOT NULL,
+            period_start TEXT NOT NULL, period_end TEXT NOT NULL, pay_date TEXT NOT NULL,
+            currency TEXT NOT NULL DEFAULT '₹',
+            basic_salary_minor INTEGER NOT NULL DEFAULT 0,
+            allowances_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_pay_minor INTEGER NOT NULL DEFAULT 0,
+            gross_pay_minor INTEGER NOT NULL DEFAULT 0,
+            statutory_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            advance_deduction_minor INTEGER NOT NULL DEFAULT 0,
+            loan_deduction_minor INTEGER NOT NULL DEFAULT 0,
+            other_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            total_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            reimbursements_minor INTEGER NOT NULL DEFAULT 0,
+            net_pay_minor INTEGER NOT NULL DEFAULT 0,
+            regular_hours REAL NOT NULL DEFAULT 0.0,
+            overtime_hours REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'DRAFT',
+            line_items_json TEXT NOT NULL DEFAULT '[]',
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payslips_run ON payslips(org_id, payroll_run_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payslips_emp ON payslips(org_id, employee_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payslips_period ON payslips(org_id, period_start, period_end)")
+
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (22)")
+    if 23 not in versions:
+        # Employee Master Data, Manager Hierarchy, Employment History & Structured Documents (Phase 6 upgrade):
+        # 1. Structural employee profile columns
+        for statement in (
+            "ALTER TABLE employees ADD COLUMN first_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN last_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN middle_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN preferred_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN personal_email TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN alternate_phone TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN probation_end_date TEXT",
+            "ALTER TABLE employees ADD COLUMN notice_start_date TEXT",
+            "ALTER TABLE employees ADD COLUMN termination_date TEXT",
+            "ALTER TABLE employees ADD COLUMN termination_reason TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN contractor_type TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN created_by_user_id INTEGER",
+            "ALTER TABLE employees ADD COLUMN updated_by_user_id INTEGER",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+
+        # 2. Employment history & assignment tracking table (effective-dated)
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            job_title TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '',
+            manager_id INTEGER, location TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+            effective_from TEXT NOT NULL, effective_to TEXT, notes TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_emp_assignments_lookup ON employee_assignments(org_id, employee_id, effective_from)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_emp_assignments_mgr ON employee_assignments(org_id, manager_id)")
+
+        # 3. Structured employee documents table with verification status & expiry tracking
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            document_type TEXT NOT NULL, title TEXT NOT NULL,
+            document_number_masked TEXT NOT NULL DEFAULT '', issue_date TEXT, expiry_date TEXT,
+            status TEXT NOT NULL DEFAULT 'VERIFIED', file_url TEXT NOT NULL DEFAULT '',
+            attachment_id INTEGER, notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_emp_docs_org_emp ON employee_documents(org_id, employee_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_emp_docs_expiry ON employee_documents(org_id, expiry_date)")
+
+        # 4. Department registry (soft deactivation support)
+        await db.execute('''CREATE TABLE IF NOT EXISTS departments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+            code TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, name COLLATE NOCASE)
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_departments_org ON departments(org_id, is_active)")
+
+        await _backfill_employee_master_data(db)
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (23)")
+    if 24 not in versions:
+        # Unified Multi-Model Pay Engine:
+        # 1. Pay agreement extensions on employee_compensation
+        for statement in (
+            "ALTER TABLE employee_compensation ADD COLUMN standard_hours_per_day REAL NOT NULL DEFAULT 8.0",
+            "ALTER TABLE employee_compensation ADD COLUMN standard_hours_per_week REAL NOT NULL DEFAULT 40.0",
+            "ALTER TABLE employee_compensation ADD COLUMN pay_group_id INTEGER",
+            "ALTER TABLE employee_compensation ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+
+        # 2. Pay Groups (schedules: WEEKLY, BIWEEKLY, SEMI_MONTHLY, MONTHLY)
+        await db.execute('''CREATE TABLE IF NOT EXISTS pay_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            name TEXT NOT NULL, frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+            standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+            standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+            description TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_pay_groups_org ON pay_groups(org_id)")
+
+        # 3. Pay Rate Rules (Rate Resolution for Worker+Project, Worker+Site, Trade/Role)
+        await db.execute('''CREATE TABLE IF NOT EXISTS pay_rate_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            rule_type TEXT NOT NULL DEFAULT 'WORKER_PROJECT',
+            employee_id INTEGER, project_id INTEGER, location TEXT NOT NULL DEFAULT '',
+            role TEXT NOT NULL DEFAULT '', rate_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_rate_minor INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT '₹',
+            effective_from TEXT NOT NULL, effective_to TEXT,
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_pay_rate_rules_lookup ON pay_rate_rules(org_id, employee_id, project_id, effective_from)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_pay_rate_rules_role ON pay_rate_rules(org_id, role, effective_from)")
+
+        # 4. Employee Leaves & Authorized Unpaid Absences (Loss of Pay source)
+        await db.execute('''CREATE TABLE IF NOT EXISTS employee_leaves (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            leave_type TEXT NOT NULL DEFAULT 'UNPAID',
+            start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+            days_count REAL NOT NULL DEFAULT 1.0, hours_count REAL NOT NULL DEFAULT 8.0,
+            status TEXT NOT NULL DEFAULT 'APPROVED',
+            reason TEXT NOT NULL DEFAULT '', approved_by_user_id INTEGER, approved_date TEXT,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_employee_leaves_org_emp ON employee_leaves(org_id, employee_id, start_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_employee_leaves_status ON employee_leaves(org_id, status)")
+
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (24)")
+
+

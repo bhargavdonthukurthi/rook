@@ -4,7 +4,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -12,14 +12,22 @@ from fastapi import HTTPException
 import bcrypt
 
 from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event  # noqa: F401  (record_event re-exported)
+import math
 from .migrations import CURRENT_MODULE_IDS
 from . import pii
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
 from .schemas import (
-    ClientPayload, CustomTablePayload, DocumentPayload, EmployeePayload, ExpensePayload, LetterPayload,
-    MilestonePayload, OrganizationPayload, PaymentPayload, ProjectPayload, TaxRatePayload,
+    AdvancePayload, AdvanceRepayPayload,
+    ChangeOrderPayload, ChangeOrderStatusPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
+    ContractItemPayload, ContractPayload, CustomTablePayload, DocumentPayload,
+    EmployeeAssignmentPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
+    LoanPayload, LoanRepayPayload, MilestonePayload,
+    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload,
+    ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
+    TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
 )
 from .turso import TursoPipelineClient
+
 
 
 READ_ROLES = {"owner", "admin", "member", "viewer"}
@@ -448,7 +456,16 @@ async def set_org_asset(db: TursoPipelineClient, org_id: int, asset_type: str, u
 
 
 async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_id: int, *, project: bool = False) -> dict[str, Any]:
-    if table not in {"employees", "clients", "projects", "documents", "letters", "attachments", "invoice_payments", "project_milestones", "project_expenses", "tax_rates"}:
+    if table not in {
+        "employees", "clients", "projects", "documents", "letters", "attachments",
+        "invoice_payments", "project_milestones", "project_expenses", "tax_rates",
+        "employee_compensation", "compensation_components", "timesheets",
+        "contracts", "contract_items", "contract_change_orders",
+        "employee_advances", "employee_loans", "employee_reimbursements", "employee_ledger",
+        "payroll_runs", "payslips",
+        "employee_documents", "employee_assignments", "departments",
+        "pay_groups", "pay_rate_rules", "employee_leaves",
+    }:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:
         row = await db.one(f"SELECT t.* FROM {table} t JOIN projects p ON p.id = t.project_id WHERE t.id = ? AND p.org_id = ?", [entity_id, org_id])
@@ -459,9 +476,142 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
     return row
 
 
-async def list_employees(db: TursoPipelineClient, org_id: int) -> list[dict[str, Any]]:
-    rows = await db.query("SELECT * FROM employees WHERE org_id = ? ORDER BY created_at DESC, id DESC", [org_id])
-    return [pii.shape_employee(row, pii.vault()) for row in rows]
+async def list_employees(
+    db: TursoPipelineClient, org_id: int, status: str | None = None, can_view_compensation: bool = True
+) -> list[dict[str, Any]]:
+    where_clause = "WHERE e.org_id = ?"
+    params: list[Any] = [org_id]
+    if status and status != "All":
+        where_clause += " AND e.status = ?"
+        params.append(status)
+
+    rows = await db.query(
+        f'''SELECT e.*,
+                  mgr.name AS manager_name,
+                  mgr.role AS manager_role,
+                  (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
+                  (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
+                  (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
+        FROM employees e
+        LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
+        {where_clause}
+        ORDER BY e.created_at DESC, e.id DESC''',
+        params
+    )
+    shaped_rows = []
+    vault = pii.vault()
+    for row in rows:
+        shaped = pii.shape_employee(row, vault)
+        if not can_view_compensation:
+            shaped["salary"] = None
+        shaped_rows.append(shaped)
+    return shaped_rows
+
+
+async def get_employee(
+    db: TursoPipelineClient, org_id: int, employee_id: int, *, reveal: bool = False, can_view_compensation: bool = True
+) -> dict[str, Any]:
+    row = await db.one(
+        '''SELECT e.*,
+                  mgr.name AS manager_name,
+                  mgr.role AS manager_role,
+                  (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
+                  (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
+                  (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
+        FROM employees e
+        LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
+        WHERE e.id = ? AND e.org_id = ?''',
+        [employee_id, org_id]
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    shaped = pii.shape_employee(row, pii.vault(), reveal=reveal)
+    if can_view_compensation:
+        comp = await get_active_compensation(db, org_id, employee_id)
+        if comp:
+            shaped["active_compensation"] = comp
+    else:
+        shaped["salary"] = None
+    return shaped
+
+
+async def _generate_employee_code(db: TursoPipelineClient, org_id: int) -> str:
+    row = await db.one("SELECT COUNT(*) AS cnt FROM employees WHERE org_id = ?", [org_id])
+    cnt = int(row.get("cnt") or 0) + 1
+    for i in range(100):
+        candidate = f"EMP-{cnt + i:04d}"
+        exists = await db.one("SELECT id FROM employees WHERE org_id = ? AND employee_code = ?", [org_id, candidate])
+        if not exists:
+            return candidate
+    return f"EMP-{secrets.token_hex(3).upper()}"
+
+
+async def _validate_manager_hierarchy(
+    db: TursoPipelineClient, org_id: int, employee_id: int | None, manager_id: int | None
+) -> None:
+    """Validates organization boundary, self-reference, and circular reporting chains."""
+    if manager_id is None:
+        return
+    if employee_id is not None and manager_id == employee_id:
+        raise HTTPException(status_code=400, detail="An employee cannot report to themselves.")
+
+    # 1. Organization boundary & status check
+    mgr = await db.one(
+        "SELECT id, name, status, manager_id FROM employees WHERE id = ? AND org_id = ?",
+        [manager_id, org_id],
+    )
+    if not mgr:
+        raise HTTPException(status_code=400, detail="Reporting manager does not exist in this organization.")
+    if mgr.get("status") in ("Terminated", "Archived"):
+        raise HTTPException(status_code=400, detail="Cannot assign a terminated or archived employee as manager.")
+
+    # 2. Cycle prevention with traversal guard
+    if employee_id is not None:
+        visited = {employee_id}
+        curr_id = manager_id
+        depth = 0
+        while curr_id is not None:
+            depth += 1
+            if depth > 50:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Reporting chain exceeds maximum allowed depth (50 levels) or contains an invalid loop.",
+                )
+            if curr_id in visited:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Circular reporting hierarchy detected. An employee cannot report to someone in their own direct reporting chain.",
+                )
+            visited.add(curr_id)
+            parent = await db.one(
+                "SELECT manager_id FROM employees WHERE id = ? AND org_id = ?",
+                [curr_id, org_id],
+            )
+            curr_id = parent.get("manager_id") if parent else None
+
+
+async def can_hard_delete_employee(
+    db: TursoPipelineClient, org_id: int, employee_id: int
+) -> tuple[bool, list[str]]:
+    """Evaluates whether an employee has operational or financial history across dependent modules."""
+    reasons: list[str] = []
+    checks = [
+        ("timesheets", "SELECT COUNT(*) as c FROM timesheets WHERE org_id = ? AND employee_id = ?", "timesheet entry"),
+        ("employee_advances", "SELECT COUNT(*) as c FROM employee_advances WHERE org_id = ? AND employee_id = ?", "advance record"),
+        ("employee_loans", "SELECT COUNT(*) as c FROM employee_loans WHERE org_id = ? AND employee_id = ?", "loan record"),
+        ("employee_reimbursements", "SELECT COUNT(*) as c FROM employee_reimbursements WHERE org_id = ? AND employee_id = ?", "reimbursement claim"),
+        ("employee_ledger", "SELECT COUNT(*) as c FROM employee_ledger WHERE org_id = ? AND employee_id = ?", "financial ledger entry"),
+        ("payslips", "SELECT COUNT(*) as c FROM payslips WHERE org_id = ? AND employee_id = ?", "payslip"),
+        ("letters", "SELECT COUNT(*) as c FROM letters WHERE org_id = ? AND employee_id = ?", "formal letter"),
+        ("direct_reports", "SELECT COUNT(*) as c FROM employees WHERE org_id = ? AND manager_id = ?", "direct report"),
+    ]
+    for _, sql, label in checks:
+        row = await db.one(sql, [org_id, employee_id])
+        cnt = int(row.get("c") or 0) if row else 0
+        if cnt > 0:
+            reasons.append(f"{cnt} {label}{'s' if cnt > 1 else ''}")
+
+    return (len(reasons) == 0, reasons)
 
 
 def _employee_pii_columns(payload: EmployeePayload, existing: dict[str, Any] | None) -> tuple[Any, Any, Any, Any, str | None]:
@@ -474,7 +624,6 @@ def _employee_pii_columns(payload: EmployeePayload, existing: dict[str, Any] | N
     values = {"salary": payload.salary, "national_id": payload.national_id, "passport_number": payload.passport_number,
               "date_of_birth": payload.date_of_birth}
     if vault.enabled and existing is not None:
-        # A field the client left out, or sent back masked, keeps its stored value.
         for field in pii.PII_FIELDS:
             sent = values[field]
             if field not in payload.model_fields_set or (isinstance(sent, str) and "•" in sent):
@@ -493,38 +642,929 @@ async def get_employee_pii(db: TursoPipelineClient, org_id: int, employee_id: in
     return pii.shape_employee(row, pii.vault(), reveal=True)
 
 
-async def save_employee(db: TursoPipelineClient, org_id: int, payload: EmployeePayload, employee_id: int | None = None) -> dict[str, Any]:
+async def save_employee(
+    db: TursoPipelineClient, org_id: int, payload: EmployeePayload, employee_id: int | None = None, user_id: int | None = None
+) -> dict[str, Any]:
     existing = await verify_child(db, org_id, "employees", employee_id) if employee_id is not None else None
+
+    # 1. Manager hierarchy validation
+    await _validate_manager_hierarchy(db, org_id, employee_id, payload.manager_id)
+
+    # 2. Auto-generate employee_code if blank
+    emp_code = payload.employee_code.strip()
+    if not emp_code:
+        emp_code = await _generate_employee_code(db, org_id)
+
+    # 3. Synchronize first_name, last_name, name
+    first_name = payload.first_name.strip()
+    last_name = payload.last_name.strip()
+    name = payload.name.strip()
+    if not name:
+        name = f"{first_name} {last_name}".strip() or "Employee"
+    if not first_name:
+        parts = name.split()
+        first_name = parts[0] if parts else "Employee"
+        last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
+
     try:
         salary, national_id, passport_number, date_of_birth, pii_enc = _employee_pii_columns(payload, existing)
     except pii.PiiUnavailable:
         raise HTTPException(status_code=503, detail="Stored personal data cannot be decrypted; check PII_ENCRYPTION_KEY")
-    values = [payload.name, payload.email, payload.phone, payload.role, payload.department, salary, payload.joining_date,
-              payload.status, date_of_birth, payload.nationality, national_id, passport_number, payload.passport_expiry,
-              json.dumps(payload.meta_json), pii_enc]
+
+    joining_date = payload.joining_date.strip() or ((existing or {}).get("joining_date") or datetime.now(UTC).strftime("%Y-%m-%d"))
+
+    values = [
+        name, first_name, last_name, payload.middle_name.strip(), payload.preferred_name.strip(),
+        payload.email.strip(), payload.personal_email.strip(), payload.phone.strip(), payload.alternate_phone.strip(),
+        payload.role.strip(), payload.department.strip(), salary, joining_date,
+        payload.probation_end_date, payload.notice_start_date, payload.leaving_date, payload.status,
+        date_of_birth, payload.nationality.strip(), national_id, passport_number, payload.passport_expiry,
+        json.dumps(payload.meta_json), pii_enc,
+        payload.worker_type, emp_code, payload.employment_type, payload.manager_id,
+        payload.work_location.strip(), payload.address.strip()
+    ]
+
     uow = UnitOfWork(db, org_id)
     if employee_id is None:
-        uow.add('''INSERT INTO employees (org_id, name, email, phone, role, department, salary, joining_date,
-            status, date_of_birth, nationality, national_id, passport_number, passport_expiry, meta_json, pii_enc)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
+        uow.add('''INSERT INTO employees (
+            org_id, name, first_name, last_name, middle_name, preferred_name,
+            email, personal_email, phone, alternate_phone,
+            role, department, salary, joining_date,
+            probation_end_date, notice_start_date, leaving_date, status,
+            date_of_birth, nationality, national_id, passport_number, passport_expiry,
+            meta_json, pii_enc,
+            worker_type, employee_code, employment_type, manager_id,
+            work_location, address, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [org_id, *values, user_id])
         uow.event("employee.created", entity_type="employees", entity_id=Latest("employees"))
+
+        eff_from = payload.joining_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        uow.add(
+            '''INSERT INTO employee_assignments (
+                org_id, employee_id, job_title, department, manager_id, location, employment_type, effective_from, created_by_user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            [org_id, LAST_INSERT, payload.role.strip(), payload.department.strip(), payload.manager_id,
+             payload.work_location.strip(), payload.employment_type, eff_from, user_id]
+        )
     else:
-        uow.add('''UPDATE employees SET name=?, email=?, phone=?, role=?, department=?, salary=?, joining_date=?, status=?,
-            date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?, meta_json=?, pii_enc=?, updated_at=datetime('now')
-            WHERE org_id = ? AND id = ?''', [*values, org_id, employee_id])
+        uow.add('''UPDATE employees SET
+            name=?, first_name=?, last_name=?, middle_name=?, preferred_name=?,
+            email=?, personal_email=?, phone=?, alternate_phone=?,
+            role=?, department=?, salary=?, joining_date=?,
+            probation_end_date=?, notice_start_date=?, leaving_date=?, status=?,
+            date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?,
+            meta_json=?, pii_enc=?,
+            worker_type=?, employee_code=?, employment_type=?, manager_id=?,
+            work_location=?, address=?, updated_by_user_id=?,
+            updated_at=datetime('now')
+            WHERE org_id = ? AND id = ?''', [*values, user_id, org_id, employee_id])
         uow.event("employee.updated", entity_type="employees", entity_id=employee_id)
+
+        # Track employment / manager assignment changes
+        mgr_changed = payload.manager_id != existing.get("manager_id")
+        role_changed = payload.role.strip() != (existing.get("role") or "").strip()
+        dept_changed = payload.department.strip() != (existing.get("department") or "").strip()
+        loc_changed = payload.work_location.strip() != (existing.get("work_location") or "").strip()
+        type_changed = payload.employment_type != existing.get("employment_type")
+
+        if mgr_changed:
+            old_mgr_id = existing.get("manager_id")
+            old_mgr = await db.one("SELECT name FROM employees WHERE id = ? AND org_id = ?", [old_mgr_id, org_id]) if old_mgr_id else None
+            new_mgr = await db.one("SELECT name FROM employees WHERE id = ? AND org_id = ?", [payload.manager_id, org_id]) if payload.manager_id else None
+            uow.event("employee.manager_changed", entity_type="employees", entity_id=employee_id, payload={
+                "old_manager_id": old_mgr_id,
+                "old_manager_name": old_mgr.get("name") if old_mgr else "None",
+                "new_manager_id": payload.manager_id,
+                "new_manager_name": new_mgr.get("name") if new_mgr else "None",
+                "effective_date": datetime.now(UTC).strftime("%Y-%m-%d"),
+            })
+
+        if mgr_changed or role_changed or dept_changed or loc_changed or type_changed:
+            today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+            uow.add(
+                "UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)",
+                [today_str, org_id, employee_id, today_str]
+            )
+            uow.add(
+                '''INSERT INTO employee_assignments (
+                    org_id, employee_id, job_title, department, manager_id, location, employment_type, effective_from, created_by_user_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                [org_id, employee_id, payload.role.strip(), payload.department.strip(), payload.manager_id,
+                 payload.work_location.strip(), payload.employment_type, today_str, user_id]
+            )
+
+    if payload.department.strip():
+        uow.add("INSERT OR IGNORE INTO departments (org_id, name) VALUES (?, ?)", [org_id, payload.department.strip()])
+
     results = await uow.commit()
     new_id = employee_id if employee_id is not None else results[0].last_insert_id
-    return pii.shape_employee(await verify_child(db, org_id, "employees", int(new_id)), pii.vault())
+
+    # Nested compensation or initial salary sync
+    if payload.compensation is not None:
+        await save_compensation(db, org_id, int(new_id), payload.compensation)
+    elif employee_id is None and salary and float(salary) > 0:
+        eff_from = payload.joining_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        initial_comp = CompensationPayload(
+            pay_type="monthly_salary",
+            rate=float(salary),
+            effective_from=eff_from,
+            overtime_multiplier=1.5,
+            components=[CompensationComponentPayload(
+                component_type="EARNING",
+                name="Basic Salary",
+                amount=float(salary),
+                frequency="RECURRING",
+            )],
+        )
+        await save_compensation(db, org_id, int(new_id), initial_comp)
+
+    return await get_employee(db, org_id, int(new_id))
 
 
 async def delete_employee(db: TursoPipelineClient, org_id: int, employee_id: int) -> None:
     await verify_child(db, org_id, "employees", employee_id)
+    can_delete, reasons = await can_hard_delete_employee(db, org_id, employee_id)
+    if not can_delete:
+        detail_msg = f"Cannot delete employee with operational or financial history ({', '.join(reasons)}). Use Terminate or Archive instead."
+        raise HTTPException(status_code=400, detail=detail_msg)
+
     uow = UnitOfWork(db, org_id)
     uow.add("DELETE FROM attachments WHERE org_id = ? AND owner_type = 'employee' AND owner_id = ?", [org_id, employee_id])
+    uow.add("DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ?", [org_id, employee_id])
+    uow.add("DELETE FROM employee_assignments WHERE org_id = ? AND employee_id = ?", [org_id, employee_id])
+    uow.add("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id IN (SELECT id FROM employee_compensation WHERE employee_id = ?)", [org_id, employee_id])
+    uow.add("DELETE FROM employee_compensation WHERE org_id = ? AND employee_id = ?", [org_id, employee_id])
     uow.add("DELETE FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
     uow.event("employee.deleted", entity_type="employees", entity_id=employee_id)
     await uow.commit()
+
+
+async def terminate_employee(
+    db: TursoPipelineClient, org_id: int, employee_id: int, payload: EmployeeTerminatePayload, user_id: int
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    uow = UnitOfWork(db, org_id)
+
+    reassigned_count = 0
+    direct_reports = await db.query("SELECT id FROM employees WHERE org_id = ? AND manager_id = ?", [org_id, employee_id])
+    if direct_reports:
+        reassign_id = payload.reassign_reports_to_manager_id
+        if reassign_id is not None:
+            await _validate_manager_hierarchy(db, org_id, None, reassign_id)
+            uow.add("UPDATE employees SET manager_id = ?, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?", [reassign_id, org_id, employee_id])
+            reassigned_count = len(direct_reports)
+        else:
+            uow.add("UPDATE employees SET manager_id = NULL, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?", [org_id, employee_id])
+            reassigned_count = len(direct_reports)
+
+    uow.add(
+        '''UPDATE employees SET status = 'Terminated', leaving_date = ?, termination_date = ?,
+        termination_reason = ?, updated_by_user_id = ?, updated_at = datetime('now')
+        WHERE org_id = ? AND id = ?''',
+        [payload.leaving_date, payload.leaving_date, payload.termination_reason, user_id, org_id, employee_id]
+    )
+
+    uow.add(
+        "UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)",
+        [payload.leaving_date, org_id, employee_id, payload.leaving_date]
+    )
+
+    uow.event("employee.terminated", entity_type="employees", entity_id=employee_id, payload={
+        "leaving_date": payload.leaving_date,
+        "termination_reason": payload.termination_reason,
+        "reassigned_direct_reports_count": reassigned_count,
+        "notes": payload.notes,
+    })
+
+    await uow.commit()
+    return await get_employee(db, org_id, employee_id)
+
+
+async def archive_employee(db: TursoPipelineClient, org_id: int, employee_id: int, user_id: int) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    uow = UnitOfWork(db, org_id)
+    uow.add("UPDATE employees SET status = 'Archived', updated_by_user_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?", [user_id, org_id, employee_id])
+    uow.event("employee.archived", entity_type="employees", entity_id=employee_id)
+    await uow.commit()
+    return await get_employee(db, org_id, employee_id)
+
+
+async def restore_employee(db: TursoPipelineClient, org_id: int, employee_id: int, user_id: int) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    uow = UnitOfWork(db, org_id)
+    uow.add("UPDATE employees SET status = 'Active', updated_by_user_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?", [user_id, org_id, employee_id])
+    uow.event("employee.restored", entity_type="employees", entity_id=employee_id)
+    await uow.commit()
+    return await get_employee(db, org_id, employee_id)
+
+
+async def list_employee_assignments(
+    db: TursoPipelineClient, org_id: int, employee_id: int
+) -> list[dict[str, Any]]:
+    await verify_child(db, org_id, "employees", employee_id)
+    rows = await db.query(
+        '''SELECT a.*, mgr.name as manager_name
+        FROM employee_assignments a
+        LEFT JOIN employees mgr ON mgr.id = a.manager_id AND mgr.org_id = a.org_id
+        WHERE a.org_id = ? AND a.employee_id = ?
+        ORDER BY a.effective_from DESC, a.id DESC''',
+        [org_id, employee_id]
+    )
+    return [dict(r) for r in rows]
+
+
+def _derive_document_expiry_status(expiry_date_str: str | None, warning_days: int = 30) -> tuple[str, bool, bool, int | None]:
+    if not expiry_date_str:
+        return ("VALID", False, False, None)
+    try:
+        exp = datetime.strptime(expiry_date_str[:10], "%Y-%m-%d").date()
+        today = datetime.now(UTC).date()
+        diff = (exp - today).days
+        if diff < 0:
+            return ("EXPIRED", False, True, diff)
+        elif diff <= warning_days:
+            return ("EXPIRING_SOON", True, False, diff)
+        else:
+            return ("VALID", False, False, diff)
+    except Exception:
+        return ("VALID", False, False, None)
+
+
+async def list_employee_documents(
+    db: TursoPipelineClient, org_id: int, employee_id: int, warning_days: int = 30
+) -> list[dict[str, Any]]:
+    await verify_child(db, org_id, "employees", employee_id)
+    rows = await db.query(
+        "SELECT * FROM employee_documents WHERE org_id = ? AND employee_id = ? ORDER BY id DESC",
+        [org_id, employee_id]
+    )
+    results = []
+    for r in rows:
+        d = dict(r)
+        temp_status, is_soon, is_exp, days = _derive_document_expiry_status(d.get("expiry_date"), warning_days)
+        d["temporal_status"] = temp_status
+        d["is_expiring_soon"] = is_soon
+        d["is_expired"] = is_exp
+        d["days_remaining"] = days
+        try:
+            d["meta_json"] = json.loads(d.get("meta_json") or "{}")
+        except Exception:
+            d["meta_json"] = {}
+        results.append(d)
+    return results
+
+
+async def save_employee_document(
+    db: TursoPipelineClient, org_id: int, employee_id: int, payload: EmployeeDocumentPayload, user_id: int
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+
+    doc_num = payload.document_number.strip()
+    if doc_num and "•" not in doc_num:
+        masked = f"•••• {doc_num[-4:]}" if len(doc_num) >= 4 else "••••"
+    else:
+        masked = doc_num
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked,
+        issue_date, expiry_date, status, file_url, attachment_id, notes, meta_json, created_by_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [org_id, employee_id, payload.document_type.upper().strip(), payload.title.strip(), masked,
+         payload.issue_date, payload.expiry_date, payload.status, payload.file_url.strip(),
+         payload.attachment_id, payload.notes.strip(), json.dumps(payload.meta_json), user_id]
+    )
+    uow.event("employee.document_added", entity_type="employees", entity_id=employee_id, payload={
+        "document_type": payload.document_type,
+        "title": payload.title,
+        "expiry_date": payload.expiry_date,
+    })
+    res = await uow.commit()
+    new_doc_id = res[0].last_insert_id
+    doc_row = await db.one("SELECT * FROM employee_documents WHERE org_id = ? AND id = ?", [org_id, new_doc_id])
+    d = dict(doc_row or {})
+    temp_status, is_soon, is_exp, days = _derive_document_expiry_status(d.get("expiry_date"))
+    d["temporal_status"] = temp_status
+    d["is_expiring_soon"] = is_soon
+    d["is_expired"] = is_exp
+    d["days_remaining"] = days
+    try:
+        d["meta_json"] = json.loads(d.get("meta_json") or "{}")
+    except Exception:
+        d["meta_json"] = {}
+    return d
+
+
+async def delete_employee_document(
+    db: TursoPipelineClient, org_id: int, employee_id: int, doc_id: int, user_id: int | None = None
+) -> None:
+    await verify_child(db, org_id, "employees", employee_id)
+    await verify_child(db, org_id, "employee_documents", doc_id)
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?", [org_id, employee_id, doc_id])
+    uow.event("employee.document_deleted", entity_type="employees", entity_id=employee_id, payload={"document_id": doc_id})
+    await uow.commit()
+
+
+async def list_departments(db: TursoPipelineClient, org_id: int) -> list[dict[str, Any]]:
+    rows = await db.query(
+        "SELECT * FROM departments WHERE org_id = ? ORDER BY is_active DESC, name ASC",
+        [org_id]
+    )
+    return [dict(r) for r in rows]
+
+
+
+async def _shape_compensation(db: TursoPipelineClient, org_id: int, row: dict[str, Any]) -> dict[str, Any]:
+    comp_id = int(row["id"])
+    currency = normalize_currency(row.get("currency")) or await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+    out = dict(row)
+    out["rate"] = from_minor(int(row.get("rate_minor") or 0), exponent)
+    out["overtime_rate"] = from_minor(int(row.get("overtime_rate_minor") or 0), exponent)
+    out["standard_hours_per_day"] = float(row.get("standard_hours_per_day") or 8.0)
+    out["standard_hours_per_week"] = float(row.get("standard_hours_per_week") or 40.0)
+    out["pay_group_id"] = row.get("pay_group_id")
+    out["status"] = str(row.get("status") or "ACTIVE")
+    try:
+        out["meta_json"] = json.loads(row.get("meta_json") or "{}")
+    except Exception:
+        out["meta_json"] = {}
+    components = await db.query(
+        "SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id = ? ORDER BY id ASC",
+        [org_id, comp_id],
+    )
+    shaped_components = []
+    for c in components:
+        c_dict = dict(c)
+        c_dict["amount"] = from_minor(int(c.get("amount_minor") or 0), exponent)
+        c_dict["is_taxable"] = bool(c.get("is_taxable", 1))
+        try:
+            c_dict["meta_json"] = json.loads(c.get("meta_json") or "{}")
+        except Exception:
+            c_dict["meta_json"] = {}
+        shaped_components.append(c_dict)
+    out["components"] = shaped_components
+    return out
+
+
+async def list_compensations(db: TursoPipelineClient, org_id: int, employee_id: int) -> list[dict[str, Any]]:
+    await verify_child(db, org_id, "employees", employee_id)
+    rows = await db.query(
+        "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? ORDER BY effective_from DESC, id DESC",
+        [org_id, employee_id],
+    )
+    return [await _shape_compensation(db, org_id, row) for row in rows]
+
+
+async def get_active_compensation(
+    db: TursoPipelineClient, org_id: int, employee_id: int, target_date: str | None = None
+) -> dict[str, Any] | None:
+    await verify_child(db, org_id, "employees", employee_id)
+    ref_date = target_date or datetime.now(UTC).strftime("%Y-%m-%d")
+    row = await db.one(
+        '''SELECT * FROM employee_compensation
+        WHERE org_id = ? AND employee_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+        ORDER BY effective_from DESC, id DESC LIMIT 1''',
+        [org_id, employee_id, ref_date, ref_date],
+    )
+    if not row:
+        return None
+    return await _shape_compensation(db, org_id, row)
+
+
+async def save_compensation(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+    payload: CompensationPayload,
+    comp_id: int | None = None,
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    if comp_id is not None:
+        existing = await verify_child(db, org_id, "employee_compensation", comp_id)
+        if existing.get("employee_id") != employee_id:
+            raise HTTPException(status_code=404, detail="Resource not found")
+
+    # Prevent invalid overlapping active agreements; auto-close previous open-ended agreement
+    existing_comps = await db.query(
+        "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND id != ?",
+        [org_id, employee_id, comp_id or 0],
+    )
+    new_from = payload.effective_from
+    new_to = payload.effective_to
+    for other in existing_comps:
+        other_from = str(other["effective_from"])
+        other_to = str(other["effective_to"]) if other.get("effective_to") else None
+
+        if other_from == new_from:
+            await db.execute("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?", [org_id, other["id"]])
+            await db.execute("DELETE FROM employee_compensation WHERE org_id = ? AND id = ?", [org_id, other["id"]])
+            continue
+
+        if other_to is None and other_from < new_from and (new_to is None or new_to > other_from):
+            prev_day = (datetime.strptime(new_from, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+            await db.execute(
+                "UPDATE employee_compensation SET effective_to = ? WHERE id = ? AND org_id = ?",
+                [prev_day, other["id"], org_id],
+            )
+        else:
+            overlaps = False
+            if other_to is None:
+                if new_to is None or new_to >= other_from:
+                    overlaps = True
+            else:
+                if new_to is None:
+                    if new_from <= other_to:
+                        overlaps = True
+                else:
+                    if max(other_from, new_from) <= min(other_to, new_to):
+                        overlaps = True
+            if overlaps:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Pay agreement dates overlap with an existing agreement (effective {other_from} to {other_to or 'present'})",
+                )
+
+    currency = normalize_currency(payload.currency) or await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+
+    rate_minor = payload.rate_minor if payload.rate_minor is not None else to_minor(payload.rate, exponent)
+    overtime_rate_minor = (
+        payload.overtime_rate_minor
+        if payload.overtime_rate_minor is not None
+        else to_minor(payload.overtime_rate, exponent)
+    )
+    if overtime_rate_minor == 0 and payload.overtime_multiplier > 0 and rate_minor > 0:
+        if payload.pay_type in ("hourly", "HOURLY"):
+            overtime_rate_minor = int(round(rate_minor * payload.overtime_multiplier))
+        elif payload.pay_type in ("monthly_salary", "MONTHLY_SALARY", "monthly_with_lop", "MONTHLY_WITH_LOP"):
+            hourly_equiv = rate_minor // 160 if rate_minor >= 160 else rate_minor
+            overtime_rate_minor = int(round(hourly_equiv * payload.overtime_multiplier))
+        elif payload.pay_type in ("daily", "DAILY"):
+            daily_hourly = rate_minor // 8 if rate_minor >= 8 else rate_minor
+            overtime_rate_minor = int(round(daily_hourly * payload.overtime_multiplier))
+
+    values = [
+        payload.pay_type,
+        rate_minor,
+        currency,
+        overtime_rate_minor,
+        payload.overtime_multiplier,
+        payload.effective_from,
+        payload.effective_to,
+        payload.notes,
+        json.dumps(payload.meta_json),
+        payload.standard_hours_per_day,
+        payload.standard_hours_per_week,
+        payload.pay_group_id,
+        payload.status,
+    ]
+
+    uow = UnitOfWork(db, org_id)
+    if comp_id is None:
+        uow.add(
+            '''INSERT INTO employee_compensation (
+                org_id, employee_id, pay_type, rate_minor, currency,
+                overtime_rate_minor, overtime_multiplier, effective_from, effective_to,
+                notes, meta_json, standard_hours_per_day, standard_hours_per_week,
+                pay_group_id, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            [org_id, employee_id, *values],
+        )
+        uow.event("compensation.created", entity_type="employee_compensation", entity_id=Latest("employee_compensation"),
+                  payload={"employee_id": employee_id, "pay_type": payload.pay_type, "effective_from": payload.effective_from})
+        results = await uow.commit()
+        comp_id = int(results[0].last_insert_id)
+    else:
+        uow.add(
+            '''UPDATE employee_compensation SET
+                pay_type = ?, rate_minor = ?, currency = ?,
+                overtime_rate_minor = ?, overtime_multiplier = ?,
+                effective_from = ?, effective_to = ?, notes = ?,
+                meta_json = ?, standard_hours_per_day = ?, standard_hours_per_week = ?,
+                pay_group_id = ?, status = ?, updated_at = datetime('now')
+            WHERE org_id = ? AND id = ? AND employee_id = ?''',
+            [*values, org_id, comp_id, employee_id],
+        )
+        uow.event("compensation.updated", entity_type="employee_compensation", entity_id=comp_id,
+                  payload={"employee_id": employee_id, "pay_type": payload.pay_type, "effective_from": payload.effective_from})
+        uow.add("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?", [org_id, comp_id])
+        await uow.commit()
+
+
+    if payload.components:
+        comp_uow = UnitOfWork(db, org_id)
+        for comp in payload.components:
+            comp_amt_minor = comp.amount_minor if comp.amount_minor is not None else to_minor(comp.amount, exponent)
+            comp_uow.add(
+                '''INSERT INTO compensation_components (
+                    org_id, compensation_id, component_type, name, amount_minor,
+                    percentage, frequency, is_taxable, meta_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                [org_id, comp_id, comp.component_type, comp.name, comp_amt_minor,
+                 comp.percentage, comp.frequency, 1 if comp.is_taxable else 0, json.dumps(comp.meta_json)],
+            )
+        await comp_uow.commit()
+
+    final_id = comp_id
+
+    # Backwards compatibility: keep employees.salary aligned with active rate if effective now
+    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+    is_active_now = payload.effective_from <= today_str and (not payload.effective_to or payload.effective_to >= today_str)
+    if is_active_now and rate_minor > 0 and payload.pay_type in ("monthly_salary", "annual_salary"):
+        major_salary = from_minor(rate_minor, exponent)
+        vault = pii.vault()
+        if not vault.enabled:
+            await db.execute("UPDATE employees SET salary = ? WHERE org_id = ? AND id = ?", [major_salary, org_id, employee_id])
+        else:
+            emp_row = await db.one("SELECT * FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
+            if emp_row:
+                token = emp_row.get("pii_enc")
+                current = vault.open(token) if token else {}
+                current["salary"] = major_salary
+                new_token = vault.seal(current)
+                await db.execute("UPDATE employees SET pii_enc = ? WHERE org_id = ? AND id = ?", [new_token, org_id, employee_id])
+
+    row = await verify_child(db, org_id, "employee_compensation", int(final_id))
+    return await _shape_compensation(db, org_id, row)
+
+
+async def delete_compensation(db: TursoPipelineClient, org_id: int, employee_id: int, comp_id: int) -> None:
+    await verify_child(db, org_id, "employees", employee_id)
+    comp = await verify_child(db, org_id, "employee_compensation", comp_id)
+    if comp.get("employee_id") != employee_id:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?", [org_id, comp_id])
+    uow.add("DELETE FROM employee_compensation WHERE org_id = ? AND id = ?", [org_id, comp_id])
+    uow.event("compensation.deleted", entity_type="employee_compensation", entity_id=comp_id,
+              payload={"employee_id": employee_id})
+    await uow.commit()
+
+
+# -------------------- Pay Groups (Unified Engine) ------------------------
+
+def _shape_pay_group(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    out["standard_hours_per_day"] = float(row.get("standard_hours_per_day") or 8.0)
+    out["standard_hours_per_week"] = float(row.get("standard_hours_per_week") or 40.0)
+    try:
+        out["meta_json"] = json.loads(row.get("meta_json") or "{}")
+    except Exception:
+        out["meta_json"] = {}
+    return out
+
+
+async def save_pay_group(
+    db: TursoPipelineClient, org_id: int, payload: PayGroupPayload, group_id: int | None = None
+) -> dict[str, Any]:
+    uow = UnitOfWork(db, org_id)
+    if group_id is None:
+        uow.add(
+            '''INSERT INTO pay_groups (
+                org_id, name, frequency, standard_hours_per_day,
+                standard_hours_per_week, description, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)''',
+            [org_id, payload.name, payload.frequency, payload.standard_hours_per_day,
+             payload.standard_hours_per_week, payload.description, json.dumps(payload.meta_json)],
+        )
+        uow.event("pay_group.created", entity_type="pay_groups", entity_id=Latest("pay_groups"),
+                  payload={"name": payload.name, "frequency": payload.frequency})
+        res = await uow.commit()
+        group_id = int(res[0].last_insert_id)
+    else:
+        await verify_child(db, org_id, "pay_groups", group_id)
+        uow.add(
+            '''UPDATE pay_groups SET
+                name = ?, frequency = ?, standard_hours_per_day = ?,
+                standard_hours_per_week = ?, description = ?, meta_json = ?, updated_at = datetime('now')
+            WHERE id = ? AND org_id = ?''',
+            [payload.name, payload.frequency, payload.standard_hours_per_day,
+             payload.standard_hours_per_week, payload.description, json.dumps(payload.meta_json),
+             group_id, org_id],
+        )
+        uow.event("pay_group.updated", entity_type="pay_groups", entity_id=group_id,
+                  payload={"name": payload.name, "frequency": payload.frequency})
+        await uow.commit()
+    row = await verify_child(db, org_id, "pay_groups", group_id)
+    return _shape_pay_group(row)
+
+
+async def list_pay_groups(db: TursoPipelineClient, org_id: int) -> list[dict[str, Any]]:
+    rows = await db.query("SELECT * FROM pay_groups WHERE org_id = ? ORDER BY name ASC", [org_id])
+    return [_shape_pay_group(r) for r in rows]
+
+
+async def get_pay_group(db: TursoPipelineClient, org_id: int, group_id: int) -> dict[str, Any]:
+    row = await verify_child(db, org_id, "pay_groups", group_id)
+    return _shape_pay_group(row)
+
+
+async def delete_pay_group(db: TursoPipelineClient, org_id: int, group_id: int) -> None:
+    await verify_child(db, org_id, "pay_groups", group_id)
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM pay_groups WHERE id = ? AND org_id = ?", [group_id, org_id])
+    uow.event("pay_group.deleted", entity_type="pay_groups", entity_id=group_id)
+    await uow.commit()
+
+
+# -------------------- Pay Rate Rules & Rate Resolution ------------------
+
+def _shape_pay_rate_rule(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    exp = currency_exponent(normalize_currency(row.get("currency")) or "₹")
+    out["rate"] = from_minor(int(row.get("rate_minor") or 0), exp)
+    out["overtime_rate"] = from_minor(int(row.get("overtime_rate_minor") or 0), exp)
+    try:
+        out["meta_json"] = json.loads(row.get("meta_json") or "{}")
+    except Exception:
+        out["meta_json"] = {}
+    return out
+
+
+async def save_pay_rate_rule(
+    db: TursoPipelineClient, org_id: int, payload: PayRateRulePayload, rule_id: int | None = None
+) -> dict[str, Any]:
+    currency = normalize_currency(payload.currency) or await _org_currency(db, org_id)
+    exp = currency_exponent(currency)
+    rate_m = payload.rate_minor if payload.rate_minor is not None else to_minor(payload.rate, exp)
+    ot_rate_m = (
+        payload.overtime_rate_minor
+        if payload.overtime_rate_minor is not None
+        else to_minor(payload.overtime_rate, exp)
+    )
+    if ot_rate_m == 0 and rate_m > 0:
+        ot_rate_m = int(round(rate_m * 1.5))
+
+    uow = UnitOfWork(db, org_id)
+    if rule_id is None:
+        uow.add(
+            '''INSERT INTO pay_rate_rules (
+                org_id, rule_type, employee_id, project_id, location, role,
+                rate_minor, overtime_rate_minor, currency, effective_from, effective_to,
+                notes, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            [org_id, payload.rule_type, payload.employee_id, payload.project_id,
+             payload.location, payload.role, rate_m, ot_rate_m, currency,
+             payload.effective_from, payload.effective_to, payload.notes, json.dumps(payload.meta_json)],
+        )
+        uow.event("pay_rate_rule.created", entity_type="pay_rate_rules", entity_id=Latest("pay_rate_rules"),
+                  payload={"rule_type": payload.rule_type, "employee_id": payload.employee_id, "project_id": payload.project_id})
+        res = await uow.commit()
+        rule_id = int(res[0].last_insert_id)
+    else:
+        await verify_child(db, org_id, "pay_rate_rules", rule_id)
+        uow.add(
+            '''UPDATE pay_rate_rules SET
+                rule_type = ?, employee_id = ?, project_id = ?, location = ?, role = ?,
+                rate_minor = ?, overtime_rate_minor = ?, currency = ?,
+                effective_from = ?, effective_to = ?, notes = ?, meta_json = ?, updated_at = datetime('now')
+            WHERE id = ? AND org_id = ?''',
+            [payload.rule_type, payload.employee_id, payload.project_id, payload.location, payload.role,
+             rate_m, ot_rate_m, currency, payload.effective_from, payload.effective_to,
+             payload.notes, json.dumps(payload.meta_json), rule_id, org_id],
+        )
+        uow.event("pay_rate_rule.updated", entity_type="pay_rate_rules", entity_id=rule_id,
+                  payload={"rule_type": payload.rule_type})
+        await uow.commit()
+    row = await verify_child(db, org_id, "pay_rate_rules", rule_id)
+    return _shape_pay_rate_rule(row)
+
+
+async def list_pay_rate_rules(
+    db: TursoPipelineClient, org_id: int, employee_id: int | None = None, project_id: int | None = None,
+    rule_type: str | None = None, is_active: bool | None = None
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM pay_rate_rules WHERE org_id = ?"
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND (employee_id = ? OR employee_id IS NULL)"
+        params.append(employee_id)
+    if project_id is not None:
+        sql += " AND (project_id = ? OR project_id IS NULL)"
+        params.append(project_id)
+    if rule_type is not None:
+        sql += " AND rule_type = ?"
+        params.append(rule_type)
+    if is_active is not None:
+        sql += " AND is_active = ?"
+        params.append(1 if is_active else 0)
+    sql += " ORDER BY id DESC"
+    rows = await db.query(sql, params)
+    return [_shape_pay_rate_rule(r) for r in rows]
+
+
+async def delete_pay_rate_rule(db: TursoPipelineClient, org_id: int, rule_id: int) -> None:
+    await verify_child(db, org_id, "pay_rate_rules", rule_id)
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM pay_rate_rules WHERE id = ? AND org_id = ?", [rule_id, org_id])
+    uow.event("pay_rate_rule.deleted", entity_type="pay_rate_rules", entity_id=rule_id)
+    await uow.commit()
+
+
+# Rate Precedence Resolution:
+# 1. Worker + Project rate
+# 2. Worker + Site rate
+# 3. Worker Pay Agreement
+# 4. Trade / Role rate
+# 5. Organization default
+async def resolve_worker_rate(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+    work_date: str = "",
+    project_id: int | None = None,
+    location: str = "",
+    role: str = "",
+    pay_basis: str = "",
+) -> dict[str, Any]:
+    if not work_date:
+        work_date = datetime.now(UTC).strftime("%Y-%m-%d")
+
+    # 1. Worker + Project rate
+    if project_id is not None:
+        rule = await db.one(
+            '''SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND project_id = ?
+            AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC LIMIT 1''',
+            [org_id, employee_id, project_id, work_date, work_date],
+        )
+        if rule:
+            return {
+                "rate_minor": int(rule["rate_minor"]),
+                "overtime_rate_minor": int(rule["overtime_rate_minor"]),
+                "currency": rule["currency"],
+                "rate_source": "WORKER_PROJECT_OVERRIDE",
+                "source": "WORKER_PROJECT_OVERRIDE",
+                "rule_used": f"Project override (project_id={project_id})",
+                "rule": f"Project override (project_id={project_id})",
+            }
+
+    # 2. Worker + Site rate
+    if location:
+        rule = await db.one(
+            '''SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND location = ?
+            AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC LIMIT 1''',
+            [org_id, employee_id, location, work_date, work_date],
+        )
+        if rule:
+            return {
+                "rate_minor": int(rule["rate_minor"]),
+                "overtime_rate_minor": int(rule["overtime_rate_minor"]),
+                "currency": rule["currency"],
+                "rate_source": "WORKER_SITE_OVERRIDE",
+                "source": "WORKER_SITE_OVERRIDE",
+                "rule_used": f"Site override (location={location})",
+                "rule": f"Site override (location={location})",
+            }
+
+    # 3. Worker Pay Agreement
+    comp = await get_active_compensation(db, org_id, employee_id, target_date=work_date)
+    if comp:
+        return {
+            "rate_minor": int(comp.get("rate_minor") or 0),
+            "overtime_rate_minor": int(comp.get("overtime_rate_minor") or 0),
+            "currency": comp.get("currency") or "₹",
+            "rate_source": "PAY_AGREEMENT",
+            "source": "PAY_AGREEMENT",
+            "rule_used": f"Pay Agreement ({comp.get('pay_type')})",
+            "rule": f"Pay Agreement ({comp.get('pay_type')})",
+            "pay_type": comp.get("pay_type"),
+            "standard_hours_per_day": float(comp.get("standard_hours_per_day") or 8.0),
+            "standard_hours_per_week": float(comp.get("standard_hours_per_week") or 40.0),
+            "meta_json": comp.get("meta_json") or {},
+        }
+
+    # 4. Trade / Role rate
+    if role:
+        rule = await db.one(
+            '''SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id IS NULL AND role = ?
+            AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC LIMIT 1''',
+            [org_id, role, work_date, work_date],
+        )
+        if rule:
+            return {
+                "rate_minor": int(rule["rate_minor"]),
+                "overtime_rate_minor": int(rule["overtime_rate_minor"]),
+                "currency": rule["currency"],
+                "rate_source": "TRADE_ROLE_RATE",
+                "source": "TRADE_ROLE_RATE",
+                "rule_used": f"Role rate (role={role})",
+                "rule": f"Role rate (role={role})",
+            }
+
+    # 5. Organization default fallback
+    emp = await verify_child(db, org_id, "employees", employee_id)
+    org_curr = await _org_currency(db, org_id)
+    sal = float(emp.get("salary") or 0)
+    exp = currency_exponent(org_curr)
+    base_m = to_minor(sal, exp)
+    return {
+        "rate_minor": base_m,
+        "overtime_rate_minor": int(round(base_m * 1.5)),
+        "currency": org_curr,
+        "rate_source": "ORGANIZATION_DEFAULT",
+        "source": "ORGANIZATION_DEFAULT",
+        "rule_used": "Default employee salary",
+        "rule": "Default employee salary",
+        "pay_type": "monthly_salary",
+        "standard_hours_per_day": 8.0,
+        "standard_hours_per_week": 40.0,
+        "meta_json": {},
+    }
+
+
+# -------------------- Employee Leaves & Unpaid Absences -----------------
+
+def _shape_employee_leave(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    out["days_count"] = float(row.get("days_count") or 1.0)
+    out["hours_count"] = float(row.get("hours_count") or 8.0)
+    try:
+        out["meta_json"] = json.loads(row.get("meta_json") or "{}")
+    except Exception:
+        out["meta_json"] = {}
+    return out
+
+
+async def save_employee_leave(
+    db: TursoPipelineClient, org_id: int, employee_id: int, payload: EmployeeLeavePayload, leave_id: int | None = None
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    uow = UnitOfWork(db, org_id)
+    if leave_id is None:
+        uow.add(
+            '''INSERT INTO employee_leaves (
+                org_id, employee_id, leave_type, start_date, end_date,
+                days_count, hours_count, status, reason, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            [org_id, employee_id, payload.leave_type, payload.start_date, payload.end_date,
+             payload.days_count, payload.hours_count, payload.status, payload.reason,
+             json.dumps(payload.meta_json)],
+        )
+        uow.event("leave.created", entity_type="employee_leaves", entity_id=Latest("employee_leaves"),
+                  payload={"employee_id": employee_id, "leave_type": payload.leave_type, "days": payload.days_count})
+        res = await uow.commit()
+        leave_id = int(res[0].last_insert_id)
+    else:
+        await verify_child(db, org_id, "employee_leaves", leave_id)
+        uow.add(
+            '''UPDATE employee_leaves SET
+                leave_type = ?, start_date = ?, end_date = ?, days_count = ?,
+                hours_count = ?, status = ?, reason = ?, meta_json = ?, updated_at = datetime('now')
+            WHERE id = ? AND org_id = ? AND employee_id = ?''',
+            [payload.leave_type, payload.start_date, payload.end_date, payload.days_count,
+             payload.hours_count, payload.status, payload.reason, json.dumps(payload.meta_json),
+             leave_id, org_id, employee_id],
+        )
+        uow.event("leave.updated", entity_type="employee_leaves", entity_id=leave_id,
+                  payload={"leave_type": payload.leave_type})
+        await uow.commit()
+    row = await verify_child(db, org_id, "employee_leaves", leave_id)
+    return _shape_employee_leave(row)
+
+
+async def list_employee_leaves(
+    db: TursoPipelineClient, org_id: int, employee_id: int | None = None,
+    status: str | None = None, start_date: str | None = None, end_date: str | None = None
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM employee_leaves WHERE org_id = ?"
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND employee_id = ?"
+        params.append(employee_id)
+    if status is not None:
+        sql += " AND status = ?"
+        params.append(status)
+    if start_date is not None:
+        sql += " AND end_date >= ?"
+        params.append(start_date)
+    if end_date is not None:
+        sql += " AND start_date <= ?"
+        params.append(end_date)
+    sql += " ORDER BY start_date DESC"
+    rows = await db.query(sql, params)
+    return [_shape_employee_leave(r) for r in rows]
+
+
+async def update_leave_status(
+    db: TursoPipelineClient, org_id: int, user_id: int, leave_id: int, status: str
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employee_leaves", leave_id)
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE employee_leaves SET status = ?, approved_by_user_id = ?, approved_date = datetime('now'), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [status, user_id if status == "APPROVED" else None, leave_id, org_id]
+    )
+    uow.event("leave.status_changed", entity_type="employee_leaves", entity_id=leave_id, payload={"status": status})
+    await uow.commit()
+    row = await verify_child(db, org_id, "employee_leaves", leave_id)
+    return _shape_employee_leave(row)
+
 
 
 _ATTACHMENT_COLUMNS = "id, owner_type, owner_id, filename, mime_type, size_bytes, created_at"
@@ -1260,17 +2300,363 @@ async def delete_letter(db: TursoPipelineClient, org_id: int, letter_id: int) ->
 
 
 async def project_profitability(db: TursoPipelineClient, org_id: int, project_id: int) -> dict[str, Any]:
-    """Revenue (issued invoices in the organization's currency), cost (logged expenses) and profit, exact in minor units."""
+    """Comprehensive job costing & financial profitability analysis in minor currency units."""
+    project = await db.one("SELECT * FROM projects WHERE org_id = ? AND id = ?", [org_id, project_id])
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
     currency = await _org_currency(db, org_id)
     exponent = currency_exponent(currency)
-    revenue = await db.one(
-        "SELECT COALESCE(SUM(total_minor),0) AS total FROM documents WHERE org_id=? AND project_id=? AND kind='invoice' AND currency=? AND status NOT IN ('draft', 'void')",
-        [org_id, project_id, currency])
-    costs = await db.one("SELECT COALESCE(SUM(amount_minor),0) AS total FROM project_expenses WHERE project_id=?", [project_id])
-    revenue_minor, cost_minor = int((revenue or {}).get("total") or 0), int((costs or {}).get("total") or 0)
-    return {"currency": currency, "revenue": from_minor(revenue_minor, exponent), "cost": from_minor(cost_minor, exponent),
-            "profit": from_minor(revenue_minor - cost_minor, exponent), "revenue_minor": revenue_minor, "cost_minor": cost_minor,
-            "profit_minor": revenue_minor - cost_minor}
+
+    # 1. Scope / Contract Value
+    contract_row = await db.one(
+        """SELECT COALESCE(SUM(original_value_minor), 0) AS original_minor,
+                  COALESCE(SUM(revised_value_minor), 0) AS revised_minor
+           FROM contracts
+           WHERE org_id = ? AND project_id = ? AND contract_type = 'CLIENT' AND status != 'TERMINATED'""",
+        [org_id, project_id],
+    )
+    has_client_contracts = int((contract_row or {}).get("revised_minor") or 0) > 0 or int((contract_row or {}).get("original_minor") or 0) > 0
+    if has_client_contracts:
+        original_contract_value_minor = int((contract_row or {}).get("original_minor") or 0)
+        revised_contract_value_minor = int((contract_row or {}).get("revised_minor") or 0)
+    else:
+        original_contract_value_minor = int(project.get("contract_value_minor") or 0)
+        co_row = await db.one(
+            """SELECT COALESCE(SUM(c.amount_minor), 0) AS co_total
+               FROM contract_change_orders c
+               JOIN contracts k ON k.id = c.contract_id
+               WHERE k.org_id = ? AND k.project_id = ? AND c.status = 'APPROVED'""",
+            [org_id, project_id],
+        )
+        co_amount = int((co_row or {}).get("co_total") or 0)
+        revised_contract_value_minor = original_contract_value_minor + co_amount
+
+    # 2. Revenue & Cash Realization
+    # Only invoices in the organization's own currency count towards revenue
+    inv_row = await db.one(
+        """SELECT COALESCE(SUM(total_minor), 0) AS total_minor,
+                  COALESCE(SUM(balance_due_minor), 0) AS balance_due_minor,
+                  COALESCE(SUM(CASE WHEN retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS retention_held_minor,
+                  COUNT(*) AS count
+           FROM documents
+           WHERE org_id = ? AND project_id = ? AND kind = 'invoice' AND currency = ? AND status NOT IN ('draft', 'void')""",
+        [org_id, project_id, currency],
+    )
+    revenue_minor = int((inv_row or {}).get("total_minor") or 0)
+    outstanding_receivable_minor = int((inv_row or {}).get("balance_due_minor") or 0)
+    retention_held_minor = int((inv_row or {}).get("retention_held_minor") or 0)
+    invoices_count = int((inv_row or {}).get("count") or 0)
+
+    # Cash collected via payments on those project invoices
+    pay_row = await db.one(
+        """SELECT COALESCE(SUM(p.amount_minor), 0) AS collected_minor
+           FROM invoice_payments p
+           JOIN documents d ON d.id = p.invoice_id
+           WHERE d.org_id = ? AND d.project_id = ? AND d.kind = 'invoice' AND d.currency = ? AND d.status NOT IN ('draft', 'void')""",
+        [org_id, project_id, currency],
+    )
+    cash_collected_minor = int((pay_row or {}).get("collected_minor") or 0)
+
+    # 3. Multi-Source Costs
+    # A. Labor costs from approved/locked timesheets
+    ts_row = await db.one(
+        """SELECT COALESCE(SUM(cost_amount_minor), 0) AS cost_minor,
+                  COALESCE(SUM(billable_amount_minor), 0) AS billable_minor,
+                  COALESCE(SUM(regular_hours), 0.0) AS regular_hours,
+                  COALESCE(SUM(overtime_hours), 0.0) AS overtime_hours,
+                  COALESCE(SUM(total_hours), 0.0) AS total_hours,
+                  COUNT(*) AS count
+           FROM timesheets
+           WHERE org_id = ? AND project_id = ? AND status IN ('APPROVED', 'LOCKED')""",
+        [org_id, project_id],
+    )
+    timesheet_labor_minor = int((ts_row or {}).get("cost_minor") or 0)
+    timesheets_count = int((ts_row or {}).get("count") or 0)
+    regular_hours = float((ts_row or {}).get("regular_hours") or 0.0)
+    overtime_hours = float((ts_row or {}).get("overtime_hours") or 0.0)
+    total_hours = float((ts_row or {}).get("total_hours") or 0.0)
+
+    # Unbilled billable timesheets
+    ts_unbilled = await db.one(
+        """SELECT COALESCE(SUM(billable_amount_minor), 0) AS unbilled_minor
+           FROM timesheets
+           WHERE org_id = ? AND project_id = ? AND is_billable = 1 AND invoice_id IS NULL AND status IN ('APPROVED', 'LOCKED')""",
+        [org_id, project_id],
+    )
+    unbilled_timesheets_minor = int((ts_unbilled or {}).get("unbilled_minor") or 0)
+
+    # B. Direct project expenses (categorized)
+    exp_rows = await db.query(
+        """SELECT type, COALESCE(SUM(amount_minor), 0) AS total_minor, COUNT(*) AS count
+           FROM project_expenses
+           WHERE project_id = ?
+           GROUP BY type""",
+        [project_id],
+    )
+    direct_labor_expense_minor = 0
+    materials_minor = 0
+    equipment_minor = 0
+    subcontractor_expense_minor = 0
+    travel_minor = 0
+    overhead_minor = 0
+    other_minor = 0
+    expenses_count = 0
+
+    for er in exp_rows:
+        t = str(er.get("type") or "").strip().lower()
+        amt = int(er.get("total_minor") or 0)
+        cnt = int(er.get("count") or 0)
+        expenses_count += cnt
+
+        if t in ("labor", "labour"):
+            direct_labor_expense_minor += amt
+        elif t in ("material", "materials", "supply", "supplies"):
+            materials_minor += amt
+        elif t in ("equipment", "machinery", "tools", "plant"):
+            equipment_minor += amt
+        elif t in ("subcontractor", "subcontracting", "subcontractors"):
+            subcontractor_expense_minor += amt
+        elif t in ("travel", "transport", "transportation", "mileage"):
+            travel_minor += amt
+        elif t in ("overhead", "office", "utilities", "admin", "rent"):
+            overhead_minor += amt
+        else:
+            other_minor += amt
+
+    # C. Employee Reimbursements linked to project
+    reimb_rows = await db.query(
+        """SELECT category, COALESCE(SUM(amount_minor), 0) AS total_minor, COUNT(*) AS count
+           FROM employee_reimbursements
+           WHERE org_id = ? AND project_id = ? AND status IN ('APPROVED', 'PAID')
+           GROUP BY category""",
+        [org_id, project_id],
+    )
+    reimbursements_minor = 0
+    reimbursements_count = 0
+    for rr in reimb_rows:
+        amt = int(rr.get("total_minor") or 0)
+        reimbursements_minor += amt
+        reimbursements_count += int(rr.get("count") or 0)
+
+    # D. Subcontractor Commitments (contracts of type SUBCONTRACTOR)
+    subcon_row = await db.one(
+        """SELECT COALESCE(SUM(revised_value_minor), 0) AS total_minor
+           FROM contracts
+           WHERE org_id = ? AND project_id = ? AND contract_type = 'SUBCONTRACTOR' AND status != 'TERMINATED'""",
+        [org_id, project_id],
+    )
+    subcontractor_commitments_minor = int((subcon_row or {}).get("total_minor") or 0)
+
+    # E. Unbilled Milestones
+    milestone_unbilled = await db.one(
+        """SELECT COALESCE(SUM(amount), 0.0) AS amount
+           FROM project_milestones
+           WHERE project_id = ? AND status = 'Completed' AND invoice_id IS NULL""",
+        [project_id],
+    )
+    unbilled_milestones_minor = to_minor(float((milestone_unbilled or {}).get("amount") or 0.0), exponent)
+    unbilled_work_minor = unbilled_timesheets_minor + unbilled_milestones_minor
+
+    # Total Cost aggregation
+    total_labor_minor = timesheet_labor_minor + direct_labor_expense_minor
+    total_direct_expenses_minor = (
+        direct_labor_expense_minor + materials_minor + equipment_minor +
+        subcontractor_expense_minor + travel_minor + overhead_minor + other_minor
+    )
+    total_cost_minor = timesheet_labor_minor + total_direct_expenses_minor + reimbursements_minor
+
+    # 4. Profit & Margins
+    gross_profit_minor = revenue_minor - total_cost_minor
+    gross_margin_percent = round((gross_profit_minor / revenue_minor * 100.0), 2) if revenue_minor > 0 else 0.0
+
+    projected_profit_minor = revised_contract_value_minor - total_cost_minor
+    projected_margin_percent = round((projected_profit_minor / revised_contract_value_minor * 100.0), 2) if revised_contract_value_minor > 0 else 0.0
+
+    cost_burn_rate_percent = round((total_cost_minor / revised_contract_value_minor * 100.0), 2) if revised_contract_value_minor > 0 else 0.0
+    invoiced_progress_percent = round((revenue_minor / revised_contract_value_minor * 100.0), 2) if revised_contract_value_minor > 0 else 0.0
+    cash_realization_percent = round((cash_collected_minor / revenue_minor * 100.0), 2) if revenue_minor > 0 else 0.0
+
+    is_over_budget = (total_cost_minor > revised_contract_value_minor) if revised_contract_value_minor > 0 else False
+    is_at_risk = (
+        is_over_budget or
+        (cost_burn_rate_percent > 90.0) or
+        (revenue_minor > 0 and gross_margin_percent < 10.0) or
+        (revised_contract_value_minor > 0 and cost_burn_rate_percent > invoiced_progress_percent + 20.0)
+    )
+
+    cost_breakdown = {
+        "labor_minor": total_labor_minor,
+        "labor": from_minor(total_labor_minor, exponent),
+        "timesheet_labor_minor": timesheet_labor_minor,
+        "timesheet_labor": from_minor(timesheet_labor_minor, exponent),
+        "direct_labor_expense_minor": direct_labor_expense_minor,
+        "direct_labor_expense": from_minor(direct_labor_expense_minor, exponent),
+        "materials_minor": materials_minor,
+        "materials": from_minor(materials_minor, exponent),
+        "equipment_minor": equipment_minor,
+        "equipment": from_minor(equipment_minor, exponent),
+        "subcontractor_minor": subcontractor_expense_minor,
+        "subcontractor": from_minor(subcontractor_expense_minor, exponent),
+        "reimbursements_minor": reimbursements_minor,
+        "reimbursements": from_minor(reimbursements_minor, exponent),
+        "travel_minor": travel_minor,
+        "travel": from_minor(travel_minor, exponent),
+        "overhead_minor": overhead_minor,
+        "overhead": from_minor(overhead_minor, exponent),
+        "other_minor": other_minor,
+        "other": from_minor(other_minor, exponent),
+        "total_minor": total_cost_minor,
+        "total": from_minor(total_cost_minor, exponent),
+    }
+
+    labor_hours = {
+        "regular_hours": round(regular_hours, 2),
+        "overtime_hours": round(overtime_hours, 2),
+        "total_hours": round(total_hours, 2),
+    }
+
+    return {
+        "project_id": project_id,
+        "project_name": project.get("name") or "",
+        "currency": currency,
+        # Legacy backward-compatible keys
+        "revenue": from_minor(revenue_minor, exponent),
+        "cost": from_minor(total_cost_minor, exponent),
+        "profit": from_minor(gross_profit_minor, exponent),
+        "revenue_minor": revenue_minor,
+        "cost_minor": total_cost_minor,
+        "profit_minor": gross_profit_minor,
+        # Scope / Contracts
+        "contract_value": from_minor(original_contract_value_minor, exponent),
+        "contract_value_minor": original_contract_value_minor,
+        "revised_contract_value": from_minor(revised_contract_value_minor, exponent),
+        "revised_contract_value_minor": revised_contract_value_minor,
+        # Revenue & Realization
+        "cash_collected": from_minor(cash_collected_minor, exponent),
+        "cash_collected_minor": cash_collected_minor,
+        "outstanding_receivable": from_minor(outstanding_receivable_minor, exponent),
+        "outstanding_receivable_minor": outstanding_receivable_minor,
+        "retention_held": from_minor(retention_held_minor, exponent),
+        "retention_held_minor": retention_held_minor,
+        "unbilled_work": from_minor(unbilled_work_minor, exponent),
+        "unbilled_work_minor": unbilled_work_minor,
+        # Costs Breakdown
+        "cost_breakdown": cost_breakdown,
+        "labor_hours": labor_hours,
+        "subcontractor_commitments": from_minor(subcontractor_commitments_minor, exponent),
+        "subcontractor_commitments_minor": subcontractor_commitments_minor,
+        # Metrics
+        "gross_margin_percent": gross_margin_percent,
+        "projected_profit": from_minor(projected_profit_minor, exponent),
+        "projected_profit_minor": projected_profit_minor,
+        "projected_margin_percent": projected_margin_percent,
+        "cost_burn_rate_percent": cost_burn_rate_percent,
+        "invoiced_progress_percent": invoiced_progress_percent,
+        "cash_realization_percent": cash_realization_percent,
+        # Alerts
+        "is_over_budget": is_over_budget,
+        "is_at_risk": is_at_risk,
+        # Counts
+        "invoices_count": invoices_count,
+        "expenses_count": expenses_count,
+        "timesheets_count": timesheets_count,
+        "reimbursements_count": reimbursements_count,
+    }
+
+
+async def portfolio_profitability_summary(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
+    """Portfolio-wide financial summary across all projects in the organization."""
+    currency = await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+
+    projects = await db.query(
+        "SELECT id, name, status, contract_value_minor FROM projects WHERE org_id = ? ORDER BY name ASC",
+        [org_id],
+    )
+
+    project_summaries = []
+    portfolio_contract_minor = 0
+    portfolio_revised_minor = 0
+    portfolio_revenue_minor = 0
+    portfolio_cost_minor = 0
+    portfolio_cash_minor = 0
+    at_risk_count = 0
+    over_budget_count = 0
+    active_count = 0
+
+    for p in projects:
+        p_prof = await project_profitability(db, org_id, int(p["id"]))
+        if str(p.get("status") or "").lower() == "active":
+            active_count += 1
+        if p_prof["is_over_budget"]:
+            over_budget_count += 1
+        if p_prof["is_at_risk"]:
+            at_risk_count += 1
+
+        portfolio_contract_minor += p_prof["contract_value_minor"]
+        portfolio_revised_minor += p_prof["revised_contract_value_minor"]
+        portfolio_revenue_minor += p_prof["revenue_minor"]
+        portfolio_cost_minor += p_prof["cost_minor"]
+        portfolio_cash_minor += p_prof["cash_collected_minor"]
+
+        project_summaries.append({
+            "id": int(p["id"]),
+            "name": str(p["name"]),
+            "status": str(p.get("status") or "Active"),
+            "currency": currency,
+            "contract_value": p_prof["contract_value"],
+            "contract_value_minor": p_prof["contract_value_minor"],
+            "revised_contract_value": p_prof["revised_contract_value"],
+            "revised_contract_value_minor": p_prof["revised_contract_value_minor"],
+            "revenue": p_prof["revenue"],
+            "revenue_minor": p_prof["revenue_minor"],
+            "cost": p_prof["cost"],
+            "cost_minor": p_prof["cost_minor"],
+            "profit": p_prof["profit"],
+            "profit_minor": p_prof["profit_minor"],
+            "gross_margin_percent": p_prof["gross_margin_percent"],
+            "cost_burn_rate_percent": p_prof["cost_burn_rate_percent"],
+            "invoiced_progress_percent": p_prof["invoiced_progress_percent"],
+            "cash_collected": p_prof["cash_collected"],
+            "cash_collected_minor": p_prof["cash_collected_minor"],
+            "is_over_budget": p_prof["is_over_budget"],
+            "is_at_risk": p_prof["is_at_risk"],
+        })
+
+    portfolio_profit_minor = portfolio_revenue_minor - portfolio_cost_minor
+    portfolio_margin = (
+        round((portfolio_profit_minor / portfolio_revenue_minor * 100.0), 2)
+        if portfolio_revenue_minor > 0 else 0.0
+    )
+    portfolio_burn = (
+        round((portfolio_cost_minor / portfolio_revised_minor * 100.0), 2)
+        if portfolio_revised_minor > 0 else 0.0
+    )
+
+    return {
+        "currency": currency,
+        "total_projects": len(projects),
+        "active_projects": active_count,
+        "at_risk_projects_count": at_risk_count,
+        "over_budget_projects_count": over_budget_count,
+        "portfolio_contract_value": from_minor(portfolio_contract_minor, exponent),
+        "portfolio_contract_value_minor": portfolio_contract_minor,
+        "portfolio_revised_contract_value": from_minor(portfolio_revised_minor, exponent),
+        "portfolio_revised_contract_value_minor": portfolio_revised_minor,
+        "portfolio_revenue": from_minor(portfolio_revenue_minor, exponent),
+        "portfolio_revenue_minor": portfolio_revenue_minor,
+        "portfolio_cost": from_minor(portfolio_cost_minor, exponent),
+        "portfolio_cost_minor": portfolio_cost_minor,
+        "portfolio_profit": from_minor(portfolio_profit_minor, exponent),
+        "portfolio_profit_minor": portfolio_profit_minor,
+        "portfolio_margin_percent": portfolio_margin,
+        "portfolio_cash_collected": from_minor(portfolio_cash_minor, exponent),
+        "portfolio_cash_collected_minor": portfolio_cash_minor,
+        "portfolio_burn_rate_percent": portfolio_burn,
+        "projects": project_summaries,
+    }
+
 
 
 async def dashboard(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
@@ -1473,3 +2859,2810 @@ async def list_events(
     sql += " ORDER BY e.created_at DESC, e.id DESC LIMIT ?"
     args.append(min(max(limit, 1), 500))
     return await db.query(sql, args)
+
+
+def _shape_timesheet(row: dict[str, Any], is_admin: bool = True) -> dict[str, Any]:
+    out = dict(row)
+    if isinstance(out.get("meta_json"), str):
+        try:
+            out["meta_json"] = json.loads(out["meta_json"])
+        except Exception:
+            out["meta_json"] = {}
+
+    out["cost_rate"] = from_minor(out.get("cost_rate_minor") or 0, 2)
+    out["cost_overtime_rate"] = from_minor(out.get("cost_overtime_rate_minor") or 0, 2)
+    out["billing_rate"] = from_minor(out.get("billing_rate_minor") or 0, 2)
+    out["billing_overtime_rate"] = from_minor(out.get("billing_overtime_rate_minor") or 0, 2)
+    out["cost_amount"] = from_minor(out.get("cost_amount_minor") or 0, 2)
+    out["billable_amount"] = from_minor(out.get("billable_amount_minor") or 0, 2)
+
+    if not is_admin:
+        out["cost_rate"] = None
+        out["cost_rate_minor"] = None
+        out["cost_overtime_rate"] = None
+        out["cost_overtime_rate_minor"] = None
+        out["cost_amount"] = None
+        out["cost_amount_minor"] = None
+        out["cost_pay_type"] = None
+
+    return out
+
+
+async def resolve_timesheet_rates(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+    work_date: str,
+    total_hours: float,
+    regular_hours: float | None = None,
+    overtime_hours: float | None = None,
+    billing_rate_minor: int | None = None,
+    billing_overtime_rate_minor: int | None = None,
+    is_billable: bool = True,
+    project_id: int | None = None,
+    location: str = "",
+) -> tuple[int, str, int, int, int, float, float, int, int]:
+    emp = await verify_child(db, org_id, "employees", employee_id)
+    rate_res = await resolve_worker_rate(
+        db, org_id, employee_id, work_date,
+        project_id=project_id, location=location, role=emp.get("role") or "",
+    )
+    cost_rate_minor = rate_res["rate_minor"]
+    cost_ot_rate_minor = rate_res["overtime_rate_minor"]
+    pay_type = rate_res.get("pay_type") or "hourly"
+    threshold = float(rate_res.get("standard_hours_per_day") or 8.0)
+
+    if regular_hours is not None and overtime_hours is not None:
+        reg = max(0.0, float(regular_hours))
+        ot = max(0.0, float(overtime_hours))
+    else:
+        tot = max(0.0, float(total_hours))
+        if tot > threshold:
+            reg = threshold
+            ot = tot - threshold
+        else:
+            reg = tot
+            ot = 0.0
+
+    bill_rate = int(billing_rate_minor if billing_rate_minor is not None else 0)
+    if billing_overtime_rate_minor is not None:
+        bill_ot_rate = int(billing_overtime_rate_minor)
+    else:
+        bill_ot_rate = round(bill_rate * 1.5)
+
+    cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
+    if is_billable:
+        billable_amount_minor = round(reg * bill_rate + ot * bill_ot_rate)
+    else:
+        billable_amount_minor = 0
+
+    return (
+        cost_rate_minor, pay_type, cost_ot_rate_minor,
+        bill_rate, bill_ot_rate,
+        reg, ot,
+        cost_amount_minor, billable_amount_minor
+    )
+
+
+async def save_timesheet(
+    db: TursoPipelineClient,
+    org_id: int,
+    user_id: int,
+    payload: TimesheetPayload,
+    timesheet_id: int | None = None,
+    is_admin: bool = True,
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", payload.employee_id)
+    if payload.project_id is not None:
+        await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    existing = None
+    if timesheet_id is not None:
+        existing = await verify_child(db, org_id, "timesheets", timesheet_id)
+        if existing["status"] == "LOCKED":
+            raise HTTPException(status_code=400, detail="Locked timesheets cannot be modified")
+        if existing["status"] == "APPROVED" and not is_admin:
+            raise HTTPException(status_code=403, detail="Approved timesheets can only be edited by administrators")
+
+    tot_hours = float(payload.total_hours or 0.0)
+    if tot_hours <= 0.0 and payload.start_time and payload.end_time:
+        try:
+            sh, sm = map(int, payload.start_time.split(":")[:2])
+            eh, em = map(int, payload.end_time.split(":")[:2])
+            diff_m = (eh * 60 + em) - (sh * 60 + sm) - int(payload.break_minutes or 0)
+            if diff_m < 0:
+                diff_m += 24 * 60
+            tot_hours = round(diff_m / 60.0, 2)
+        except Exception:
+            pass
+
+    if existing and existing["status"] in ("SUBMITTED", "APPROVED", "LOCKED") and not is_admin:
+        cost_rate_m = existing["cost_rate_minor"]
+        pay_type = existing["cost_pay_type"]
+        cost_ot_m = existing["cost_overtime_rate_minor"]
+        bill_rate_m = payload.billing_rate_minor if payload.billing_rate_minor is not None else existing["billing_rate_minor"]
+        bill_ot_m = payload.billing_overtime_rate_minor if payload.billing_overtime_rate_minor is not None else existing["billing_overtime_rate_minor"]
+        reg = payload.regular_hours if payload.regular_hours is not None else max(0.0, min(8.0, tot_hours))
+        ot = payload.overtime_hours if payload.overtime_hours is not None else max(0.0, tot_hours - reg)
+        cost_amount_m = round(reg * cost_rate_m + ot * cost_ot_m)
+        bill_amount_m = round(reg * bill_rate_m + ot * bill_ot_m) if payload.is_billable else 0
+    else:
+        (
+            cost_rate_m, pay_type, cost_ot_m,
+            bill_rate_m, bill_ot_m,
+            reg, ot,
+            cost_amount_m, bill_amount_m
+        ) = await resolve_timesheet_rates(
+            db, org_id, payload.employee_id, payload.work_date, tot_hours,
+            payload.regular_hours, payload.overtime_hours,
+            payload.billing_rate_minor, payload.billing_overtime_rate_minor,
+            payload.is_billable,
+            project_id=payload.project_id,
+            location=payload.location,
+        )
+        if is_admin and payload.cost_rate_minor is not None:
+            cost_rate_m = payload.cost_rate_minor
+            if payload.cost_overtime_rate_minor is not None:
+                cost_ot_m = payload.cost_overtime_rate_minor
+            else:
+                cost_ot_m = round(cost_rate_m * 1.5)
+            cost_amount_m = round(reg * cost_rate_m + ot * cost_ot_m)
+
+    meta_str = json.dumps(payload.meta_json)
+    uow = UnitOfWork(db, org_id)
+    if timesheet_id is None:
+        step = uow.add(
+            '''INSERT INTO timesheets (
+                org_id, employee_id, project_id, contract_id, work_date, start_time, end_time,
+                break_minutes, total_hours, regular_hours, overtime_hours,
+                is_billable, billing_category, cost_rate_minor, cost_pay_type,
+                cost_overtime_rate_minor, billing_rate_minor, billing_overtime_rate_minor,
+                cost_amount_minor, billable_amount_minor, notes, location,
+                status, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)''',
+            [
+                org_id, payload.employee_id, payload.project_id, payload.contract_id, payload.work_date,
+                payload.start_time, payload.end_time, payload.break_minutes,
+                tot_hours, reg, ot, int(payload.is_billable),
+                payload.billing_category, cost_rate_m, pay_type, cost_ot_m,
+                bill_rate_m, bill_ot_m, cost_amount_m, bill_amount_m,
+                payload.notes, payload.location, meta_str
+            ],
+        )
+        uow.event("timesheet.created", entity_type="timesheets", entity_id=Latest("timesheets"),
+                  payload={"employee_id": payload.employee_id, "project_id": payload.project_id, "contract_id": payload.contract_id, "work_date": payload.work_date, "total_hours": tot_hours})
+        results = await uow.commit()
+        new_id = results[step].last_insert_id
+    else:
+        uow.add(
+            '''UPDATE timesheets SET
+                employee_id=?, project_id=?, contract_id=?, work_date=?, start_time=?, end_time=?,
+                break_minutes=?, total_hours=?, regular_hours=?, overtime_hours=?,
+                is_billable=?, billing_category=?, cost_rate_minor=?, cost_pay_type=?,
+                cost_overtime_rate_minor=?, billing_rate_minor=?, billing_overtime_rate_minor=?,
+                cost_amount_minor=?, billable_amount_minor=?, notes=?, location=?,
+                meta_json=?, updated_at=(datetime('now'))
+            WHERE org_id=? AND id=?''',
+            [
+                payload.employee_id, payload.project_id, payload.contract_id, payload.work_date,
+                payload.start_time, payload.end_time, payload.break_minutes,
+                tot_hours, reg, ot, int(payload.is_billable),
+                payload.billing_category, cost_rate_m, pay_type, cost_ot_m,
+                bill_rate_m, bill_ot_m, cost_amount_m, bill_amount_m,
+                payload.notes, payload.location, meta_str,
+                org_id, timesheet_id
+            ],
+        )
+        uow.event("timesheet.updated", entity_type="timesheets", entity_id=timesheet_id,
+                  payload={"employee_id": payload.employee_id, "project_id": payload.project_id, "work_date": payload.work_date, "total_hours": tot_hours})
+        await uow.commit()
+        new_id = timesheet_id
+
+    row = await verify_child(db, org_id, "timesheets", int(new_id))
+    return _shape_timesheet(row, is_admin=is_admin)
+
+
+async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    count = 0
+    uow = UnitOfWork(db, org_id)
+    for tid in timesheet_ids:
+        row = await verify_child(db, org_id, "timesheets", tid)
+        if row["status"] in ("DRAFT", "REJECTED"):
+            uow.add(
+                '''UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')),
+                   submitted_by_user_id = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
+                [user_id, org_id, tid]
+            )
+            uow.event("timesheet.submitted", entity_type="timesheets", entity_id=tid)
+            count += 1
+    if count > 0:
+        await uow.commit()
+    return count
+
+
+async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    count = 0
+    uow = UnitOfWork(db, org_id)
+    for tid in timesheet_ids:
+        row = await verify_child(db, org_id, "timesheets", tid)
+        if row["status"] == "SUBMITTED":
+            uow.add(
+                '''UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')),
+                   approved_by_user_id = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
+                [user_id, org_id, tid]
+            )
+            uow.event("timesheet.approved", entity_type="timesheets", entity_id=tid)
+            count += 1
+    if count > 0:
+        await uow.commit()
+    return count
+
+
+async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int], reason: str) -> int:
+    if not reason.strip():
+        raise HTTPException(status_code=400, detail="Rejection reason is required")
+    count = 0
+    uow = UnitOfWork(db, org_id)
+    for tid in timesheet_ids:
+        row = await verify_child(db, org_id, "timesheets", tid)
+        if row["status"] == "SUBMITTED":
+            uow.add(
+                '''UPDATE timesheets SET status = 'REJECTED', rejection_reason = ?,
+                   updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
+                [reason.strip(), org_id, tid]
+            )
+            uow.event("timesheet.rejected", entity_type="timesheets", entity_id=tid, payload={"reason": reason.strip()})
+            count += 1
+    if count > 0:
+        await uow.commit()
+    return count
+
+
+async def lock_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    count = 0
+    uow = UnitOfWork(db, org_id)
+    for tid in timesheet_ids:
+        row = await verify_child(db, org_id, "timesheets", tid)
+        if row["status"] == "APPROVED":
+            uow.add(
+                '''UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
+                [org_id, tid]
+            )
+            uow.event("timesheet.locked", entity_type="timesheets", entity_id=tid)
+            count += 1
+    if count > 0:
+        await uow.commit()
+    return count
+
+
+async def delete_timesheet(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_id: int, is_admin: bool = True) -> None:
+    row = await verify_child(db, org_id, "timesheets", timesheet_id)
+    if row["status"] in ("APPROVED", "LOCKED") and not is_admin:
+        raise HTTPException(status_code=403, detail="Cannot delete approved or locked timesheets")
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM timesheets WHERE org_id = ? AND id = ?", [org_id, timesheet_id])
+    uow.event("timesheet.deleted", entity_type="timesheets", entity_id=timesheet_id)
+    await uow.commit()
+
+
+async def list_timesheets(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int | None = None,
+    project_id: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    status: str | None = None,
+    is_admin: bool = True,
+) -> list[dict[str, Any]]:
+    sql = '''SELECT t.*, e.name AS employee_name, e.employee_code, e.worker_type,
+             COALESCE(p.name, '') AS project_name
+             FROM timesheets t
+             JOIN employees e ON e.id = t.employee_id
+             LEFT JOIN projects p ON p.id = t.project_id
+             WHERE t.org_id = ?'''
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND t.employee_id = ?"
+        params.append(employee_id)
+    if project_id is not None:
+        sql += " AND t.project_id = ?"
+        params.append(project_id)
+    if start_date is not None:
+        sql += " AND t.work_date >= ?"
+        params.append(start_date)
+    if end_date is not None:
+        sql += " AND t.work_date <= ?"
+        params.append(end_date)
+    if status is not None:
+        sql += " AND t.status = ?"
+        params.append(status)
+
+    sql += " ORDER BY t.work_date DESC, t.id DESC"
+    rows = await db.query(sql, params)
+    return [_shape_timesheet(r, is_admin=is_admin) for r in rows]
+
+
+async def get_timesheet(db: TursoPipelineClient, org_id: int, timesheet_id: int, is_admin: bool = True) -> dict[str, Any]:
+    row = await verify_child(db, org_id, "timesheets", timesheet_id)
+    meta = await db.one(
+        '''SELECT e.name AS employee_name, e.employee_code, e.worker_type,
+           COALESCE(p.name, '') AS project_name
+           FROM timesheets t
+           JOIN employees e ON e.id = t.employee_id
+           LEFT JOIN projects p ON p.id = t.project_id
+           WHERE t.id = ? AND t.org_id = ?''',
+        [timesheet_id, org_id]
+    )
+    full = {**row, **(meta or {})}
+    return _shape_timesheet(full, is_admin=is_admin)
+
+
+async def get_timesheets_summary(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int | None = None,
+    project_id: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    is_admin: bool = True,
+) -> dict[str, Any]:
+    sql = "SELECT * FROM timesheets WHERE org_id = ?"
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND employee_id = ?"
+        params.append(employee_id)
+    if project_id is not None:
+        sql += " AND project_id = ?"
+        params.append(project_id)
+    if start_date is not None:
+        sql += " AND work_date >= ?"
+        params.append(start_date)
+    if end_date is not None:
+        sql += " AND work_date <= ?"
+        params.append(end_date)
+
+    rows = await db.query(sql, params)
+    total_hours = sum(float(r.get("total_hours") or 0) for r in rows)
+    regular_hours = sum(float(r.get("regular_hours") or 0) for r in rows)
+    overtime_hours = sum(float(r.get("overtime_hours") or 0) for r in rows)
+    billable_hours = sum(float(r.get("total_hours") or 0) for r in rows if r.get("is_billable"))
+    non_billable_hours = total_hours - billable_hours
+
+    billable_amount_minor = sum(int(r.get("billable_amount_minor") or 0) for r in rows)
+    cost_amount_minor = sum(int(r.get("cost_amount_minor") or 0) for r in rows)
+
+    status_counts: dict[str, int] = {}
+    for r in rows:
+        st = str(r.get("status") or "DRAFT")
+        status_counts[st] = status_counts.get(st, 0) + 1
+
+    return {
+        "entries_count": len(rows),
+        "total_hours": round(total_hours, 2),
+        "regular_hours": round(regular_hours, 2),
+        "overtime_hours": round(overtime_hours, 2),
+        "billable_hours": round(billable_hours, 2),
+        "non_billable_hours": round(non_billable_hours, 2),
+        "billable_amount": from_minor(billable_amount_minor, 2),
+        "billable_amount_minor": billable_amount_minor,
+        "cost_amount": from_minor(cost_amount_minor, 2) if is_admin else None,
+        "cost_amount_minor": cost_amount_minor if is_admin else None,
+        "status_breakdown": status_counts,
+    }
+
+
+# ─────────────────────────────────────────────────────────────
+# Contracts & Contract Billing Engine (Phase 3)
+# ─────────────────────────────────────────────────────────────
+
+def _shape_contract(row: dict[str, Any], approved_change_orders_minor: int = 0) -> dict[str, Any]:
+    currency = normalize_currency(row.get("currency") or DEFAULT_CURRENCY) or DEFAULT_CURRENCY
+    exp = currency_exponent(currency)
+    orig_minor = int(row.get("original_value_minor") or 0)
+    revised_minor = orig_minor + approved_change_orders_minor
+    meta = row.get("meta_json") or "{}"
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    return {
+        "id": row["id"],
+        "org_id": row["org_id"],
+        "project_id": row["project_id"],
+        "client_id": row.get("client_id"),
+        "contract_number": row.get("contract_number") or "",
+        "title": row.get("title") or "",
+        "contract_type": row.get("contract_type") or "CLIENT",
+        "billing_model": row.get("billing_model") or "FIXED_PRICE",
+        "original_value_minor": orig_minor,
+        "original_value": from_minor(orig_minor, exp),
+        "revised_value_minor": revised_minor,
+        "revised_value": from_minor(revised_minor, exp),
+        "approved_change_orders_minor": approved_change_orders_minor,
+        "approved_change_orders": from_minor(approved_change_orders_minor, exp),
+        "currency": currency,
+        "retention_percent": float(row.get("retention_percent") or 0.0),
+        "status": row.get("status") or "ACTIVE",
+        "start_date": str(row.get("start_date") or ""),
+        "end_date": str(row.get("end_date")) if row.get("end_date") else None,
+        "payment_terms": row.get("payment_terms") or "",
+        "billing_frequency": row.get("billing_frequency") or "MONTHLY",
+        "notes": row.get("notes") or "",
+        "meta_json": meta,
+        "created_at": str(row.get("created_at") or ""),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+def _shape_contract_item(row: dict[str, Any], currency: str = DEFAULT_CURRENCY) -> dict[str, Any]:
+    exp = currency_exponent(normalize_currency(currency) or DEFAULT_CURRENCY)
+    rate_m = int(row.get("unit_rate_minor") or 0)
+    total_m = int(row.get("total_amount_minor") or 0)
+    billed_m = int(row.get("billed_amount_minor") or 0)
+    return {
+        "id": row["id"],
+        "org_id": row["org_id"],
+        "contract_id": row["contract_id"],
+        "item_number": row.get("item_number") or "",
+        "description": row.get("description") or "",
+        "item_type": row.get("item_type") or "FIXED",
+        "unit_of_measure": row.get("unit_of_measure") or "UNITS",
+        "quantity": float(row.get("quantity") or 1.0),
+        "unit_rate_minor": rate_m,
+        "unit_rate": from_minor(rate_m, exp),
+        "total_amount_minor": total_m,
+        "total_amount": from_minor(total_m, exp),
+        "progress_percent": float(row.get("progress_percent") or 0.0),
+        "billed_amount_minor": billed_m,
+        "billed_amount": from_minor(billed_m, exp),
+        "retention_applicable": bool(row.get("retention_applicable", 1)),
+        "status": row.get("status") or "PENDING",
+        "sort_order": int(row.get("sort_order") or 0),
+        "created_at": str(row.get("created_at") or ""),
+    }
+
+
+def _shape_change_order(row: dict[str, Any], currency: str = DEFAULT_CURRENCY) -> dict[str, Any]:
+    exp = currency_exponent(normalize_currency(currency) or DEFAULT_CURRENCY)
+    amt_m = int(row.get("amount_minor") or 0)
+    meta = row.get("meta_json") or "{}"
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    return {
+        "id": row["id"],
+        "org_id": row["org_id"],
+        "contract_id": row["contract_id"],
+        "change_order_number": row.get("change_order_number") or "",
+        "title": row.get("title") or "",
+        "description": row.get("description") or "",
+        "amount_minor": amt_m,
+        "amount": from_minor(amt_m, exp),
+        "time_extension_days": int(row.get("time_extension_days") or 0),
+        "status": row.get("status") or "DRAFT",
+        "requested_date": str(row.get("requested_date")) if row.get("requested_date") else None,
+        "approved_date": str(row.get("approved_date")) if row.get("approved_date") else None,
+        "approved_by_user_id": row.get("approved_by_user_id"),
+        "effective_date": str(row.get("effective_date")) if row.get("effective_date") else None,
+        "meta_json": meta,
+        "created_at": str(row.get("created_at") or ""),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+async def save_contract(
+    db: TursoPipelineClient,
+    org_id: int,
+    payload: ContractPayload,
+    contract_id: int | None = None,
+) -> dict[str, Any]:
+    project = await verify_child(db, org_id, "projects", payload.project_id)
+    client_id = payload.client_id or project.get("client_id")
+    if client_id is not None:
+        await verify_child(db, org_id, "clients", client_id)
+
+    contract_num = payload.contract_number.strip()
+    dup_sql = "SELECT id FROM contracts WHERE org_id = ? AND contract_number = ? COLLATE NOCASE"
+    dup_args: list[Any] = [org_id, contract_num]
+    if contract_id is not None:
+        dup_sql += " AND id != ?"
+        dup_args.append(contract_id)
+    existing_dup = await db.one(dup_sql, dup_args)
+    if existing_dup:
+        raise HTTPException(status_code=400, detail=f"Contract number '{contract_num}' already exists")
+
+    currency = normalize_currency(payload.currency) or DEFAULT_CURRENCY
+    meta_str = json.dumps(payload.meta_json)
+    uow = UnitOfWork(db, org_id)
+
+    if contract_id is None:
+        step = uow.add(
+            '''INSERT INTO contracts (
+                org_id, project_id, client_id, contract_number, title,
+                contract_type, billing_model, original_value_minor, revised_value_minor,
+                currency, retention_percent, status, start_date, end_date,
+                payment_terms, billing_frequency, notes, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            [
+                org_id, payload.project_id, client_id, contract_num, payload.title,
+                payload.contract_type, payload.billing_model, payload.original_value_minor, payload.original_value_minor,
+                currency, payload.retention_percent, payload.status, payload.start_date, payload.end_date,
+                payload.payment_terms, payload.billing_frequency, payload.notes, meta_str,
+            ]
+        )
+        uow.event("contract.created", entity_type="contracts", entity_id=Latest("contracts"),
+                  payload={"project_id": payload.project_id, "contract_number": contract_num, "billing_model": payload.billing_model})
+        results = await uow.commit()
+        contract_id = results[step].last_insert_id
+    else:
+        await verify_child(db, org_id, "contracts", contract_id)
+        co_row = await db.one(
+            "SELECT COALESCE(SUM(amount_minor), 0) as co_sum FROM contract_change_orders WHERE org_id = ? AND contract_id = ? AND status = 'APPROVED'",
+            [org_id, contract_id]
+        )
+        co_sum = int(co_row["co_sum"]) if co_row else 0
+        revised_m = payload.original_value_minor + co_sum
+
+        uow.add(
+            '''UPDATE contracts SET
+                project_id=?, client_id=?, contract_number=?, title=?,
+                contract_type=?, billing_model=?, original_value_minor=?, revised_value_minor=?,
+                currency=?, retention_percent=?, status=?, start_date=?, end_date=?,
+                payment_terms=?, billing_frequency=?, notes=?, meta_json=?, updated_at=(datetime('now'))
+            WHERE org_id=? AND id=?''',
+            [
+                payload.project_id, client_id, contract_num, payload.title,
+                payload.contract_type, payload.billing_model, payload.original_value_minor, revised_m,
+                currency, payload.retention_percent, payload.status, payload.start_date, payload.end_date,
+                payload.payment_terms, payload.billing_frequency, payload.notes, meta_str,
+                org_id, contract_id,
+            ]
+        )
+        uow.event("contract.updated", entity_type="contracts", entity_id=contract_id,
+                  payload={"project_id": payload.project_id, "contract_number": contract_num, "billing_model": payload.billing_model})
+        await uow.commit()
+
+    return await get_contract(db, org_id, contract_id)
+
+
+async def delete_contract(db: TursoPipelineClient, org_id: int, contract_id: int) -> None:
+    await verify_child(db, org_id, "contracts", contract_id)
+    active_inv = await db.one(
+        "SELECT COUNT(*) as cnt FROM documents WHERE org_id = ? AND contract_id = ? AND status != 'void'",
+        [org_id, contract_id]
+    )
+    if active_inv and int(active_inv["cnt"]) > 0:
+        raise HTTPException(status_code=409, detail="Cannot delete contract with active billed invoices")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM contract_items WHERE org_id = ? AND contract_id = ?", [org_id, contract_id])
+    uow.add("DELETE FROM contract_change_orders WHERE org_id = ? AND contract_id = ?", [org_id, contract_id])
+    uow.add("DELETE FROM contracts WHERE org_id = ? AND id = ?", [org_id, contract_id])
+    uow.event("contract.deleted", entity_type="contracts", entity_id=contract_id)
+    await uow.commit()
+
+
+async def list_contracts(
+    db: TursoPipelineClient,
+    org_id: int,
+    project_id: int | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = '''
+        SELECT c.*,
+            (SELECT COALESCE(SUM(amount_minor), 0) FROM contract_change_orders WHERE contract_id = c.id AND status = 'APPROVED') as approved_co_minor,
+            p.name as project_name,
+            cl.name as client_name
+        FROM contracts c
+        JOIN projects p ON p.id = c.project_id
+        LEFT JOIN clients cl ON cl.id = c.client_id
+        WHERE c.org_id = ?
+    '''
+    params: list[Any] = [org_id]
+    if project_id is not None:
+        sql += " AND c.project_id = ?"
+        params.append(project_id)
+    if status is not None:
+        sql += " AND c.status = ?"
+        params.append(status)
+    sql += " ORDER BY c.created_at DESC, c.id DESC"
+
+    rows = await db.query(sql, params)
+    out = []
+    for r in rows:
+        co_m = int(r.get("approved_co_minor") or 0)
+        item = _shape_contract(r, approved_change_orders_minor=co_m)
+        item["project_name"] = r.get("project_name") or ""
+        item["client_name"] = r.get("client_name") or ""
+        out.append(item)
+    return out
+
+
+async def get_contract(db: TursoPipelineClient, org_id: int, contract_id: int) -> dict[str, Any]:
+    row = await db.one(
+        '''SELECT c.*,
+            (SELECT COALESCE(SUM(amount_minor), 0) FROM contract_change_orders WHERE contract_id = c.id AND status = 'APPROVED') as approved_co_minor,
+            p.name as project_name,
+            cl.name as client_name
+        FROM contracts c
+        JOIN projects p ON p.id = c.project_id
+        LEFT JOIN clients cl ON cl.id = c.client_id
+        WHERE c.org_id = ? AND c.id = ?''',
+        [org_id, contract_id]
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Contract not found")
+    co_m = int(row.get("approved_co_minor") or 0)
+    data = _shape_contract(row, approved_change_orders_minor=co_m)
+    data["project_name"] = row.get("project_name") or ""
+    data["client_name"] = row.get("client_name") or ""
+    return data
+
+
+async def save_contract_item(
+    db: TursoPipelineClient,
+    org_id: int,
+    contract_id: int,
+    payload: ContractItemPayload,
+    item_id: int | None = None,
+) -> dict[str, Any]:
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+    total_m = payload.total_amount_minor
+    if total_m is None:
+        total_m = int(round(payload.quantity * payload.unit_rate_minor))
+
+    uow = UnitOfWork(db, org_id)
+    if item_id is None:
+        step = uow.add(
+            '''INSERT INTO contract_items (
+                org_id, contract_id, item_number, description, item_type,
+                unit_of_measure, quantity, unit_rate_minor, total_amount_minor,
+                progress_percent, billed_amount_minor, retention_applicable,
+                status, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)''',
+            [
+                org_id, contract_id, payload.item_number, payload.description,
+                payload.item_type, payload.unit_of_measure, payload.quantity,
+                payload.unit_rate_minor, total_m, payload.progress_percent,
+                int(payload.retention_applicable), payload.status, payload.sort_order,
+            ]
+        )
+        uow.event("contract_item.created", entity_type="contract_items", entity_id=Latest("contract_items"),
+                  payload={"contract_id": contract_id, "item_number": payload.item_number})
+        results = await uow.commit()
+        item_id = results[step].last_insert_id
+    else:
+        await verify_child(db, org_id, "contract_items", item_id)
+        uow.add(
+            '''UPDATE contract_items SET
+                item_number=?, description=?, item_type=?, unit_of_measure=?,
+                quantity=?, unit_rate_minor=?, total_amount_minor=?,
+                progress_percent=?, retention_applicable=?, status=?, sort_order=?
+            WHERE org_id=? AND id=?''',
+            [
+                payload.item_number, payload.description, payload.item_type,
+                payload.unit_of_measure, payload.quantity, payload.unit_rate_minor,
+                total_m, payload.progress_percent, int(payload.retention_applicable),
+                payload.status, payload.sort_order, org_id, item_id,
+            ]
+        )
+        uow.event("contract_item.updated", entity_type="contract_items", entity_id=item_id,
+                  payload={"contract_id": contract_id, "item_number": payload.item_number})
+        await uow.commit()
+
+    row = await verify_child(db, org_id, "contract_items", item_id)
+    return _shape_contract_item(row, contract.get("currency") or DEFAULT_CURRENCY)
+
+
+async def delete_contract_item(db: TursoPipelineClient, org_id: int, item_id: int) -> None:
+    item = await verify_child(db, org_id, "contract_items", item_id)
+    if int(item.get("billed_amount_minor") or 0) > 0:
+        raise HTTPException(status_code=409, detail="Cannot delete contract item that has already been billed")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM contract_items WHERE org_id = ? AND id = ?", [org_id, item_id])
+    uow.event("contract_item.deleted", entity_type="contract_items", entity_id=item_id)
+    await uow.commit()
+
+
+async def list_contract_items(db: TursoPipelineClient, org_id: int, contract_id: int) -> list[dict[str, Any]]:
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+    rows = await db.query(
+        "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? ORDER BY sort_order ASC, id ASC",
+        [org_id, contract_id]
+    )
+    curr = contract.get("currency") or DEFAULT_CURRENCY
+    return [_shape_contract_item(r, curr) for r in rows]
+
+
+async def save_change_order(
+    db: TursoPipelineClient,
+    org_id: int,
+    contract_id: int,
+    payload: ChangeOrderPayload,
+    change_order_id: int | None = None,
+) -> dict[str, Any]:
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+    co_num = payload.change_order_number.strip()
+    dup_sql = "SELECT id FROM contract_change_orders WHERE org_id = ? AND contract_id = ? AND change_order_number = ? COLLATE NOCASE"
+    dup_args: list[Any] = [org_id, contract_id, co_num]
+    if change_order_id is not None:
+        dup_sql += " AND id != ?"
+        dup_args.append(change_order_id)
+    existing_dup = await db.one(dup_sql, dup_args)
+    if existing_dup:
+        raise HTTPException(status_code=400, detail=f"Change order number '{co_num}' already exists on this contract")
+
+    meta_str = json.dumps(payload.meta_json)
+    uow = UnitOfWork(db, org_id)
+
+    if change_order_id is None:
+        step = uow.add(
+            '''INSERT INTO contract_change_orders (
+                org_id, contract_id, change_order_number, title, description,
+                amount_minor, time_extension_days, status, requested_date,
+                effective_date, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            [
+                org_id, contract_id, co_num, payload.title, payload.description,
+                payload.amount_minor, payload.time_extension_days, payload.status,
+                payload.requested_date, payload.effective_date, meta_str,
+            ]
+        )
+        uow.event("change_order.created", entity_type="contract_change_orders", entity_id=Latest("contract_change_orders"),
+                  payload={"contract_id": contract_id, "change_order_number": co_num, "amount_minor": payload.amount_minor})
+        results = await uow.commit()
+        change_order_id = results[step].last_insert_id
+    else:
+        existing = await verify_child(db, org_id, "contract_change_orders", change_order_id)
+        if existing["status"] in ("APPROVED", "CANCELLED"):
+            raise HTTPException(status_code=400, detail=f"Change order with status {existing['status']} cannot be modified directly")
+
+        uow.add(
+            '''UPDATE contract_change_orders SET
+                change_order_number=?, title=?, description=?, amount_minor=?,
+                time_extension_days=?, status=?, requested_date=?, effective_date=?,
+                meta_json=?, updated_at=(datetime('now'))
+            WHERE org_id=? AND id=?''',
+            [
+                co_num, payload.title, payload.description, payload.amount_minor,
+                payload.time_extension_days, payload.status, payload.requested_date,
+                payload.effective_date, meta_str, org_id, change_order_id,
+            ]
+        )
+        uow.event("change_order.updated", entity_type="contract_change_orders", entity_id=change_order_id,
+                  payload={"contract_id": contract_id, "change_order_number": co_num, "amount_minor": payload.amount_minor})
+        await uow.commit()
+
+    row = await verify_child(db, org_id, "contract_change_orders", change_order_id)
+    return _shape_change_order(row, contract.get("currency") or DEFAULT_CURRENCY)
+
+
+async def update_change_order_status(
+    db: TursoPipelineClient,
+    org_id: int,
+    change_order_id: int,
+    new_status: str,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    co = await verify_child(db, org_id, "contract_change_orders", change_order_id)
+    contract_id = int(co["contract_id"])
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+
+    curr_status = co["status"]
+    if curr_status == new_status:
+        return _shape_change_order(co, contract.get("currency") or DEFAULT_CURRENCY)
+
+    valid_transitions = {
+        "DRAFT": {"SUBMITTED", "APPROVED", "CANCELLED"},
+        "SUBMITTED": {"APPROVED", "REJECTED", "CANCELLED"},
+        "REJECTED": {"DRAFT", "CANCELLED"},
+        "APPROVED": {"CANCELLED"},
+        "CANCELLED": set(),
+    }
+    if new_status not in valid_transitions.get(curr_status, set()):
+        raise HTTPException(status_code=400, detail=f"Cannot transition change order from {curr_status} to {new_status}")
+
+    today_str = datetime.now(UTC).date().isoformat()
+    uow = UnitOfWork(db, org_id)
+
+    if new_status == "APPROVED":
+        uow.add(
+            "UPDATE contract_change_orders SET status = 'APPROVED', approved_date = ?, approved_by_user_id = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+            [today_str, user_id or current_actor().user_id, org_id, change_order_id]
+        )
+        event_name = "change_order.approved"
+    elif new_status == "REJECTED":
+        uow.add("UPDATE contract_change_orders SET status = 'REJECTED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?", [org_id, change_order_id])
+        event_name = "change_order.rejected"
+    elif new_status == "CANCELLED":
+        uow.add("UPDATE contract_change_orders SET status = 'CANCELLED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?", [org_id, change_order_id])
+        event_name = "change_order.cancelled"
+    else:
+        uow.add("UPDATE contract_change_orders SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?", [new_status, org_id, change_order_id])
+        event_name = "change_order.updated"
+
+    uow.add(
+        '''UPDATE contracts SET
+            revised_value_minor = original_value_minor + (
+                SELECT COALESCE(SUM(amount_minor), 0) FROM contract_change_orders
+                WHERE contract_id = ? AND (
+                    (id != ? AND status = 'APPROVED') OR
+                    (id = ? AND ? = 'APPROVED')
+                )
+            ),
+            updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [contract_id, change_order_id, change_order_id, new_status, org_id, contract_id]
+    )
+
+    uow.event(event_name, entity_type="contract_change_orders", entity_id=change_order_id, payload={"contract_id": contract_id, "new_status": new_status})
+    await uow.commit()
+
+    updated_co = await verify_child(db, org_id, "contract_change_orders", change_order_id)
+    return _shape_change_order(updated_co, contract.get("currency") or DEFAULT_CURRENCY)
+
+
+async def delete_change_order(db: TursoPipelineClient, org_id: int, change_order_id: int) -> None:
+    co = await verify_child(db, org_id, "contract_change_orders", change_order_id)
+    if co["status"] == "APPROVED":
+        raise HTTPException(status_code=400, detail="Approved change orders cannot be deleted. Transition to CANCELLED instead.")
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM contract_change_orders WHERE org_id = ? AND id = ?", [org_id, change_order_id])
+    uow.event("change_order.deleted", entity_type="contract_change_orders", entity_id=change_order_id)
+    await uow.commit()
+
+
+async def list_change_orders(db: TursoPipelineClient, org_id: int, contract_id: int) -> list[dict[str, Any]]:
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+    rows = await db.query(
+        "SELECT * FROM contract_change_orders WHERE org_id = ? AND contract_id = ? ORDER BY id DESC",
+        [org_id, contract_id]
+    )
+    curr = contract.get("currency") or DEFAULT_CURRENCY
+    return [_shape_change_order(r, curr) for r in rows]
+
+
+async def get_unbilled_work(db: TursoPipelineClient, org_id: int, contract_id: int) -> dict[str, Any]:
+    contract = await get_contract(db, org_id, contract_id)
+    project_id = contract["project_id"]
+    curr = contract["currency"]
+    exp = currency_exponent(curr)
+
+    ts_rows = await db.query(
+        '''SELECT t.*, e.name as employee_name
+        FROM timesheets t
+        JOIN employees e ON e.id = t.employee_id
+        WHERE t.org_id = ? AND (t.contract_id = ? OR (t.contract_id IS NULL AND t.project_id = ?))
+          AND t.status = 'APPROVED' AND t.invoice_id IS NULL AND t.is_billable = 1
+        ORDER BY t.work_date ASC''',
+        [org_id, contract_id, project_id]
+    )
+    shaped_ts = []
+    for r in ts_rows:
+        item = _shape_timesheet(r, is_admin=True)
+        item["employee_name"] = r.get("employee_name") or ""
+        shaped_ts.append(item)
+
+    ms_rows = await db.query(
+        '''SELECT m.* FROM project_milestones m
+        WHERE m.project_id = ? AND (m.contract_id = ? OR m.contract_id IS NULL)
+          AND m.status != 'Billed' AND m.invoice_id IS NULL
+        ORDER BY m.id ASC''',
+        [project_id, contract_id]
+    )
+    shaped_ms = []
+    for m in ms_rows:
+        amt_m = int(m.get("amount_minor") or 0)
+        shaped_ms.append({
+            "id": m["id"],
+            "title": m.get("title") or "",
+            "billing_percentage": float(m.get("billing_percentage") or 0.0),
+            "amount_minor": amt_m,
+            "amount": from_minor(amt_m, exp),
+            "status": m.get("status") or "Pending",
+        })
+
+    ci_rows = await db.query(
+        "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND progress_percent > 0 ORDER BY sort_order ASC, id ASC",
+        [org_id, contract_id]
+    )
+    shaped_ci = []
+    for ci in ci_rows:
+        tot_m = int(ci.get("total_amount_minor") or 0)
+        billed_m = int(ci.get("billed_amount_minor") or 0)
+        prog = float(ci.get("progress_percent") or 0.0)
+        earned_m = int(round(tot_m * prog / 100.0))
+        available_m = max(0, earned_m - billed_m)
+        if available_m > 0:
+            item = _shape_contract_item(ci, curr)
+            item["available_billable_minor"] = available_m
+            item["available_billable"] = from_minor(available_m, exp)
+            shaped_ci.append(item)
+
+    return {
+        "contract": contract,
+        "unbilled_timesheets": shaped_ts,
+        "unbilled_milestones": shaped_ms,
+        "unbilled_sov_items": shaped_ci,
+    }
+
+
+async def generate_contract_invoice(
+    db: TursoPipelineClient,
+    org_id: int,
+    user_id: int,
+    payload: GenerateContractInvoicePayload,
+) -> dict[str, Any]:
+    contract = await get_contract(db, org_id, payload.contract_id)
+    project_id = int(contract["project_id"])
+    client_id = contract.get("client_id")
+    curr = contract.get("currency") or DEFAULT_CURRENCY
+    exp = currency_exponent(curr)
+
+    client = None
+    if client_id:
+        client = await verify_child(db, org_id, "clients", client_id)
+
+    # 1. DUPLICATE BILLING PREVENTION
+    if payload.timesheet_ids:
+        placeholders = ",".join("?" for _ in payload.timesheet_ids)
+        billed_ts = await db.query(
+            f"SELECT source_id FROM invoice_line_sources WHERE org_id = ? AND source_type = 'timesheet' AND source_id IN ({placeholders})",
+            [org_id, *payload.timesheet_ids]
+        )
+        if billed_ts:
+            ids = [str(r["source_id"]) for r in billed_ts]
+            raise HTTPException(status_code=409, detail=f"Timesheet(s) {', '.join(ids)} already invoiced")
+
+    if payload.milestone_ids:
+        placeholders = ",".join("?" for _ in payload.milestone_ids)
+        billed_ms = await db.query(
+            f"SELECT source_id FROM invoice_line_sources WHERE org_id = ? AND source_type = 'milestone' AND source_id IN ({placeholders})",
+            [org_id, *payload.milestone_ids]
+        )
+        if billed_ms:
+            ids = [str(r["source_id"]) for r in billed_ms]
+            raise HTTPException(status_code=409, detail=f"Milestone(s) {', '.join(ids)} already invoiced")
+
+    # 2. Build line items
+    items: list[dict[str, Any]] = []
+    source_records: list[tuple[str, int, int]] = []
+    subtotal_minor = 0
+
+    if payload.timesheet_ids:
+        placeholders = ",".join("?" for _ in payload.timesheet_ids)
+        ts_rows = await db.query(
+            f'''SELECT t.*, e.name as employee_name FROM timesheets t
+            JOIN employees e ON e.id = t.employee_id
+            WHERE t.org_id = ? AND t.id IN ({placeholders})''',
+            [org_id, *payload.timesheet_ids]
+        )
+        for ts in ts_rows:
+            hours = float(ts.get("total_hours") or 0)
+            rate_m = int(ts.get("billing_rate_minor") or 0)
+            bill_amt_m = int(ts.get("billable_amount_minor") or 0)
+            rate_dec = from_minor(rate_m, exp)
+            desc = f"Labor: {ts['employee_name']} - {ts['work_date']} ({hours:g} hrs @ {curr}{rate_dec:.2f})"
+            items.append({
+                "description": desc,
+                "quantity": hours,
+                "unitPrice": rate_dec,
+                "type": "standard",
+                "source_type": "timesheet",
+                "source_id": ts["id"],
+            })
+            source_records.append(("timesheet", ts["id"], bill_amt_m))
+            subtotal_minor += bill_amt_m
+
+    if payload.milestone_ids:
+        placeholders = ",".join("?" for _ in payload.milestone_ids)
+        ms_rows = await db.query(
+            f"SELECT * FROM project_milestones WHERE project_id = ? AND id IN ({placeholders})",
+            [project_id, *payload.milestone_ids]
+        )
+        for ms in ms_rows:
+            amt_m = int(ms.get("amount_minor") or 0)
+            amt_dec = from_minor(amt_m, exp)
+            items.append({
+                "description": f"Milestone: {ms['title']}",
+                "quantity": 1.0,
+                "unitPrice": amt_dec,
+                "type": "standard",
+                "source_type": "milestone",
+                "source_id": ms["id"],
+            })
+            source_records.append(("milestone", ms["id"], amt_m))
+            subtotal_minor += amt_m
+
+    if payload.contract_item_ids:
+        placeholders = ",".join("?" for _ in payload.contract_item_ids)
+        ci_rows = await db.query(
+            f"SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND id IN ({placeholders})",
+            [org_id, payload.contract_id, *payload.contract_item_ids]
+        )
+        for ci in ci_rows:
+            ci_id = ci["id"]
+            tot_m = int(ci.get("total_amount_minor") or 0)
+            billed_m = int(ci.get("billed_amount_minor") or 0)
+            prog_override = payload.item_progress_percentages.get(str(ci_id)) or payload.item_progress_percentages.get(ci_id)
+            current_prog = float(prog_override) if prog_override is not None else float(ci.get("progress_percent") or 0.0)
+            earned_m = int(round(tot_m * current_prog / 100.0))
+            bill_m = max(0, earned_m - billed_m)
+            if bill_m > 0:
+                bill_dec = from_minor(bill_m, exp)
+                desc = f"Progress: {ci['item_number']} {ci['description']} (Progress: {current_prog:g}%)".strip()
+                items.append({
+                    "description": desc,
+                    "quantity": 1.0,
+                    "unitPrice": bill_dec,
+                    "type": "standard",
+                    "source_type": "sov_item",
+                    "source_id": ci_id,
+                })
+                source_records.append(("sov_item", ci_id, bill_m))
+                subtotal_minor += bill_m
+
+    if not items:
+        raise HTTPException(status_code=400, detail="No billable items selected to generate invoice")
+
+    ret_pct = float(contract["retention_percent"]) if payload.apply_retention else 0.0
+    ret_amt_minor = int(round(subtotal_minor * ret_pct / 100.0))
+    total_minor = subtotal_minor
+    total_dec = from_minor(total_minor, exp)
+    ret_amt_dec = from_minor(ret_amt_minor, exp)
+    balance_due_minor = total_minor - ret_amt_minor
+    balance_due_dec = from_minor(balance_due_minor, exp)
+
+    issue_date = payload.issue_date or datetime.now(UTC).date().isoformat()
+    due_date = payload.due_date or issue_date
+    ref = await _claim_reference(db, org_id, "invoice", "")
+    items_json = json.dumps(items)
+
+    recipient = client.get("name") or contract.get("client_name") or "" if client else (contract.get("client_name") or "")
+    client_email = client.get("email") or "" if client else ""
+    client_address = client.get("address") or "" if client else ""
+
+    uow = UnitOfWork(db, org_id)
+    step = uow.add(
+        '''INSERT INTO documents (
+            org_id, client_id, project_id, contract_id, kind, reference, recipient,
+            client_email, client_address, status, issue_date, due_date, notes,
+            items_json, total, total_minor, balance_due, balance_due_minor,
+            retention_percent, retention_amount, retention_amount_minor, retention_status,
+            currency, created_by_user_id
+        ) VALUES (?, ?, ?, ?, 'invoice', ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?, ?)''',
+        [
+            org_id, client_id, project_id, payload.contract_id, ref, recipient,
+            client_email, client_address, issue_date, due_date, payload.notes,
+            items_json, total_dec, total_minor, balance_due_dec, balance_due_minor,
+            ret_pct, ret_amt_dec, ret_amt_minor,
+            curr, user_id,
+        ]
+    )
+
+    for idx, (src_type, src_id, amt_m) in enumerate(source_records):
+        uow.add(
+            '''INSERT INTO invoice_line_sources (
+                org_id, invoice_id, line_index, source_type, source_id, amount_minor
+            ) VALUES (?, (SELECT id FROM documents WHERE org_id = ? AND reference = ?), ?, ?, ?, ?)''',
+            [org_id, org_id, ref, idx, src_type, src_id, amt_m]
+        )
+
+    if payload.timesheet_ids:
+        placeholders = ",".join("?" for _ in payload.timesheet_ids)
+        uow.add(
+            f'''UPDATE timesheets SET
+                status = 'LOCKED',
+                invoice_id = (SELECT id FROM documents WHERE org_id = ? AND reference = ?),
+                billed_at = (datetime('now')),
+                updated_at = (datetime('now'))
+            WHERE org_id = ? AND id IN ({placeholders})''',
+            [org_id, ref, org_id, *payload.timesheet_ids]
+        )
+
+    if payload.milestone_ids:
+        placeholders = ",".join("?" for _ in payload.milestone_ids)
+        uow.add(
+            f'''UPDATE project_milestones SET
+                status = 'Billed',
+                invoice_id = (SELECT id FROM documents WHERE org_id = ? AND reference = ?)
+            WHERE project_id = ? AND id IN ({placeholders})''',
+            [org_id, ref, project_id, *payload.milestone_ids]
+        )
+
+    for ci_id in payload.contract_item_ids:
+        prog_override = payload.item_progress_percentages.get(str(ci_id)) or payload.item_progress_percentages.get(ci_id)
+        current_prog = float(prog_override) if prog_override is not None else None
+        ci_amt_m = next((amt_m for (st, sid, amt_m) in source_records if st == "sov_item" and sid == ci_id), 0)
+        if current_prog is not None:
+            uow.add(
+                '''UPDATE contract_items SET
+                    billed_amount_minor = billed_amount_minor + ?,
+                    progress_percent = ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [ci_amt_m, current_prog, ci_amt_m, org_id, ci_id]
+            )
+        else:
+            uow.add(
+                '''UPDATE contract_items SET
+                    billed_amount_minor = billed_amount_minor + ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [ci_amt_m, ci_amt_m, org_id, ci_id]
+            )
+
+    uow.event("invoice.contract_billed", entity_type="documents", entity_id=Latest("documents"),
+              payload={"contract_id": payload.contract_id, "reference": ref, "total_minor": total_minor, "items_count": len(items)})
+    uow.event("document.created", entity_type="documents", entity_id=Latest("documents"),
+              payload={"kind": "invoice", "reference": ref, "total": total_dec})
+
+    results = await uow.commit()
+    invoice_id = results[step].last_insert_id
+
+    return await verify_child(db, org_id, "documents", int(invoice_id))
+
+
+# ─────────────────────────────────────────────────────────────
+# Employee Financial Management (Phase 4):
+# Advances, Loans, Reimbursements, and Financial Ledger
+# ─────────────────────────────────────────────────────────────
+
+
+def _calculate_loan_installment(principal_minor: int, annual_interest_rate: float, term_months: int) -> int:
+    if annual_interest_rate <= 0 or term_months <= 0:
+        return principal_minor // max(1, term_months)
+    monthly_rate = (annual_interest_rate / 100.0) / 12.0
+    factor = (1.0 + monthly_rate) ** term_months
+    installment = principal_minor * (monthly_rate * factor) / (factor - 1.0)
+    return round(installment)
+
+
+async def _generate_advance_number(db: TursoPipelineClient, org_id: int) -> str:
+    row = await db.one("SELECT COUNT(*) AS c FROM employee_advances WHERE org_id = ?", [org_id])
+    cnt = int(row["c"]) if row else 0
+    return f"ADV-{1001 + cnt}"
+
+
+async def _generate_loan_number(db: TursoPipelineClient, org_id: int) -> str:
+    row = await db.one("SELECT COUNT(*) AS c FROM employee_loans WHERE org_id = ?", [org_id])
+    cnt = int(row["c"]) if row else 0
+    return f"LN-{1001 + cnt}"
+
+
+async def _generate_claim_number(db: TursoPipelineClient, org_id: int) -> str:
+    row = await db.one("SELECT COUNT(*) AS c FROM employee_reimbursements WHERE org_id = ?", [org_id])
+    cnt = int(row["c"]) if row else 0
+    return f"EXP-{1001 + cnt}"
+
+
+# --- Advances Domain ---
+
+async def save_advance(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+    payload: AdvancePayload,
+    advance_id: int | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    uow = UnitOfWork(db, org_id)
+
+    meta = dict(payload.meta_json)
+    if payload.currency:
+        meta.setdefault("currency", payload.currency)
+    if payload.request_date:
+        meta.setdefault("request_date", payload.request_date)
+    if payload.needed_by_date:
+        meta.setdefault("needed_by_date", payload.needed_by_date)
+    if payload.installments_count:
+        meta.setdefault("installments_count", payload.installments_count)
+    if payload.purpose:
+        meta.setdefault("purpose", payload.purpose)
+
+    if advance_id is None:
+        adv_num = payload.advance_number or await _generate_advance_number(db, org_id)
+        disbursed_dt = payload.disbursed_date if payload.status == "DISBURSED" else None
+        step = uow.add(
+            '''INSERT INTO employee_advances (
+                org_id, employee_id, advance_number, advance_type, amount_minor,
+                disbursed_date, status, approved_by_user_id, approved_date,
+                repaid_amount_minor, recovery_method, notes, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)''',
+            [
+                org_id, employee_id, adv_num, payload.advance_type, payload.amount_minor,
+                disbursed_dt, payload.status,
+                user_id if payload.status in ("APPROVED", "DISBURSED") else None,
+                datetime.now().strftime("%Y-%m-%d") if payload.status in ("APPROVED", "DISBURSED") else None,
+                payload.recovery_method, payload.notes, json.dumps(meta)
+            ]
+        )
+        if payload.status == "DISBURSED":
+            uow.add(
+                '''INSERT INTO employee_ledger (
+                    org_id, employee_id, entry_date, entry_type, amount_minor,
+                    direction, reference_type, reference_id, notes
+                ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance',
+                    LAST_INSERT_ROWID(), ?)''',
+                [
+                    org_id, employee_id, disbursed_dt or datetime.now().strftime("%Y-%m-%d"),
+                    payload.amount_minor, f"Advance #{adv_num} ({payload.advance_type}) disbursed"
+                ]
+            )
+            uow.event("advance.disbursed", entity_type="employee_advances", entity_id=Latest("employee_advances"),
+                      payload={"employee_id": employee_id, "amount_minor": payload.amount_minor, "advance_number": adv_num})
+
+        uow.event("advance.created", entity_type="employee_advances", entity_id=Latest("employee_advances"),
+                  payload={"employee_id": employee_id, "advance_number": adv_num, "amount_minor": payload.amount_minor})
+        results = await uow.commit()
+        adv_id = results[step].last_insert_id
+    else:
+        existing = await verify_child(db, org_id, "employee_advances", advance_id)
+        if existing["status"] in ("DISBURSED", "REPAID") and existing["amount_minor"] != payload.amount_minor:
+            raise HTTPException(status_code=400, detail="Disbursed or repaid advance amount cannot be changed")
+
+        adv_num = payload.advance_number or existing["advance_number"]
+        uow.add(
+            '''UPDATE employee_advances SET
+                advance_type = ?, amount_minor = ?, recovery_method = ?,
+                notes = ?, meta_json = ?, updated_at = (datetime('now'))
+            WHERE org_id = ? AND id = ?''',
+            [
+                payload.advance_type, payload.amount_minor, payload.recovery_method,
+                payload.notes, json.dumps(meta), org_id, advance_id
+            ]
+        )
+        uow.event("advance.updated", entity_type="employee_advances", entity_id=advance_id,
+                  payload={"employee_id": employee_id, "advance_number": adv_num, "amount_minor": payload.amount_minor})
+        await uow.commit()
+        adv_id = advance_id
+
+    return await verify_child(db, org_id, "employee_advances", int(adv_id))
+
+
+async def disburse_advance(
+    db: TursoPipelineClient,
+    org_id: int,
+    advance_id: int,
+    disbursed_date: str | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_advances", advance_id)
+    if existing["status"] == "DISBURSED":
+        raise HTTPException(status_code=400, detail="Advance has already been disbursed")
+    if existing["status"] == "REPAID":
+        raise HTTPException(status_code=400, detail="Advance is already marked repaid")
+    if existing["status"] == "CANCELLED":
+        raise HTTPException(status_code=400, detail="Cancelled advance cannot be disbursed")
+
+    dt = disbursed_date or datetime.now().strftime("%Y-%m-%d")
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_advances SET
+            status = 'DISBURSED', disbursed_date = ?, approved_by_user_id = ?,
+            approved_date = COALESCE(approved_date, ?), updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [dt, user_id, dt, org_id, advance_id]
+    )
+    uow.add(
+        '''INSERT INTO employee_ledger (
+            org_id, employee_id, entry_date, entry_type, amount_minor,
+            direction, reference_type, reference_id, notes
+        ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance', ?, ?)''',
+        [
+            org_id, existing["employee_id"], dt, existing["amount_minor"],
+            advance_id, f"Advance #{existing['advance_number']} ({existing['advance_type']}) disbursed"
+        ]
+    )
+    uow.event("advance.disbursed", entity_type="employee_advances", entity_id=advance_id,
+              payload={"employee_id": existing["employee_id"], "amount_minor": existing["amount_minor"], "advance_number": existing["advance_number"]})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_advances", advance_id)
+
+
+async def repay_advance(
+    db: TursoPipelineClient,
+    org_id: int,
+    advance_id: int,
+    payload: AdvanceRepayPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_advances", advance_id)
+    if existing["status"] != "DISBURSED":
+        raise HTTPException(status_code=400, detail="Only disbursed advances can accept repayments")
+
+    remaining = existing["amount_minor"] - existing["repaid_amount_minor"]
+    if payload.amount_minor > remaining:
+        raise HTTPException(status_code=400, detail=f"Repayment amount ({payload.amount_minor}) exceeds outstanding balance ({remaining})")
+
+    new_repaid = existing["repaid_amount_minor"] + payload.amount_minor
+    new_status = "REPAID" if new_repaid >= existing["amount_minor"] else "DISBURSED"
+    dt = payload.repayment_date or payload.repaid_date or datetime.now().strftime("%Y-%m-%d")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_advances SET
+            repaid_amount_minor = ?, status = ?, updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [new_repaid, new_status, org_id, advance_id]
+    )
+    uow.add(
+        '''INSERT INTO employee_ledger (
+            org_id, employee_id, entry_date, entry_type, amount_minor,
+            direction, reference_type, reference_id, notes
+        ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?)''',
+        [
+            org_id, existing["employee_id"], dt, payload.amount_minor,
+            advance_id, payload.notes or f"Repayment on advance #{existing['advance_number']}"
+        ]
+    )
+    uow.event("advance.repaid", entity_type="employee_advances", entity_id=advance_id,
+              payload={"employee_id": existing["employee_id"], "repaid_minor": payload.amount_minor, "new_status": new_status})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_advances", advance_id)
+
+
+async def delete_advance(db: TursoPipelineClient, org_id: int, advance_id: int) -> None:
+    existing = await verify_child(db, org_id, "employee_advances", advance_id)
+    if existing["status"] in ("DISBURSED", "REPAID"):
+        raise HTTPException(status_code=400, detail="Disbursed or repaid advances cannot be deleted to preserve financial audit trail")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM employee_advances WHERE org_id = ? AND id = ?", [org_id, advance_id])
+    uow.event("advance.deleted", entity_type="employee_advances", entity_id=advance_id,
+              payload={"employee_id": existing["employee_id"], "advance_number": existing["advance_number"]})
+    await uow.commit()
+
+
+async def list_advances(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = (
+        "SELECT a.*, e.name AS employee_name, e.employee_code "
+        "FROM employee_advances a "
+        "JOIN employees e ON e.id = a.employee_id "
+        "WHERE a.org_id = ?"
+    )
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND a.employee_id = ?"
+        params.append(employee_id)
+    if status:
+        sql += " AND a.status = ?"
+        params.append(status)
+    sql += " ORDER BY a.created_at DESC, a.id DESC"
+    return await db.query(sql, params)
+
+
+# --- Loans Domain ---
+
+async def save_loan(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+    payload: LoanPayload,
+    loan_id: int | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    uow = UnitOfWork(db, org_id)
+
+    meta = dict(payload.meta_json)
+    if payload.loan_type:
+        meta.setdefault("loan_type", payload.loan_type)
+    if payload.currency:
+        meta.setdefault("currency", payload.currency)
+    if payload.request_date:
+        meta.setdefault("request_date", payload.request_date)
+    if payload.start_deduction_date:
+        meta.setdefault("start_deduction_date", payload.start_deduction_date)
+    if payload.purpose:
+        meta.setdefault("purpose", payload.purpose)
+
+    monthly_emi = payload.monthly_installment_minor
+    if monthly_emi is None or monthly_emi <= 0:
+        monthly_emi = _calculate_loan_installment(payload.principal_minor, payload.interest_rate, payload.term_months)
+
+    if loan_id is None:
+        ln_num = payload.loan_number or await _generate_loan_number(db, org_id)
+        disbursed_dt = payload.disbursed_date if payload.status == "ACTIVE" else None
+        step = uow.add(
+            '''INSERT INTO employee_loans (
+                org_id, employee_id, loan_number, principal_minor, interest_rate,
+                term_months, monthly_installment_minor, disbursed_date, status,
+                total_repaid_minor, balance_minor, approved_by_user_id, approved_date,
+                notes, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)''',
+            [
+                org_id, employee_id, ln_num, payload.principal_minor, payload.interest_rate,
+                payload.term_months, monthly_emi, disbursed_dt, payload.status,
+                payload.principal_minor,
+                user_id if payload.status in ("APPROVED", "ACTIVE") else None,
+                datetime.now().strftime("%Y-%m-%d") if payload.status in ("APPROVED", "ACTIVE") else None,
+                payload.notes, json.dumps(meta)
+            ]
+        )
+        if payload.status == "ACTIVE":
+            uow.add(
+                '''INSERT INTO employee_ledger (
+                    org_id, employee_id, entry_date, entry_type, amount_minor,
+                    direction, reference_type, reference_id, notes
+                ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan',
+                    LAST_INSERT_ROWID(), ?)''',
+                [
+                    org_id, employee_id, disbursed_dt or datetime.now().strftime("%Y-%m-%d"),
+                    payload.principal_minor, f"Company loan #{ln_num} principal disbursed"
+                ]
+            )
+            uow.event("loan.disbursed", entity_type="employee_loans", entity_id=Latest("employee_loans"),
+                      payload={"employee_id": employee_id, "principal_minor": payload.principal_minor, "loan_number": ln_num})
+
+        uow.event("loan.created", entity_type="employee_loans", entity_id=Latest("employee_loans"),
+                  payload={"employee_id": employee_id, "loan_number": ln_num, "principal_minor": payload.principal_minor})
+        results = await uow.commit()
+        l_id = results[step].last_insert_id
+    else:
+        existing = await verify_child(db, org_id, "employee_loans", loan_id)
+        if existing["status"] in ("ACTIVE", "PAID_OFF") and existing["principal_minor"] != payload.principal_minor:
+            raise HTTPException(status_code=400, detail="Active or repaid loan principal cannot be modified")
+
+        ln_num = payload.loan_number or existing["loan_number"]
+        uow.add(
+            '''UPDATE employee_loans SET
+                interest_rate = ?, term_months = ?, monthly_installment_minor = ?,
+                notes = ?, meta_json = ?, updated_at = (datetime('now'))
+            WHERE org_id = ? AND id = ?''',
+            [
+                payload.interest_rate, payload.term_months, monthly_emi,
+                payload.notes, json.dumps(meta), org_id, loan_id
+            ]
+        )
+        uow.event("loan.updated", entity_type="employee_loans", entity_id=loan_id,
+                  payload={"employee_id": employee_id, "loan_number": ln_num, "principal_minor": payload.principal_minor})
+        await uow.commit()
+        l_id = loan_id
+
+    return await verify_child(db, org_id, "employee_loans", int(l_id))
+
+
+async def disburse_loan(
+    db: TursoPipelineClient,
+    org_id: int,
+    loan_id: int,
+    disbursed_date: str | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_loans", loan_id)
+    if existing["status"] == "ACTIVE":
+        raise HTTPException(status_code=400, detail="Loan is already active and disbursed")
+    if existing["status"] == "PAID_OFF":
+        raise HTTPException(status_code=400, detail="Loan has already been paid off")
+    if existing["status"] == "CANCELLED":
+        raise HTTPException(status_code=400, detail="Cancelled loan cannot be disbursed")
+
+    dt = disbursed_date or datetime.now().strftime("%Y-%m-%d")
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_loans SET
+            status = 'ACTIVE', disbursed_date = ?, approved_by_user_id = ?,
+            approved_date = COALESCE(approved_date, ?), balance_minor = principal_minor - total_repaid_minor,
+            updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [dt, user_id, dt, org_id, loan_id]
+    )
+    uow.add(
+        '''INSERT INTO employee_ledger (
+            org_id, employee_id, entry_date, entry_type, amount_minor,
+            direction, reference_type, reference_id, notes
+        ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan', ?, ?)''',
+        [
+            org_id, existing["employee_id"], dt, existing["principal_minor"],
+            loan_id, f"Company loan #{existing['loan_number']} principal disbursed"
+        ]
+    )
+    uow.event("loan.disbursed", entity_type="employee_loans", entity_id=loan_id,
+              payload={"employee_id": existing["employee_id"], "principal_minor": existing["principal_minor"], "loan_number": existing["loan_number"]})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_loans", loan_id)
+
+
+async def repay_loan(
+    db: TursoPipelineClient,
+    org_id: int,
+    loan_id: int,
+    payload: LoanRepayPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_loans", loan_id)
+    if existing["status"] != "ACTIVE":
+        raise HTTPException(status_code=400, detail="Only active loans can accept repayments")
+
+    if payload.amount_minor > existing["balance_minor"]:
+        raise HTTPException(status_code=400, detail=f"Repayment amount ({payload.amount_minor}) exceeds outstanding balance ({existing['balance_minor']})")
+
+    new_balance = max(0, existing["balance_minor"] - payload.amount_minor)
+    new_repaid = existing["total_repaid_minor"] + payload.amount_minor
+    new_status = "PAID_OFF" if new_balance == 0 else "ACTIVE"
+    dt = payload.repayment_date or payload.repaid_date or datetime.now().strftime("%Y-%m-%d")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_loans SET
+            balance_minor = ?, total_repaid_minor = ?, status = ?, updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [new_balance, new_repaid, new_status, org_id, loan_id]
+    )
+    uow.add(
+        '''INSERT INTO employee_ledger (
+            org_id, employee_id, entry_date, entry_type, amount_minor,
+            direction, reference_type, reference_id, notes
+        ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?)''',
+        [
+            org_id, existing["employee_id"], dt, payload.amount_minor,
+            loan_id, payload.notes or f"EMI / Repayment on loan #{existing['loan_number']}"
+        ]
+    )
+    uow.event("loan.repaid", entity_type="employee_loans", entity_id=loan_id,
+              payload={"employee_id": existing["employee_id"], "repaid_minor": payload.amount_minor, "new_balance_minor": new_balance, "new_status": new_status})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_loans", loan_id)
+
+
+async def delete_loan(db: TursoPipelineClient, org_id: int, loan_id: int) -> None:
+    existing = await verify_child(db, org_id, "employee_loans", loan_id)
+    if existing["status"] in ("ACTIVE", "PAID_OFF"):
+        raise HTTPException(status_code=400, detail="Active or paid-off loans cannot be deleted to preserve financial audit trail")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM employee_loans WHERE org_id = ? AND id = ?", [org_id, loan_id])
+    uow.event("loan.deleted", entity_type="employee_loans", entity_id=loan_id,
+              payload={"employee_id": existing["employee_id"], "loan_number": existing["loan_number"]})
+    await uow.commit()
+
+
+async def list_loans(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = (
+        "SELECT l.*, e.name AS employee_name, e.employee_code "
+        "FROM employee_loans l "
+        "JOIN employees e ON e.id = l.employee_id "
+        "WHERE l.org_id = ?"
+    )
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND l.employee_id = ?"
+        params.append(employee_id)
+    if status:
+        sql += " AND l.status = ?"
+        params.append(status)
+    sql += " ORDER BY l.created_at DESC, l.id DESC"
+    return await db.query(sql, params)
+
+
+# --- Reimbursements Domain ---
+
+async def save_reimbursement(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+    payload: ReimbursementPayload,
+    claim_id: int | None = None,
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+    if payload.project_id is not None:
+        await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    meta = dict(payload.meta_json)
+    if payload.title:
+        meta.setdefault("title", payload.title)
+    if payload.currency:
+        meta.setdefault("currency", payload.currency)
+
+    uow = UnitOfWork(db, org_id)
+    if claim_id is None:
+        c_num = payload.claim_number or await _generate_claim_number(db, org_id)
+        step = uow.add(
+            '''INSERT INTO employee_reimbursements (
+                org_id, employee_id, claim_number, expense_date, category,
+                amount_minor, description, receipt_url, project_id, contract_id,
+                is_billable, status, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)''',
+            [
+                org_id, employee_id, c_num, payload.expense_date, payload.category,
+                payload.amount_minor, payload.description, payload.receipt_url,
+                payload.project_id, payload.contract_id, int(payload.is_billable),
+                json.dumps(meta)
+            ]
+        )
+        uow.event("reimbursement.created", entity_type="employee_reimbursements", entity_id=Latest("employee_reimbursements"),
+                  payload={"employee_id": employee_id, "claim_number": c_num, "amount_minor": payload.amount_minor, "category": payload.category})
+        results = await uow.commit()
+        ret_id = results[step].last_insert_id
+    else:
+        existing = await verify_child(db, org_id, "employee_reimbursements", claim_id)
+        if existing["status"] in ("APPROVED", "PAID"):
+            raise HTTPException(status_code=400, detail="Approved or paid reimbursement claims cannot be modified")
+
+        c_num = payload.claim_number or existing["claim_number"]
+        uow.add(
+            '''UPDATE employee_reimbursements SET
+                expense_date = ?, category = ?, amount_minor = ?, description = ?,
+                receipt_url = ?, project_id = ?, contract_id = ?, is_billable = ?,
+                meta_json = ?, updated_at = (datetime('now'))
+            WHERE org_id = ? AND id = ?''',
+            [
+                payload.expense_date, payload.category, payload.amount_minor,
+                payload.description, payload.receipt_url, payload.project_id,
+                payload.contract_id, int(payload.is_billable), json.dumps(meta),
+                org_id, claim_id
+            ]
+        )
+        uow.event("reimbursement.updated", entity_type="employee_reimbursements", entity_id=claim_id,
+                  payload={"employee_id": employee_id, "claim_number": c_num, "amount_minor": payload.amount_minor})
+        await uow.commit()
+        ret_id = claim_id
+
+    return await verify_child(db, org_id, "employee_reimbursements", int(ret_id))
+
+
+async def submit_reimbursement(db: TursoPipelineClient, org_id: int, claim_id: int) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_reimbursements", claim_id)
+    if existing["status"] not in ("DRAFT", "REJECTED"):
+        raise HTTPException(status_code=400, detail=f"Claim in status {existing['status']} cannot be submitted")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_reimbursements SET
+            status = 'SUBMITTED', rejection_reason = '', updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [org_id, claim_id]
+    )
+    uow.event("reimbursement.submitted", entity_type="employee_reimbursements", entity_id=claim_id,
+              payload={"employee_id": existing["employee_id"], "claim_number": existing["claim_number"]})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_reimbursements", claim_id)
+
+
+async def approve_reimbursement(
+    db: TursoPipelineClient,
+    org_id: int,
+    claim_id: int,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_reimbursements", claim_id)
+    if existing["status"] != "SUBMITTED":
+        raise HTTPException(status_code=400, detail=f"Only submitted claims can be approved (currently {existing['status']})")
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_reimbursements SET
+            status = 'APPROVED', approved_by_user_id = ?, approved_date = ?,
+            updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [user_id, today, org_id, claim_id]
+    )
+    uow.add(
+        '''INSERT INTO employee_ledger (
+            org_id, employee_id, entry_date, entry_type, amount_minor,
+            direction, reference_type, reference_id, notes
+        ) VALUES (?, ?, ?, 'REIMBURSEMENT_APPROVED', ?, 'CREDIT', 'reimbursement', ?, ?)''',
+        [
+            org_id, existing["employee_id"], existing["expense_date"],
+            existing["amount_minor"], claim_id,
+            f"Approved expense claim #{existing['claim_number']} ({existing['category']})"
+        ]
+    )
+    uow.event("reimbursement.approved", entity_type="employee_reimbursements", entity_id=claim_id,
+              payload={"employee_id": existing["employee_id"], "claim_number": existing["claim_number"], "amount_minor": existing["amount_minor"]})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_reimbursements", claim_id)
+
+
+async def reject_reimbursement(
+    db: TursoPipelineClient,
+    org_id: int,
+    claim_id: int,
+    reason: str,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_reimbursements", claim_id)
+    if existing["status"] != "SUBMITTED":
+        raise HTTPException(status_code=400, detail="Only submitted claims can be rejected")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_reimbursements SET
+            status = 'REJECTED', rejection_reason = ?, updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [reason, org_id, claim_id]
+    )
+    uow.event("reimbursement.rejected", entity_type="employee_reimbursements", entity_id=claim_id,
+              payload={"employee_id": existing["employee_id"], "claim_number": existing["claim_number"], "reason": reason})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_reimbursements", claim_id)
+
+
+async def pay_reimbursement(
+    db: TursoPipelineClient,
+    org_id: int,
+    claim_id: int,
+    payload: ReimbursementPayPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    existing = await verify_child(db, org_id, "employee_reimbursements", claim_id)
+    if existing["status"] != "APPROVED":
+        raise HTTPException(status_code=400, detail="Only approved claims can be marked paid")
+
+    dt = payload.paid_date or datetime.now().strftime("%Y-%m-%d")
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE employee_reimbursements SET
+            status = 'PAID', payment_method = ?, paid_date = ?,
+            updated_at = (datetime('now'))
+        WHERE org_id = ? AND id = ?''',
+        [payload.payment_method, dt, org_id, claim_id]
+    )
+    uow.add(
+        '''INSERT INTO employee_ledger (
+            org_id, employee_id, entry_date, entry_type, amount_minor,
+            direction, reference_type, reference_id, notes
+        ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?)''',
+        [
+            org_id, existing["employee_id"], dt, existing["amount_minor"],
+            claim_id, payload.notes or f"Paid reimbursement #{existing['claim_number']} via {payload.payment_method}"
+        ]
+    )
+    uow.event("reimbursement.paid", entity_type="employee_reimbursements", entity_id=claim_id,
+              payload={"employee_id": existing["employee_id"], "claim_number": existing["claim_number"], "amount_minor": existing["amount_minor"]})
+    await uow.commit()
+    return await verify_child(db, org_id, "employee_reimbursements", claim_id)
+
+
+async def delete_reimbursement(db: TursoPipelineClient, org_id: int, claim_id: int) -> None:
+    existing = await verify_child(db, org_id, "employee_reimbursements", claim_id)
+    if existing["status"] in ("APPROVED", "PAID"):
+        raise HTTPException(status_code=400, detail="Approved or paid reimbursement claims cannot be deleted to preserve financial audit trail")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM employee_reimbursements WHERE org_id = ? AND id = ?", [org_id, claim_id])
+    uow.event("reimbursement.deleted", entity_type="employee_reimbursements", entity_id=claim_id,
+              payload={"employee_id": existing["employee_id"], "claim_number": existing["claim_number"]})
+    await uow.commit()
+
+
+async def list_reimbursements(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int | None = None,
+    status: str | None = None,
+    project_id: int | None = None,
+) -> list[dict[str, Any]]:
+    sql = (
+        "SELECT r.*, e.name AS employee_name, p.name AS project_name "
+        "FROM employee_reimbursements r "
+        "JOIN employees e ON e.id = r.employee_id "
+        "LEFT JOIN projects p ON p.id = r.project_id "
+        "WHERE r.org_id = ?"
+    )
+    params: list[Any] = [org_id]
+    if employee_id is not None:
+        sql += " AND r.employee_id = ?"
+        params.append(employee_id)
+    if status:
+        sql += " AND r.status = ?"
+        params.append(status)
+    if project_id is not None:
+        sql += " AND r.project_id = ?"
+        params.append(project_id)
+    sql += " ORDER BY r.expense_date DESC, r.id DESC"
+    return await db.query(sql, params)
+
+
+# --- Ledger & Financial Summary ---
+
+async def list_employee_ledger(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+) -> list[dict[str, Any]]:
+    await verify_child(db, org_id, "employees", employee_id)
+    rows = await db.query(
+        "SELECT * FROM employee_ledger WHERE org_id = ? AND employee_id = ? ORDER BY entry_date ASC, id ASC",
+        [org_id, employee_id]
+    )
+    # Compute running net balance:
+    # DEBIT (+): Company disburse advance/loan, or pay reimbursement -> employee owes more / payable settled
+    # CREDIT (-): Employee repay advance/loan, or company approves expense claim -> employee owes less / company owes employee
+    running = 0
+    results: list[dict[str, Any]] = []
+    for r in rows:
+        amt = int(r["amount_minor"])
+        if r["direction"] == "DEBIT":
+            running += amt
+        else:
+            running -= amt
+        entry = dict(r)
+        entry["balance_after_minor"] = running
+        results.append(entry)
+    return list(reversed(results))
+
+
+async def get_employee_financial_summary(
+    db: TursoPipelineClient,
+    org_id: int,
+    employee_id: int,
+) -> dict[str, Any]:
+    await verify_child(db, org_id, "employees", employee_id)
+
+    adv_row = await db.one(
+        "SELECT COALESCE(SUM(amount_minor - repaid_amount_minor), 0) AS total_adv, COUNT(*) AS cnt FROM employee_advances WHERE org_id = ? AND employee_id = ? AND status = 'DISBURSED'",
+        [org_id, employee_id]
+    )
+    loan_row = await db.one(
+        "SELECT COALESCE(SUM(balance_minor), 0) AS total_loan, COUNT(*) AS cnt FROM employee_loans WHERE org_id = ? AND employee_id = ? AND status = 'ACTIVE'",
+        [org_id, employee_id]
+    )
+    reim_row = await db.one(
+        "SELECT COALESCE(SUM(amount_minor), 0) AS total_reim, COUNT(*) AS cnt FROM employee_reimbursements WHERE org_id = ? AND employee_id = ? AND status = 'APPROVED'",
+        [org_id, employee_id]
+    )
+    req_adv = await db.one("SELECT COUNT(*) AS c FROM employee_advances WHERE org_id = ? AND employee_id = ? AND status = 'REQUESTED'", [org_id, employee_id])
+    req_loan = await db.one("SELECT COUNT(*) AS c FROM employee_loans WHERE org_id = ? AND employee_id = ? AND status = 'REQUESTED'", [org_id, employee_id])
+    req_reim = await db.one("SELECT COUNT(*) AS c FROM employee_reimbursements WHERE org_id = ? AND employee_id = ? AND status = 'SUBMITTED'", [org_id, employee_id])
+
+    tot_adv = int(adv_row["total_adv"]) if adv_row else 0
+    tot_loan = int(loan_row["total_loan"]) if loan_row else 0
+    tot_reim = int(reim_row["total_reim"]) if reim_row else 0
+
+    return {
+        "employee_id": employee_id,
+        "total_advance_balance_minor": tot_adv,
+        "active_advances_count": int(adv_row["cnt"]) if adv_row else 0,
+        "total_loan_balance_minor": tot_loan,
+        "active_loans_count": int(loan_row["cnt"]) if loan_row else 0,
+        "total_pending_reimbursement_minor": tot_reim,
+        "pending_reimbursements_count": int(reim_row["cnt"]) if reim_row else 0,
+        "net_receivable_minor": (tot_adv + tot_loan) - tot_reim,
+        "pending_requests_count": (int(req_adv["c"]) if req_adv else 0) + (int(req_loan["c"]) if req_loan else 0) + (int(req_reim["c"]) if req_reim else 0),
+    }
+
+
+# =========================================================================
+#  Phase 5: Payroll Calculation Engine & Payslip System
+# =========================================================================
+
+async def save_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    payload: PayrollRunPayload,
+    run_id: int | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    uow = UnitOfWork(db, org_id)
+    if run_id is None:
+        run_number = payload.run_number or f"PAY-{payload.period_start[:7]}-{secrets.token_hex(2).upper()}"
+        step = uow.add(
+            "INSERT INTO payroll_runs (org_id, run_number, title, period_start, period_end, pay_date, currency, notes, meta_json, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')",
+            [org_id, run_number, payload.title, payload.period_start, payload.period_end, payload.pay_date,
+             payload.currency, payload.notes, json.dumps(payload.meta_json)],
+        )
+        uow.event("payroll.run_created", entity_type="payroll_runs", entity_id=Latest("payroll_runs"), payload=payload.model_dump())
+        results = await uow.commit()
+        final_id = results[step].last_insert_id
+        if final_id is None:
+            row = await db.one("SELECT MAX(id) AS id FROM payroll_runs WHERE org_id = ?", [org_id])
+            final_id = int(row["id"])
+    else:
+        existing = await verify_child(db, org_id, "payroll_runs", run_id)
+        if existing["status"] in ("APPROVED", "PAID"):
+            raise HTTPException(status_code=400, detail="Cannot modify an approved or paid payroll run")
+        uow.add(
+            "UPDATE payroll_runs SET title = ?, period_start = ?, period_end = ?, pay_date = ?, currency = ?, "
+            "notes = ?, meta_json = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            [payload.title, payload.period_start, payload.period_end, payload.pay_date, payload.currency,
+             payload.notes, json.dumps(payload.meta_json), run_id, org_id],
+        )
+        uow.event("payroll.run_updated", entity_type="payroll_runs", entity_id=run_id, payload=payload.model_dump())
+        await uow.commit()
+        final_id = run_id
+
+    row = await verify_child(db, org_id, "payroll_runs", final_id)
+    return _shape_payroll_run(row)
+
+
+def _shape_payroll_run(row: dict[str, Any]) -> dict[str, Any]:
+    d = dict(row)
+    if d.get("meta_json"):
+        try:
+            meta = json.loads(d["meta_json"]) if isinstance(d["meta_json"], str) else d["meta_json"]
+            d["exceptions"] = meta.get("exceptions", [])
+            d["overrides"] = meta.get("overrides", [])
+        except Exception:
+            d["exceptions"] = []
+            d["overrides"] = []
+    else:
+        d["exceptions"] = []
+        d["overrides"] = []
+    return d
+
+
+async def list_payroll_runs(
+    db: TursoPipelineClient,
+    org_id: int,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM payroll_runs WHERE org_id = ?"
+    params: list[Any] = [org_id]
+    if status:
+        sql += " AND status = ?"
+        params.append(status)
+    sql += " ORDER BY period_end DESC, id DESC"
+    rows = await db.query(sql, params)
+    return [_shape_payroll_run(r) for r in rows]
+
+
+async def get_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int,
+) -> dict[str, Any]:
+    row = await verify_child(db, org_id, "payroll_runs", run_id)
+    return _shape_payroll_run(row)
+
+
+async def calculate_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int,
+    payload: PayrollRunCalculatePayload | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    run = await verify_child(db, org_id, "payroll_runs", run_id)
+    if run["status"] in ("APPROVED", "PAID"):
+        raise HTTPException(status_code=400, detail="Cannot recalculate an approved or paid payroll run")
+
+    period_start = run["period_start"]
+    period_end = run["period_end"]
+
+    # Process Admin Overrides
+    override_ids = set(payload.override_entry_ids) if payload and payload.override_entry_ids else set()
+    override_reason = (payload.override_reason if payload else "").strip()
+    overrides_list = []
+    if override_ids:
+        overrides_list.append({
+            "user_id": user_id,
+            "timestamp": datetime.now().isoformat(),
+            "reason": override_reason or "Payroll Admin Override",
+            "entry_ids": list(override_ids),
+        })
+
+    # 1. Fetch eligible direct employees
+    employees = await db.query(
+        "SELECT * FROM employees WHERE org_id = ? AND worker_type = 'employee' AND status = 'Active' "
+        "AND joining_date <= ? AND (leaving_date IS NULL OR leaving_date >= ?) ORDER BY id ASC",
+        [org_id, period_end, period_start],
+    )
+
+    # 2. Clear old draft payslips for this run
+    await db.execute("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
+
+    tot_gross = 0
+    tot_deductions = 0
+    tot_reimbursements = 0
+    tot_net = 0
+    exceptions: list[dict[str, Any]] = []
+
+    uow = UnitOfWork(db, org_id)
+
+    # Calculate expected working days (Mon-Fri) in the pay period
+    try:
+        start_dt = datetime.strptime(period_start, "%Y-%m-%d").date()
+        end_dt = datetime.strptime(period_end, "%Y-%m-%d").date()
+        cur_dt = start_dt
+        period_workdays = 0
+        while cur_dt <= end_dt:
+            if cur_dt.weekday() < 5:
+                period_workdays += 1
+            cur_dt += timedelta(days=1)
+    except Exception:
+        period_workdays = 20
+
+    for emp in employees:
+        emp_id = emp["id"]
+
+        # Compensation lookup (effective-dated)
+        comp = await db.one(
+            "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? "
+            "AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) "
+            "ORDER BY effective_from DESC LIMIT 1",
+            [org_id, emp_id, period_end, period_start],
+        )
+
+        components: list[dict[str, Any]] = []
+        comp_meta: dict[str, Any] = {}
+        if comp:
+            pay_type = (comp["pay_type"] or "monthly_salary").lower()
+            base_rate_minor = int(comp["rate_minor"])
+            overtime_rate_minor = int(comp["overtime_rate_minor"])
+            std_hours_day = float(comp["standard_hours_per_day"] or 8.0)
+            std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
+            if comp["meta_json"]:
+                try:
+                    comp_meta = json.loads(comp["meta_json"])
+                except Exception:
+                    comp_meta = {}
+            components = await db.query(
+                "SELECT * FROM compensation_components WHERE compensation_id = ?",
+                [comp["id"]],
+            )
+        else:
+            pay_type = "monthly_salary"
+            base_rate_minor = int(round(float(emp["salary"] or 0) * 100))
+            overtime_rate_minor = 0
+            std_hours_day = 8.0
+            std_hours_week = 40.0
+
+        # Fetch all timesheets in the period for this employee
+        all_emp_timesheets = await db.query(
+            "SELECT * FROM timesheets WHERE org_id = ? AND employee_id = ? "
+            "AND work_date >= ? AND work_date <= ? ORDER BY work_date ASC, id ASC",
+            [org_id, emp_id, period_start, period_end],
+        )
+
+        # Classify approved/overridden vs unapproved
+        payable_timesheets = [
+            t for t in all_emp_timesheets
+            if t["status"] in ("APPROVED", "LOCKED") or t["id"] in override_ids
+        ]
+        unapproved_timesheets = [
+            t for t in all_emp_timesheets
+            if t["status"] not in ("APPROVED", "LOCKED") and t["id"] not in override_ids
+        ]
+
+        # Check for unapproved hours exception
+        if unapproved_timesheets:
+            unapp_hrs = sum(float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"]))) for t in unapproved_timesheets)
+            if unapp_hrs > 0:
+                exceptions.append({
+                    "type": "UNAPPROVED_HOURS",
+                    "employee_id": emp_id,
+                    "employee_name": emp["name"],
+                    "message": f"{emp['name']} has {unapp_hrs:.1f} submitted but unapproved hours.",
+                    "hours": unapp_hrs,
+                    "entry_ids": [t["id"] for t in unapproved_timesheets],
+                })
+
+        # Check for pending overtime exception
+        unapp_ot = sum(float(t["overtime_hours"]) for t in unapproved_timesheets if float(t["overtime_hours"]) > 0)
+        if unapp_ot > 0:
+            exceptions.append({
+                "type": "PENDING_OVERTIME",
+                "employee_id": emp_id,
+                "employee_name": emp["name"],
+                "message": f"{emp['name']} has {unapp_ot:.1f} overtime hours pending approval.",
+                "hours": unapp_ot,
+                "entry_ids": [t["id"] for t in unapproved_timesheets if float(t["overtime_hours"]) > 0],
+            })
+
+        # Check missing hours for salaried employees
+        payable_total_hours = sum(float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"]))) for t in payable_timesheets)
+        expected_period_hours = period_workdays * std_hours_day
+        if pay_type in ("monthly_salary", "monthly_with_lop"):
+            if payable_total_hours < expected_period_hours:
+                missing_h = round(expected_period_hours - payable_total_hours, 1)
+                exceptions.append({
+                    "type": "MISSING_TIMESHEET_HOURS",
+                    "employee_id": emp_id,
+                    "employee_name": emp["name"],
+                    "message": f"{emp['name']} has {missing_h:.1f} expected hours not accounted for.",
+                    "missing_hours": missing_h,
+                    "expected_hours": expected_period_hours,
+                    "logged_hours": payable_total_hours,
+                })
+
+        # Calculate Payable Units & Earnings based on pay_type
+        line_items: list[dict[str, Any]] = []
+        basic_pay = 0
+        ot_pay = 0
+        total_reg_hours = 0.0
+        total_ot_hours = 0.0
+
+        if pay_type == "hourly":
+            # Group payable timesheets by resolved rate / project
+            for t in payable_timesheets:
+                t_reg = float(t["regular_hours"])
+                t_ot = float(t["overtime_hours"])
+                total_reg_hours += t_reg
+                total_ot_hours += t_ot
+
+                # Resolve worker rate for this specific entry (tier 1: worker+project, tier 2: worker+site, etc.)
+                rate_res = await resolve_worker_rate(
+                    db, org_id, emp_id, project_id=t.get("project_id"), work_date=t["work_date"], pay_basis="hourly",
+                )
+                entry_rate_minor = rate_res["rate_minor"]
+                entry_rate_source = rate_res["source"]
+                entry_rate_rule = rate_res["rule"]
+
+                if t_reg > 0:
+                    reg_amount = int(round(t_reg * entry_rate_minor))
+                    basic_pay += reg_amount
+                    proj_label = f" (Project #{t['project_id']})" if t.get("project_id") else ""
+                    line_items.append({
+                        "category": "EARNING",
+                        "name": f"Regular Hourly Wages{proj_label}",
+                        "amount_minor": reg_amount,
+                        "unit": "HOURS",
+                        "quantity": t_reg,
+                        "base_rate_minor": entry_rate_minor,
+                        "multiplier": 1.0,
+                        "effective_rate_minor": entry_rate_minor,
+                        "rate_source": entry_rate_source,
+                        "rule_used": entry_rate_rule,
+                        "source_type": "timesheet",
+                        "source_ids": [t["id"]],
+                        "work_dates": [t["work_date"]],
+                        "reference_type": None,
+                        "reference_id": None,
+                    })
+
+                if t_ot > 0:
+                    ot_mult = float(comp.get("overtime_multiplier") or 1.5) if comp and comp.get("overtime_multiplier") else 1.5
+                    effective_ot_rate = int(round(entry_rate_minor * ot_mult))
+                    entry_ot_amount = int(round(t_ot * effective_ot_rate))
+                    ot_pay += entry_ot_amount
+                    line_items.append({
+                        "category": "EARNING",
+                        "name": f"Overtime Pay ({t_ot:.1f} hrs @ {ot_mult}x)",
+                        "amount_minor": entry_ot_amount,
+                        "unit": "HOURS",
+                        "quantity": t_ot,
+                        "base_rate_minor": entry_rate_minor,
+                        "multiplier": ot_mult,
+                        "effective_rate_minor": effective_ot_rate,
+                        "rate_source": entry_rate_source,
+                        "rule_used": f"Overtime {ot_mult}x Multiplier",
+                        "source_type": "timesheet",
+                        "source_ids": [t["id"]],
+                        "work_dates": [t["work_date"]],
+                        "reference_type": None,
+                        "reference_id": None,
+                    })
+
+        elif pay_type == "daily":
+            # Configurable daily qualification
+            daily_full_th = float(comp_meta.get("daily_full_threshold", 8.0))
+            daily_half_th = float(comp_meta.get("daily_half_threshold", 4.0))
+            daily_method = comp_meta.get("daily_method", "THRESHOLD").upper()
+
+            # Group hours by date
+            hours_by_date: dict[str, list[dict[str, Any]]] = {}
+            for t in payable_timesheets:
+                dt_str = t["work_date"]
+                hours_by_date.setdefault(dt_str, []).append(t)
+
+            total_days_earned = 0.0
+            for dt_str, day_entries in hours_by_date.items():
+                day_hours = sum(float(e["total_hours"] or (float(e["regular_hours"]) + float(e["overtime_hours"]))) for e in day_entries)
+                total_reg_hours += day_hours
+                if daily_method == "PROPORTIONAL":
+                    total_days_earned += round(day_hours / std_hours_day, 3)
+                else:
+                    if day_hours >= daily_full_th:
+                        total_days_earned += 1.0
+                    elif day_hours >= daily_half_th:
+                        total_days_earned += 0.5
+
+            rate_res = await resolve_worker_rate(db, org_id, emp_id, pay_basis="daily")
+            daily_rate = rate_res["rate_minor"]
+            basic_pay = int(round(total_days_earned * daily_rate))
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Daily Wages ({total_days_earned:.1f} days @ {daily_full_th}h full / {daily_half_th}h half)",
+                "amount_minor": basic_pay,
+                "unit": "DAYS",
+                "quantity": total_days_earned,
+                "base_rate_minor": daily_rate,
+                "multiplier": 1.0,
+                "effective_rate_minor": daily_rate,
+                "rate_source": rate_res["source"],
+                "rule_used": f"Daily Qualification ({daily_method})",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in payable_timesheets],
+                "work_dates": list(hours_by_date.keys()),
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+        elif pay_type == "shift":
+            # Paid per approved shift
+            shifts_by_type: dict[str, list[dict[str, Any]]] = {}
+            for t in payable_timesheets:
+                meta = json.loads(t["meta_json"]) if t.get("meta_json") else {}
+                st = meta.get("shift_type") or t.get("shift_type") or "STANDARD"
+                st = st.upper()
+                shifts_by_type.setdefault(st, []).append(t)
+                total_reg_hours += float(t["total_hours"] or 8.0)
+
+            shift_rates_cfg = comp_meta.get("shift_rates", {})
+            for st, st_entries in shifts_by_type.items():
+                s_count = len(st_entries)
+                if st in shift_rates_cfg:
+                    s_rate = int(shift_rates_cfg[st])
+                elif st == "NIGHT" and "night_rate_minor" in comp_meta:
+                    s_rate = int(comp_meta["night_rate_minor"])
+                else:
+                    s_rate = base_rate_minor
+                st_pay = s_count * s_rate
+                basic_pay += st_pay
+                line_items.append({
+                    "category": "EARNING",
+                    "name": f"{st.capitalize()} Shift Wages ({s_count} shifts)",
+                    "amount_minor": st_pay,
+                    "unit": "SHIFTS",
+                    "quantity": float(s_count),
+                    "base_rate_minor": s_rate,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": s_rate,
+                    "rate_source": "SHIFT_RATE",
+                    "rule_used": f"Shift Type {st}",
+                    "source_type": "timesheet",
+                    "source_ids": [t["id"] for t in st_entries],
+                    "work_dates": [t["work_date"] for t in st_entries],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
+        else:
+            # MONTHLY_SALARY or MONTHLY_WITH_LOP
+            basic_pay = base_rate_minor
+            line_items.append({
+                "category": "EARNING",
+                "name": "Basic Monthly Salary",
+                "amount_minor": basic_pay,
+                "unit": "FIXED",
+                "quantity": 1.0,
+                "base_rate_minor": basic_pay,
+                "multiplier": 1.0,
+                "effective_rate_minor": basic_pay,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Monthly Base Salary",
+                "source_type": "agreement",
+                "source_ids": [comp["id"]] if comp else [],
+                "work_dates": [],
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+            # Overtime for salaried employees (if approved)
+            emp_ot_hours = sum(float(t["overtime_hours"]) for t in payable_timesheets)
+            total_reg_hours = sum(float(t["regular_hours"]) for t in payable_timesheets)
+            total_ot_hours = emp_ot_hours
+            if emp_ot_hours > 0:
+                hourly_equiv = base_rate_minor / (float(period_workdays * std_hours_day) or 160.0)
+                if overtime_rate_minor > 0:
+                    ot_pay = int(round(emp_ot_hours * overtime_rate_minor))
+                    ot_eff_rate = overtime_rate_minor
+                    ot_mult = 1.0
+                else:
+                    ot_eff_rate = int(round(hourly_equiv * 1.5))
+                    ot_pay = int(round(emp_ot_hours * ot_eff_rate))
+                    ot_mult = 1.5
+                line_items.append({
+                    "category": "EARNING",
+                    "name": f"Overtime Pay ({emp_ot_hours:.1f} hrs)",
+                    "amount_minor": ot_pay,
+                    "unit": "HOURS",
+                    "quantity": emp_ot_hours,
+                    "base_rate_minor": overtime_rate_minor if overtime_rate_minor > 0 else int(round(hourly_equiv)),
+                    "multiplier": ot_mult,
+                    "effective_rate_minor": ot_eff_rate,
+                    "rate_source": "AGREEMENT" if overtime_rate_minor > 0 else "DEFAULT_RULE",
+                    "rule_used": "Overtime 1.5x Multiplier" if overtime_rate_minor == 0 else "Overtime Agreement Rate",
+                    "source_type": "timesheet",
+                    "source_ids": [t["id"] for t in payable_timesheets if float(t["overtime_hours"]) > 0],
+                    "work_dates": [t["work_date"] for t in payable_timesheets if float(t["overtime_hours"]) > 0],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
+        # Allowances from compensation components
+        allowances = 0
+        for c in components:
+            if c["component_type"] == "EARNING":
+                name_clean = (c.get("name") or "").strip().lower()
+                if name_clean in ("basic salary", "basic", "base salary", "basic pay"):
+                    continue
+                amt = int(c["amount_minor"])
+                allowances += amt
+                line_items.append({
+                    "category": "EARNING",
+                    "name": c["name"],
+                    "amount_minor": amt,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": amt,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": amt,
+                    "rate_source": "AGREEMENT_COMPONENT",
+                    "rule_used": "Compensation Component",
+                    "source_type": "component",
+                    "source_ids": [c["id"]],
+                    "work_dates": [],
+                    "reference_type": "component",
+                    "reference_id": c["id"],
+                })
+
+        gross = basic_pay + allowances + ot_pay
+
+        # Deductions
+        statutory = 0
+        for c in components:
+            if c["component_type"] == "DEDUCTION":
+                amt = int(c["amount_minor"])
+                statutory += amt
+                line_items.append({
+                    "category": "DEDUCTION",
+                    "name": c["name"],
+                    "amount_minor": amt,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": amt,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": amt,
+                    "rate_source": "AGREEMENT_COMPONENT",
+                    "rule_used": "Statutory Deduction",
+                    "source_type": "component",
+                    "source_ids": [c["id"]],
+                    "work_dates": [],
+                    "reference_type": "component",
+                    "reference_id": c["id"],
+                })
+
+        # Loss of Pay (LOP) for MONTHLY_WITH_LOP
+        lop_ded = 0
+        if pay_type == "monthly_with_lop":
+            unpaid_leaves = await db.query(
+                "SELECT * FROM employee_leaves WHERE org_id = ? AND employee_id = ? "
+                "AND status = 'APPROVED' AND leave_type = 'UNPAID' "
+                "AND start_date <= ? AND end_date >= ?",
+                [org_id, emp_id, period_end, period_start],
+            )
+            total_unpaid_days = 0.0
+            leave_source_ids = []
+            for lv in unpaid_leaves:
+                leave_source_ids.append(lv["id"])
+                l_start = max(datetime.strptime(lv["start_date"], "%Y-%m-%d").date(), datetime.strptime(period_start, "%Y-%m-%d").date())
+                l_end = min(datetime.strptime(lv["end_date"], "%Y-%m-%d").date(), datetime.strptime(period_end, "%Y-%m-%d").date())
+                diff_days = (l_end - l_start).days + 1
+                if diff_days > 0:
+                    total_unpaid_days += float(min(diff_days, lv["days_count"]))
+
+            if total_unpaid_days > 0:
+                lop_divisor = float(comp_meta.get("lop_divisor") or period_workdays or 30)
+                daily_deduction_rate = int(round(base_rate_minor / lop_divisor))
+                lop_ded = int(round(total_unpaid_days * daily_deduction_rate))
+                line_items.append({
+                    "category": "DEDUCTION",
+                    "name": f"Loss of Pay (LOP - {total_unpaid_days:.1f} days / Divisor: {int(lop_divisor)})",
+                    "amount_minor": lop_ded,
+                    "unit": "DAYS",
+                    "quantity": total_unpaid_days,
+                    "base_rate_minor": daily_deduction_rate,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": daily_deduction_rate,
+                    "rate_source": "AGREEMENT_LOP",
+                    "rule_used": f"Configurable LOP Divisor ({int(lop_divisor)})",
+                    "source_type": "leave",
+                    "source_ids": leave_source_ids,
+                    "work_dates": [],
+                    "reference_type": "leave",
+                    "reference_id": leave_source_ids[0] if leave_source_ids else None,
+                })
+
+        # Advance repayments
+        advances = await db.query(
+            "SELECT * FROM employee_advances WHERE org_id = ? AND employee_id = ? "
+            "AND status IN ('DISBURSED', 'PARTIALLY_REPAID') AND (amount_minor - repaid_amount_minor) > 0",
+            [org_id, emp_id],
+        )
+        adv_ded = 0
+        for adv in advances:
+            rem = int(adv["amount_minor"]) - int(adv["repaid_amount_minor"])
+            method = adv["recovery_method"]
+            if method == "NEXT_PAYROLL":
+                ded = rem
+            elif method == "INSTALLMENTS":
+                meta = json.loads(adv["meta_json"]) if adv["meta_json"] else {}
+                inst = max(1, int(meta.get("installments_count", 1)))
+                ded = min(rem, math.ceil(int(adv["amount_minor"]) / inst))
+            else:
+                ded = 0
+            if ded > 0:
+                adv_ded += ded
+                line_items.append({
+                    "category": "DEDUCTION",
+                    "name": f"Advance Repayment ({adv['advance_number']})",
+                    "amount_minor": ded,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": ded,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": ded,
+                    "rate_source": "ADVANCE_RECOVERY",
+                    "rule_used": f"Recovery Method {method}",
+                    "source_type": "advance",
+                    "source_ids": [adv["id"]],
+                    "work_dates": [],
+                    "reference_type": "advance",
+                    "reference_id": adv["id"],
+                })
+
+        # Loan EMI deductions
+        loans = await db.query(
+            "SELECT * FROM employee_loans WHERE org_id = ? AND employee_id = ? "
+            "AND status = 'ACTIVE' AND balance_minor > 0",
+            [org_id, emp_id],
+        )
+        loan_ded = 0
+        for loan in loans:
+            if not loan["disbursed_date"]:
+                continue
+            meta = json.loads(loan["meta_json"]) if loan["meta_json"] else {}
+            if meta.get("start_deduction_date") and meta["start_deduction_date"] > period_end:
+                continue
+            ded = min(int(loan["balance_minor"]), int(loan["monthly_installment_minor"]))
+            if ded > 0:
+                loan_ded += ded
+                line_items.append({
+                    "category": "DEDUCTION",
+                    "name": f"Loan Installment ({loan['loan_number']})",
+                    "amount_minor": ded,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": ded,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": ded,
+                    "rate_source": "LOAN_RECOVERY",
+                    "rule_used": "Loan Monthly Installment",
+                    "source_type": "loan",
+                    "source_ids": [loan["id"]],
+                    "work_dates": [],
+                    "reference_type": "loan",
+                    "reference_id": loan["id"],
+                })
+
+        tot_ded = min(gross, statutory + lop_ded + adv_ded + loan_ded)
+
+        # Reimbursements
+        claims = await db.query(
+            "SELECT * FROM employee_reimbursements WHERE org_id = ? AND employee_id = ? "
+            "AND status = 'APPROVED' AND payment_method = 'PAYROLL'",
+            [org_id, emp_id],
+        )
+        reim = 0
+        for claim in claims:
+            amt = int(claim["amount_minor"])
+            reim += amt
+            line_items.append({
+                "category": "REIMBURSEMENT",
+                "name": f"Reimbursement ({claim['claim_number']}): {claim['description']}",
+                "amount_minor": amt,
+                "unit": "FIXED",
+                "quantity": 1.0,
+                "base_rate_minor": amt,
+                "multiplier": 1.0,
+                "effective_rate_minor": amt,
+                "rate_source": "REIMBURSEMENT_CLAIM",
+                "rule_used": "Approved Expense Claim",
+                "source_type": "reimbursement",
+                "source_ids": [claim["id"]],
+                "work_dates": [],
+                "reference_type": "reimbursement",
+                "reference_id": claim["id"],
+            })
+
+        net = gross - tot_ded + reim
+
+        ps_num = f"PS-{run['run_number']}-{emp_id}"
+
+        uow.add(
+            "INSERT INTO payslips (org_id, payroll_run_id, employee_id, payslip_number, period_start, period_end, pay_date, currency, "
+            "basic_salary_minor, allowances_minor, overtime_pay_minor, gross_pay_minor, statutory_deductions_minor, "
+            "advance_deduction_minor, loan_deduction_minor, other_deductions_minor, total_deductions_minor, reimbursements_minor, "
+            "net_pay_minor, regular_hours, overtime_hours, status, line_items_json, notes, meta_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, '', '{}')",
+            [org_id, run_id, emp_id, ps_num, period_start, period_end, run["pay_date"], run["currency"],
+             basic_pay, allowances, ot_pay, gross, statutory, adv_ded, loan_ded, lop_ded, tot_ded, reim, net,
+             total_reg_hours, total_ot_hours, json.dumps(line_items)],
+        )
+
+        tot_gross += gross
+        tot_deductions += tot_ded
+        tot_reimbursements += reim
+        tot_net += net
+
+    # Update payroll_runs with meta_json containing exceptions and overrides
+    run_meta = json.loads(run["meta_json"]) if run.get("meta_json") else {}
+    run_meta["exceptions"] = exceptions
+    if overrides_list:
+        existing_overrides = run_meta.get("overrides", [])
+        existing_overrides.extend(overrides_list)
+        run_meta["overrides"] = existing_overrides
+
+    uow.add(
+        "UPDATE payroll_runs SET status = 'CALCULATED', total_gross_minor = ?, total_deductions_minor = ?, "
+        "total_reimbursements_minor = ?, total_net_minor = ?, employees_count = ?, meta_json = ?, updated_at = datetime('now') "
+        "WHERE id = ? AND org_id = ?",
+        [tot_gross, tot_deductions, tot_reimbursements, tot_net, len(employees), json.dumps(run_meta), run_id, org_id],
+    )
+    if override_ids:
+        uow.event("payroll.override_used", entity_type="payroll_runs", entity_id=run_id,
+                  payload={"user_id": user_id, "reason": override_reason, "affected_entry_ids": list(override_ids)})
+
+    uow.event("payroll.run_calculated", entity_type="payroll_runs", entity_id=run_id,
+              payload={"total_gross_minor": tot_gross, "total_net_minor": tot_net, "employees_count": len(employees),
+                       "exceptions_count": len(exceptions)})
+    await uow.commit()
+
+    row = await verify_child(db, org_id, "payroll_runs", run_id)
+    return _shape_payroll_run(row)
+
+
+async def approve_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    run = await verify_child(db, org_id, "payroll_runs", run_id)
+    if run["status"] != "CALCULATED":
+        raise HTTPException(status_code=400, detail=f"Cannot approve payroll run in status '{run['status']}'; must be 'CALCULATED'")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payroll_runs SET status = 'APPROVED', approved_by_user_id = ?, approved_date = datetime('now'), "
+        "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [user_id, run_id, org_id],
+    )
+    uow.add(
+        "UPDATE payslips SET status = 'APPROVED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        [run_id, org_id],
+    )
+    uow.event("payroll.run_approved", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
+    await uow.commit()
+
+    row = await verify_child(db, org_id, "payroll_runs", run_id)
+    return _shape_payroll_run(row)
+
+
+async def pay_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int,
+    payload: PayrollPayPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    run = await verify_child(db, org_id, "payroll_runs", run_id)
+    if run["status"] != "APPROVED":
+        raise HTTPException(status_code=400, detail=f"Cannot disburse/pay payroll run in status '{run['status']}'; must be 'APPROVED'")
+
+    paid_date = payload.paid_date or datetime.now().strftime("%Y-%m-%d")
+
+    payslips = await db.query("SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payroll_runs SET status = 'PAID', paid_date = ?, payment_reference = ?, notes = ?, "
+        "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [paid_date, payload.payment_reference, payload.notes, run_id, org_id],
+    )
+    uow.add(
+        "UPDATE payslips SET status = 'PAID', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        [run_id, org_id],
+    )
+
+    for ps in payslips:
+        emp_id = ps["employee_id"]
+        line_items = json.loads(ps["line_items_json"]) if ps["line_items_json"] else []
+
+        for item in line_items:
+            ref_type = item.get("reference_type")
+            ref_id = item.get("reference_id")
+            amt = int(item.get("amount_minor", 0))
+
+            if ref_type == "advance" and ref_id:
+                # Update advance
+                uow.add(
+                    "UPDATE employee_advances SET repaid_amount_minor = repaid_amount_minor + ?, "
+                    "status = CASE WHEN (repaid_amount_minor + ?) >= amount_minor THEN 'REPAID' ELSE 'PARTIALLY_REPAID' END, "
+                    "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                    [amt, amt, ref_id, org_id],
+                )
+                uow.add(
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
+                    "VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"Deducted in payroll {run['run_number']}"],
+                )
+            elif ref_type == "loan" and ref_id:
+                # Update loan
+                uow.add(
+                    "UPDATE employee_loans SET total_repaid_minor = total_repaid_minor + ?, "
+                    "balance_minor = MAX(0, balance_minor - ?), "
+                    "status = CASE WHEN (balance_minor - ?) <= 0 THEN 'PAID_OFF' ELSE 'ACTIVE' END, "
+                    "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                    [amt, amt, amt, ref_id, org_id],
+                )
+                uow.add(
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
+                    "VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"EMI deducted in payroll {run['run_number']}"],
+                )
+            elif ref_type == "reimbursement" and ref_id:
+                # Settle reimbursement
+                uow.add(
+                    "UPDATE employee_reimbursements SET status = 'PAID', paid_date = ?, "
+                    "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                    [paid_date, ref_id, org_id],
+                )
+                uow.add(
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
+                    "VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"Paid in payroll {run['run_number']}"],
+                )
+
+        # Net pay payout ledger entry
+        net_pay = int(ps["net_pay_minor"])
+        if net_pay > 0:
+            uow.add(
+                "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
+                "VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'DEBIT', 'payroll', ?, ?)",
+                [org_id, emp_id, paid_date, net_pay, ps["id"], f"Net salary payout for {run['title']}"],
+            )
+
+    uow.event("payroll.run_paid", entity_type="payroll_runs", entity_id=run_id,
+              payload={"paid_date": paid_date, "payment_reference": payload.payment_reference})
+    await uow.commit()
+
+    row = await verify_child(db, org_id, "payroll_runs", run_id)
+    return _shape_payroll_run(row)
+
+
+async def cancel_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    run = await verify_child(db, org_id, "payroll_runs", run_id)
+    if run["status"] == "PAID":
+        raise HTTPException(status_code=400, detail="Cannot cancel an already paid payroll run")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payroll_runs SET status = 'CANCELLED', updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [run_id, org_id],
+    )
+    uow.add(
+        "UPDATE payslips SET status = 'CANCELLED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        [run_id, org_id],
+    )
+    uow.event("payroll.run_cancelled", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
+    await uow.commit()
+
+    row = await verify_child(db, org_id, "payroll_runs", run_id)
+    return _shape_payroll_run(row)
+
+
+async def delete_payroll_run(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int,
+    user_id: int | None = None,
+) -> None:
+    run = await verify_child(db, org_id, "payroll_runs", run_id)
+    if run["status"] in ("APPROVED", "PAID"):
+        raise HTTPException(status_code=400, detail="Cannot delete an approved or paid payroll run; cancel it first if not paid")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add("DELETE FROM payslips WHERE payroll_run_id = ? AND org_id = ?", [run_id, org_id])
+    uow.add("DELETE FROM payroll_runs WHERE id = ? AND org_id = ?", [run_id, org_id])
+    uow.event("payroll.run_deleted", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
+    await uow.commit()
+
+
+def _shape_payslip(row: dict[str, Any]) -> dict[str, Any]:
+    d = dict(row)
+    if d.get("line_items_json"):
+        try:
+            d["line_items"] = json.loads(d["line_items_json"]) if isinstance(d["line_items_json"], str) else d["line_items_json"]
+        except Exception:
+            d["line_items"] = []
+    else:
+        d["line_items"] = []
+    return d
+
+
+async def list_payslips(
+    db: TursoPipelineClient,
+    org_id: int,
+    run_id: int | None = None,
+    employee_id: int | None = None,
+) -> list[dict[str, Any]]:
+    sql = (
+        "SELECT ps.*, e.name AS employee_name, e.employee_code, pr.title AS payroll_title "
+        "FROM payslips ps "
+        "JOIN employees e ON e.id = ps.employee_id "
+        "JOIN payroll_runs pr ON pr.id = ps.payroll_run_id "
+        "WHERE ps.org_id = ?"
+    )
+    params: list[Any] = [org_id]
+    if run_id is not None:
+        sql += " AND ps.payroll_run_id = ?"
+        params.append(run_id)
+    if employee_id is not None:
+        sql += " AND ps.employee_id = ?"
+        params.append(employee_id)
+    sql += " ORDER BY ps.period_end DESC, ps.id DESC"
+    rows = await db.query(sql, params)
+    return [_shape_payslip(r) for r in rows]
+
+
+async def get_payslip(
+    db: TursoPipelineClient,
+    org_id: int,
+    payslip_id: int,
+) -> dict[str, Any]:
+    row = await db.one(
+        "SELECT ps.*, e.name AS employee_name, e.employee_code, e.role AS employee_role, "
+        "e.department, pr.title AS payroll_title, pr.run_number "
+        "FROM payslips ps "
+        "JOIN employees e ON e.id = ps.employee_id "
+        "JOIN payroll_runs pr ON pr.id = ps.payroll_run_id "
+        "WHERE ps.id = ? AND ps.org_id = ?",
+        [payslip_id, org_id]
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+    return _shape_payslip(row)
+
+
+async def update_payslip(
+    db: TursoPipelineClient,
+    org_id: int,
+    payslip_id: int,
+    payload: PayslipUpdatePayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    ps = await verify_child(db, org_id, "payslips", payslip_id)
+    if ps["status"] in ("APPROVED", "PAID"):
+        raise HTTPException(status_code=400, detail="Cannot edit a payslip in an approved or paid payroll run")
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payslips SET notes = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [payload.notes, payslip_id, org_id],
+    )
+    uow.event("payslip.updated", entity_type="payslips", entity_id=payslip_id, payload={"payslip_number": ps["payslip_number"]})
+    await uow.commit()
+
+    return await get_payslip(db, org_id, payslip_id)
+
+

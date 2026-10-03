@@ -40,8 +40,26 @@ jobs:
           name: flutter-web-build
           path: build/web
 
-  deploy:
-    name: Deploy Docker Containers to Oracle VM
+  deploy-cloudflare:
+    name: Deploy Frontend to Cloudflare Pages
+    needs: build-flutter
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Web Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flutter-web-build
+          path: build/web
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy build/web --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=main
+
+  deploy-vm:
+    name: Deploy Backend & Services to Oracle VM
     needs: build-flutter
     runs-on: ubuntu-latest
 

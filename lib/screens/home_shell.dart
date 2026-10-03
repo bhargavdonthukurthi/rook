@@ -14,10 +14,12 @@ import 'invoice_list_screen.dart';
 import 'letters_screen.dart';
 import 'quote_list_screen.dart';
 import 'quote_screen.dart';
+import 'payroll_screen.dart';
 import 'payments_screen.dart';
 import 'projects_screen.dart';
 import 'settings/settings_screen.dart';
 import 'team_screen.dart';
+import 'timesheets_screen.dart';
 
 class HomeShellController extends InheritedWidget {
   final int index;
@@ -71,6 +73,8 @@ class _HomeShellState extends State<HomeShell> {
     const _NavItem('invoices', 'Invoices', LucideIcons.receipt, InvoiceListScreen()),
     const _NavItem('payments', 'Payments Received', LucideIcons.wallet, PaymentsScreen()),
     const _NavItem('employees', 'Employees', LucideIcons.contact, EmployeesScreen()),
+    const _NavItem('timesheets', 'Timesheets', LucideIcons.clock, TimesheetsScreen()),
+    const _NavItem('payroll', 'Payroll', LucideIcons.banknote, PayrollScreen()),
     const _NavItem('team', 'Team & Accounts', LucideIcons.users, TeamScreen()),
     const _NavItem('letters', 'Letters', LucideIcons.fileText, LettersScreen()),
     const _NavItem('doc_stamper', 'Doc Stamper', LucideIcons.stamp, DocStamperScreen()),
@@ -80,7 +84,18 @@ class _HomeShellState extends State<HomeShell> {
   /// nav doesn't flash empty before the real list loads -- matches the
   /// migration's own backfill default for existing orgs.
   List<String> _enabledModuleIds = _allItems.map((i) => i.moduleId).toList();
-  List<_NavItem> get _items => _allItems.where((i) => _enabledModuleIds.contains(i.moduleId)).toList();
+  List<_NavItem> get _items => _allItems.where((i) {
+    if (i.moduleId == 'timesheets') {
+      return _enabledModuleIds.contains('timesheets') ||
+          _enabledModuleIds.contains('employees') ||
+          _enabledModuleIds.contains('projects');
+    }
+    if (i.moduleId == 'payroll') {
+      return _enabledModuleIds.contains('payroll') ||
+          _enabledModuleIds.contains('employees');
+    }
+    return _enabledModuleIds.contains(i.moduleId);
+  }).toList();
 
   int? _lastOrgId;
 
