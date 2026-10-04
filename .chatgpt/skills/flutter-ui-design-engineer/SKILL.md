@@ -46,10 +46,46 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
 
 Register the extension on `ThemeData.extensions`, and read it via `Theme.of(context).extension<AppSemanticColors>()` — never reach for a raw `Color(0xFF...)` literal inside a widget's `build()` method.
 
-<!--
-TODO (content not yet supplied): the skill description also promises coverage of
-Material 3 / Cupertino styling, responsive layouts (LayoutBuilder, MediaQuery),
-and animations/micro-interactions. Only the design-token section above was
-provided so far — add worked examples for those areas before relying on this
-skill to cover them.
--->
+
+## 2. Responsive Layouts & Breakpoints
+Always design fluidly, switching widget structures based on screen constraints:
+```dart
+class ResponsiveLayout extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth > 800) {
+          // Desktop / Tablet layout
+          return Row(children: [ SidebarWidget(), Expanded(child: MainContentWidget()) ]);
+        } else {
+          // Mobile layout
+          return Column(children: [ MainContentWidget() ]);
+        }
+      },
+    );
+  }
+}
+```
+
+## 3. Micro-Interactions & Animations
+Use implicit animation widgets or `flutter_animate` for smooth transitions that don't block the UI thread:
+```dart
+AnimatedContainer(
+  duration: const Duration(milliseconds: 250),
+  curve: Curves.easeOutCubic,
+  width: isExpanded ? 200 : 50,
+  child: Icon(Icons.arrow_forward),
+);
+```
+
+## 4. Material 3 Typography & Styling
+Use standard Material 3 semantics instead of hardcoded font styling:
+```dart
+Text(
+  'Dashboard',
+  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+    fontWeight: FontWeight.bold,
+  ),
+);
+```

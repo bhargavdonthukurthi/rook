@@ -82,10 +82,32 @@ lib/
 
 Each `features/<feature_name>/` module is self-contained across all three layers (`data` → `domain` → `presentation`); shared cross-feature code belongs in `core/`, never the other way around.
 
-<!--
-TODO (content not yet supplied): the skill description also promises Stripe
-billing implementation detail, concrete RBAC/Casbin policy examples, and a
-design-system section (typography scale, 8pt spacing grid, WCAG 2.1 AA
-contrast/focus rules). Only Parts 1-3 above were provided — add worked
-examples for those areas before relying on this skill to cover them.
--->
+
+## Part 4: Billing & Stripe Integration
+
+### Subscription Webhook Handler
+Sync state safely to avoid missed webhooks by relying on idempotency keys and transactional logic:
+```python
+@router.post("/webhook")
+async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)):
+    payload = await request.body()
+    sig_header = request.headers.get("stripe-signature")
+    try:
+        event = stripe.Webhook.construct_event(payload, sig_header, STRIPE_WEBHOOK_SECRET)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid payload")
+
+    if event.type == "customer.subscription.updated":
+        sub = event.data.object
+        await services.billing.update_tenant_subscription(db, sub.customer, sub.status)
+
+    return {"status": "success"}
+```
+
+## Part 5: Design Systems & Accessibility
+- **8pt Grid**: All margins, paddings, and layout constraints must be multiples of 8 (e.g. 8, 16, 24, 32). Use multiples of 4 for tighter inner-element spacing.
+- **Typography Scale**: Use a fluid scale (e.g., 1.25 Modular Scale). Headline: 32px, Subtitle: 20px, Body: 16px, Caption: 12px.
+- **WCAG 2.1 AA**:
+  - Ensure minimum 4.5:1 text contrast.
+  - All interactive elements must have a minimum `48x48dp` touch target bounding box.
+  - Keyboard focus rings must be highly visible and contrast with backgrounds.

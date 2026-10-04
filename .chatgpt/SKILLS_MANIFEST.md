@@ -523,13 +523,6 @@ lib/
 
 A repository implementation in `data/repositories/` always returns the `domain/entities/` type, mapping away any DTO/JSON model — the `domain` layer must never import from `data`.
 
-<!--
-TODO (content not yet supplied): the skill description also promises concrete
-Bloc/Riverpod state-notifier patterns, Dio client/interceptor code, and
-offline-caching (Isar/Hive) recipes. Only the layer definitions and directory
-structure above were provided — add worked examples before relying on this
-skill to cover those areas.
--->
 
 ---
 
@@ -585,13 +578,6 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
 
 Register the extension on `ThemeData.extensions`, and read it via `Theme.of(context).extension<AppSemanticColors>()` — never reach for a raw `Color(0xFF...)` literal inside a widget's `build()` method.
 
-<!--
-TODO (content not yet supplied): the skill description also promises coverage of
-Material 3 / Cupertino styling, responsive layouts (LayoutBuilder, MediaQuery),
-and animations/micro-interactions. Only the design-token section above was
-provided so far — add worked examples for those areas before relying on this
-skill to cover them.
--->
 
 ---
 
@@ -804,13 +790,6 @@ lib/
 
 Each `features/<feature_name>/` module is self-contained across all three layers (`data` → `domain` → `presentation`); shared cross-feature code belongs in `core/`, never the other way around.
 
-<!--
-TODO (content not yet supplied): the skill description also promises Stripe
-billing implementation detail, concrete RBAC/Casbin policy examples, and a
-design-system section (typography scale, 8pt spacing grid, WCAG 2.1 AA
-contrast/focus rules). Only Parts 1-3 above were provided — add worked
-examples for those areas before relying on this skill to cover them.
--->
 
 ---
 
@@ -960,13 +939,6 @@ app/
 
 Every endpoint depends on a tenant-scoping dependency from `api/deps.py` before touching `models/` — never filter by `tenant_id` ad hoc inside a route handler.
 
-<!--
-TODO (content not yet supplied): the skill description also promises concrete
-async SQLAlchemy session/query patterns, Pydantic v2 schema examples,
-multi-tenant middleware code, and JWT/OAuth2 flow implementation. Only the
-core principles and directory convention above were provided — add worked
-examples before relying on this skill to cover those areas.
--->
 
 ---
 

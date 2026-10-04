@@ -31,10 +31,51 @@ app/
 
 Every endpoint depends on a tenant-scoping dependency from `api/deps.py` before touching `models/` — never filter by `tenant_id` ad hoc inside a route handler.
 
-<!--
-TODO (content not yet supplied): the skill description also promises concrete
-async SQLAlchemy session/query patterns, Pydantic v2 schema examples,
-multi-tenant middleware code, and JWT/OAuth2 flow implementation. Only the
-core principles and directory convention above were provided — add worked
-examples before relying on this skill to cover those areas.
--->
+
+## Database Async Queries (SQLAlchemy Example)
+```python
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+async def get_invoice(db: AsyncSession, invoice_id: int, tenant_id: int) -> Invoice | None:
+    query = select(Invoice).where(Invoice.id == invoice_id, Invoice.tenant_id == tenant_id)
+    result = await db.execute(query)
+    return result.scalars().first()
+```
+
+## Pydantic v2 Schemas
+```python
+from pydantic import BaseModel, Field, ConfigDict
+
+class InvoiceCreate(BaseModel):
+    client_id: int
+    amount: float = Field(gt=0)
+    notes: str = ""
+
+class InvoiceResponse(InvoiceCreate):
+    id: int
+    status: str
+
+    model_config = ConfigDict(from_attributes=True)
+```
+
+## Multi-Tenant Dependency & JWT Auth
+```python
+from fastapi import Depends, HTTPException, Security
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import jwt
+
+security = HTTPBearer()
+
+async def get_current_user_and_tenant(credentials: HTTPAuthorizationCredentials = Security(security)):
+    token = credentials.credentials
+    try:
+        payload = jwt.decode(token, "SECRET_KEY", algorithms=["HS256"])
+        return {"user_id": payload.get("sub"), "tenant_id": payload.get("tenant_id")}
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid auth credentials")
+
+async def get_db_session(ctx: dict = Depends(get_current_user_and_tenant)):
+    # Example logic returning a session scoped or verified for ctx['tenant_id']
+    pass
+```

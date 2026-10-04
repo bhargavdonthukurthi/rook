@@ -36,10 +36,61 @@ lib/
 
 A repository implementation in `data/repositories/` always returns the `domain/entities/` type, mapping away any DTO/JSON model — the `domain` layer must never import from `data`.
 
-<!--
-TODO (content not yet supplied): the skill description also promises concrete
-Bloc/Riverpod state-notifier patterns, Dio client/interceptor code, and
-offline-caching (Isar/Hive) recipes. Only the layer definitions and directory
-structure above were provided — add worked examples before relying on this
-skill to cover those areas.
--->
+
+## State Management (Riverpod Example)
+```dart
+final invoiceProvider = StateNotifierProvider<InvoiceNotifier, AsyncValue<List<Invoice>>>((ref) {
+  return InvoiceNotifier(ref.watch(invoiceRepositoryProvider));
+});
+
+class InvoiceNotifier extends StateNotifier<AsyncValue<List<Invoice>>> {
+  final InvoiceRepository _repository;
+  InvoiceNotifier(this._repository) : super(const AsyncValue.loading());
+
+  Future<void> fetchInvoices() async {
+    try {
+      final result = await _repository.getInvoices();
+      state = AsyncValue.data(result);
+    } catch (e, stack) {
+      state = AsyncValue.error(e, stack);
+    }
+  }
+}
+```
+
+## Network Client & Interceptors (Dio Example)
+```dart
+final dioProvider = Provider<Dio>((ref) {
+  final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'));
+  dio.interceptors.add(InterceptorsWrapper(
+    onRequest: (options, handler) async {
+      final token = await ref.read(secureStorageProvider).read(key: 'jwt');
+      options.headers['Authorization'] = 'Bearer $token';
+      return handler.next(options);
+    },
+    onError: (DioException e, handler) async {
+      if (e.response?.statusCode == 401) {
+        // Trigger token refresh logic
+      }
+      return handler.next(e);
+    }
+  ));
+  return dio;
+});
+```
+
+## Offline Caching (Isar Example)
+```dart
+@Collection()
+class LocalInvoice {
+  Id id = Isar.autoIncrement;
+  late String reference;
+  late double totalAmount;
+
+  // Mapping from Domain Entity
+  LocalInvoice.fromEntity(Invoice entity) {
+    reference = entity.reference;
+    totalAmount = entity.total;
+  }
+}
+```
