@@ -35,7 +35,6 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   int? _selectedEmployeeId;
   int? _selectedProjectId;
   String _selectedStatus = 'ALL';
-  int _selectedDayIndex = 0; // 0 = Mon, 6 = Sun
 
   bool _loading = true;
   String? _error;
@@ -51,7 +50,6 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
     final mon = now.subtract(Duration(days: now.weekday - 1));
     _weekStart = DateTime(mon.year, mon.month, mon.day);
     _weekEnd = _weekStart.add(const Duration(days: 6));
-    _selectedDayIndex = (now.weekday - 1).clamp(0, 6);
 
     _loadData();
   }
@@ -70,7 +68,6 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
     setState(() {
       _weekStart = DateTime(mon.year, mon.month, mon.day);
       _weekEnd = _weekStart.add(const Duration(days: 6));
-      _selectedDayIndex = (now.weekday - 1).clamp(0, 6);
     });
     _loadData();
   }
@@ -120,51 +117,115 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
     }
   }
 
-  Future<void> _openEntryDialog({TimesheetEntry? existing, DateTime? defaultDate}) async {
-    final res = await showResponsiveDialog<TimesheetEntry>(
+  List<_WeeklyWorkerRow> get _weeklyRows {
+    final Map<String, List<TimesheetEntry>> grouped = {};
+    for (final e in _entries) {
+      final key = '${e.employeeId}_${e.projectId ?? -1}';
+      grouped.putIfAbsent(key, () => []).add(e);
+    }
+
+    final rows = grouped.values.map((list) {
+      final first = list.first;
+      String empName = first.employeeName;
+      String empCode = first.employeeCode;
+      String wType = first.workerType;
+      if (empName.isEmpty) {
+        final match = _employees.where((emp) => emp.id == first.employeeId);
+        if (match.isNotEmpty) {
+          empName = match.first.name;
+          empCode = match.first.employeeCode;
+          wType = match.first.workerType;
+        } else {
+          empName = 'Worker #${first.employeeId}';
+        }
+      }
+
+      String projName = first.projectName;
+      if (projName.isEmpty) {
+        if (first.projectId != null) {
+          final match = _projects.where((p) => p.id == first.projectId);
+          projName = match.isNotEmpty ? match.first.name : 'Project #${first.projectId}';
+        } else {
+          projName = 'General / Overhead';
+        }
+      }
+
+      return _WeeklyWorkerRow(
+        employeeId: first.employeeId,
+        employeeName: empName,
+        employeeCode: empCode,
+        workerType: wType,
+        projectId: first.projectId,
+        projectName: projName,
+        entries: list,
+      );
+    }).toList();
+
+    rows.sort((a, b) {
+      final comp = a.employeeName.toLowerCase().compareTo(b.employeeName.toLowerCase());
+      if (comp != 0) return comp;
+      return a.projectName.toLowerCase().compareTo(b.projectName.toLowerCase());
+    });
+
+    return rows;
+  }
+
+  Future<void> _openWeeklyDialog({
+    int? employeeId,
+    int? projectId,
+  }) async {
+    final empId = employeeId ?? _selectedEmployeeId ?? (_employees.isNotEmpty ? _employees.first.id : null);
+
+    // Gathers ALL entries for this employee across all projects in the selected week
+    final workerEntries = empId != null
+        ? _entries.where((e) => e.employeeId == empId).toList()
+        : <TimesheetEntry>[];
+
+    final saved = await showWeeklyTimesheetDialog<bool>(
       context,
-      (_) => _TimesheetDialog(
-        existing: existing,
-        defaultDate: defaultDate ?? _weekStart.add(Duration(days: _selectedDayIndex)),
+      (_) => _WeeklyTimesheetDialog(
+        weekStart: _weekStart,
         employees: _employees,
         projects: _projects,
-        defaultEmployeeId: _selectedEmployeeId,
-        defaultProjectId: _selectedProjectId,
+        defaultEmployeeId: empId,
+        defaultProjectId: projectId ?? _selectedProjectId,
+        existingEntries: workerEntries,
       ),
     );
 
-    if (res != null) {
-      try {
-        await Database.saveTimesheet(res);
-        await _loadData();
-        if (mounted) showSnack(context, existing != null ? 'Timesheet updated' : 'Timesheet entry logged');
-      } catch (e) {
-        if (mounted) showSnack(context, 'Error saving timesheet: $e');
+    if (saved == true) {
+      await _loadData();
+      if (mounted) {
+        showSnack(context, 'Weekly timesheet saved');
       }
     }
   }
 
-  Future<void> _deleteEntry(TimesheetEntry entry) async {
+  Future<void> _deleteWeeklyRow(_WeeklyWorkerRow row) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Delete timesheet entry?'),
-        content: Text('Delete shift on ${entry.workDate} (${entry.totalHours} hrs)?'),
+        title: const Text('Delete weekly timesheet?'),
+        content: Text(
+          'Delete all ${row.entries.length} logged shifts for ${row.employeeName} on ${row.projectName} (${row.totalHours.toStringAsFixed(1)} hrs)?',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.danger),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            child: const Text('Delete All'),
           ),
         ],
       ),
     );
-    if (ok == true && entry.id != null) {
+
+    if (ok == true) {
       try {
-        await Database.deleteTimesheet(entry.id!);
+        final idsToDelete = row.entries.where((e) => e.id != null).map((e) => e.id!).toList();
+        await Future.wait(idsToDelete.map((id) => Database.deleteTimesheet(id)));
         await _loadData();
-        if (mounted) showSnack(context, 'Entry deleted');
+        if (mounted) showSnack(context, 'Weekly entries deleted');
       } catch (e) {
         if (mounted) showSnack(context, 'Delete failed: $e');
       }
@@ -301,7 +362,7 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.text),
                   ),
                   Text(
-                    'Track work shifts, overtime, billable project time, and labor costs.',
+                    'Track weekly work hours across projects, overtime, and labor costs.',
                     style: TextStyle(fontSize: 12, color: AppTheme.muted),
                   ),
                 ],
@@ -309,9 +370,9 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
             ],
           ),
           ElevatedButton.icon(
-            onPressed: () => _openEntryDialog(),
+            onPressed: () => _openWeeklyDialog(),
             icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Log Time'),
+            label: const Text('Log Week Timesheet'),
           ),
         ],
       ),
@@ -356,7 +417,7 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
               ),
               TextButton(
                 onPressed: _jumpToCurrentWeek,
-                child: const Text('Today', style: TextStyle(fontSize: 12.5)),
+                child: const Text('Current Week', style: TextStyle(fontSize: 12.5)),
               ),
             ],
           ),
@@ -519,79 +580,57 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
     );
   }
 
-  // --- Desktop Multi-Pane View ---
+  // --- Desktop Weekly Matrix Layout ---
   Widget _buildDesktopLayout() {
-    return Column(
-      children: [
-        // 7-day Weekly Grid Header / Table
-        _buildWeeklyMatrix(),
-        const Divider(height: 1),
+    final rows = _weeklyRows;
 
-        // Shift Details List Below
-        Expanded(
-          child: _entries.isEmpty
-              ? _buildEmptyState()
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  itemCount: _entries.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) => _buildEntryCard(_entries[i]),
-                ),
-        ),
-      ],
-    );
-  }
+    if (rows.isEmpty) {
+      return _buildEmptyState();
+    }
 
-  // --- Mobile Day-By-Day View ---
-  Widget _buildMobileLayout() {
+    final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     final days = List.generate(7, (i) => _weekStart.add(Duration(days: i)));
-    final dayFormat = DateFormat('E');
-    final dateFormat = DateFormat('d');
-
-    final selectedDayStr = days[_selectedDayIndex].toIso8601String().substring(0, 10);
-    final dayEntries = _entries.where((e) => e.workDate == selectedDayStr).toList();
 
     return Column(
       children: [
-        // Horizontal Day Selector
+        // Daily company load banner
         Container(
           color: AppTheme.surface,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               for (int i = 0; i < 7; i++) ...[
-                InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => setState(() => _selectedDayIndex = i),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: _selectedDayIndex == i ? AppTheme.accent.withValues(alpha: 0.12) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: _selectedDayIndex == i ? AppTheme.accent : Colors.transparent,
+                Expanded(
+                  child: Builder(builder: (context) {
+                    final dStr = days[i].toIso8601String().substring(0, 10);
+                    final dayItems = _entries.where((e) => e.workDate == dStr).toList();
+                    final totalH = dayItems.fold<double>(0, (sum, e) => sum + e.totalHours);
+
+                    return Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: totalH > 0 ? AppTheme.subtle : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: totalH > 0 ? AppTheme.border : Colors.transparent),
                       ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(dayFormat.format(days[i]),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('${dayNames[i]} ${days[i].day}',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.muted)),
+                          Text(
+                            totalH > 0 ? '${totalH.toStringAsFixed(1)}h' : '—',
                             style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: _selectedDayIndex == i ? AppTheme.accent : AppTheme.muted,
-                            )),
-                        const SizedBox(height: 4),
-                        Text(dateFormat.format(days[i]),
-                            style: TextStyle(
-                              fontSize: 14,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.bold,
-                              color: _selectedDayIndex == i ? AppTheme.accent : AppTheme.text,
-                            )),
-                      ],
-                    ),
-                  ),
+                              color: totalH > 0 ? AppTheme.accent : AppTheme.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
                 ),
               ],
             ],
@@ -599,89 +638,437 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
         ),
         const Divider(height: 1),
 
-        Expanded(
-          child: dayEntries.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(LucideIcons.calendarOff, size: 36, color: AppTheme.muted),
-                      const SizedBox(height: 10),
-                      Text('No shifts logged for this day', style: TextStyle(color: AppTheme.muted)),
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: () => _openEntryDialog(defaultDate: days[_selectedDayIndex]),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Log Shift'),
-                      ),
-                    ],
+        // Table Header
+        Container(
+          color: AppTheme.subtle,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          child: Row(
+            children: [
+              const Expanded(
+                flex: 4,
+                child: Text('WORKER & PROJECT',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+              ),
+              for (int i = 0; i < 7; i++)
+                Expanded(
+                  flex: 1,
+                  child: Center(
+                    child: Text(
+                      '${dayNames[i]} ${days[i].day}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey),
+                    ),
                   ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: dayEntries.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) => _buildEntryCard(dayEntries[i]),
                 ),
+              const Expanded(
+                flex: 1,
+                child: Center(
+                  child: Text('TOTAL',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                ),
+              ),
+              const Expanded(
+                flex: 2,
+                child: Center(
+                  child: Text('STATUS',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                ),
+              ),
+              const SizedBox(
+                width: 70,
+                child: Center(
+                  child: Text('ACTIONS',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+
+        // Weekly Matrix Rows
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            itemCount: rows.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 6),
+            itemBuilder: (_, i) => _buildDesktopWeeklyRow(rows[i], days),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildWeeklyMatrix() {
-    final days = List.generate(7, (i) => _weekStart.add(Duration(days: i)));
-    final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  Widget _buildDesktopWeeklyRow(_WeeklyWorkerRow row, List<DateTime> days) {
+    final statusColor = _statusColor(row.status);
+    final isEditable = row.status == 'DRAFT' || row.status == 'REJECTED' || Session.canManage;
 
     return Container(
-      color: AppTheme.surface,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
       child: Row(
         children: [
-          for (int i = 0; i < 7; i++) ...[
-            Expanded(
-              child: Builder(builder: (context) {
-                final dStr = days[i].toIso8601String().substring(0, 10);
-                final dayItems = _entries.where((e) => e.workDate == dStr).toList();
-                final totalH = dayItems.fold<double>(0, (sum, e) => sum + e.totalHours);
-                final otH = dayItems.fold<double>(0, (sum, e) => sum + e.overtimeHours);
-
-                return Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: totalH > 0 ? AppTheme.subtle : Colors.transparent,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: totalH > 0 ? AppTheme.border : Colors.transparent),
+          // Worker & Project
+          Expanded(
+            flex: 4,
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 16,
+                  backgroundColor: AppTheme.accent.withValues(alpha: 0.12),
+                  child: Text(
+                    row.employeeName.isNotEmpty ? row.employeeName[0].toUpperCase() : 'W',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.accent),
                   ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('${dayNames[i]} ${days[i].day}',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.text)),
-                          if (totalH > 0)
-                            Text('${totalH.toStringAsFixed(1)}h',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: otH > 0 ? const Color(0xFFD97706) : AppTheme.accent,
-                                )),
+                          Flexible(
+                            child: Text(
+                              row.employeeName,
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (row.workerType == 'subcontractor') ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: const Color(0xFFFDE68A)),
+                              ),
+                              child: const Text('SUB',
+                                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF92400E))),
+                            ),
+                          ],
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        dayItems.isEmpty ? '—' : '${dayItems.length} shift${dayItems.length > 1 ? 's' : ''}',
-                        style: TextStyle(fontSize: 10.5, color: AppTheme.muted),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(LucideIcons.folder, size: 11, color: AppTheme.muted),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              row.projectName,
+                              style: TextStyle(fontSize: 11, color: AppTheme.muted),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
+                ),
+              ],
+            ),
+          ),
+
+          // 7 Day Cells
+          for (int i = 0; i < 7; i++) ...[
+            Expanded(
+              flex: 1,
+              child: Builder(builder: (context) {
+                final dStr = days[i].toIso8601String().substring(0, 10);
+                final hours = row.hoursForDate(dStr);
+                final entry = row.entryForDate(dStr);
+                final hasOt = entry != null && entry.overtimeHours > 0;
+
+                return Center(
+                  child: hours > 0
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: hasOt ? const Color(0xFFFEF3C7) : AppTheme.subtle,
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: hasOt ? const Color(0xFFFDE68A) : AppTheme.border),
+                          ),
+                          child: Text(
+                            '${hours.toStringAsFixed(1)}h',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: hasOt ? const Color(0xFF92400E) : AppTheme.text,
+                            ),
+                          ),
+                        )
+                      : Text('—', style: TextStyle(fontSize: 12, color: AppTheme.muted)),
                 );
               }),
             ),
           ],
+
+          // Total Hours
+          Expanded(
+            flex: 1,
+            child: Center(
+              child: Text(
+                '${row.totalHours.toStringAsFixed(1)}h',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.accent),
+              ),
+            ),
+          ),
+
+          // Status Badge
+          Expanded(
+            flex: 2,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  row.status,
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
+                ),
+              ),
+            ),
+          ),
+
+          // Action Menu
+          SizedBox(
+            width: 70,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (isEditable)
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 17),
+                    tooltip: 'Edit worker week (multi-project)',
+                    onPressed: () => _openWeeklyDialog(
+                      employeeId: row.employeeId,
+                      projectId: row.projectId,
+                    ),
+                  ),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert, size: 18),
+                  onSelected: (val) {
+                    final ids = row.entries.where((e) => e.id != null).map((e) => e.id!).toList();
+                    if (val == 'edit') {
+                      _openWeeklyDialog(
+                        employeeId: row.employeeId,
+                        projectId: row.projectId,
+                      );
+                    } else if (val == 'submit') {
+                      _updateStatus(ids, 'SUBMITTED');
+                    } else if (val == 'approve') {
+                      _updateStatus(ids, 'APPROVED');
+                    } else if (val == 'reject') {
+                      _promptReject(ids);
+                    } else if (val == 'delete') {
+                      _deleteWeeklyRow(row);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (isEditable)
+                      const PopupMenuItem(
+                        value: 'edit',
+                        child: Row(children: [Icon(Icons.edit_outlined, size: 16), SizedBox(width: 8), Text('Edit Week')]),
+                      ),
+                    if (row.status == 'DRAFT' || row.status == 'REJECTED')
+                      const PopupMenuItem(
+                        value: 'submit',
+                        child: Row(children: [Icon(Icons.send_outlined, size: 16), SizedBox(width: 8), Text('Submit Week')]),
+                      ),
+                    if (Session.canManage && row.status == 'SUBMITTED') ...[
+                      const PopupMenuItem(
+                        value: 'approve',
+                        child: Row(children: [Icon(Icons.check_circle_outline, size: 16, color: Colors.green), SizedBox(width: 8), Text('Approve Week')]),
+                      ),
+                      const PopupMenuItem(
+                        value: 'reject',
+                        child: Row(children: [Icon(Icons.cancel_outlined, size: 16, color: Colors.red), SizedBox(width: 8), Text('Reject Week')]),
+                      ),
+                    ],
+                    if (row.status != 'LOCKED')
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Row(children: [Icon(Icons.delete_outline, size: 16, color: Colors.red), SizedBox(width: 8), Text('Delete Week')]),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  // --- Mobile Weekly Cards Layout ---
+  Widget _buildMobileLayout() {
+    final rows = _weeklyRows;
+
+    if (rows.isEmpty) {
+      return _buildEmptyState();
+    }
+
+    final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final days = List.generate(7, (i) => _weekStart.add(Duration(days: i)));
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: rows.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (_, i) => _buildMobileWeeklyCard(rows[i], days, dayNames),
+    );
+  }
+
+  Widget _buildMobileWeeklyCard(_WeeklyWorkerRow row, List<DateTime> days, List<String> dayNames) {
+    final statusColor = _statusColor(row.status);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => _openWeeklyDialog(
+        employeeId: row.employeeId,
+        projectId: row.projectId,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Top Row: Worker, Status & Total
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 14,
+                        backgroundColor: AppTheme.accent.withValues(alpha: 0.12),
+                        child: Text(
+                          row.employeeName.isNotEmpty ? row.employeeName[0].toUpperCase() : 'W',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          row.employeeName,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (row.workerType == 'subcontractor') ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: const Color(0xFFFDE68A)),
+                          ),
+                          child: const Text('SUB',
+                              style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF92400E))),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    row.status,
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+
+            // Project subline
+            Row(
+              children: [
+                Icon(LucideIcons.folder, size: 12, color: AppTheme.muted),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    row.projectName,
+                    style: TextStyle(fontSize: 12, color: AppTheme.muted),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  '${row.totalHours.toStringAsFixed(1)} hrs',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Divider(height: 1),
+            const SizedBox(height: 8),
+
+            // 7-day pill strip
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (int i = 0; i < 7; i++) ...[
+                  Builder(builder: (context) {
+                    final dStr = days[i].toIso8601String().substring(0, 10);
+                    final hours = row.hoursForDate(dStr);
+                    final entry = row.entryForDate(dStr);
+                    final hasOt = entry != null && entry.overtimeHours > 0;
+
+                    return Column(
+                      children: [
+                        Text(
+                          dayNames[i],
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.muted),
+                        ),
+                        const SizedBox(height: 2),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: hours > 0
+                                ? (hasOt ? const Color(0xFFFEF3C7) : AppTheme.subtle)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            hours > 0 ? '${hours.toStringAsFixed(0)}h' : '—',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: hours > 0
+                                  ? (hasOt ? const Color(0xFF92400E) : AppTheme.text)
+                                  : AppTheme.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -696,195 +1083,13 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
           Text('No timesheet entries found for this week',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.text)),
           const SizedBox(height: 6),
-          Text('Click "Log Time" to add labor shifts against projects.',
+          Text('Click "Log Week Timesheet" to enter weekly hours across projects.',
               style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
           const SizedBox(height: 16),
           ElevatedButton.icon(
-            onPressed: () => _openEntryDialog(),
+            onPressed: () => _openWeeklyDialog(),
             icon: const Icon(Icons.add, size: 16),
-            label: const Text('Log First Shift'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEntryCard(TimesheetEntry entry) {
-    final statusColor = _statusColor(entry.status);
-    final isEditable = entry.status == 'DRAFT' || entry.status == 'REJECTED' || Session.canManage;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Row(
-        children: [
-          // Status indicator bar
-          Container(
-            width: 4,
-            height: 44,
-            decoration: BoxDecoration(
-              color: statusColor,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(width: 14),
-
-          // Worker & Project
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(entry.employeeName.isNotEmpty ? entry.employeeName : 'Worker #${entry.employeeId}',
-                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold)),
-                    if (entry.workerType == 'subcontractor') ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: const Color(0xFFFDE68A)),
-                        ),
-                        child: const Text('SUB', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF92400E))),
-                      ),
-                    ],
-                    if (entry.employeeCode.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Text(entry.employeeCode, style: TextStyle(fontSize: 11, color: AppTheme.muted)),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Icon(LucideIcons.folder, size: 12, color: AppTheme.muted),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        entry.projectName.isNotEmpty ? entry.projectName : (entry.projectId != null ? 'Project #${entry.projectId}' : 'General / Overhead'),
-                        style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // Date & Times
-          Expanded(
-            flex: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(entry.workDate, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                if (entry.startTime != null && entry.endTime != null)
-                  Text('${entry.startTime} – ${entry.endTime}', style: TextStyle(fontSize: 11, color: AppTheme.muted)),
-                if (entry.notes.isNotEmpty)
-                  Text(entry.notes, style: TextStyle(fontSize: 11, color: AppTheme.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
-              ],
-            ),
-          ),
-
-          // Hours Breakdown
-          Expanded(
-            flex: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text('${entry.totalHours.toStringAsFixed(1)} hrs',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: entry.overtimeHours > 0 ? const Color(0xFFD97706) : AppTheme.text,
-                        )),
-                    if (entry.isBillable) ...[
-                      const SizedBox(width: 6),
-                      Icon(Icons.monetization_on_outlined, size: 14, color: AppTheme.success),
-                    ],
-                  ],
-                ),
-                Text(
-                  'Reg: ${entry.regularHours.toStringAsFixed(1)}h · OT: ${entry.overtimeHours.toStringAsFixed(1)}h',
-                  style: TextStyle(fontSize: 11, color: AppTheme.muted),
-                ),
-              ],
-            ),
-          ),
-
-          // Financial snapshot (Admin only)
-          if (Session.canManage)
-            Expanded(
-              flex: 2,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Billable: ${Session.currency}${Formatters.formatNumber(entry.billableAmount)}',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.text),
-                  ),
-                  if (entry.costAmountMinor > 0)
-                    Text(
-                      'Cost: ${Session.currency}${Formatters.formatNumber(entry.costAmount)}',
-                      style: TextStyle(fontSize: 11, color: AppTheme.muted),
-                    ),
-                ],
-              ),
-            ),
-
-          // Status Badge
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-            ),
-            child: Text(
-              entry.status,
-              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: statusColor),
-            ),
-          ),
-          const SizedBox(width: 8),
-
-          // Action Menu
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, size: 18),
-            onSelected: (val) {
-              if (val == 'edit') {
-                _openEntryDialog(existing: entry);
-              } else if (val == 'submit') {
-                _updateStatus([entry.id!], 'SUBMITTED');
-              } else if (val == 'approve') {
-                _updateStatus([entry.id!], 'APPROVED');
-              } else if (val == 'reject') {
-                _promptReject([entry.id!]);
-              } else if (val == 'delete') {
-                _deleteEntry(entry);
-              }
-            },
-            itemBuilder: (_) => [
-              if (isEditable)
-                const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 16), SizedBox(width: 8), Text('Edit')])),
-              if (entry.status == 'DRAFT' || entry.status == 'REJECTED')
-                const PopupMenuItem(value: 'submit', child: Row(children: [Icon(Icons.send_outlined, size: 16), SizedBox(width: 8), Text('Submit')])),
-              if (Session.canManage && entry.status == 'SUBMITTED') ...[
-                const PopupMenuItem(value: 'approve', child: Row(children: [Icon(Icons.check_circle_outline, size: 16, color: Colors.green), SizedBox(width: 8), Text('Approve')])),
-                const PopupMenuItem(value: 'reject', child: Row(children: [Icon(Icons.cancel_outlined, size: 16, color: Colors.red), SizedBox(width: 8), Text('Reject')])),
-              ],
-              if (entry.status != 'LOCKED')
-                const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 16, color: Colors.red), SizedBox(width: 8), Text('Delete')])),
-            ],
+            label: const Text('Log Week Timesheet'),
           ),
         ],
       ),
@@ -900,393 +1105,977 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
       case 'REJECTED':
         return AppTheme.danger;
       case 'LOCKED':
-        return const Color(0xFF6B21A8); // Purple
+        return const Color(0xFF6B21A8);
       default:
         return AppTheme.muted; // DRAFT
     }
   }
 }
 
-class _TimesheetDialog extends StatefulWidget {
-  final TimesheetEntry? existing;
-  final DateTime defaultDate;
+class _WeeklyWorkerRow {
+  final int employeeId;
+  final String employeeName;
+  final String employeeCode;
+  final String workerType;
+  final int? projectId;
+  final String projectName;
+  final List<TimesheetEntry> entries;
+
+  _WeeklyWorkerRow({
+    required this.employeeId,
+    required this.employeeName,
+    required this.employeeCode,
+    required this.workerType,
+    required this.projectId,
+    required this.projectName,
+    required this.entries,
+  });
+
+  double get totalHours => entries.fold(0.0, (sum, e) => sum + e.totalHours);
+  double get overtimeHours => entries.fold(0.0, (sum, e) => sum + e.overtimeHours);
+
+  String get status {
+    if (entries.isEmpty) return 'DRAFT';
+    if (entries.any((e) => e.status == 'REJECTED')) return 'REJECTED';
+    if (entries.any((e) => e.status == 'DRAFT')) return 'DRAFT';
+    if (entries.any((e) => e.status == 'SUBMITTED')) return 'SUBMITTED';
+    if (entries.every((e) => e.status == 'APPROVED')) return 'APPROVED';
+    if (entries.every((e) => e.status == 'LOCKED')) return 'LOCKED';
+    return entries.first.status;
+  }
+
+  TimesheetEntry? entryForDate(String dateStr) {
+    for (final e in entries) {
+      if (e.workDate == dateStr) return e;
+    }
+    return null;
+  }
+
+  double hoursForDate(String dateStr) {
+    return entryForDate(dateStr)?.totalHours ?? 0.0;
+  }
+}
+
+/// Helper function to display the Multi-Project Weekly Timesheet dialog
+Future<T?> showWeeklyTimesheetDialog<T>(BuildContext context, WidgetBuilder builder) {
+  final isWide = MediaQuery.of(context).size.width >= 768;
+  if (isWide) {
+    return showDialog<T>(
+      context: context,
+      barrierDismissible: false,
+      builder: builder,
+    );
+  }
+  return Navigator.push<T>(
+    context,
+    MaterialPageRoute(fullscreenDialog: true, builder: builder),
+  );
+}
+
+/// Represents one project row in the multi-project weekly timesheet matrix
+class _ProjectRowData {
+  int? projectId;
+  final List<TextEditingController> controllers;
+  final Map<int, TimesheetEntry?> existingByDay;
+
+  _ProjectRowData({
+    this.projectId,
+    required this.controllers,
+    required this.existingByDay,
+  });
+
+  double get totalHours {
+    double sum = 0.0;
+    for (final c in controllers) {
+      sum += double.tryParse(c.text.trim()) ?? 0.0;
+    }
+    return sum;
+  }
+
+  void dispose() {
+    for (final c in controllers) {
+      c.dispose();
+    }
+  }
+}
+
+/// Multi-Project Weekly Timesheet Dialog (Harvest / QuickBooks style grid)
+/// Allows logging 2-3+ projects across 5-7 days in a single clean matrix.
+class _WeeklyTimesheetDialog extends StatefulWidget {
+  final DateTime weekStart;
   final List<Employee> employees;
   final List<Project> projects;
   final int? defaultEmployeeId;
   final int? defaultProjectId;
+  final List<TimesheetEntry>? existingEntries;
 
-  const _TimesheetDialog({
-    this.existing,
-    required this.defaultDate,
+  const _WeeklyTimesheetDialog({
+    required this.weekStart,
     required this.employees,
     required this.projects,
     this.defaultEmployeeId,
     this.defaultProjectId,
+    this.existingEntries,
   });
 
   @override
-  State<_TimesheetDialog> createState() => _TimesheetDialogState();
+  State<_WeeklyTimesheetDialog> createState() => _WeeklyTimesheetDialogState();
 }
 
-class _TimesheetDialogState extends State<_TimesheetDialog> {
-  late int? _employeeId = widget.existing?.employeeId ?? widget.defaultEmployeeId ?? (widget.employees.isNotEmpty ? widget.employees.first.id : null);
-  late int? _projectId = widget.existing?.projectId ?? widget.defaultProjectId;
-  late int? _contractId = widget.existing?.contractId;
-  List<Contract> _contracts = [];
-  late DateTime _workDate = DateTime.tryParse(widget.existing?.workDate ?? '') ?? widget.defaultDate;
+class _WeeklyTimesheetDialogState extends State<_WeeklyTimesheetDialog> {
+  late int? _employeeId;
+  final List<_ProjectRowData> _rows = [];
+  final Set<int> _deletedEntryIds = {};
+  final TextEditingController _notesController = TextEditingController();
+
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    if (_projectId != null) {
-      _loadContracts(_projectId!);
+    _employeeId = widget.defaultEmployeeId ??
+        (widget.existingEntries?.isNotEmpty == true
+            ? widget.existingEntries!.first.employeeId
+            : (widget.employees.isNotEmpty ? widget.employees.first.id : null));
+
+    _buildInitialRows();
+
+    if (widget.existingEntries != null && widget.existingEntries!.isNotEmpty) {
+      final n = widget.existingEntries!.first.notes;
+      if (n.isNotEmpty) _notesController.text = n;
     }
   }
 
-  Future<void> _loadContracts(int projectId) async {
-    try {
-      final list = await Database.listContracts(projectId: projectId);
-      if (mounted) {
-        setState(() {
-          _contracts = list;
-          if (_contractId != null && !list.any((c) => c.id == _contractId)) {
-            _contractId = null;
-          }
-        });
+  void _buildInitialRows() {
+    // If we have existing entries for this worker, group them by projectId
+    if (widget.existingEntries != null && widget.existingEntries!.isNotEmpty) {
+      final Map<int?, List<TimesheetEntry>> grouped = {};
+      for (final e in widget.existingEntries!) {
+        grouped.putIfAbsent(e.projectId, () => []).add(e);
       }
-    } catch (_) {}
+
+      for (final entryGroup in grouped.entries) {
+        final projId = entryGroup.key;
+        final entriesList = entryGroup.value;
+
+        final controllers = <TextEditingController>[];
+        final existingByDay = <int, TimesheetEntry?>{};
+
+        for (int i = 0; i < 7; i++) {
+          final dayDate = widget.weekStart.add(Duration(days: i));
+          final dayStr = dayDate.toIso8601String().substring(0, 10);
+
+          TimesheetEntry? matched;
+          for (final e in entriesList) {
+            if (e.workDate == dayStr) {
+              matched = e;
+              break;
+            }
+          }
+          existingByDay[i] = matched;
+
+          final hours = matched?.totalHours ?? 0.0;
+          final txt = hours > 0
+              ? (hours % 1 == 0 ? hours.toInt().toString() : hours.toString())
+              : '';
+          final c = TextEditingController(text: txt);
+          c.addListener(_recalcTotals);
+          controllers.add(c);
+        }
+
+        _rows.add(_ProjectRowData(
+          projectId: projId,
+          controllers: controllers,
+          existingByDay: existingByDay,
+        ));
+      }
+    }
+
+    // If no existing rows, add one initial row
+    if (_rows.isEmpty) {
+      _addProjectRow(widget.defaultProjectId);
+    }
   }
 
-  late final _startTimeController = TextEditingController(text: widget.existing?.startTime ?? '09:00');
-  late final _endTimeController = TextEditingController(text: widget.existing?.endTime ?? '17:30');
-  late final _breakController = TextEditingController(text: (widget.existing?.breakMinutes ?? 30).toString());
+  void _addProjectRow([int? projId]) {
+    final controllers = <TextEditingController>[];
+    for (int i = 0; i < 7; i++) {
+      final c = TextEditingController(text: '');
+      c.addListener(_recalcTotals);
+      controllers.add(c);
+    }
+    setState(() {
+      _rows.add(_ProjectRowData(
+        projectId: projId,
+        controllers: controllers,
+        existingByDay: {},
+      ));
+    });
+  }
 
-  late final _totalHoursController = TextEditingController(
-      text: widget.existing != null ? widget.existing!.totalHours.toString() : '8.0');
-  late final _regHoursController = TextEditingController(
-      text: widget.existing != null && widget.existing!.regularHours > 0 ? widget.existing!.regularHours.toString() : '');
-  late final _otHoursController = TextEditingController(
-      text: widget.existing != null && widget.existing!.overtimeHours > 0 ? widget.existing!.overtimeHours.toString() : '');
+  void _removeProjectRow(int index) {
+    if (_rows.length <= 1) {
+      // If only 1 row, just clear hours
+      for (final c in _rows[0].controllers) {
+        c.text = '';
+      }
+      _recalcTotals();
+      return;
+    }
 
-  late bool _isBillable = widget.existing?.isBillable ?? true;
-  late String _category = widget.existing?.billingCategory ?? 'standard';
-  late final _billRateController = TextEditingController(
-      text: widget.existing != null && widget.existing!.billingRate > 0 ? widget.existing!.billingRate.toString() : '');
-  late final _notesController = TextEditingController(text: widget.existing?.notes ?? '');
-  late final _locationController = TextEditingController(text: widget.existing?.location ?? '');
+    final row = _rows[index];
+    for (final entry in row.existingByDay.values) {
+      if (entry?.id != null) {
+        _deletedEntryIds.add(entry!.id!);
+      }
+    }
+    row.dispose();
+
+    setState(() {
+      _rows.removeAt(index);
+    });
+  }
 
   @override
   void dispose() {
-    _startTimeController.dispose();
-    _endTimeController.dispose();
-    _breakController.dispose();
-    _totalHoursController.dispose();
-    _regHoursController.dispose();
-    _otHoursController.dispose();
-    _billRateController.dispose();
+    for (final r in _rows) {
+      r.dispose();
+    }
     _notesController.dispose();
-    _locationController.dispose();
     super.dispose();
   }
 
-  void _calculateHoursFromTimes() {
-    final start = _parseTimeOfDay(_startTimeController.text.trim());
-    final end = _parseTimeOfDay(_endTimeController.text.trim());
-    final brk = int.tryParse(_breakController.text.trim()) ?? 0;
-
-    if (start != null && end != null) {
-      double diffMinutes = ((end.hour * 60 + end.minute) - (start.hour * 60 + start.minute) - brk).toDouble();
-      if (diffMinutes < 0) diffMinutes += 24 * 60; // Overnight shift
-      final tot = (diffMinutes / 60).clamp(0.0, 24.0);
-      setState(() {
-        _totalHoursController.text = tot.toStringAsFixed(1);
-        if (tot > 8.0) {
-          _regHoursController.text = '8.0';
-          _otHoursController.text = (tot - 8.0).toStringAsFixed(1);
-        } else {
-          _regHoursController.text = tot.toStringAsFixed(1);
-          _otHoursController.text = '0.0';
-        }
-      });
-    }
+  void _recalcTotals() {
+    setState(() {});
   }
 
-  TimeOfDay? _parseTimeOfDay(String str) {
-    final parts = str.split(':');
-    if (parts.length != 2) return null;
-    final h = int.tryParse(parts[0]);
-    final m = int.tryParse(parts[1]);
-    if (h == null || m == null) return null;
-    return TimeOfDay(hour: h, minute: m);
+  double _dayTotal(int dayIndex) {
+    double sum = 0.0;
+    for (final r in _rows) {
+      sum += double.tryParse(r.controllers[dayIndex].text.trim()) ?? 0.0;
+    }
+    return sum;
+  }
+
+  double get _totalWeekHours {
+    double sum = 0.0;
+    for (int i = 0; i < 7; i++) {
+      sum += _dayTotal(i);
+    }
+    return sum;
+  }
+
+  double get _effectiveStandardHoursPerDay {
+    if (_employeeId != null) {
+      for (final emp in widget.employees) {
+        if (emp.id == _employeeId && emp.activeCompensation != null) {
+          final compStd = emp.activeCompensation!.standardHoursPerDay;
+          if (compStd > 0) return compStd;
+        }
+      }
+    }
+    return Session.standardHoursPerDay;
+  }
+
+  double get _totalOvertimeHours {
+    final threshold = _effectiveStandardHoursPerDay;
+    double ot = 0.0;
+    for (int i = 0; i < 7; i++) {
+      final dTot = _dayTotal(i);
+      if (dTot > threshold) {
+        ot += (dTot - threshold);
+      }
+    }
+    return ot;
+  }
+
+  double get _totalRegularHours => _totalWeekHours - _totalOvertimeHours;
+
+  void _fillStandardWeekOnRow(int rowIndex, double hours) {
+    if (rowIndex >= _rows.length) return;
+    final row = _rows[rowIndex];
+    for (int i = 0; i < 5; i++) {
+      row.controllers[i].text = hours % 1 == 0 ? hours.toInt().toString() : hours.toString();
+    }
+    row.controllers[5].text = '';
+    row.controllers[6].text = '';
+    _recalcTotals();
+  }
+
+  void _clearAll() {
+    for (final r in _rows) {
+      for (final c in r.controllers) {
+        c.text = '';
+      }
+    }
+    _recalcTotals();
+  }
+
+  Future<void> _handleSave() async {
+    if (_employeeId == null) {
+      showSnack(context, 'Please select a worker');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    try {
+      final futures = <Future>[];
+
+      // 1. Delete rows explicitly removed by the user
+      for (final delId in _deletedEntryIds) {
+        futures.add(Database.deleteTimesheet(delId));
+      }
+
+      // 2. Process all days and rows with exact threshold
+      final threshold = _effectiveStandardHoursPerDay;
+      for (int i = 0; i < 7; i++) {
+        final dayDate = widget.weekStart.add(Duration(days: i));
+        final dayStr = dayDate.toIso8601String().substring(0, 10);
+        double remainingRegular = threshold;
+
+        for (final row in _rows) {
+          final rawText = row.controllers[i].text.trim();
+          final hours = double.tryParse(rawText) ?? 0.0;
+          final existing = row.existingByDay[i];
+
+          if (hours > 0) {
+            final reg = hours <= remainingRegular ? hours : remainingRegular;
+            final ot = hours - reg;
+            remainingRegular = (remainingRegular - reg).clamp(0.0, threshold);
+
+            final entry = TimesheetEntry(
+              id: existing?.id,
+              employeeId: _employeeId!,
+              projectId: row.projectId,
+              workDate: dayStr,
+              totalHours: hours,
+              regularHours: reg,
+              overtimeHours: ot,
+              isBillable: row.projectId != null,
+              billingCategory: 'standard',
+              notes: _notesController.text.trim(),
+              status: existing?.status ?? 'DRAFT',
+            );
+            futures.add(Database.saveTimesheet(entry));
+          } else {
+            final existingId = existing?.id;
+            if (existingId != null) {
+              futures.add(Database.deleteTimesheet(existingId));
+            }
+          }
+        }
+      }
+
+      await Future.wait(futures);
+      if (mounted) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        showSnack(context, 'Error saving timesheets: $e');
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.existing != null;
+    final isWide = MediaQuery.of(context).size.width >= 768;
 
-    return ResponsiveDialogShell(
-      title: Text(isEdit ? 'Edit Timesheet Entry' : 'Log Work Shift',
-          style: Theme.of(context).textTheme.titleMedium),
-      footer: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          const SizedBox(width: 12),
-          ElevatedButton(
-            onPressed: () {
-              if (_employeeId == null) {
-                showSnack(context, 'Please select a worker');
-                return;
-              }
-              final tot = double.tryParse(_totalHoursController.text.trim()) ?? 0;
-              if (tot <= 0) {
-                showSnack(context, 'Total hours must be greater than 0');
-                return;
-              }
-              final reg = double.tryParse(_regHoursController.text.trim());
-              final ot = double.tryParse(_otHoursController.text.trim());
-              final billRate = double.tryParse(_billRateController.text.trim()) ?? 0;
-
-              final entry = TimesheetEntry(
-                id: widget.existing?.id,
-                employeeId: _employeeId!,
-                projectId: _projectId,
-                contractId: _contractId,
-                invoiceId: widget.existing?.invoiceId,
-                billedAt: widget.existing?.billedAt,
-                workDate: _workDate.toIso8601String().substring(0, 10),
-                startTime: _startTimeController.text.trim(),
-                endTime: _endTimeController.text.trim(),
-                breakMinutes: int.tryParse(_breakController.text.trim()) ?? 0,
-                totalHours: tot,
-                regularHours: reg ?? (tot > 8.0 ? 8.0 : tot),
-                overtimeHours: ot ?? (tot > 8.0 ? tot - 8.0 : 0.0),
-                isBillable: _isBillable,
-                billingCategory: _category,
-                billingRateMinor: (billRate * 100).round(),
-                notes: _notesController.text.trim(),
-                location: _locationController.text.trim(),
-                status: widget.existing?.status ?? 'DRAFT',
-              );
-
-              Navigator.pop(context, entry);
-            },
-            child: Text(isEdit ? 'Save Changes' : 'Log Entry'),
-          ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Worker & Date Row
-          Row(
+    if (isWide) {
+      return Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        backgroundColor: AppTheme.surface,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960, maxHeight: 800),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                flex: 3,
-                child: Labeled(
-                  label: 'Worker',
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _employeeId,
-                    isExpanded: true,
-                    items: [
-                      for (final e in widget.employees)
-                        DropdownMenuItem(
-                          value: e.id,
-                          child: Text('${e.name}${e.workerType == 'subcontractor' ? ' (SUB)' : ''}',
-                              overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() => _employeeId = v),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: DateField(
-                  label: 'Work Date',
-                  value: _workDate,
-                  onChanged: (d) => setState(() => _workDate = d),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Project & Category Row
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: Labeled(
-                  label: 'Project (Optional)',
-                  child: DropdownButtonFormField<int?>(
-                    initialValue: _projectId,
-                    isExpanded: true,
-                    items: [
-                      const DropdownMenuItem(value: null, child: Text('None / Overhead')),
-                      for (final p in widget.projects)
-                        DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) {
-                      setState(() {
-                        _projectId = v;
-                        _contractId = null;
-                        _contracts = [];
-                      });
-                      if (v != null) {
-                        _loadContracts(v);
-                      }
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: Labeled(
-                  label: 'Work Category',
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _category,
-                    items: const [
-                      DropdownMenuItem(value: 'standard', child: Text('Standard')),
-                      DropdownMenuItem(value: 'overtime', child: Text('Overtime Shift')),
-                      DropdownMenuItem(value: 'travel', child: Text('Site Travel')),
-                      DropdownMenuItem(value: 'on_call', child: Text('On-Call')),
-                      DropdownMenuItem(value: 'milestone', child: Text('Milestone Work')),
-                    ],
-                    onChanged: (v) => setState(() => _category = v ?? 'standard'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (_contracts.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Labeled(
-              label: 'Contract / Billing Schedule (Optional)',
-              child: DropdownButtonFormField<int?>(
-                initialValue: _contractId,
-                isExpanded: true,
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('No specific contract')),
-                  for (final c in _contracts)
-                    DropdownMenuItem(
-                      value: c.id,
-                      child: Text(
-                        '${c.title}${c.contractNumber.isNotEmpty ? ' (${c.contractNumber})' : ''} - ${c.billingModel}',
-                        overflow: TextOverflow.ellipsis,
+              _buildHeader(),
+              const Divider(height: 1),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildWorkerAndQuickBar(),
+                      const SizedBox(height: 16),
+                      _buildDesktopGrid(),
+                      const SizedBox(height: 16),
+                      TField(
+                        label: 'Work Description / Notes (Optional)',
+                        controller: _notesController,
+                        hint: 'e.g. Electrical wiring, foundation inspection, sprint tasks...',
                       ),
-                    ),
-                ],
-                onChanged: (v) => setState(() => _contractId = v),
+                    ],
+                  ),
+                ),
               ),
+              const Divider(height: 1),
+              _buildFooter(),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Mobile fullscreen layout
+    return Scaffold(
+      backgroundColor: AppTheme.bg,
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close),
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        title: const Text('Weekly Timesheet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildWorkerAndQuickBar(),
+            const SizedBox(height: 16),
+            _buildMobileCards(),
+            const SizedBox(height: 16),
+            TField(
+              label: 'Work Description / Notes (Optional)',
+              controller: _notesController,
+              hint: 'e.g. Electrical wiring, foundation inspection...',
             ),
           ],
-          const SizedBox(height: 16),
+        ),
+      ),
+      bottomNavigationBar: Container(
+        color: AppTheme.surface,
+        padding: const EdgeInsets.all(16),
+        child: SafeArea(
+          child: _buildFooter(),
+        ),
+      ),
+    );
+  }
 
-          // Shift Timings Calculator
+  Widget _buildHeader() {
+    final df = DateFormat('MMM d');
+    final weekRange = '${df.format(widget.weekStart)} – ${df.format(widget.weekStart.add(const Duration(days: 6)))}';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
           Row(
             children: [
-              Expanded(
-                child: TField(
-                  label: 'Start (HH:MM)',
-                  controller: _startTimeController,
-                  hint: '09:00',
-                  onChanged: (_) => _calculateHoursFromTimes(),
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppTheme.subtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.border),
                 ),
+                child: Icon(LucideIcons.calendarClock, size: 18, color: AppTheme.accent),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TField(
-                  label: 'End (HH:MM)',
-                  controller: _endTimeController,
-                  hint: '17:30',
-                  onChanged: (_) => _calculateHoursFromTimes(),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TField(
-                  label: 'Break (min)',
-                  controller: _breakController,
-                  keyboard: TextInputType.number,
-                  hint: '30',
-                  onChanged: (_) => _calculateHoursFromTimes(),
-                ),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Weekly Timesheet Grid', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  Text(weekRange, style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 12),
-
-          // Total Hours, Regular & OT Breakdown
-          Row(
-            children: [
-              Expanded(
-                child: TField(
-                  label: 'Total Hours *',
-                  controller: _totalHoursController,
-                  keyboard: TextInputType.number,
-                  hint: '8.0',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TField(
-                  label: 'Regular Hours',
-                  controller: _regHoursController,
-                  keyboard: TextInputType.number,
-                  hint: '8.0',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TField(
-                  label: 'Overtime Hours',
-                  controller: _otHoursController,
-                  keyboard: TextInputType.number,
-                  hint: '0.0',
-                ),
-              ),
-            ],
+          IconButton(
+            onPressed: () => Navigator.pop(context, false),
+            icon: const Icon(Icons.close, size: 20),
+            color: AppTheme.muted,
           ),
-          const SizedBox(height: 16),
-
-          // Billable Toggle & Rate (Only visible to Org Admins/Managers to prevent exposing billing rates to employees)
-          if (Session.canManage) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: SwitchListTile.adaptive(
-                    title: const Text('Billable to Client', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                    subtitle: const Text('Include in project invoice WIP queue', style: TextStyle(fontSize: 11)),
-                    value: _isBillable,
-                    onChanged: (v) => setState(() => _isBillable = v),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                if (_isBillable) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TField(
-                      label: 'Client Rate / hr (${Session.currency})',
-                      controller: _billRateController,
-                      keyboard: TextInputType.number,
-                      hint: 'e.g. 500',
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 12),
-          ],
-
-          // Notes & Location
-          TField(label: 'Work Description / Notes', controller: _notesController, hint: 'Summary of tasks completed'),
-          const SizedBox(height: 12),
-          TField(label: 'Job Site / Location', controller: _locationController, hint: 'e.g. Building A - Level 2, Site #4'),
         ],
       ),
     );
+  }
+
+  Widget _buildWorkerAndQuickBar() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        // Worker dropdown
+        Expanded(
+          flex: 4,
+          child: Labeled(
+            label: 'Worker *',
+            child: DropdownButtonFormField<int>(
+              initialValue: _employeeId,
+              isExpanded: true,
+              decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+              items: [
+                for (final e in widget.employees)
+                  DropdownMenuItem(
+                    value: e.id,
+                    child: Text(
+                      '${e.name}${e.workerType == 'subcontractor' ? ' (SUB)' : ''}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _employeeId = v),
+            ),
+          ),
+        ),
+        const SizedBox(width: 16),
+
+        // Quick action shortcuts
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _addProjectRow(),
+              icon: const Icon(LucideIcons.plus, size: 14),
+              label: const Text('Add Project Row', style: TextStyle(fontSize: 12)),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _fillStandardWeekOnRow(0, _effectiveStandardHoursPerDay),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.subtle,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.zap, size: 13, color: AppTheme.accent),
+                    const SizedBox(width: 4),
+                    Text(
+                      '${_effectiveStandardHoursPerDay % 1 == 0 ? _effectiveStandardHoursPerDay.toInt() : _effectiveStandardHoursPerDay}h Mon–Fri',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.text),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: _clearAll,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.subtle,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Text('Clear', style: TextStyle(fontSize: 11.5, color: AppTheme.muted)),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // --- Multi-Project Grid for Desktop ---
+  Widget _buildDesktopGrid() {
+    final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final days = List.generate(7, (i) => widget.weekStart.add(Duration(days: i)));
+    final now = DateTime.now();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        children: [
+          // Grid Header
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  flex: 5,
+                  child: Text('PROJECT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                ),
+                for (int i = 0; i < 7; i++) ...[
+                  Expanded(
+                    flex: 2,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            dayNames[i].toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: _isSameDay(days[i], now) ? AppTheme.accent : (i >= 5 ? AppTheme.muted : AppTheme.text),
+                            ),
+                          ),
+                          Text('${days[i].day}', style: TextStyle(fontSize: 10, color: AppTheme.muted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const Expanded(
+                  flex: 2,
+                  child: Center(
+                    child: Text('TOTAL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                  ),
+                ),
+                const SizedBox(width: 40), // delete button space
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+
+          // Project Rows
+          for (int r = 0; r < _rows.length; r++) ...[
+            _buildDesktopProjectRow(r, days, now),
+            if (r < _rows.length - 1) const Divider(height: 1),
+          ],
+
+          const Divider(height: 1),
+
+          // Daily Column Totals & Add Row
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.subtle.withValues(alpha: 0.6),
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(7)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: Row(
+                    children: [
+                      Text(
+                        'DAILY TOTALS',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.text),
+                      ),
+                      const SizedBox(width: 12),
+                      InkWell(
+                        onTap: () => _addProjectRow(),
+                        child: Text(
+                          '+ Add Project',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.accent),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                for (int i = 0; i < 7; i++) ...[
+                  Expanded(
+                    flex: 2,
+                    child: Builder(builder: (context) {
+                      final tot = _dayTotal(i);
+                      final threshold = _effectiveStandardHoursPerDay;
+                      final isOt = tot > threshold;
+                      final otHours = isOt ? (tot - threshold) : 0.0;
+
+                      return Center(
+                        child: tot > 0
+                            ? Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${tot.toStringAsFixed(1)}h',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: isOt ? const Color(0xFFD97706) : AppTheme.text,
+                                    ),
+                                  ),
+                                  if (isOt)
+                                    Text(
+                                      '+${otHours.toStringAsFixed(1)}h OT',
+                                      style: const TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFFB45309),
+                                      ),
+                                    ),
+                                ],
+                              )
+                            : Text('—', style: TextStyle(fontSize: 11, color: AppTheme.muted)),
+                      );
+                    }),
+                  ),
+                ],
+                Expanded(
+                  flex: 2,
+                  child: Center(
+                    child: Text(
+                      '${_totalWeekHours.toStringAsFixed(1)}h',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.accent),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 40),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopProjectRow(int rowIndex, List<DateTime> days, DateTime now) {
+    final row = _rows[rowIndex];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          // Project Dropdown
+          Expanded(
+            flex: 5,
+            child: DropdownButtonFormField<int?>(
+              initialValue: row.projectId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                hintText: 'Select Project',
+              ),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('General / Overhead (None)', style: TextStyle(fontSize: 12))),
+                for (final p in widget.projects)
+                  DropdownMenuItem(
+                    value: p.id,
+                    child: Text(p.name, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) {
+                setState(() => row.projectId = v);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // 7 Day Inputs
+          for (int i = 0; i < 7; i++) ...[
+            Expanded(
+              flex: 2,
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                child: TextField(
+                  controller: row.controllers[i],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '0',
+                    hintStyle: TextStyle(color: AppTheme.muted.withValues(alpha: 0.3)),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+
+          // Row Total
+          Expanded(
+            flex: 2,
+            child: Center(
+              child: Text(
+                row.totalHours > 0 ? '${row.totalHours.toStringAsFixed(1)}h' : '—',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: row.totalHours > 0 ? AppTheme.text : AppTheme.muted,
+                ),
+              ),
+            ),
+          ),
+
+          // Remove Row Button
+          SizedBox(
+            width: 40,
+            child: IconButton(
+              icon: Icon(LucideIcons.trash2, size: 16, color: _rows.length > 1 ? AppTheme.muted : Colors.transparent),
+              tooltip: _rows.length > 1 ? 'Remove project row' : null,
+              onPressed: _rows.length > 1 ? () => _removeProjectRow(rowIndex) : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- Mobile Multi-Project Cards ---
+  Widget _buildMobileCards() {
+    final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final days = List.generate(7, (i) => widget.weekStart.add(Duration(days: i)));
+
+    return Column(
+      children: [
+        for (int r = 0; r < _rows.length; r++) ...[
+          _buildMobileProjectCard(r, days, dayNames),
+          const SizedBox(height: 12),
+        ],
+        OutlinedButton.icon(
+          onPressed: () => _addProjectRow(),
+          icon: const Icon(LucideIcons.plus, size: 16),
+          label: const Text('Add Another Project'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMobileProjectCard(int rowIndex, List<DateTime> days, List<String> dayNames) {
+    final row = _rows[rowIndex];
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<int?>(
+                  initialValue: row.projectId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('General / Overhead (None)', style: TextStyle(fontSize: 12))),
+                    for (final p in widget.projects)
+                      DropdownMenuItem(
+                        value: p.id,
+                        child: Text(p.name, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => row.projectId = v),
+                ),
+              ),
+              if (_rows.length > 1)
+                IconButton(
+                  icon: const Icon(LucideIcons.trash2, size: 16, color: Colors.red),
+                  onPressed: () => _removeProjectRow(rowIndex),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Divider(height: 1),
+          const SizedBox(height: 8),
+
+          // 7 Day inputs
+          for (int i = 0; i < 7; i++) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 90,
+                    child: Text(
+                      '${dayNames[i]} ${days[i].day}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: i >= 5 ? AppTheme.muted : AppTheme.text),
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: 75,
+                    child: TextField(
+                      controller: row.controllers[i],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: '0',
+                        suffixText: 'h',
+                        contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Text(
+                'Project Total: ${row.totalHours.toStringAsFixed(1)} hrs',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: AppTheme.accent),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        // Live breakdown summary
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text('Total: ', style: TextStyle(fontSize: 13, color: AppTheme.muted)),
+                Text('${_totalWeekHours.toStringAsFixed(1)} hrs',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.accent)),
+              ],
+            ),
+            Text(
+              'Reg: ${_totalRegularHours.toStringAsFixed(1)}h · OT: ${_totalOvertimeHours.toStringAsFixed(1)}h',
+              style: TextStyle(fontSize: 11, color: _totalOvertimeHours > 0 ? const Color(0xFFD97706) : AppTheme.muted),
+            ),
+          ],
+        ),
+
+        // Action Buttons
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OutlinedButton(
+              onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            const SizedBox(width: 12),
+            ElevatedButton(
+              onPressed: _isSaving ? null : _handleSave,
+              child: _isSaving
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : Text('Save Timesheet (${_totalWeekHours.toStringAsFixed(1)}h)'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) {
+    return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 }

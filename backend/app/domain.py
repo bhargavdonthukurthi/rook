@@ -430,13 +430,14 @@ async def update_organization(db: TursoPipelineClient, user: dict[str, Any], org
         tax_id=?, registration_number=?, founded_year=?, company_size=?, logo_url=?, stamp_url=?, signature_url=?, bank_details=?, currency=?,
         letterhead_url=?, name_arabic=?, brand_color=?, default_pdf_template=?, quote_number_prefix=?, invoice_number_prefix=?,
         next_quote_number=?, next_invoice_number=?, default_payment_terms=?, default_due_days=?, fiscal_year_start_month=?,
-        updated_at=datetime('now') WHERE id = ?''',
+        meta_json=?, updated_at=datetime('now') WHERE id = ?''',
         [payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email, payload.website,
          payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size, payload.logo_url,
          payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
          payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
          payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
-         payload.default_payment_terms, payload.default_due_days, payload.fiscal_year_start_month, org_id])
+         payload.default_payment_terms, payload.default_due_days, payload.fiscal_year_start_month,
+         json.dumps(payload.meta_json), org_id])
     uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id)
     await uow.commit()
     return await get_organization(db, user, org_id)
@@ -1463,6 +1464,13 @@ async def resolve_worker_rate(
     sal = float(emp.get("salary") or 0)
     exp = currency_exponent(org_curr)
     base_m = to_minor(sal, exp)
+    org_row = await db.one("SELECT meta_json FROM orgs WHERE id = ?", [org_id])
+    try:
+        org_meta = json.loads((org_row or {}).get("meta_json") or "{}")
+    except Exception:
+        org_meta = {}
+    std_h_day = float(org_meta.get("standard_hours_per_day") or 8.0)
+    std_h_week = float(org_meta.get("standard_hours_per_week") or 40.0)
     return {
         "rate_minor": base_m,
         "overtime_rate_minor": int(round(base_m * 1.5)),
@@ -1472,9 +1480,9 @@ async def resolve_worker_rate(
         "rule_used": "Default employee salary",
         "rule": "Default employee salary",
         "pay_type": "monthly_salary",
-        "standard_hours_per_day": 8.0,
-        "standard_hours_per_week": 40.0,
-        "meta_json": {},
+        "standard_hours_per_day": std_h_day,
+        "standard_hours_per_week": std_h_week,
+        "meta_json": org_meta,
     }
 
 

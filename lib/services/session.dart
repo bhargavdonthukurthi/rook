@@ -24,6 +24,14 @@ class Session {
     return cachedCurrency;
   }
 
+  /// Configured standard hours per day for the organization (default 8.0).
+  static double get standardHoursPerDay =>
+      currentOrg?.standardHoursPerDay ?? 8.0;
+
+  /// Configured standard hours per week for the organization (default 40.0).
+  static double get standardHoursPerWeek =>
+      currentOrg?.standardHoursPerWeek ?? 40.0;
+
   /// Throws if no org is selected — call from any Database method that
   /// requires an org context.
   static int requireOrgId() {

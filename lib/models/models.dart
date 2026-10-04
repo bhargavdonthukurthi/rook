@@ -1646,6 +1646,19 @@ class Organization {
       );
 
   bool get isSetup => name.trim().isNotEmpty;
+
+  double get standardHoursPerDay =>
+      (metaJson['standard_hours_per_day'] as num?)?.toDouble() ?? 8.0;
+  set standardHoursPerDay(double v) {
+    metaJson['standard_hours_per_day'] = v;
+  }
+
+  double get standardHoursPerWeek =>
+      (metaJson['standard_hours_per_week'] as num?)?.toDouble() ?? 40.0;
+  set standardHoursPerWeek(double v) {
+    metaJson['standard_hours_per_week'] = v;
+  }
+
   Organization copy() => Organization(
         id: id, slug: slug,
         name: name, tagline: tagline, industry: industry, address: address,

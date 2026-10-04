@@ -26,6 +26,8 @@ class _GeneralPreferencesSectionState extends State<GeneralPreferencesSection> {
   late final TextEditingController _nextInvoiceNumber;
   late final TextEditingController _paymentTerms;
   late final TextEditingController _dueDays;
+  late final TextEditingController _stdHoursPerDay;
+  late final TextEditingController _stdHoursPerWeek;
 
   static const _months = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -42,6 +44,8 @@ class _GeneralPreferencesSectionState extends State<GeneralPreferencesSection> {
     _nextInvoiceNumber = TextEditingController();
     _paymentTerms = TextEditingController();
     _dueDays = TextEditingController();
+    _stdHoursPerDay = TextEditingController();
+    _stdHoursPerWeek = TextEditingController();
     _load();
   }
 
@@ -60,6 +64,12 @@ class _GeneralPreferencesSectionState extends State<GeneralPreferencesSection> {
       _nextInvoiceNumber.text = org.nextInvoiceNumber.toString();
       _paymentTerms.text = org.defaultPaymentTerms;
       _dueDays.text = org.defaultDueDays.toString();
+      _stdHoursPerDay.text = org.standardHoursPerDay % 1 == 0
+          ? org.standardHoursPerDay.toInt().toString()
+          : org.standardHoursPerDay.toString();
+      _stdHoursPerWeek.text = org.standardHoursPerWeek % 1 == 0
+          ? org.standardHoursPerWeek.toInt().toString()
+          : org.standardHoursPerWeek.toString();
       if (!mounted) return;
       setState(() {
         _org = org;
@@ -79,6 +89,7 @@ class _GeneralPreferencesSectionState extends State<GeneralPreferencesSection> {
     for (final c in [
       _currency, _quotePrefix, _invoicePrefix,
       _nextQuoteNumber, _nextInvoiceNumber, _paymentTerms, _dueDays,
+      _stdHoursPerDay, _stdHoursPerWeek,
     ]) {
       c.dispose();
     }
@@ -96,7 +107,9 @@ class _GeneralPreferencesSectionState extends State<GeneralPreferencesSection> {
       ..nextQuoteNumber = int.tryParse(_nextQuoteNumber.text.trim()) ?? org.nextQuoteNumber
       ..nextInvoiceNumber = int.tryParse(_nextInvoiceNumber.text.trim()) ?? org.nextInvoiceNumber
       ..defaultPaymentTerms = _paymentTerms.text.trim()
-      ..defaultDueDays = int.tryParse(_dueDays.text.trim()) ?? org.defaultDueDays;
+      ..defaultDueDays = int.tryParse(_dueDays.text.trim()) ?? org.defaultDueDays
+      ..standardHoursPerDay = double.tryParse(_stdHoursPerDay.text.trim()) ?? org.standardHoursPerDay
+      ..standardHoursPerWeek = double.tryParse(_stdHoursPerWeek.text.trim()) ?? org.standardHoursPerWeek;
     setState(() => _saving = true);
     try {
       final saved = await Database.saveOrganization(org);
@@ -194,6 +207,40 @@ class _GeneralPreferencesSectionState extends State<GeneralPreferencesSection> {
                 ],
                 onChanged: (v) => setState(() => org.fiscalYearStartMonth = v ?? 1),
               ),
+            ),
+            const SizedBox(height: 20),
+            _section('Workforce & Timesheets'),
+            Row(children: [
+              Expanded(
+                child: TField(
+                  label: 'Standard hours per day',
+                  controller: _stdHoursPerDay,
+                  keyboard: const TextInputType.numberWithOptions(decimal: true),
+                  hint: 'e.g. 8.0',
+                  suffix: const Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: Center(widthFactor: 1, child: Text('hrs/day', style: TextStyle(fontSize: 12, color: Colors.grey))),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TField(
+                  label: 'Standard hours per week',
+                  controller: _stdHoursPerWeek,
+                  keyboard: const TextInputType.numberWithOptions(decimal: true),
+                  hint: 'e.g. 40.0',
+                  suffix: const Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: Center(widthFactor: 1, child: Text('hrs/week', style: TextStyle(fontSize: 12, color: Colors.grey))),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Text(
+              'Daily hours logged beyond this threshold automatically calculate as Overtime (e.g. 9 hours logged = 8 regular + 1 overtime).',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
             ),
           ],
         ),
