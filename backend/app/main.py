@@ -1668,28 +1668,4 @@ async def get_dashboard(org_id: int, request: Request, user: dict[str, Any] = De
 @app.get("/api/v1/organizations/{org_id}/invoices/summary", tags=["analytics"])
 async def get_invoice_summary(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('invoices',)))) -> dict[str, float]:
     db = db_for(request)
-    invoices = await domain.list_documents(db, org_id, "invoice")
-    today = datetime.now(UTC).date()
-    in_30 = today + timedelta(days=30)
-    outstanding = due_today = due_30 = overdue = total_days = 0.0
-    paid_count = 0
-    for invoice in invoices:
-        status_value = str(invoice.get("status") or "draft")
-        if status_value not in {"paid", "draft", "void"}:
-            balance = float(invoice.get("balance_due") or 0)
-            outstanding += balance
-            if invoice.get("due_date"):
-                due = datetime.fromisoformat(str(invoice["due_date"]).replace("Z", "+00:00")).date()
-                if due < today:
-                    overdue += balance
-                elif due == today:
-                    due_today += balance
-                elif due <= in_30:
-                    due_30 += balance
-        if status_value == "paid" and invoice.get("issue_date") and invoice.get("updated_at"):
-            days = (datetime.fromisoformat(str(invoice["updated_at"]).replace("Z", "+00:00")) - datetime.fromisoformat(str(invoice["issue_date"]).replace("Z", "+00:00"))).days
-            if days >= 0:
-                total_days += days
-                paid_count += 1
-    return {"total_outstanding": outstanding, "due_today": due_today, "due_within_30_days": due_30,
-            "overdue": overdue, "avg_days_to_pay": total_days / paid_count if paid_count else 0.0}
+    return await domain.get_invoice_summary(db, org_id)
