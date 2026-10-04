@@ -2197,6 +2197,32 @@ async def release_retention(db: TursoPipelineClient, org_id: int, user_id: int, 
     return {"invoice": invoice, "original_invoice": await verify_child(db, org_id, "documents", invoice_id)}
 
 
+async def get_invoice_summary(db: TursoPipelineClient, org_id: int) -> dict[str, float]:
+    sql = """
+        SELECT
+            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') THEN COALESCE(balance_due, 0) ELSE 0 END) as total_outstanding,
+            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') AND due_date IS NOT NULL AND date(substr(due_date, 1, 19)) < date('now') THEN COALESCE(balance_due, 0) ELSE 0 END) as overdue,
+            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') AND due_date IS NOT NULL AND date(substr(due_date, 1, 19)) = date('now') THEN COALESCE(balance_due, 0) ELSE 0 END) as due_today,
+            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') AND due_date IS NOT NULL AND date(substr(due_date, 1, 19)) > date('now') AND date(substr(due_date, 1, 19)) <= date('now', '+30 days') THEN COALESCE(balance_due, 0) ELSE 0 END) as due_within_30_days,
+            SUM(CASE WHEN status = 'paid' AND issue_date IS NOT NULL AND updated_at IS NOT NULL AND CAST((julianday(substr(updated_at, 1, 19)) - julianday(substr(issue_date, 1, 19))) AS INTEGER) >= 0 THEN CAST((julianday(substr(updated_at, 1, 19)) - julianday(substr(issue_date, 1, 19))) AS INTEGER) ELSE 0 END) as total_days,
+            SUM(CASE WHEN status = 'paid' AND issue_date IS NOT NULL AND updated_at IS NOT NULL AND CAST((julianday(substr(updated_at, 1, 19)) - julianday(substr(issue_date, 1, 19))) AS INTEGER) >= 0 THEN 1 ELSE 0 END) as paid_count
+        FROM documents
+        WHERE org_id = ? AND kind = 'invoice'
+    """
+    row = await db.one(sql, [org_id])
+
+    paid_count = int(row.get("paid_count") or 0)
+    total_days = float(row.get("total_days") or 0)
+
+    return {
+        "total_outstanding": float(row.get("total_outstanding") or 0),
+        "due_today": float(row.get("due_today") or 0),
+        "due_within_30_days": float(row.get("due_within_30_days") or 0),
+        "overdue": float(row.get("overdue") or 0),
+        "avg_days_to_pay": total_days / paid_count if paid_count else 0.0
+    }
+
+
 async def list_documents(db: TursoPipelineClient, org_id: int, kind: str, client_id: int | None = None) -> list[dict[str, Any]]:
     sql = "SELECT * FROM documents WHERE org_id = ? AND kind = ?"
     args: list[Any] = [org_id, kind]
