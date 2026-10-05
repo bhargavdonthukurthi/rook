@@ -4919,16 +4919,79 @@ async def calculate_payroll_run(
     except Exception:
         period_workdays = 20
 
+    # Bulk fetch data for all eligible employees to avoid N+1 queries
+    # 1. Compensations
+    comps = await db.query(
+        "SELECT * FROM employee_compensation WHERE org_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) ORDER BY employee_id, effective_from DESC",
+        [org_id, period_end, period_start],
+    )
+    comp_by_emp = {}
+    for c in comps:
+        if c["employee_id"] not in comp_by_emp:
+            comp_by_emp[c["employee_id"]] = c
+
+    # 2. Compensation components
+    comp_ids = [c["id"] for c in comp_by_emp.values()]
+    components_by_comp_id = {}
+    if comp_ids:
+        placeholders = ",".join("?" for _ in comp_ids)
+        all_components = await db.query(
+            f"SELECT * FROM compensation_components WHERE compensation_id IN ({placeholders})",
+            comp_ids
+        )
+        for c in all_components:
+            components_by_comp_id.setdefault(c["compensation_id"], []).append(c)
+
+    # 3. Timesheets
+    all_timesheets = await db.query(
+        "SELECT * FROM timesheets WHERE org_id = ? AND work_date >= ? AND work_date <= ? ORDER BY employee_id, work_date ASC, id ASC",
+        [org_id, period_start, period_end],
+    )
+    timesheets_by_emp = {}
+    for t in all_timesheets:
+        timesheets_by_emp.setdefault(t["employee_id"], []).append(t)
+
+    # 4. Unpaid Leaves
+    all_unpaid_leaves = await db.query(
+        "SELECT * FROM employee_leaves WHERE org_id = ? AND status = 'APPROVED' AND leave_type = 'UNPAID' AND start_date <= ? AND end_date >= ?",
+        [org_id, period_end, period_start],
+    )
+    leaves_by_emp = {}
+    for l in all_unpaid_leaves:
+        leaves_by_emp.setdefault(l["employee_id"], []).append(l)
+
+    # 5. Advances
+    all_advances = await db.query(
+        "SELECT * FROM employee_advances WHERE org_id = ? AND status IN ('DISBURSED', 'PARTIALLY_REPAID') AND (amount_minor - repaid_amount_minor) > 0",
+        [org_id],
+    )
+    advances_by_emp = {}
+    for a in all_advances:
+        advances_by_emp.setdefault(a["employee_id"], []).append(a)
+
+    # 6. Loans
+    all_loans = await db.query(
+        "SELECT * FROM employee_loans WHERE org_id = ? AND status = 'ACTIVE' AND balance_minor > 0",
+        [org_id],
+    )
+    loans_by_emp = {}
+    for l in all_loans:
+        loans_by_emp.setdefault(l["employee_id"], []).append(l)
+
+    # 7. Reimbursements
+    all_reimbursements = await db.query(
+        "SELECT * FROM employee_reimbursements WHERE org_id = ? AND status = 'APPROVED' AND payment_method = 'PAYROLL'",
+        [org_id],
+    )
+    reimbursements_by_emp = {}
+    for r in all_reimbursements:
+        reimbursements_by_emp.setdefault(r["employee_id"], []).append(r)
+
     for emp in employees:
         emp_id = emp["id"]
 
         # Compensation lookup (effective-dated)
-        comp = await db.one(
-            "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? "
-            "AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) "
-            "ORDER BY effective_from DESC LIMIT 1",
-            [org_id, emp_id, period_end, period_start],
-        )
+        comp = comp_by_emp.get(emp_id)
 
         components: list[dict[str, Any]] = []
         comp_meta: dict[str, Any] = {}
@@ -4943,10 +5006,7 @@ async def calculate_payroll_run(
                     comp_meta = json.loads(comp["meta_json"])
                 except Exception:
                     comp_meta = {}
-            components = await db.query(
-                "SELECT * FROM compensation_components WHERE compensation_id = ?",
-                [comp["id"]],
-            )
+            components = components_by_comp_id.get(comp["id"], [])
         else:
             pay_type = "monthly_salary"
             base_rate_minor = int(round(float(emp["salary"] or 0) * 100))
@@ -4955,11 +5015,7 @@ async def calculate_payroll_run(
             std_hours_week = 40.0
 
         # Fetch all timesheets in the period for this employee
-        all_emp_timesheets = await db.query(
-            "SELECT * FROM timesheets WHERE org_id = ? AND employee_id = ? "
-            "AND work_date >= ? AND work_date <= ? ORDER BY work_date ASC, id ASC",
-            [org_id, emp_id, period_start, period_end],
-        )
+        all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
 
         # Classify approved/overridden vs unapproved
         payable_timesheets = [
@@ -5273,12 +5329,7 @@ async def calculate_payroll_run(
         # Loss of Pay (LOP) for MONTHLY_WITH_LOP
         lop_ded = 0
         if pay_type == "monthly_with_lop":
-            unpaid_leaves = await db.query(
-                "SELECT * FROM employee_leaves WHERE org_id = ? AND employee_id = ? "
-                "AND status = 'APPROVED' AND leave_type = 'UNPAID' "
-                "AND start_date <= ? AND end_date >= ?",
-                [org_id, emp_id, period_end, period_start],
-            )
+            unpaid_leaves = leaves_by_emp.get(emp_id, [])
             total_unpaid_days = 0.0
             leave_source_ids = []
             for lv in unpaid_leaves:
@@ -5312,11 +5363,7 @@ async def calculate_payroll_run(
                 })
 
         # Advance repayments
-        advances = await db.query(
-            "SELECT * FROM employee_advances WHERE org_id = ? AND employee_id = ? "
-            "AND status IN ('DISBURSED', 'PARTIALLY_REPAID') AND (amount_minor - repaid_amount_minor) > 0",
-            [org_id, emp_id],
-        )
+        advances = advances_by_emp.get(emp_id, [])
         adv_ded = 0
         for adv in advances:
             rem = int(adv["amount_minor"]) - int(adv["repaid_amount_minor"])
@@ -5350,11 +5397,7 @@ async def calculate_payroll_run(
                 })
 
         # Loan EMI deductions
-        loans = await db.query(
-            "SELECT * FROM employee_loans WHERE org_id = ? AND employee_id = ? "
-            "AND status = 'ACTIVE' AND balance_minor > 0",
-            [org_id, emp_id],
-        )
+        loans = loans_by_emp.get(emp_id, [])
         loan_ded = 0
         for loan in loans:
             if not loan["disbursed_date"]:
@@ -5386,11 +5429,7 @@ async def calculate_payroll_run(
         tot_ded = min(gross, statutory + lop_ded + adv_ded + loan_ded)
 
         # Reimbursements
-        claims = await db.query(
-            "SELECT * FROM employee_reimbursements WHERE org_id = ? AND employee_id = ? "
-            "AND status = 'APPROVED' AND payment_method = 'PAYROLL'",
-            [org_id, emp_id],
-        )
+        claims = reimbursements_by_emp.get(emp_id, [])
         reim = 0
         for claim in claims:
             amt = int(claim["amount_minor"])
@@ -5698,5 +5737,3 @@ async def update_payslip(
     await uow.commit()
 
     return await get_payslip(db, org_id, payslip_id)
-
-
