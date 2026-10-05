@@ -62,19 +62,33 @@ async def export_org(db: TursoPipelineClient, org_id: int, *, include_files: boo
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
     data: dict[str, Any] = {"organization": org}
-    for table in ("org_modules", "clients", "projects", "documents", "invoice_payments", "letters", "tax_rates",
-                  "notification_drafts", "attachments", "api_keys", "events"):
-        rows = await db.query(f"SELECT * FROM {table} WHERE org_id = ? ORDER BY id", [org_id])
-        data[table] = [_clean(r, table, include_files=include_files) for r in rows]
-    data["project_milestones"] = await db.query(
-        "SELECT t.* FROM project_milestones t JOIN projects p ON p.id = t.project_id WHERE p.org_id = ? ORDER BY t.id", [org_id])
-    data["project_expenses"] = await db.query(
-        "SELECT t.* FROM project_expenses t JOIN projects p ON p.id = t.project_id WHERE p.org_id = ? ORDER BY t.id", [org_id])
-    data["members"] = await db.query(
+
+    tables_simple = ("org_modules", "clients", "projects", "documents", "invoice_payments", "letters", "tax_rates",
+                     "notification_drafts", "attachments", "api_keys", "events")
+
+    statements = [(f"SELECT * FROM {table} WHERE org_id = ? ORDER BY id", [org_id]) for table in tables_simple]
+    statements.append((
+        "SELECT t.* FROM project_milestones t JOIN projects p ON p.id = t.project_id WHERE p.org_id = ? ORDER BY t.id", [org_id]
+    ))
+    statements.append((
+        "SELECT t.* FROM project_expenses t JOIN projects p ON p.id = t.project_id WHERE p.org_id = ? ORDER BY t.id", [org_id]
+    ))
+    statements.append((
         "SELECT m.user_id, m.role, m.joined_at, u.username, u.email, u.display_name FROM org_members m "
-        "JOIN users u ON u.id = m.user_id WHERE m.org_id = ? ORDER BY m.id", [org_id])
-    employees = await db.query("SELECT * FROM employees WHERE org_id = ? ORDER BY id", [org_id])
-    data["employees"] = [pii.shape_employee(e, pii.vault(), reveal=True) for e in employees]
+        "JOIN users u ON u.id = m.user_id WHERE m.org_id = ? ORDER BY m.id", [org_id]
+    ))
+    statements.append(("SELECT * FROM employees WHERE org_id = ? ORDER BY id", [org_id]))
+
+    results = await db.query_all(statements)
+
+    for idx, table in enumerate(tables_simple):
+        data[table] = [_clean(r, table, include_files=include_files) for r in results[idx]]
+
+    data["project_milestones"] = results[len(tables_simple)]
+    data["project_expenses"] = results[len(tables_simple) + 1]
+    data["members"] = results[len(tables_simple) + 2]
+    data["employees"] = [pii.shape_employee(e, pii.vault(), reveal=True) for e in results[len(tables_simple) + 3]]
+
     counts = {key: len(value) for key, value in data.items() if isinstance(value, list)}
     uow = UnitOfWork(db, org_id)
     uow.event("org.exported", entity_type="orgs", entity_id=org_id, payload={"rows": counts, "include_files": include_files})
@@ -136,21 +150,27 @@ async def purge_org(db: TursoPipelineClient, storage: ObjectStorage | None, org_
     org = await db.one("SELECT id, slug FROM orgs WHERE id = ? AND status = 'pending_deletion'", [org_id])
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    object_keys = [
-        row["storage_key"] for table in ("documents", "letters", "attachments")
-        for row in await db.query(f"SELECT storage_key FROM {table} WHERE org_id = ? AND COALESCE(storage_key, '') != ''", [org_id])]
+    object_keys_sql = " UNION ALL ".join(
+        f"SELECT storage_key FROM {table} WHERE org_id = ? AND COALESCE(storage_key, '') != ''"
+        for table in ("documents", "letters", "attachments")
+    )
+    object_keys = [row["storage_key"] for row in await db.query(object_keys_sql, [org_id, org_id, org_id])]
     if storage is not None:
         branding = await db.one("SELECT logo_url, stamp_url, signature_url, letterhead_url FROM orgs WHERE id = ?", [org_id]) or {}
         object_keys += [key for key in (storage.key_from_url(url) for url in branding.values()) if key]
-    counts: dict[str, int] = {}
-    for table in (*PROJECT_CHILDREN, *ORG_TABLES, "projects", "orgs"):
+
+    count_tables = (*PROJECT_CHILDREN, *ORG_TABLES, "projects", "orgs")
+    count_statements = []
+    for table in count_tables:
         if table in PROJECT_CHILDREN:
-            sql, args = f"SELECT COUNT(*) AS n FROM {table} WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)", [org_id]
+            count_statements.append((f"SELECT COUNT(*) AS n FROM {table} WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)", [org_id]))
         elif table == "orgs":
-            sql, args = "SELECT COUNT(*) AS n FROM orgs WHERE id = ?", [org_id]
+            count_statements.append(("SELECT COUNT(*) AS n FROM orgs WHERE id = ?", [org_id]))
         else:
-            sql, args = f"SELECT COUNT(*) AS n FROM {table} WHERE org_id = ?", [org_id]
-        counts[table] = int((await db.one(sql, args))["n"])
+            count_statements.append((f"SELECT COUNT(*) AS n FROM {table} WHERE org_id = ?", [org_id]))
+
+    count_results = await db.query_all(count_statements)
+    counts = {table: int(count_results[i][0]["n"]) for i, table in enumerate(count_tables)}
     uow = UnitOfWork(db, None)
     for table in PROJECT_CHILDREN:
         uow.add(f"DELETE FROM {table} WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)", [org_id])
