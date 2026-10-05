@@ -21,6 +21,7 @@ import '../theme/tokens.dart';
 class PageHeader extends StatelessWidget {
   final String title;
   final String? description;
+  final VoidCallback? onBack;
 
   /// Right-aligned on wide layouts, wrapped beneath the title on narrow ones.
   final List<Widget> actions;
@@ -29,12 +30,13 @@ class PageHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.description,
+    this.onBack,
     this.actions = const [],
   });
 
   @override
   Widget build(BuildContext context) {
-    final titleBlock = Column(
+    final titleText = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -51,6 +53,24 @@ class PageHeader extends StatelessWidget {
         ],
       ],
     );
+
+    final titleBlock = onBack == null
+        ? titleText
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                tooltip: 'Back',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                onPressed: onBack,
+              ),
+              const SizedBox(width: AppSpace.sm),
+              Flexible(child: titleText),
+            ],
+          );
 
     if (actions.isEmpty) return titleBlock;
 

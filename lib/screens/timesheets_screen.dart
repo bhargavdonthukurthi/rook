@@ -15,11 +15,13 @@ import '../widgets/workspace.dart';
 class TimesheetsScreen extends StatefulWidget {
   final int? initialEmployeeId;
   final int? initialProjectId;
+  final VoidCallback? onBack;
 
   const TimesheetsScreen({
     super.key,
     this.initialEmployeeId,
     this.initialProjectId,
+    this.onBack,
   });
 
   @override
@@ -338,11 +340,15 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Widget _buildTopBar() {
+    final canPop = Navigator.canPop(context);
+    final handleBack = widget.onBack ?? (canPop ? () => Navigator.pop(context) : null);
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpace.xl, AppSpace.xl, AppSpace.xl, AppSpace.md),
       child: PageHeader(
         title: 'Workforce Timesheets',
         description: 'Track weekly work hours across projects, overtime, and labor costs.',
+        onBack: handleBack,
         actions: [
           FilledButton.icon(
             onPressed: () => _openWeeklyDialog(),

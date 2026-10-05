@@ -242,6 +242,13 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Widget _buildScreen(_NavItem item) {
+    if (item.moduleId == 'timesheets') {
+      return TimesheetsScreen(onBack: () => _select(0));
+    }
+    return item.screen;
+  }
+
   Widget _buildWide() {
     final items = _items;
     final index = _index < items.length ? _index : 0;
@@ -264,7 +271,7 @@ class _HomeShellState extends State<HomeShell> {
                 key: ValueKey(Session.orgId),
                 child: IndexedStack(
                   index: index,
-                  children: [for (final item in items) item.screen],
+                  children: [for (final item in items) _buildScreen(item)],
                 ),
               ),
             ),
@@ -294,7 +301,7 @@ class _HomeShellState extends State<HomeShell> {
         key: ValueKey(Session.orgId),
         child: IndexedStack(
           index: index,
-          children: [for (final item in items) item.screen],
+          children: [for (final item in items) _buildScreen(item)],
         ),
       ),
       bottomNavigationBar: _MobileBottomBar(

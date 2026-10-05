@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/session.dart';
 import '../../theme/app_theme.dart';
+import '../home_shell.dart';
 import '../team_screen.dart';
 import 'branding_section.dart';
 import 'api_keys_section.dart';
@@ -252,14 +253,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 child: Row(
                   children: [
-                    if (Navigator.canPop(context)) ...[
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back, size: 18),
-                        tooltip: 'Back to app',
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                      tooltip: 'Back to app',
+                      onPressed: () {
+                        if (Navigator.canPop(context)) {
+                          Navigator.pop(context);
+                        } else {
+                          Navigator.pushReplacement(
+                            context,
+                            MaterialPageRoute(builder: (_) => const HomeShell()),
+                          );
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 8),
                     Text(
                       'Settings',
                       style: TextStyle(
@@ -330,21 +338,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final theme = Theme.of(context);
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: AppTheme.accent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Center(
-              child: Icon(Icons.tune_outlined, size: 20, color: Colors.white),
-            ),
+          IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+            tooltip: 'Back to app',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            onPressed: () {
+              if (Navigator.canPop(context)) {
+                Navigator.pop(context);
+              } else {
+                Navigator.pushReplacement(
+                  context,
+                  MaterialPageRoute(builder: (_) => const HomeShell()),
+                );
+              }
+            },
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 6),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -464,6 +477,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded),
+          tooltip: 'Back to app',
+          onPressed: () {
+            if (Navigator.canPop(context)) {
+              Navigator.pop(context);
+            } else {
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (_) => const HomeShell()),
+              );
+            }
+          },
+        ),
         title: const Text('Settings'),
         backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         elevation: 0,
