@@ -133,7 +133,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
                     crossAxisCount: cols,
                     crossAxisSpacing: 18,
                     mainAxisSpacing: 18,
-                    childAspectRatio: cols == 2 ? 1.6 : 1.7,
+                    childAspectRatio: cols >= 3 ? 1.42 : 1.32,
                   ),
                   itemBuilder: (context, index) {
                     final client = items[index];
@@ -421,10 +421,10 @@ class _ClientCard extends StatelessWidget {
     final letter = display.trim().isNotEmpty ? display.trim()[0].toUpperCase() : 'C';
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(AppSpace.lg),
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
         border: Border.all(color: AppTheme.border),
       ),
       child: Column(
@@ -437,7 +437,7 @@ class _ClientCard extends StatelessWidget {
                 height: 42,
                 decoration: BoxDecoration(
                   color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                 ),
                 child: Center(
                   child: Text(
@@ -478,13 +478,13 @@ class _ClientCard extends StatelessWidget {
               _StatusChip(client.status),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpace.md),
           const Divider(height: 1),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpace.md),
           _infoRows(),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpace.sm),
           const Divider(height: 1),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpace.xs),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [

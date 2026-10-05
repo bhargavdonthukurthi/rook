@@ -628,7 +628,7 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                 ),
               ),
               const SizedBox(
-                width: 70,
+                width: 76,
                 child: Center(
                   child: Text('ACTIONS',
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
@@ -787,12 +787,14 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
 
           // Action Menu
           SizedBox(
-            width: 70,
+            width: 76,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 if (isEditable)
                   IconButton(
+                    constraints: const BoxConstraints(),
+                    padding: const EdgeInsets.all(4),
                     icon: const Icon(Icons.edit_outlined, size: 17),
                     tooltip: 'Edit worker week (multi-project)',
                     onPressed: () => _openWeeklyDialog(
@@ -801,6 +803,8 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                     ),
                   ),
                 PopupMenuButton<String>(
+                  constraints: const BoxConstraints(),
+                  padding: const EdgeInsets.all(4),
                   icon: const Icon(Icons.more_vert, size: 18),
                   onSelected: (val) {
                     final ids = row.entries.where((e) => e.id != null).map((e) => e.id!).toList();
