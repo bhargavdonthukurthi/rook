@@ -7,6 +7,7 @@ The worker purges it once the window has passed.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from datetime import datetime, timedelta, timezone
@@ -163,11 +164,8 @@ async def purge_org(db: TursoPipelineClient, storage: ObjectStorage | None, org_
     uow.event("org.purged", entity_type="orgs", entity_id=org_id, payload={"slug": org["slug"], "rows": counts})
     await uow.commit()
     if storage is not None:
-        for key in object_keys:
-            try:
-                await storage.delete(key)
-            except Exception:   # best effort: an orphaned object is harmless, a failed purge is not
-                pass
+        # best effort: an orphaned object is harmless, a failed purge is not
+        await asyncio.gather(*(storage.delete(key) for key in object_keys), return_exceptions=True)
     return counts
 
 
