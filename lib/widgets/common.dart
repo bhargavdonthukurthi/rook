@@ -1394,6 +1394,9 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
 
   void _reorderRow(int oldIndex, int newIndex) {
     setState(() {
+      if (oldIndex < newIndex) {
+        newIndex -= 1;
+      }
       final row = widget.table.rows.removeAt(oldIndex);
       widget.table.rows.insert(newIndex, row);
       final heights = widget.table.rowHeights;
@@ -1614,7 +1617,7 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     buildDefaultDragHandles: false,
-                    onReorderItem: _reorderRow,
+                    onReorder: _reorderRow,
                     children: [
                       for (int rowIdx = 0; rowIdx < widget.table.rows.length; rowIdx++)
                         KeyedSubtree(
