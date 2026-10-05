@@ -43,7 +43,6 @@ backend/.pytest_cache/
 Thumbs.db
 *.log
 *.tmp
-.agents/
 
 # SSL / TLS Certificates
 certs/

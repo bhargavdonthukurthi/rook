@@ -10,7 +10,6 @@ import '../../theme/tokens.dart';
 /// some of which have no dark-mode branch at all. New mobile screens should
 /// use this; migrating the four existing call sites is separate follow-up
 /// work, not required for them to keep working as they do today.
-enum AppTone { success, warning, danger, info, neutral }
 
 class AppStatusChip extends StatelessWidget {
   final String label;

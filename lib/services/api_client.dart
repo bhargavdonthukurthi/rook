@@ -10,7 +10,8 @@ import 'session.dart';
 class ApiException implements Exception {
   final int statusCode;
   final String message;
-  const ApiException(this.statusCode, this.message);
+  final dynamic detail;
+  const ApiException(this.statusCode, this.message, {this.detail});
   @override
   String toString() => message;
 }
@@ -187,8 +188,16 @@ class ApiClient {
 
   static ApiException _error(http.Response response) {
     try {
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-      return ApiException(response.statusCode, (body['detail'] ?? 'Request failed').toString());
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'] ?? decoded['message'];
+        if (detail is String && detail.isNotEmpty) {
+          return ApiException(response.statusCode, detail, detail: detail);
+        } else if (detail != null) {
+          return ApiException(response.statusCode, 'Validation error', detail: detail);
+        }
+      }
+      return ApiException(response.statusCode, 'Request failed (${response.statusCode})');
     } catch (_) {
       return ApiException(response.statusCode, 'Request failed (${response.statusCode})');
     }

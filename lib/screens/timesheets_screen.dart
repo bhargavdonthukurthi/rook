@@ -7,7 +7,10 @@ import '../services/database.dart';
 import '../services/formatters.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../utils/error_sanitizer.dart';
 import '../widgets/common.dart';
+import '../widgets/workspace.dart';
 
 class TimesheetsScreen extends StatefulWidget {
   final int? initialEmployeeId;
@@ -108,10 +111,11 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
         _projects = results[3] as List<Project>;
         _loading = false;
       });
-    } catch (e) {
+    } catch (e, stack) {
+      ErrorSanitizer.log(e, stack, 'TimesheetsScreen._loadData');
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = ErrorSanitizer.format(e);
         _loading = false;
       });
     }
@@ -293,30 +297,30 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
           children: [
             // Header Bar
             _buildTopBar(),
-            const Divider(height: 1),
 
             // Week Navigation & KPI Strip
             _buildWeekNavAndMetrics(weekLabel),
-            const Divider(height: 1),
 
             // Filter Toolbar
             _buildFilterToolbar(),
-            const Divider(height: 1),
 
             // Main Content Area
             Expanded(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const SkeletonRows()
                   : _error != null
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('Error: $_error', style: TextStyle(color: AppTheme.danger)),
-                              const SizedBox(height: 8),
-                              ElevatedButton(onPressed: _loadData, child: const Text('Retry')),
-                            ],
-                          ),
+                      ? StateMessage(
+                          icon: LucideIcons.alertCircle,
+                          title: 'Error loading timesheets',
+                          message: _error!,
+                          tone: AppTone.danger,
+                          actions: [
+                            FilledButton.icon(
+                              onPressed: _loadData,
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: const Text('Retry'),
+                            ),
+                          ],
                         )
                       : LayoutBuilder(
                           builder: (context, constraints) {
@@ -334,42 +338,13 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Widget _buildTopBar() {
-    return Container(
-      color: AppTheme.surface,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Icon(LucideIcons.clock, size: 20, color: AppTheme.accent),
-              ),
-              const SizedBox(width: 14),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Workforce Timesheets',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.text),
-                  ),
-                  Text(
-                    'Track weekly work hours across projects, overtime, and labor costs.',
-                    style: TextStyle(fontSize: 12, color: AppTheme.muted),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          ElevatedButton.icon(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.xl, AppSpace.xl, AppSpace.xl, AppSpace.md),
+      child: PageHeader(
+        title: 'Workforce Timesheets',
+        description: 'Track weekly work hours across projects, overtime, and labor costs.',
+        actions: [
+          FilledButton.icon(
             onPressed: () => _openWeeklyDialog(),
             icon: const Icon(Icons.add_rounded, size: 18),
             label: const Text('Log Week Timesheet'),
@@ -380,16 +355,11 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Widget _buildWeekNavAndMetrics(String weekLabel) {
-    return Container(
-      color: AppTheme.surface,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      child: Wrap(
-        spacing: 16,
-        runSpacing: 12,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Week Controls
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -399,15 +369,15 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                 tooltip: 'Previous week',
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: 6),
                 decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(6),
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                   border: Border.all(color: AppTheme.border),
                 ),
                 child: Text(
                   weekLabel,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.text),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
               IconButton(
@@ -417,162 +387,146 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
               ),
               TextButton(
                 onPressed: _jumpToCurrentWeek,
-                child: const Text('Current Week', style: TextStyle(fontSize: 12.5)),
+                child: const Text('Current Week'),
               ),
             ],
           ),
-
-          // KPI summary pills
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _kpiChip('TOTAL', '${_summary.totalHours.toStringAsFixed(1)}h', AppTheme.text),
-              const SizedBox(width: 8),
-              _kpiChip('REGULAR', '${_summary.regularHours.toStringAsFixed(1)}h', AppTheme.muted),
-              const SizedBox(width: 8),
-              _kpiChip('OVERTIME', '${_summary.overtimeHours.toStringAsFixed(1)}h', const Color(0xFFD97706)),
-              const SizedBox(width: 8),
-              _kpiChip('BILLABLE', '${_summary.billableHours.toStringAsFixed(1)}h', AppTheme.success),
-              if (Session.canManage && _summary.costAmount != null) ...[
-                const SizedBox(width: 8),
-                _kpiChip('LABOR COST', '${Session.currency}${Formatters.formatNumber(_summary.costAmount!)}', AppTheme.accent),
-              ],
+          const SizedBox(height: AppSpace.md),
+          MetricStrip(
+            items: [
+              MetricItem(
+                label: 'TOTAL',
+                value: _summary.totalHours.toStringAsFixed(1),
+                unit: 'h',
+                tone: AppTone.neutral,
+              ),
+              MetricItem(
+                label: 'REGULAR',
+                value: _summary.regularHours.toStringAsFixed(1),
+                unit: 'h',
+                tone: AppTone.neutral,
+              ),
+              MetricItem(
+                label: 'OVERTIME',
+                value: _summary.overtimeHours.toStringAsFixed(1),
+                unit: 'h',
+                tone: AppTone.warning,
+              ),
+              MetricItem(
+                label: 'BILLABLE',
+                value: _summary.billableHours.toStringAsFixed(1),
+                unit: 'h',
+                tone: AppTone.success,
+              ),
+              if (Session.canManage && _summary.costAmount != null)
+                MetricItem(
+                  label: 'LABOR COST',
+                  value: '${Session.currency}${Formatters.formatNumber(_summary.costAmount!)}',
+                  tone: AppTone.info,
+                ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _kpiChip(String label, String value, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: AppTheme.subtle,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppTheme.muted, letterSpacing: 0.5)),
-          Text(value, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: color)),
         ],
       ),
     );
   }
 
   Widget _buildFilterToolbar() {
-    return Container(
-      color: AppTheme.bg,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.lg),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // Worker filter
-          SizedBox(
-            width: 170,
-            child: DropdownButtonFormField<int?>(
-              initialValue: _selectedEmployeeId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                labelText: 'Worker',
-              ),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('All Workers', style: TextStyle(fontSize: 12))),
-                for (final e in _employees)
-                  DropdownMenuItem(
-                    value: e.id,
-                    child: Text(
-                      e.name,
-                      style: const TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (v) {
-                setState(() => _selectedEmployeeId = v);
-                _loadData();
-              },
-            ),
-          ),
-          const SizedBox(width: 12),
-
-          // Project filter
-          SizedBox(
-            width: 170,
-            child: DropdownButtonFormField<int?>(
-              initialValue: _selectedProjectId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                labelText: 'Project',
-              ),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('All Projects', style: TextStyle(fontSize: 12))),
-                for (final p in _projects)
-                  DropdownMenuItem(
-                    value: p.id,
-                    child: Text(
-                      p.name,
-                      style: const TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (v) {
-                setState(() => _selectedProjectId = v);
-                _loadData();
-              },
-            ),
-          ),
-          const SizedBox(width: 16),
-
-          // Status filter chips
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final st in ['ALL', 'DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 'LOCKED']) ...[
-                    FilterChip(
-                      label: Text(st, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                      selected: _selectedStatus == st,
-                      onSelected: (_) {
-                        setState(() => _selectedStatus = st);
-                        _loadData();
-                      },
-                    ),
-                    const SizedBox(width: 6),
+            child: Wrap(
+              spacing: AppSpace.lg,
+              runSpacing: AppSpace.md,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              children: [
+                SizedBox(
+                  width: 200,
+                  child: DropdownButtonFormField<int?>(
+                    initialValue: _selectedEmployeeId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Worker'),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('All Workers')),
+                      for (final e in _employees)
+                        DropdownMenuItem(
+                          value: e.id,
+                          child: Text(e.name, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      setState(() => _selectedEmployeeId = v);
+                      _loadData();
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 200,
+                  child: DropdownButtonFormField<int?>(
+                    initialValue: _selectedProjectId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Project'),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('All Projects')),
+                      for (final p in _projects)
+                        DropdownMenuItem(
+                          value: p.id,
+                          child: Text(p.name, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      setState(() => _selectedProjectId = v);
+                      _loadData();
+                    },
+                  ),
+                ),
+                SegmentedFilter<String>(
+                  semanticLabel: 'Status Filter',
+                  options: [
+                    FilterOption(value: 'ALL', label: 'All', count: _summary.entriesCount > 0 ? _summary.entriesCount : null),
+                    if (_summary.statusBreakdown['DRAFT'] != null && _summary.statusBreakdown['DRAFT']! > 0)
+                      FilterOption(value: 'DRAFT', label: 'Draft', count: _summary.statusBreakdown['DRAFT']),
+                    if (_summary.statusBreakdown['SUBMITTED'] != null && _summary.statusBreakdown['SUBMITTED']! > 0)
+                      FilterOption(value: 'SUBMITTED', label: 'Submitted', count: _summary.statusBreakdown['SUBMITTED']),
+                    if (_summary.statusBreakdown['APPROVED'] != null && _summary.statusBreakdown['APPROVED']! > 0)
+                      FilterOption(value: 'APPROVED', label: 'Approved', count: _summary.statusBreakdown['APPROVED']),
+                    if (_summary.statusBreakdown['REJECTED'] != null && _summary.statusBreakdown['REJECTED']! > 0)
+                      FilterOption(value: 'REJECTED', label: 'Rejected', count: _summary.statusBreakdown['REJECTED']),
+                    if (_summary.statusBreakdown['LOCKED'] != null && _summary.statusBreakdown['LOCKED']! > 0)
+                      FilterOption(value: 'LOCKED', label: 'Locked', count: _summary.statusBreakdown['LOCKED']),
                   ],
-                ],
-              ),
+                  selected: _selectedStatus,
+                  onChanged: (v) {
+                    setState(() => _selectedStatus = v);
+                    _loadData();
+                  },
+                ),
+              ],
             ),
           ),
-
-          // Bulk action shortcuts if drafts/submitted entries exist
           if (_entries.any((e) => e.status == 'DRAFT' || e.status == 'REJECTED')) ...[
+            const SizedBox(width: AppSpace.md),
             OutlinedButton.icon(
               onPressed: () {
                 final ids = _entries.where((e) => e.status == 'DRAFT' || e.status == 'REJECTED').map((e) => e.id!).toList();
                 if (ids.isNotEmpty) _updateStatus(ids, 'SUBMITTED');
               },
-              icon: const Icon(Icons.send_rounded, size: 14),
-              label: const Text('Submit All Drafts', style: TextStyle(fontSize: 11.5)),
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Submit Drafts'),
             ),
-            const SizedBox(width: 8),
           ],
           if (Session.canManage && _entries.any((e) => e.status == 'SUBMITTED')) ...[
-            ElevatedButton.icon(
+            const SizedBox(width: AppSpace.md),
+            FilledButton.icon(
               onPressed: () {
                 final ids = _entries.where((e) => e.status == 'SUBMITTED').map((e) => e.id!).toList();
                 if (ids.isNotEmpty) _updateStatus(ids, 'APPROVED');
               },
-              icon: const Icon(Icons.check_circle_outline_rounded, size: 14),
-              label: const Text('Approve All', style: TextStyle(fontSize: 11.5)),
+              icon: const Icon(Icons.check_circle_outline_rounded, size: 16),
+              label: const Text('Approve All'),
             ),
           ],
         ],
@@ -699,14 +653,14 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Widget _buildDesktopWeeklyRow(_WeeklyWorkerRow row, List<DateTime> days) {
-    final statusColor = _statusColor(row.status);
+    final tone = _statusTone(row.status);
     final isEditable = row.status == 'DRAFT' || row.status == 'REJECTED' || Session.canManage;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
         border: Border.all(color: AppTheme.border),
       ),
       child: Row(
@@ -824,17 +778,9 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
           Expanded(
             flex: 2,
             child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-                ),
-                child: Text(
-                  row.status,
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
-                ),
+              child: ToneBadge(
+                label: row.status,
+                tone: tone,
               ),
             ),
           ),
@@ -929,10 +875,10 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Widget _buildMobileWeeklyCard(_WeeklyWorkerRow row, List<DateTime> days, List<String> dayNames) {
-    final statusColor = _statusColor(row.status);
+    final tone = _statusTone(row.status);
 
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(AppRadius.panel),
       onTap: () => _openWeeklyDialog(
         employeeId: row.employeeId,
         projectId: row.projectId,
@@ -941,7 +887,7 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
           border: Border.all(color: AppTheme.border),
         ),
         child: Column(
@@ -986,17 +932,9 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-                  ),
-                  child: Text(
-                    row.status,
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
-                  ),
+                ToneBadge(
+                  label: row.status,
+                  tone: tone,
                 ),
               ],
             ),
@@ -1074,40 +1012,32 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
   }
 
   Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(LucideIcons.calendarCheck, size: 42, color: AppTheme.muted),
-          const SizedBox(height: 12),
-          Text('No timesheet entries found for this week',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.text)),
-          const SizedBox(height: 6),
-          Text('Click "Log Week Timesheet" to enter weekly hours across projects.',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.muted)),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            onPressed: () => _openWeeklyDialog(),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Log Week Timesheet'),
-          ),
-        ],
-      ),
+    return StateMessage(
+      icon: LucideIcons.calendarCheck,
+      title: 'No timesheet entries found for this week',
+      message: 'Click "Log Week Timesheet" to enter weekly hours across projects.',
+      actions: [
+        FilledButton.icon(
+          onPressed: () => _openWeeklyDialog(),
+          icon: const Icon(Icons.add, size: 16),
+          label: const Text('Log Week Timesheet'),
+        ),
+      ],
     );
   }
 
-  Color _statusColor(String status) {
+  AppTone _statusTone(String status) {
     switch (status) {
       case 'SUBMITTED':
-        return AppTheme.accent;
+        return AppTone.info;
       case 'APPROVED':
-        return AppTheme.success;
+        return AppTone.success;
       case 'REJECTED':
-        return AppTheme.danger;
+        return AppTone.danger;
       case 'LOCKED':
-        return const Color(0xFF6B21A8);
+        return AppTone.warning; // or neutral if we don't have a distinct one
       default:
-        return AppTheme.muted; // DRAFT
+        return AppTone.neutral; // DRAFT
     }
   }
 }

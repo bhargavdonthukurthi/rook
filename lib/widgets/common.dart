@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
+import '../utils/error_sanitizer.dart';
 import 'sheet_cells.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -1203,7 +1204,26 @@ class _BankDetailsFieldState extends State<BankDetailsField> {
 }
 
 Future<void> showSnack(BuildContext ctx, String msg) async {
-  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(msg)));
+  final clean = ErrorSanitizer.format(msg);
+  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(clean)));
+}
+
+Future<void> showErrorSnack(BuildContext ctx, dynamic error, {String? prefix}) async {
+  final clean = ErrorSanitizer.format(error);
+  final fullMsg = prefix != null ? '$prefix: $clean' : clean;
+  ScaffoldMessenger.of(ctx).showSnackBar(
+    SnackBar(
+      content: Row(
+        children: [
+          const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+          const SizedBox(width: 8),
+          Expanded(child: Text(fullMsg)),
+        ],
+      ),
+      backgroundColor: const Color(0xFFB42318),
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
 }
 
 class CustomTableEditor extends StatefulWidget {

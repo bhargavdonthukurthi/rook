@@ -16,6 +16,10 @@ class AppSpace {
 }
 
 /// Corner radius scale.
+///
+/// Workspace rule: controls (buttons, inputs, nav items) use [control];
+/// framed regions (tables, panels, cards) use [panel]. Larger radii are
+/// reserved for modal surfaces. Keep business UI crisp -- avoid going higher.
 class AppRadius {
   AppRadius._();
   static const double xs = 6; // micro tags, icon containers
@@ -25,6 +29,58 @@ class AppRadius {
   static const double lg = 16; // mobile cards, modal dialogs
   static const double xl = 20; // large popups, bottom sheets
   static const double pill = 999; // status chips, fully-rounded pills
+
+  /// Buttons, inputs, dropdowns, nav items, segmented filters.
+  static const double control = 6;
+
+  /// Tables, toolbars, metric strips, framed panels.
+  static const double panel = 8;
+
+  /// Status badges and count tags.
+  static const double badge = 4;
+}
+
+/// Control heights. Every interactive control on a page should land on one
+/// of these so toolbars line up without per-widget nudging.
+class AppControl {
+  AppControl._();
+
+  /// Dense toolbar controls (segmented filters, icon buttons in tables).
+  static const double sm = 32;
+
+  /// Default buttons, inputs, dropdowns.
+  static const double md = 36;
+
+  /// Touch-first contexts (mobile primary actions).
+  static const double lg = 44;
+}
+
+/// Icon sizes. Nav and buttons use [md]; inline metadata uses [sm].
+class AppIconSize {
+  AppIconSize._();
+  static const double xs = 12;
+  static const double sm = 14;
+  static const double md = 16;
+  static const double lg = 18;
+  static const double xl = 20;
+}
+
+/// Application-shell dimensions.
+class AppShell {
+  AppShell._();
+  static const double sidebarWidth = 232;
+  static const double sidebarCollapsedWidth = 64;
+  static const double topBarHeight = 56;
+
+  /// Below this content width the sidebar auto-collapses to icons unless the
+  /// user has explicitly expanded it.
+  static const double autoCollapseBelow = 1100;
+
+  /// Horizontal page gutter on desktop / phone.
+  static const double gutter = 24;
+  static const double gutterCompact = 16;
+
+  static const Duration motion = Duration(milliseconds: 160);
 }
 
 /// Elevation and depth tokens with subtle, crisp shadows.

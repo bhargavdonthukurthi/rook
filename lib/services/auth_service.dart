@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import '../utils/error_sanitizer.dart';
 import 'api_client.dart';
 import 'session.dart';
 
@@ -52,8 +53,9 @@ class AuthService extends ChangeNotifier {
       }) as Map<String, dynamic>;
       await _applyLogin(response);
       return null;
-    } catch (e) {
-      return 'Sign-in failed: $e';
+    } catch (e, stack) {
+      ErrorSanitizer.log(e, stack, 'AuthService.signIn');
+      return ErrorSanitizer.format(e, context: ErrorContext.auth);
     }
   }
 
@@ -88,8 +90,15 @@ class AuthService extends ChangeNotifier {
       }) as Map<String, dynamic>;
       await _applyLogin(response);
       return null;
-    } catch (e) {
-      return 'Google sign-in failed: $e';
+    } on firebase_auth.FirebaseAuthException catch (e, stack) {
+      ErrorSanitizer.log(e, stack, 'AuthService.signInWithFirebase');
+      if (e.code == 'popup-closed-by-user' || e.code == 'cancelled') {
+        return null;
+      }
+      return 'Google sign-in was unable to complete. Please try again.';
+    } catch (e, stack) {
+      ErrorSanitizer.log(e, stack, 'AuthService.signInWithFirebase');
+      return ErrorSanitizer.format(e, context: ErrorContext.auth);
     }
   }
 
