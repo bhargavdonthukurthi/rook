@@ -1,0 +1,21 @@
+{
+  "id": "D20",
+  "part": 10,
+  "title": "Approval and recipient-management UI",
+  "track": "Frontend",
+  "dependencies": [
+    "D12",
+    "D18",
+    "D19"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

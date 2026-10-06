@@ -1,0 +1,19 @@
+{
+  "id": "D06",
+  "part": 3,
+  "title": "Draft, revision and catalog APIs",
+  "track": "Backend",
+  "dependencies": [
+    "D05"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

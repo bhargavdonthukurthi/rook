@@ -1,0 +1,22 @@
+{
+  "id": "D10",
+  "part": 5,
+  "title": "Shared-core Chromium PDF rendering",
+  "track": "Rendering",
+  "dependencies": [
+    "D03",
+    "D07",
+    "D08",
+    "D09"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

@@ -1,0 +1,22 @@
+{
+  "id": "D30",
+  "part": 15,
+  "title": "Lifecycle, migration and recovery",
+  "track": "Platform",
+  "dependencies": [
+    "D07",
+    "D18",
+    "D19",
+    "D26"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

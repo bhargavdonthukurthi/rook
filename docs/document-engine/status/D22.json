@@ -1,0 +1,20 @@
+{
+  "id": "D22",
+  "part": 11,
+  "title": "DOCX/PDF extraction and Arabic OCR",
+  "track": "Processing",
+  "dependencies": [
+    "D21",
+    "D15"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

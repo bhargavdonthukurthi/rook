@@ -1,0 +1,26 @@
+{
+  "id": "D31",
+  "part": 15,
+  "title": "Release validation and rollout",
+  "track": "QA",
+  "dependencies": [
+    "D16",
+    "D17",
+    "D20",
+    "D23",
+    "D25",
+    "D27",
+    "D29",
+    "D30"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

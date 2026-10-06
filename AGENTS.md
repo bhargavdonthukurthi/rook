@@ -28,3 +28,12 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 * `.claude/skills/` — Skills discovered by Claude Code.
 * `.chatgpt/skills/` — Skills discovered by ChatGPT / OpenAI.
 * `.chatgpt/SKILLS_MANIFEST.md` — Single-file compilation of all skills for ChatGPT Project Knowledge.
+
+## Rook Documents Development Coordination
+
+For document-engine work, start at [`docs/document-engine/README.md`](./docs/document-engine/README.md).
+Read its specification, contracts, task packet, and coordination protocol before implementation.
+Run `python3 docs/document-engine/board.py` to see dependency-derived readiness and ownership.
+Claim work through the designated coordinator, use isolated branches/worktrees, and reserve shared files.
+Update the assigned task's status and handoff evidence; review is not done until accepted integration.
+The master `ARCHITECTURE.md` remains authoritative. The backlog is a planning package, not evidence that features exist.

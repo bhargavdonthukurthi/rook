@@ -1,0 +1,19 @@
+{
+  "id": "D02",
+  "part": 1,
+  "title": "Schema, bridge, render and provider contracts",
+  "track": "Architecture",
+  "dependencies": [
+    "D01"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

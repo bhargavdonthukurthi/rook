@@ -1,0 +1,19 @@
+{
+  "id": "D07",
+  "part": 4,
+  "title": "Private artifacts and authorization",
+  "track": "Platform",
+  "dependencies": [
+    "D05"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

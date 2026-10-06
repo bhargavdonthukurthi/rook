@@ -1,0 +1,19 @@
+{
+  "id": "D16",
+  "part": 9,
+  "title": "Worker undertaking reference workflow",
+  "track": "Integration",
+  "dependencies": [
+    "D15"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}
