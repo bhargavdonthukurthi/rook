@@ -1,0 +1,20 @@
+{
+  "id": "D21",
+  "part": 11,
+  "title": "Quarantine, scanning and import infrastructure",
+  "track": "Processing",
+  "dependencies": [
+    "D08",
+    "D09"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

@@ -1,0 +1,21 @@
+{
+  "id": "D29",
+  "part": 14,
+  "title": "Contextual AI assistance UX",
+  "track": "Frontend",
+  "dependencies": [
+    "D15",
+    "D23",
+    "D28"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

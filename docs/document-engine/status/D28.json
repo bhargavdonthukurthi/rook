@@ -1,0 +1,21 @@
+{
+  "id": "D28",
+  "part": 14,
+  "title": "Optional AI gateway and patch evaluation",
+  "track": "AI",
+  "dependencies": [
+    "D02",
+    "D14",
+    "D22"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

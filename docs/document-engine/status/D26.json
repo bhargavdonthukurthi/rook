@@ -1,0 +1,20 @@
+{
+  "id": "D26",
+  "part": 13,
+  "title": "DocuSeal signing and reconciliation",
+  "track": "Backend",
+  "dependencies": [
+    "D19",
+    "D24"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

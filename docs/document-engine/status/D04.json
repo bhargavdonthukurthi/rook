@@ -1,0 +1,19 @@
+{
+  "id": "D04",
+  "part": 2,
+  "title": "Isolated editor bridge and feasibility spike",
+  "track": "Frontend",
+  "dependencies": [
+    "D03"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

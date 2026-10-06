@@ -1,0 +1,20 @@
+{
+  "id": "D08",
+  "part": 4,
+  "title": "Editor and processing isolation",
+  "track": "Security",
+  "dependencies": [
+    "D03",
+    "D04"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

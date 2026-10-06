@@ -1,0 +1,23 @@
+{
+  "id": "D13",
+  "part": 7,
+  "title": "Experience certificate end-to-end",
+  "track": "Integration",
+  "dependencies": [
+    "D04",
+    "D06",
+    "D07",
+    "D10",
+    "D12"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

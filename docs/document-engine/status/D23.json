@@ -1,0 +1,20 @@
+{
+  "id": "D23",
+  "part": 11,
+  "title": "Import comparison and recovery UX",
+  "track": "Frontend",
+  "dependencies": [
+    "D12",
+    "D22"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

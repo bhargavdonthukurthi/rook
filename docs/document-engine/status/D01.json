@@ -1,0 +1,17 @@
+{
+  "id": "D01",
+  "part": 1,
+  "title": "Domain, lifecycle and permission contracts",
+  "track": "Architecture",
+  "dependencies": [],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

@@ -1,0 +1,20 @@
+{
+  "id": "D19",
+  "part": 10,
+  "title": "Recipient grants and verified sharing",
+  "track": "Security",
+  "dependencies": [
+    "D07",
+    "D18"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

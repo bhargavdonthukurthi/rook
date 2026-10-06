@@ -1,0 +1,21 @@
+{
+  "id": "D27",
+  "part": 13,
+  "title": "Signing request and status UX",
+  "track": "Frontend",
+  "dependencies": [
+    "D20",
+    "D25",
+    "D26"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

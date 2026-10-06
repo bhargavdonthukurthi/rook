@@ -1,0 +1,20 @@
+{
+  "id": "D17",
+  "part": 9,
+  "title": "24-template bilingual catalog",
+  "track": "Content",
+  "dependencies": [
+    "D13",
+    "D14"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

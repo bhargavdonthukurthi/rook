@@ -1,0 +1,20 @@
+{
+  "id": "D14",
+  "part": 8,
+  "title": "Template/content versions and publishing",
+  "track": "Backend",
+  "dependencies": [
+    "D06",
+    "D13"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

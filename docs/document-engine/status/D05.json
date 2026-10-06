@@ -1,0 +1,19 @@
+{
+  "id": "D05",
+  "part": 3,
+  "title": "Additive schema and domain persistence",
+  "track": "Backend",
+  "dependencies": [
+    "D02"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

@@ -1,0 +1,20 @@
+{
+  "id": "D12",
+  "part": 6,
+  "title": "Documents workspace and guided creation",
+  "track": "Frontend",
+  "dependencies": [
+    "D06",
+    "D11"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

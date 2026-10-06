@@ -1,0 +1,20 @@
+{
+  "id": "D25",
+  "part": 12,
+  "title": "Original-layout field/stamp placement UI",
+  "track": "Frontend",
+  "dependencies": [
+    "D23",
+    "D24"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

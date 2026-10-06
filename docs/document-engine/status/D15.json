@@ -1,0 +1,19 @@
+{
+  "id": "D15",
+  "part": 8,
+  "title": "Template authoring, fields and visual rules",
+  "track": "Editor",
+  "dependencies": [
+    "D14"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}

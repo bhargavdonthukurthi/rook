@@ -1,0 +1,20 @@
+{
+  "id": "D24",
+  "part": 12,
+  "title": "PDF overlays and signature coordinates",
+  "track": "Rendering",
+  "dependencies": [
+    "D10",
+    "D21"
+  ],
+  "status": "todo",
+  "owner": null,
+  "branch": null,
+  "worktree": null,
+  "pr": null,
+  "blocked_reason": null,
+  "updated_at": null,
+  "evidence": [],
+  "reservations": [],
+  "integrated_commit": null
+}
