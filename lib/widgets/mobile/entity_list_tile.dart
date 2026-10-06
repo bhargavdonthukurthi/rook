@@ -59,7 +59,7 @@ class EntityListTile extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: Theme.of(context).textTheme.titleMedium,
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.text, letterSpacing: -0.15),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

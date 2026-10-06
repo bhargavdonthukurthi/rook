@@ -274,11 +274,11 @@ class ToneBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = AppTheme.toneColor(tone);
     return Container(
-      height: 22,
+      height: 24,
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
       decoration: BoxDecoration(
         color: AppTheme.toneSoft(tone),
-        borderRadius: BorderRadius.circular(AppRadius.badge),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

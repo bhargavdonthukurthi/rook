@@ -27,7 +27,7 @@ class AppCard extends StatelessWidget {
       color: AppTheme.surface,
       borderRadius: BorderRadius.circular(AppRadius.lg),
       border: Border.all(color: AppTheme.border),
-      boxShadow: AppShadows.card(themeNotifier.isDark),
+      boxShadow: AppShadows.subtle(themeNotifier.isDark),
     );
 
     if (onTap == null) {

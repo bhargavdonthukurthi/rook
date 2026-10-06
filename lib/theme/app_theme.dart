@@ -25,10 +25,10 @@ class AppTheme {
   static Color get darkColor => const Color(0xFF0F172A);
 
   // ── Neutral surfaces ────────────────────────────────────────────────
-  static Color get bg => themeNotifier.isDark ? const Color(0xFF0B0F19) : const Color(0xFFF7F8FA);
-  static Color get surface => themeNotifier.isDark ? const Color(0xFF111827) : Colors.white;
-  static Color get border => themeNotifier.isDark ? const Color(0xFF1F2937) : const Color(0xFFE4E7EC);
-  static Color get borderStrong => themeNotifier.isDark ? const Color(0xFF374151) : const Color(0xFFCFD4DC);
+  static Color get bg => themeNotifier.isDark ? const Color(0xFF0F1218) : const Color(0xFFF8FAFC);
+  static Color get surface => themeNotifier.isDark ? const Color(0xFF181C25) : Colors.white;
+  static Color get border => themeNotifier.isDark ? const Color(0xFF272D3A) : const Color(0xFFE2E8F0);
+  static Color get borderStrong => themeNotifier.isDark ? const Color(0xFF333A4A) : const Color(0xFFCBD5E1);
   static Color get text => themeNotifier.isDark ? const Color(0xFFF8FAFC) : const Color(0xFF101828);
   static Color get muted => themeNotifier.isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B6576);
 
@@ -91,10 +91,10 @@ class AppTheme {
     final isDark = brightness == Brightness.dark;
     final ink = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF101828);
     final mutedInk = isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B6576);
-    final line = isDark ? const Color(0xFF1F2937) : const Color(0xFFE4E7EC);
-    final lineStrong = isDark ? const Color(0xFF374151) : const Color(0xFFCFD4DC);
-    final surfaceColor = isDark ? const Color(0xFF111827) : Colors.white;
-    final page = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF7F8FA);
+    final line = isDark ? const Color(0xFF272D3A) : const Color(0xFFE2E8F0);
+    final lineStrong = isDark ? const Color(0xFF333A4A) : const Color(0xFFCBD5E1);
+    final surfaceColor = isDark ? const Color(0xFF181C25) : Colors.white;
+    final page = isDark ? const Color(0xFF0F1218) : const Color(0xFFF8FAFC);
     final hint = isDark ? const Color(0xFF64748B) : const Color(0xFF98A2B3);
     final errorColor = isDark ? const Color(0xFFF87171) : const Color(0xFFB42318);
 
@@ -234,7 +234,7 @@ class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: surfaceColor,
         elevation: 8,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm + 4)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg)),
         titleTextStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: ink, letterSpacing: -0.3),
       ),
       popupMenuTheme: PopupMenuThemeData(

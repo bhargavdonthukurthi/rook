@@ -132,6 +132,12 @@ class _OrgProfileSectionState extends State<OrgProfileSection> {
       actions: [
         ElevatedButton(
           onPressed: _saving ? null : _save,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.accent,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+          ),
           child: Text(_saving ? 'Saving…' : 'Save changes'),
         ),
       ],
@@ -196,6 +202,6 @@ class _OrgProfileSectionState extends State<OrgProfileSection> {
   Widget _section(String title) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Text(title.toUpperCase(),
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8, color: AppTheme.muted)),
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.8, color: AppTheme.muted)),
       );
 }

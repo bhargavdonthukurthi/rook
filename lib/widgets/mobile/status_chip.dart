@@ -26,8 +26,7 @@ class AppStatusChip extends StatelessWidget {
       case AppTone.danger:
         return (AppTheme.dangerSoft, AppTheme.danger);
       case AppTone.info:
-        final scheme = Theme.of(context).colorScheme;
-        return (scheme.primaryContainer, scheme.primary);
+        return (AppTheme.infoSoft, AppTheme.info);
       case AppTone.neutral:
         return (AppTheme.subtle, AppTheme.muted);
     }
@@ -40,9 +39,9 @@ class AppStatusChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm + 2, vertical: 4),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
       child: Text(
-        label.toUpperCase(),
-        style: Theme.of(context).textTheme.labelLarge?.copyWith(color: fg) ??
-            TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg),
+        label,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: fg, letterSpacing: 0, fontWeight: FontWeight.w600) ??
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg),
       ),
     );
   }

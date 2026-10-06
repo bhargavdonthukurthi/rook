@@ -15,6 +15,7 @@ import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/app_card.dart';
 
 class DocStamperScreen extends StatefulWidget {
   const DocStamperScreen({super.key});
@@ -287,9 +288,9 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
       icon: const Icon(Icons.upload_file_rounded, size: 18),
       label: Text(_docBytes == null ? 'Upload Document' : 'Change Document'),
       style: ElevatedButton.styleFrom(
-        backgroundColor: AppTheme.primary,
+        backgroundColor: AppTheme.accent,
         foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
       ),
     );
     final exportButton = ElevatedButton.icon(
@@ -299,9 +300,9 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
           : const Icon(Icons.download_rounded, size: 18),
       label: Text(_isExporting ? 'Stamping…' : 'Export PDF'),
       style: ElevatedButton.styleFrom(
-        backgroundColor: AppTheme.green,
+        backgroundColor: AppTheme.success,
         foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
       ),
     );
 
@@ -359,12 +360,9 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
   }
 
   Widget _buildControlPanel() {
-    return Card(
-                    margin: const EdgeInsets.all(16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 1,
+    return AppCard(
+                    padding: const EdgeInsets.all(AppSpace.xl),
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -373,12 +371,13 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: AppTheme.bg,
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppTheme.surface,
+                              border: Border.all(color: AppTheme.border),
+                              borderRadius: BorderRadius.circular(AppRadius.panel),
                             ),
                             child: Row(
                               children: [
-                                Icon(_isPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded, color: AppTheme.primary, size: 24),
+                                Icon(_isPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded, color: AppTheme.accent, size: 24),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
@@ -528,23 +527,20 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
 
   Widget _buildEmptyState() {
     return Center(
-      child: Card(
-        margin: const EdgeInsets.all(32),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        elevation: 2,
+      child: AppCard(
+        padding: const EdgeInsets.all(AppSpace.xxxl),
         child: Container(
           constraints: const BoxConstraints(maxWidth: 480),
-          padding: const EdgeInsets.all(36),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: AppTheme.primary.withValues(alpha: 0.1),
+                  color: AppTheme.accent.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.verified_rounded, size: 56, color: AppTheme.primary),
+                child: Icon(Icons.verified_rounded, size: 56, color: AppTheme.accent),
               ),
               const SizedBox(height: 20),
               const Text(
@@ -563,10 +559,11 @@ class _DocStamperScreenState extends State<DocStamperScreen> {
                 icon: const Icon(Icons.upload_file_rounded),
                 label: const Text('Select Document File'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
+                  backgroundColor: AppTheme.accent,
                   foregroundColor: Colors.white,
+                  elevation: 0,
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                 ),
               ),
             ],
