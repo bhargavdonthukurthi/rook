@@ -31,13 +31,13 @@ class AppRadius {
   static const double pill = 999; // status chips, fully-rounded pills
 
   /// Buttons, inputs, dropdowns, nav items, segmented filters.
-  static const double control = 6;
+  static const double control = 8;
 
   /// Tables, toolbars, metric strips, framed panels.
-  static const double panel = 8;
+  static const double panel = 12;
 
   /// Status badges and count tags.
-  static const double badge = 4;
+  static const double badge = 6;
 }
 
 /// Control heights. Every interactive control on a page should land on one
@@ -88,8 +88,8 @@ class AppShadows {
   AppShadows._();
   static List<BoxShadow> subtle(bool isDark) => [
         BoxShadow(
-          color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
-          blurRadius: 8,
+          color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.03),
+          blurRadius: 10,
           offset: const Offset(0, 2),
         ),
       ];

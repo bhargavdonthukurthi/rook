@@ -4,6 +4,7 @@ import '../models/models.dart';
 import '../services/database.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/deleted_orgs_panel.dart';
 
@@ -295,16 +296,15 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      backgroundColor: AppTheme.bg,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              padding: EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.xxl),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -318,10 +318,10 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
                           height: 36,
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.04),
+                            color: theme.brightness == Brightness.dark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.04),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.08),
+                              color: theme.brightness == Brightness.dark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.08),
                             ),
                           ),
                           child: Image.asset(
@@ -355,18 +355,12 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
                   Container(
                     padding: const EdgeInsets.all(28),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                      borderRadius: BorderRadius.circular(16),
+                      color: AppTheme.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.card),
                       border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                        color: AppTheme.border,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.04),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      boxShadow: AppShadows.subtle(Theme.of(context).brightness == Brightness.dark),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -565,16 +559,16 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
 
             return InkWell(
               onTap: () => _onSelectPreset(p),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppRadius.panel),
               child: Container(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.all(AppSpace.lg),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.panel),
                   border: Border.all(
                     color: isSelected ? AppTheme.accent : theme.dividerColor.withOpacity(0.2),
                     width: isSelected ? 2 : 1,
                   ),
-                  color: isSelected ? AppTheme.accent.withOpacity(0.04) : Colors.transparent,
+                  color: isSelected ? AppTheme.accentSoft.withValues(alpha: 0.15) : AppTheme.surface,
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -613,7 +607,7 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
                                   color: isSelected
                                       ? AppTheme.accent.withOpacity(0.1)
                                       : theme.colorScheme.surfaceVariant.withOpacity(0.5),
-                                  borderRadius: BorderRadius.circular(6),
+                                  borderRadius: BorderRadius.circular(AppRadius.badge),
                                 ),
                                 child: Text(
                                   p.badge,
@@ -678,7 +672,7 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: AppTheme.accent.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.badge),
               ),
               child: Text(
                 '${_enabledModules.length} Active',
@@ -705,7 +699,7 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 border: Border.all(
                   color: isEnabled
                       ? AppTheme.accent.withOpacity(0.4)
@@ -856,7 +850,7 @@ class _CreateOrgScreenState extends State<CreateOrgScreen> {
                   fontSize: 12.5,
                 ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                   side: BorderSide(
                     color: isSelected ? AppTheme.accent : theme.dividerColor.withOpacity(0.2),
                   ),

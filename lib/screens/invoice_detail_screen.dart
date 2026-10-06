@@ -1433,11 +1433,11 @@ class _LockBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: AppSpace.md),
+      padding: const EdgeInsets.all(AppSpace.md),
       decoration: BoxDecoration(
         color: AppTheme.warningSoft,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
         border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
       ),
       child: Row(children: [
@@ -1499,10 +1499,10 @@ class _TH extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(t,
       style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
           color: AppTheme.muted,
-          letterSpacing: 0.5));
+          letterSpacing: 0.6));
 }
 
 class _TotalRow extends StatelessWidget {
@@ -1546,10 +1546,10 @@ class _OciChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(AppSpace.md),
       decoration: BoxDecoration(
         color: AppTheme.successSoft,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
         border: Border.all(color: AppTheme.success.withValues(alpha: 0.4)),
       ),
       child: Row(children: [

@@ -899,8 +899,6 @@ class _HoverCardState extends State<HoverCard> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
@@ -909,24 +907,8 @@ class _HoverCardState extends State<HoverCard> {
         curve: Curves.easeOutCubic,
         transform: _isHovered
             ? (Matrix4.diagonal3Values(widget.scale, widget.scale, 1.0)
-              ..setTranslationRaw(-1.0, -3.0, 0.0))
+              ..setTranslationRaw(0.0, -2.0, 0.0))
             : Matrix4.identity(),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: _isHovered
-                  ? (isDark
-                      ? Colors.black.withValues(alpha: 0.3)
-                      : Colors.black.withValues(alpha: 0.08))
-                  : (isDark
-                      ? Colors.black.withValues(alpha: 0.15)
-                      : Colors.black.withValues(alpha: 0.02)),
-              blurRadius: _isHovered ? 18 : 10,
-              offset: _isHovered ? const Offset(0, 8) : const Offset(0, 4),
-            ),
-          ],
-        ),
         child: widget.child,
       ),
     );
@@ -1043,18 +1025,13 @@ class _WorkspaceSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
-      ),
-      padding: const EdgeInsets.all(20),
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Workspace Profile',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           const SizedBox(height: 16),
           Text(org.name,
               style:
@@ -1262,13 +1239,8 @@ class _MetricsRow extends StatelessWidget {
     final bg = isDark ? darkBg : lightBg;
     final iconColor = isDark ? darkIcon : lightIcon;
 
-    return Container(
+    return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border, width: 1),
-      ),
       child: Row(
         children: [
           Container(
@@ -1291,11 +1263,12 @@ class _MetricsRow extends StatelessWidget {
                     value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                       letterSpacing: -0.5,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                      color: AppTheme.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -1352,13 +1325,8 @@ class _GoalTracker extends StatelessWidget {
     final remaining = (target - monthBilling).clamp(0.0, target);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
-      ),
-      padding: const EdgeInsets.all(24),
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1682,13 +1650,8 @@ class _RecentActivity extends StatelessWidget {
     final dateFmt = DateFormat('MMM d, yyyy');
     final currency = NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
-      ),
-      padding: const EdgeInsets.all(24),
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2598,4 +2561,3 @@ class _FinancialOverviewChart extends StatelessWidget {
     );
   }
 }
-

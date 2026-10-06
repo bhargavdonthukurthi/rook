@@ -128,16 +128,16 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search invoices…',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.muted),
               isDense: true,
               contentPadding:
                   const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
             ),
@@ -454,6 +454,7 @@ class _SummaryTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
+        color: AppTheme.surface,
         border: Border(right: BorderSide(color: AppTheme.border)),
       ),
       child: Column(
@@ -465,7 +466,7 @@ class _SummaryTile extends StatelessWidget {
                   fontSize: 11,
                   color: AppTheme.muted,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2)),
+                  letterSpacing: 0.4)),
           const SizedBox(height: 6),
           Text(value,
               style: TextStyle(
@@ -492,10 +493,9 @@ class _TableHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.md),
       decoration: BoxDecoration(
-        color: AppTheme.subtle,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+        color: AppTheme.surface,
         border:
             Border(bottom: BorderSide(color: AppTheme.border)),
       ),
@@ -518,10 +518,10 @@ class _H extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(t,
       style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
           color: AppTheme.muted,
-          letterSpacing: 0.5));
+          letterSpacing: 0.6));
 }
 
 class _InvoiceRow extends StatelessWidget {
@@ -537,13 +537,13 @@ class _InvoiceRow extends StatelessWidget {
         NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.lg),
       child: Row(children: [
         Expanded(
             flex: 2,
             child: Text(dateFmt.format(doc.issueDate),
                 style: TextStyle(
-                    fontSize: 13, color: AppTheme.muted))),
+                    fontSize: 13.5, color: AppTheme.text))),
         Expanded(
           flex: 2,
           // ONLY the invoice # is clickable — opens the detail / overview screen
@@ -571,7 +571,7 @@ class _InvoiceRow extends StatelessWidget {
           Expanded(
             flex: 3,
             child: Text(doc.clientDisplayName,
-                style: const TextStyle(fontSize: 13),
+                style: TextStyle(fontSize: 13.5, color: AppTheme.text, fontWeight: FontWeight.w500),
                 overflow: TextOverflow.ellipsis),
           ),
           Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: StatusBadge(status: doc.status))),
@@ -588,14 +588,14 @@ class _InvoiceRow extends StatelessWidget {
           Expanded(
             flex: 2,
             child: Text(numFmt.format(doc.total),
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+                style: TextStyle(
+                    fontSize: 13.5, color: AppTheme.text, fontWeight: FontWeight.w500, fontFeatures: const [FontFeature.tabularFigures()])),
           ),
           Expanded(
             flex: 2,
             child: Text(numFmt.format(doc.balanceDue),
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w600,
                   fontFeatures: const [FontFeature.tabularFigures()],
                   color: doc.balanceDue > 0 ? AppTheme.danger : AppTheme.success,
@@ -705,7 +705,7 @@ class StatusBadge extends StatelessWidget {
       ),
     );
   }
-} 
+}
 
 // ─────────────────────────────────────────────────────────
 //  Error banner

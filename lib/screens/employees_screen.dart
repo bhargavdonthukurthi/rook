@@ -17,6 +17,7 @@ import 'timesheets_screen.dart';
 import 'employee_financials_widgets.dart';
 import 'payroll_screen.dart';
 import 'employee_profile_screen.dart';
+import '../widgets/workspace.dart';
 
 class EmployeesScreen extends StatefulWidget {
   const EmployeesScreen({super.key});
@@ -196,8 +197,8 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                               decoration: BoxDecoration(
-                                color: AppTheme.subtle,
-                                borderRadius: BorderRadius.circular(4),
+                                color: AppTheme.surface,
+                                borderRadius: BorderRadius.circular(AppRadius.badge),
                                 border: Border.all(color: AppTheme.border),
                               ),
                               child: Text(
@@ -393,11 +394,11 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(12),
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  shape: BoxShape.circle,
                 ),
                 alignment: Alignment.center,
-                child: Icon(LucideIcons.searchX, size: 22, color: AppTheme.muted),
+                child: Icon(LucideIcons.searchX, size: 22, color: Theme.of(context).colorScheme.primary),
               ),
               const SizedBox(height: 14),
               Text(
@@ -742,7 +743,10 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          color: selected ? AppTheme.subtle : Colors.transparent,
+          decoration: BoxDecoration(
+            color: selected ? AppTheme.hover : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
           child: Icon(
             icon,
             size: 16,
@@ -1016,18 +1020,18 @@ class _EmployeeFilterToolbar extends StatelessWidget {
                   : null,
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-              fillColor: AppTheme.subtle,
+              fillColor: AppTheme.surface,
               filled: true,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 borderSide: BorderSide(color: AppTheme.border),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 borderSide: BorderSide(color: AppTheme.accent, width: 1.5),
               ),
             ),
@@ -1151,13 +1155,13 @@ class _EmployeeFilterToolbar extends StatelessWidget {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(AppRadius.pill),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? AppTheme.accent : AppTheme.subtle,
-          borderRadius: BorderRadius.circular(20),
+          color: selected ? AppTheme.accent : AppTheme.surface,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
             color: selected ? AppTheme.accent : AppTheme.border,
             width: 1,
@@ -1242,8 +1246,8 @@ class _EmployeeFilterToolbar extends StatelessWidget {
         height: 36,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: isFiltered ? AppTheme.accentSoft.withValues(alpha: 0.25) : AppTheme.subtle,
-          borderRadius: BorderRadius.circular(8),
+          color: isFiltered ? AppTheme.accentSoft.withValues(alpha: 0.25) : AppTheme.surface,
+          borderRadius: BorderRadius.circular(AppRadius.control),
           border: Border.all(
             color: isFiltered ? AppTheme.accent.withValues(alpha: 0.5) : AppTheme.border,
           ),
@@ -1321,8 +1325,8 @@ class _EmployeeFilterToolbar extends StatelessWidget {
         height: 36,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: isFiltered ? AppTheme.accentSoft.withValues(alpha: 0.25) : AppTheme.subtle,
-          borderRadius: BorderRadius.circular(8),
+          color: isFiltered ? AppTheme.accentSoft.withValues(alpha: 0.25) : AppTheme.surface,
+          borderRadius: BorderRadius.circular(AppRadius.control),
           border: Border.all(
             color: isFiltered ? AppTheme.accent.withValues(alpha: 0.5) : AppTheme.border,
           ),
@@ -1615,9 +1619,9 @@ class _EmployeeTableView extends StatelessWidget {
         child: Column(
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.md),
               decoration: BoxDecoration(
-                color: AppTheme.subtle,
+                color: AppTheme.surface,
                 border: Border(bottom: BorderSide(color: AppTheme.border)),
               ),
               child: const Row(
@@ -1713,8 +1717,8 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
       child: InkWell(
         onTap: widget.onView,
         child: Container(
-          color: _hovered ? AppTheme.subtle.withValues(alpha: 0.5) : Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          color: _hovered ? AppTheme.hover : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.md),
           child: Row(
             children: [
               // Member Name, Avatar, Tag & Email
@@ -1726,20 +1730,19 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                       clipBehavior: Clip.none,
                       children: [
                         Container(
-                          width: 38,
-                          height: 38,
+                          width: 40,
+                          height: 40,
                           decoration: BoxDecoration(
-                            color: AppTheme.accent.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppTheme.accent.withValues(alpha: 0.2)),
+                            color: Theme.of(context).colorScheme.primaryContainer,
+                            shape: BoxShape.circle,
                           ),
                           alignment: Alignment.center,
                           child: Text(
                             avatarLetter,
                             style: TextStyle(
-                              fontSize: 13,
+                              fontSize: 14,
                               fontWeight: FontWeight.w700,
-                              color: AppTheme.accent,
+                              color: Theme.of(context).colorScheme.primary,
                             ),
                           ),
                         ),
@@ -1804,8 +1807,8 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.subtle,
-                                    borderRadius: BorderRadius.circular(3),
+                                    color: AppTheme.surface,
+                                    borderRadius: BorderRadius.circular(AppRadius.badge),
                                     border: Border.all(color: AppTheme.border),
                                   ),
                                   child: Text(
@@ -1859,8 +1862,8 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                         decoration: BoxDecoration(
-                          color: AppTheme.subtle,
-                          borderRadius: BorderRadius.circular(4),
+                          color: AppTheme.surface,
+                          borderRadius: BorderRadius.circular(AppRadius.badge),
                           border: Border.all(color: AppTheme.border),
                         ),
                         child: Text(
@@ -2025,9 +2028,9 @@ class _EmployeeColHeader extends StatelessWidget {
       title,
       textAlign: align,
       style: TextStyle(
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.6,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.8,
         color: AppTheme.muted,
       ),
     );
@@ -2420,8 +2423,8 @@ class _EmployeeCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-              color: AppTheme.subtle,
-              borderRadius: BorderRadius.circular(8),
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(AppRadius.panel),
               border: Border.all(color: AppTheme.border),
             ),
             child: Row(
@@ -2614,13 +2617,13 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
         Container(
           width: 44, height: 44,
           decoration: BoxDecoration(
-            color: AppTheme.subtle,
-            borderRadius: BorderRadius.circular(10),
+            color: Theme.of(context).colorScheme.primaryContainer,
+            shape: BoxShape.circle,
           ),
           child: Icon(
             employee.isContractor ? LucideIcons.hardHat : LucideIcons.user,
             size: 22,
-            color: AppTheme.accent,
+            color: Theme.of(context).colorScheme.primary,
           ),
         ),
         const SizedBox(width: 14),
@@ -2651,8 +2654,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
-                      color: employee.isContractor ? const Color(0xFFFEF3C7) : AppTheme.subtle,
-                      borderRadius: BorderRadius.circular(6),
+                      color: employee.isContractor ? const Color(0xFFFEF3C7) : AppTheme.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.badge),
                       border: Border.all(
                         color: employee.isContractor ? const Color(0xFFFDE68A) : AppTheme.border,
                       ),
@@ -2767,8 +2770,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(8),
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(AppRadius.panel),
                   border: Border.all(color: AppTheme.border),
                 ),
                 child: Text('No effective-dated compensation records found.',
@@ -2793,8 +2796,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
                             margin: const EdgeInsets.only(bottom: 8),
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
-                              color: AppTheme.subtle,
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppTheme.surface,
+                              borderRadius: BorderRadius.circular(AppRadius.panel),
                               border: Border.all(color: AppTheme.border),
                             ),
                             child: Column(
@@ -2850,8 +2853,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppTheme.subtle,
-              borderRadius: BorderRadius.circular(8),
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(AppRadius.panel),
               border: Border.all(color: AppTheme.border),
             ),
             child: Row(
@@ -2992,8 +2995,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: AppTheme.subtle,
-                      borderRadius: BorderRadius.circular(6),
+                      color: AppTheme.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.badge),
                       border: Border.all(color: AppTheme.border),
                     ),
                     child: Text(
@@ -3123,47 +3126,20 @@ class _StatusChip extends StatelessWidget {
   const _StatusChip(this.status);
   @override
   Widget build(BuildContext context) {
-    final Color fg, bg;
+    AppTone tone;
     switch (status) {
       case 'Active':
-        fg = AppTheme.success;
-        bg = AppTheme.successSoft;
+        tone = AppTone.success;
         break;
       case 'On leave':
-        fg = AppTheme.warning;
-        bg = AppTheme.warningSoft;
+        tone = AppTone.warning;
         break;
       default: // Terminated
-        fg = AppTheme.danger;
-        bg = AppTheme.dangerSoft;
+        tone = AppTone.danger;
     }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: fg.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            status,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: fg,
-              letterSpacing: 0.2,
-            ),
-          ),
-        ],
-      ),
+    return ToneBadge(
+      label: status,
+      tone: tone,
     );
   }
 }
@@ -3932,10 +3908,10 @@ class _AttachmentTile extends StatelessWidget {
           Container(
             width: 36, height: 36,
             decoration: BoxDecoration(
-              color: AppTheme.subtle,
+              color: Theme.of(context).colorScheme.primaryContainer,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(_icon, size: 18, color: AppTheme.accent),
+            child: Icon(_icon, size: 18, color: Theme.of(context).colorScheme.primary),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -4533,8 +4509,9 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: AppTheme.subtle,
-                          borderRadius: BorderRadius.circular(8),
+                          color: AppTheme.surface,
+                          border: Border.all(color: AppTheme.border),
+                          borderRadius: BorderRadius.circular(AppRadius.panel),
                         ),
                         child: Row(children: [
                           Icon(Icons.info_outline,

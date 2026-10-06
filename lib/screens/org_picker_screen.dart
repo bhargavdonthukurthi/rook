@@ -17,10 +17,10 @@ class OrgPickerScreen extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 480),
           child: Container(
             margin: const EdgeInsets.all(24),
-            padding: const EdgeInsets.all(28),
+            padding: const EdgeInsets.all(AppSpace.xxl),
             decoration: BoxDecoration(
               color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(AppRadius.card),
               border: Border.all(color: AppTheme.border),
               boxShadow: AppShadows.card(themeNotifier.isDark),
             ),

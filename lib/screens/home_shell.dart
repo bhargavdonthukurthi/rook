@@ -508,15 +508,15 @@ class _WorkspaceHeaderState extends State<_WorkspaceHeader> {
                     Text(orgName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.text, letterSpacing: -0.1)),
-                    Text('Rook workspace',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.text, letterSpacing: -0.1)),
+                    Text('Workspace',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: AppTheme.muted)),
+                        style: TextStyle(fontSize: 12, color: AppTheme.muted)),
                   ],
                 ),
               ),
-              if (canSwitch) Icon(LucideIcons.chevronsUpDown, size: AppIconSize.sm, color: AppTheme.muted),
+              if (canSwitch) Icon(LucideIcons.chevronsUpDown, size: 16, color: AppTheme.muted),
             ],
           ],
         ),
@@ -608,9 +608,9 @@ class _NavTileState extends State<_NavTile> {
           child: Row(
             mainAxisAlignment: widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              Icon(widget.icon, size: AppIconSize.lg, color: fg),
+              Icon(widget.icon, size: 18, color: fg),
               if (!widget.collapsed) ...[
-                const SizedBox(width: 10),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     widget.label,
@@ -674,13 +674,15 @@ class _GlobalTopBar extends StatelessWidget {
         border: Border(bottom: BorderSide(color: AppTheme.border)),
       ),
       child: Row(children: [
-        Flexible(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: _SearchTrigger(onTap: () => showSnack(context, 'Global search is coming soon')),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: _SearchTrigger(onTap: () => showSnack(context, 'Global search is coming soon')),
+            ),
           ),
         ),
-        const Spacer(),
         const SizedBox(width: AppSpace.lg),
         MenuAnchor(
           alignmentOffset: const Offset(0, 4),
@@ -690,17 +692,23 @@ class _GlobalTopBar extends StatelessWidget {
             _createItem(context, 'employee', 'Add employee', LucideIcons.contact),
             _createItem(context, 'letter', 'Generate letter', LucideIcons.fileText),
           ],
-          builder: (context, controller, _) => OutlinedButton.icon(
+          builder: (context, controller, _) => ElevatedButton.icon(
             onPressed: () => controller.isOpen ? controller.close() : controller.open(),
             icon: const Icon(LucideIcons.plus, size: AppIconSize.md),
             label: const Text('New'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.accent,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
           ),
         ),
-        const SizedBox(width: AppSpace.xs),
+        const SizedBox(width: AppSpace.sm),
         IconButton(
           tooltip: 'Notifications',
           onPressed: () => showSnack(context, 'No new notifications'),
-          icon: const Icon(LucideIcons.bell),
+          icon: const Icon(LucideIcons.bell, size: 20),
         ),
         const SizedBox(width: AppSpace.sm),
         const _AvatarMenuButton(),

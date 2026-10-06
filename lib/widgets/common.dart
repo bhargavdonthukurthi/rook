@@ -802,18 +802,18 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm + 2, vertical: 4),
       decoration: BoxDecoration(
         color: _bg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _fg.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: _fg.withValues(alpha: 0.2)),
       ),
       child: Text(
         status.label.toUpperCase(),
         style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
           color: _fg,
         ),
       ),
@@ -861,27 +861,29 @@ class StatusDropdown extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm + 2, vertical: 2),
       decoration: BoxDecoration(
         color: _bg,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _fg.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: _fg.withValues(alpha: 0.2)),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<DocumentStatus>(
           value: value,
           isDense: true,
           icon: Icon(Icons.arrow_drop_down, color: _fg, size: 18),
-          dropdownColor: Colors.white,
-          borderRadius: BorderRadius.circular(8),
+          dropdownColor: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
           selectedItemBuilder: (context) {
             return statuses.map((s) {
-              return Center(
+              return Container(
+                alignment: Alignment.centerLeft,
                 child: Text(
                   s.label.toUpperCase(),
                   style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
                     color: _fg,
                   ),
                 ),
@@ -5908,5 +5910,3 @@ class _SmartTableRowCardState extends State<_SmartTableRowCard> {
     );
   }
 }
-
-

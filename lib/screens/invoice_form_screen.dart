@@ -17,6 +17,7 @@ import '../theme/tokens.dart';
 import '../utils/invoice_defaults.dart';
 import '../utils/money.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/app_card.dart';
 
 enum _PaymentTermPreset {
   dueOnReceipt(0, 'Due on receipt'),
@@ -949,13 +950,8 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       );
 
   /// A flat, bordered surface: the form uses these instead of titled, shadowed cards so more fits on screen.
-  Widget _surface({required Widget child, EdgeInsets padding = const EdgeInsets.all(18)}) => Container(
+  Widget _surface({required Widget child, EdgeInsets padding = const EdgeInsets.all(AppSpace.xl)}) => AppCard(
         padding: padding,
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppTheme.border),
-        ),
         child: child,
       );
 

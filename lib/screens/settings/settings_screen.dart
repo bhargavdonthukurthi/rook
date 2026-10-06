@@ -160,11 +160,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 960;
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      backgroundColor: AppTheme.bg,
       body: wide ? _buildWide(context) : _buildNarrow(context),
     );
   }
@@ -177,8 +175,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       (s) => s.id == _selected,
       orElse: () => _allSections.first,
     );
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -187,10 +183,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Container(
           width: 290,
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : Colors.white,
+            color: AppTheme.surface,
             border: Border(
               right: BorderSide(
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                color: AppTheme.border,
               ),
             ),
           ),
@@ -201,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildSidebarHeader(context),
               Divider(
                 height: 1,
-                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                color: AppTheme.border,
               ),
 
               // Scrollable Navigation Categories
@@ -218,7 +214,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 1.1,
-                            color: theme.colorScheme.onSurfaceVariant.withOpacity(0.8),
+                            color: Theme.of(context).colorScheme.onSurfaceVariant.withOpacity(0.8),
                           ),
                         ),
                       ),
@@ -244,10 +240,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 height: 52,
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                  color: AppTheme.surface,
                   border: Border(
                     bottom: BorderSide(
-                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                      color: AppTheme.border,
                     ),
                   ),
                 ),
@@ -272,14 +268,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       'Settings',
                       style: TextStyle(
                         fontSize: 13,
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Icon(
                       Icons.chevron_right,
                       size: 16,
-                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
+                      color: Theme.of(context).colorScheme.onSurfaceVariant.withOpacity(0.5),
                     ),
                     const SizedBox(width: 8),
                     Text(
@@ -287,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: theme.colorScheme.onSurface,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                     if (currentSection.badge != null) ...[
@@ -475,7 +471,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      backgroundColor: AppTheme.bg,
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
