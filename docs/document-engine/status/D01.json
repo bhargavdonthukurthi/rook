@@ -4,14 +4,20 @@
   "title": "Domain, lifecycle and permission contracts",
   "track": "Architecture",
   "dependencies": [],
-  "status": "todo",
-  "owner": null,
-  "branch": null,
-  "worktree": null,
+  "status": "in_progress",
+  "owner": "Codex \u2014 current user-assigned D01 developer",
+  "branch": "codex/doc-D01-domain-contracts",
+  "worktree": "/tmp/rook-d01-domain-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": null,
-  "evidence": [],
-  "reservations": [],
+  "updated_at": "2026-10-06T11:53:30.211191+00:00",
+  "evidence": [
+    "Human assigned D01 in this chat; remote refreshed and task unclaimed."
+  ],
+  "reservations": [
+    "docs/document-engine/contracts/domain.md",
+    "docs/document-engine/adr/001-general-document-domain.md",
+    "docs/document-engine/tasks/D01.md"
+  ],
   "integrated_commit": null
 }
