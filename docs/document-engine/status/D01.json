@@ -4,15 +4,18 @@
   "title": "Domain, lifecycle and permission contracts",
   "track": "Architecture",
   "dependencies": [],
-  "status": "in_progress",
+  "status": "review",
   "owner": "Codex \u2014 current user-assigned D01 developer",
   "branch": "codex/doc-D01-domain-contracts",
   "worktree": "/tmp/rook-d01-domain-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": "2026-10-06T11:53:30.211191+00:00",
+  "updated_at": "2026-10-06T11:56:57.202748+00:00",
   "evidence": [
-    "Human assigned D01 in this chat; remote refreshed and task unclaimed."
+    "contracts/domain.md and adr/001-general-document-domain.md delivered; static review against actual role/PII/context/events code.",
+    "python3 docs/document-engine/test_board.py: 4 passed.",
+    "git diff --check: passed.",
+    "No runtime or migration changes; P01-P24 downstream acceptance specified."
   ],
   "reservations": [
     "docs/document-engine/contracts/domain.md",
