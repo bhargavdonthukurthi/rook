@@ -1,24 +1,20 @@
 from __future__ import annotations
 
-import json
 import secrets
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import bcrypt
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 
 from . import agent_tools as tools_builder
 from . import apikeys, auth, automation, domain, pii, tenant
-from .context import OrgContext, current_human, current_user, db_for, org_context, require_super_admin, security, settings_for, storage_for
+from .context import OrgContext, current_human, current_user, db_for, org_context, require_super_admin, settings_for, storage_for
 from .idempotency import IdempotentRoute
 from .migrations import migrate
 from .observability import AxiomLoggingMiddleware, get_observability, log_event, logger
@@ -26,10 +22,10 @@ from .schemas import (
     AdvanceDisbursePayload, AdvancePayload, AdvanceRepayPayload, ApiKeyPayload, ApplyPresetPayload,
     ChangeOrderPayload, ChangeOrderStatusPayload, ClientPayload, CompensationPayload,
     ContractItemPayload, ContractPayload, DocumentPayload,
-    EmployeeAssignmentPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload,
+    EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload,
     ExpensePayload, FirebaseExchangeRequest, GenerateContractInvoicePayload, LetterPayload,
     LoanDisbursePayload, LoanPayload, LoanRepayPayload, LoginRequest, LogoutRequest,
-    MemberInvitePayload, MemberPayload, MilestonePayload, ModuleUpdatePayload,
+    MemberPayload, MilestonePayload, ModuleUpdatePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
     ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
     ResetPasswordPayload, StatusPayload, TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
@@ -37,7 +33,7 @@ from .schemas import (
 )
 
 
-from .settings import Settings, ensure_safe_jwt_secret, get_settings
+from .settings import ensure_safe_jwt_secret, get_settings
 from .storage import ObjectStorage
 from .turso import TursoPipelineClient
 

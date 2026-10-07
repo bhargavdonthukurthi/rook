@@ -233,7 +233,6 @@ def test_compute_document_totals_retention_applies_to_fully_loaded_total() -> No
     assert balance_due == 180
 
 
-import pytest
 from fastapi import HTTPException
 from app.settings import Settings
 from app.turso import TursoPipelineClient
