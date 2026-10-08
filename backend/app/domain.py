@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 
 import bcrypt
+import asyncio
 
 from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event  # noqa: F401  (record_event re-exported)
 import math
@@ -2638,8 +2639,10 @@ async def portfolio_profitability_summary(db: TursoPipelineClient, org_id: int) 
     over_budget_count = 0
     active_count = 0
 
-    for p in projects:
-        p_prof = await project_profitability(db, org_id, int(p["id"]))
+    # Fetch all project profitabilities concurrently to avoid N+1 sequential requests
+    p_profs = await asyncio.gather(*(project_profitability(db, org_id, int(p["id"])) for p in projects))
+
+    for p, p_prof in zip(projects, p_profs):
         if str(p.get("status") or "").lower() == "active":
             active_count += 1
         if p_prof["is_over_budget"]:
