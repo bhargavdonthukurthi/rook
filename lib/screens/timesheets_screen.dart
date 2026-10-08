@@ -196,6 +196,7 @@ class _TimesheetsScreenState extends State<TimesheetsScreen> {
         defaultEmployeeId: empId,
         defaultProjectId: projectId ?? _selectedProjectId,
         existingEntries: workerEntries,
+        allWeekEntries: _entries,
       ),
     );
 
@@ -1148,6 +1149,7 @@ class _WeeklyTimesheetDialog extends StatefulWidget {
   final int? defaultEmployeeId;
   final int? defaultProjectId;
   final List<TimesheetEntry>? existingEntries;
+  final List<TimesheetEntry>? allWeekEntries;
 
   const _WeeklyTimesheetDialog({
     required this.weekStart,
@@ -1156,6 +1158,7 @@ class _WeeklyTimesheetDialog extends StatefulWidget {
     this.defaultEmployeeId,
     this.defaultProjectId,
     this.existingEntries,
+    this.allWeekEntries,
   });
 
   @override
@@ -1178,19 +1181,51 @@ class _WeeklyTimesheetDialogState extends State<_WeeklyTimesheetDialog> {
             ? widget.existingEntries!.first.employeeId
             : (widget.employees.isNotEmpty ? widget.employees.first.id : null));
 
-    _buildInitialRows();
+    _buildRowsForWorker(_employeeId);
 
-    if (widget.existingEntries != null && widget.existingEntries!.isNotEmpty) {
-      final n = widget.existingEntries!.first.notes;
+    final entriesForWorker = _entriesForWorker(_employeeId);
+    if (entriesForWorker.isNotEmpty) {
+      final n = entriesForWorker.first.notes;
       if (n.isNotEmpty) _notesController.text = n;
     }
   }
 
-  void _buildInitialRows() {
-    // If we have existing entries for this worker, group them by projectId
-    if (widget.existingEntries != null && widget.existingEntries!.isNotEmpty) {
+  List<TimesheetEntry> _entriesForWorker(int? empId) {
+    if (empId == null) return const [];
+    if (widget.allWeekEntries != null) {
+      return widget.allWeekEntries!.where((e) => e.employeeId == empId).toList();
+    }
+    return widget.existingEntries?.where((e) => e.employeeId == empId).toList() ??
+        widget.existingEntries ??
+        const [];
+  }
+
+  void _onEmployeeChanged(int? newId) {
+    if (newId == _employeeId) return;
+    setState(() {
+      _employeeId = newId;
+      for (final r in _rows) {
+        r.dispose();
+      }
+      _rows.clear();
+      _deletedEntryIds.clear();
+      _notesController.text = '';
+
+      _buildRowsForWorker(newId);
+
+      final entriesForWorker = _entriesForWorker(newId);
+      if (entriesForWorker.isNotEmpty) {
+        final n = entriesForWorker.first.notes;
+        if (n.isNotEmpty) _notesController.text = n;
+      }
+    });
+  }
+
+  void _buildRowsForWorker(int? empId) {
+    final workerEntries = _entriesForWorker(empId);
+    if (workerEntries.isNotEmpty) {
       final Map<int?, List<TimesheetEntry>> grouped = {};
-      for (final e in widget.existingEntries!) {
+      for (final e in workerEntries) {
         grouped.putIfAbsent(e.projectId, () => []).add(e);
       }
 
@@ -1354,7 +1389,9 @@ class _WeeklyTimesheetDialogState extends State<_WeeklyTimesheetDialog> {
     double dailyOt = 0.0;
     for (int i = 0; i < 7; i++) {
       final dTot = _dayTotal(i);
-      if (dTot > dailyThreshold) {
+      if (_isNonWorkingDay(i)) {
+        dailyOt += dTot;
+      } else if (dTot > dailyThreshold) {
         dailyOt += (dTot - dailyThreshold);
       }
     }
@@ -1417,7 +1454,8 @@ class _WeeklyTimesheetDialogState extends State<_WeeklyTimesheetDialog> {
       for (int i = 0; i < 7; i++) {
         final dayDate = widget.weekStart.add(Duration(days: i));
         final dayStr = dayDate.toIso8601String().substring(0, 10);
-        double remainingDailyRegular = dailyThreshold;
+        final isRestDay = _isNonWorkingDay(i);
+        double remainingDailyRegular = isRestDay ? 0.0 : dailyThreshold;
 
         for (final row in _rows) {
           final rawText = row.controllers[i].text.trim();
@@ -1623,27 +1661,50 @@ class _WeeklyTimesheetDialogState extends State<_WeeklyTimesheetDialog> {
               ),
             ),
         ],
-        onChanged: (v) => setState(() => _employeeId = v),
+        onChanged: _onEmployeeChanged,
       ),
     );
 
     final quickActions = Row(
       mainAxisSize: isMobile ? MainAxisSize.max : MainAxisSize.min,
       children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppTheme.subtle,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.calendarDays, size: 13, color: AppTheme.muted),
+              const SizedBox(width: 5),
+              Text(
+                '${_effectiveStandardHoursPerWeek % 1 == 0 ? _effectiveStandardHoursPerWeek.toInt() : _effectiveStandardHoursPerWeek}h/wk',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.muted),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
         Expanded(
           flex: isMobile ? 1 : 0,
-          child: OutlinedButton.icon(
-            onPressed: () => _fillStandardWeekOnRow(0, _effectiveStandardHoursPerDay),
-            icon: Icon(LucideIcons.zap, size: 13, color: AppTheme.accent),
-            label: Text(
-              _quickFillLabel,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.text),
-            ),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: AppTheme.subtle,
-              side: BorderSide(color: AppTheme.border),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Tooltip(
+            message: 'Auto-fill $_quickFillLabel (${_effectiveStandardHoursPerDay % 1 == 0 ? _effectiveStandardHoursPerDay.toInt() : _effectiveStandardHoursPerDay}h/day × $_standardWorkingDaysCount standard working days)',
+            child: OutlinedButton.icon(
+              onPressed: () => _fillStandardWeekOnRow(0, _effectiveStandardHoursPerDay),
+              icon: Icon(LucideIcons.zap, size: 13, color: AppTheme.accent),
+              label: Text(
+                _quickFillLabel,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.text),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: AppTheme.subtle,
+                side: BorderSide(color: AppTheme.border),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              ),
             ),
           ),
         ),
