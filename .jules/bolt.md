@@ -13,3 +13,6 @@
 **Learning:** Found N+1 database queries happening inside a large business logic function (`calculate_payroll_run`), querying compensations, timesheets, and various financial records per employee in a loop.
 **Action:** Always fetch data for all entities involved in a bulk operation beforehand and index it in memory in a dictionary to avoid iterative roundtrips.
 
+## 2024-10-07 - Bulk Fetching Employee Compensations Components
+**Learning:** Listing multiple compensations via `list_compensations` executed an N+1 query loop for compensation components since it individually invoked `_shape_compensation`, which sequentially queried for components using `await db.query(...)` if they weren't provided.
+**Action:** Always fetch nested or related entities for a collection using an `IN` clause (e.g., `await db.query(f"SELECT ... IN ({placeholders})")`), map them into a dictionary grouped by the parent ID, and pass the data down to shaping functions to prevent iterative roundtrips.

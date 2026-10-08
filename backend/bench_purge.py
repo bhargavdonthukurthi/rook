@@ -1,7 +1,5 @@
 import asyncio
 import time
-from app.storage import ObjectStorage
-from app.settings import Settings
 
 class MockStorage:
     async def delete(self, key):

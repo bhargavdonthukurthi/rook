@@ -18,13 +18,12 @@ from . import pii
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
 from .schemas import (
     AdvancePayload, AdvanceRepayPayload,
-    ChangeOrderPayload, ChangeOrderStatusPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
+    ChangeOrderPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
     ContractItemPayload, ContractPayload, CustomTablePayload, DocumentPayload,
-    EmployeeAssignmentPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
+    EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
     LoanPayload, LoanRepayPayload, MilestonePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload,
-    ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
-    TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
+    ReimbursementPayPayload, ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from .turso import TursoPipelineClient
 
@@ -977,7 +976,9 @@ async def list_departments(db: TursoPipelineClient, org_id: int) -> list[dict[st
 
 
 
-async def _shape_compensation(db: TursoPipelineClient, org_id: int, row: dict[str, Any]) -> dict[str, Any]:
+async def _shape_compensation(
+    db: TursoPipelineClient, org_id: int, row: dict[str, Any], components: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     comp_id = int(row["id"])
     currency = normalize_currency(row.get("currency")) or await _org_currency(db, org_id)
     exponent = currency_exponent(currency)
@@ -992,10 +993,13 @@ async def _shape_compensation(db: TursoPipelineClient, org_id: int, row: dict[st
         out["meta_json"] = json.loads(row.get("meta_json") or "{}")
     except Exception:
         out["meta_json"] = {}
-    components = await db.query(
-        "SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id = ? ORDER BY id ASC",
-        [org_id, comp_id],
-    )
+
+    if components is None:
+        components = await db.query(
+            "SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id = ? ORDER BY id ASC",
+            [org_id, comp_id],
+        )
+
     shaped_components = []
     for c in components:
         c_dict = dict(c)
@@ -1016,7 +1020,22 @@ async def list_compensations(db: TursoPipelineClient, org_id: int, employee_id: 
         "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? ORDER BY effective_from DESC, id DESC",
         [org_id, employee_id],
     )
-    return [await _shape_compensation(db, org_id, row) for row in rows]
+    if not rows:
+        return []
+
+    # ⚡ Bolt optimization: Bulk fetch all components in a single query to eliminate N+1 database roundtrips
+    comp_ids = [r["id"] for r in rows]
+    placeholders = ",".join("?" for _ in comp_ids)
+    all_components = await db.query(
+        f"SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id IN ({placeholders}) ORDER BY id ASC",
+        [org_id] + comp_ids,
+    )
+
+    components_by_comp_id: dict[int, list[dict[str, Any]]] = {}
+    for c in all_components:
+        components_by_comp_id.setdefault(c["compensation_id"], []).append(c)
+
+    return [await _shape_compensation(db, org_id, row, components_by_comp_id.get(row["id"], [])) for row in rows]
 
 
 async def get_active_compensation(

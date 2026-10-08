@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-from app import domain
 from app.schemas import CompensationComponentPayload, CompensationPayload, EmployeePayload
 
 
