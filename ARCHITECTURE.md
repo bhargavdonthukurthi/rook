@@ -58,6 +58,7 @@ To maximize development velocity and specialized intelligence:
 4. **Safe Soft-Toggles (Zero Data Loss)**: Disabling a module hides it completely from the UI navigation, but preserves all database records intact. Re-enabling the module instantly restores the data.
 5. **Infinite Extensibility (The Stripe/Shopify Model)**: Every primary table uses a **Hybrid Relational + JSON Metadata** model (`meta_json`). Core financial math is strictly typed and indexed; custom industry fields and AI-extracted data live freely in JSON.
 6. **AI-First by Design**: Every backend action is exposed as an atomic, deterministic function compatible with AI tool calling (MCP / function calling), and every state change emits an event into a centralized event bus.
+7. **General Documents Are a Separate Domain (proposed)**: Editable, templated, approvable and signable documents (letters, certificates, undertakings) live in their own `doceng_` tables with immutable revisions and dynamic access checks. Financial `documents` (invoices and quotes) and the legacy `letters` archive are not changed. The contract is `docs/document-engine/contracts/domain.md` and ADR DE-001; nothing is implemented yet.
 
 ---
 
@@ -501,6 +502,7 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 * Money: `payment.recorded`, `payment.deleted`, `retention.released`.
 * Authentication: `auth.login_success`, `auth.login_failed`, `auth.logout`, `auth.token_refreshed`.
 * System detectors (Phase 12): `invoice.overdue`, `retention.due`, `budget.threshold_crossed`.
+* General documents (proposed, not yet in `events.EVENT_TYPES`): the `document_engine.*` namespace defined in `docs/document-engine/contracts/domain.md` section 6. Each name is registered here and in the catalogue by the task that first emits it.
 
 ### 10.3 Money Model (Status: implemented in Phase 10, expand phase)
 **Problem.** Amounts were floats rounded to 2 decimals by a `money()` helper, with no currency on the document; a currency with 0 or 3 decimals could not be represented, sums accumulated binary noise, and payment checks needed a one-cent tolerance.
@@ -639,4 +641,5 @@ This table is updated at every release. "Implemented" means covered by tests in 
 | Tenant export & offboarding | Implemented | Owner export, slug-confirmed soft delete, restore within 30 days, worker purge (`app/tenant.py`). Flutter: Settings -> Data & Export (export to JSON, delete with slug confirmation) and a Restore panel on the organization picker and create screens |
 | API docs gating | Implemented | Docs, redoc and OpenAPI schema off unless development/test (or `ENABLE_API_DOCS`); nginx also returns 404 for them |
 | Secret rotation, restore drill, alerts | Runbook only | `docs/OPERATIONS.md`; Axiom monitors and the drill are operator tasks |
+| General documents (Documents workspace) | Contract proposed | D01 domain, lifecycle and permission contract and ADR DE-001 (`docs/document-engine/`); no runtime code, migration or table exists yet. Uses the `letters` module and `doceng_` prefix |
 | Offline sync | Proposal | `docs/offline-sync-spike.md`; the server side it needs (14-day idempotency keys) is in place. Not built |
