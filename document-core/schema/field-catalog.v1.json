@@ -806,8 +806,8 @@
       "field": "today",
       "type": "date",
       "label": {
-        "en": "Today's date",
-        "ar": "تاريخ اليوم"
+        "en": "Date the revision was sealed",
+        "ar": "تاريخ إعداد المراجعة"
       },
       "classification": "standard",
       "requiredCapability": null,
@@ -815,6 +815,24 @@
       "source": {
         "table": "computed",
         "column": "today",
+        "resolver": "computed"
+      }
+    },
+    {
+      "id": "system.issue_date",
+      "entity": "system",
+      "field": "issue_date",
+      "type": "date",
+      "label": {
+        "en": "Issue date",
+        "ar": "تاريخ الإصدار"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "computed",
+        "column": "issue_date",
         "resolver": "computed"
       }
     },

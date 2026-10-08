@@ -181,7 +181,7 @@
             "resolvedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
             "values": {
               "type": "object", "maxProperties": 400,
-              "propertyNames": { "pattern": "^(source:[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*|input:[a-z][a-z0-9_]{0,47}|system:(today|reference))$" },
+              "propertyNames": { "pattern": "^(source:[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*|input:[a-z][a-z0-9_]{0,47}|system:(today|issue_date|reference))$" },
               "description": "Keyed by 'source:<alias.field>', 'input:<id>' or 'system:<id>'. Only values reachable through branches that are visible at checkpoint time are resolved; a field that appears only in a hidden branch is not read.",
               "additionalProperties": { "$ref": "#/$defs/resolvedValue" }
             }

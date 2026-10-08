@@ -509,12 +509,13 @@
             "type": "field",
             "ref": {
               "kind": "system",
-              "id": "today"
+              "id": "issue_date"
             },
             "format": {
               "as": "date",
               "style": "long"
-            }
+            },
+            "onMissing": "blank"
           },
           {
             "type": "text",

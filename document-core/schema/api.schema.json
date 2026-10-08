@@ -87,15 +87,32 @@
         "createdAt": { "$ref": "common.schema.json#/$defs/timestamp" }
       }
     },
+    "reference": { "type": "string", "pattern": "^[A-Z]{2,6}-[0-9]{4,8}$", "description": "Bound to the document when its first issue starts and never reused. Category prefix and a per-organization sequence." },
     "issueResult": {
-      "type": "object", "additionalProperties": false, "required": ["revisionId", "state", "reference", "artifactId", "issuedAt"],
-      "properties": {
-        "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
-        "state": { "const": "issued" },
-        "reference": { "type": "string", "pattern": "^[A-Z]{2,6}-[0-9]{4,8}$", "description": "Allocated once per document inside the issue action, never reused. Category prefix and a per-organization sequence." },
-        "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
-        "issuedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
-      }
+      "description": "Issue is two committed steps behind one action (interfaces.md section 8). The 202 answer has state issuing, the reference and the render job; once the issued PDF is verified and committed the revision reads state issued with the issued artifact. The preview artifact is never the issued artifact.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["revisionId", "state", "reference", "jobId", "issueStartedAt"],
+          "properties": {
+            "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+            "state": { "const": "issuing" },
+            "reference": { "$ref": "#/$defs/reference" },
+            "jobId": { "$ref": "common.schema.json#/$defs/jobId" },
+            "issueStartedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["revisionId", "state", "reference", "artifactId", "issueStartedAt", "issuedAt"],
+          "properties": {
+            "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+            "state": { "const": "issued" },
+            "reference": { "$ref": "#/$defs/reference" },
+            "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+            "issueStartedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+            "issuedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+          }
+        }
+      ]
     },
     "orgSettings": {
       "type": "object", "additionalProperties": false, "required": ["version", "soleApproverException", "ai", "signing", "updatedAt"],
@@ -120,14 +137,55 @@
         "updatedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
       }
     },
+    "editorSessionCreateRequest": {
+      "type": "object", "additionalProperties": false, "required": ["mode", "transport"],
+      "properties": {
+        "mode": { "enum": ["edit", "preview", "readonly"] },
+        "transport": { "enum": ["iframe", "window"], "description": "iframe: the editor is embedded in the host page. window: dedicated-page fallback opened by the host with window.open (the opener link is kept)." }
+      }
+    },
     "editorSessionCreate": {
+      "type": "object", "additionalProperties": false, "required": ["sessionId", "mode", "transport", "expiresAt"],
+      "properties": {
+        "sessionId": { "$ref": "common.schema.json#/$defs/sesId", "description": "An identifier, not a credential. The host passes it to the editor in the URL fragment; authority rests entirely on the host's origin, source and nonce checks." },
+        "mode": { "enum": ["edit", "preview", "readonly"] },
+        "transport": { "enum": ["iframe", "window"] },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp", "description": "Session lifetime 15 minutes, renewable only by the host." },
+        "handoffCode": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$", "description": "transport window only. 60 seconds, single use, bound to this session, document and user; sent to the editor window by postMessage, never in a URL, and useless without the host's authenticated redeem call. A replay of the creating request returns the session without it." },
+        "handoffExpiresAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "allOf": [
+        { "if": { "properties": { "transport": { "const": "window" } } }, "then": { "required": ["handoffCode", "handoffExpiresAt"] } }
+      ]
+    },
+    "editorSessionRedeemRequest": {
+      "type": "object", "additionalProperties": false, "required": ["sessionId", "handoffCode", "instanceNonce", "editorOrigin"],
+      "description": "Called by the host (never by the editor) with the user's authenticated request after the editor window echoed the code in handoffAck. The server accepts it once, only while the code is unexpired and unused, and only if editorOrigin equals the configured editor origin; it then stores a hash of instanceNonce on the session.",
+      "properties": {
+        "sessionId": { "$ref": "common.schema.json#/$defs/sesId" },
+        "handoffCode": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$" },
+        "instanceNonce": { "$ref": "common.schema.json#/$defs/instanceNonce" },
+        "editorOrigin": { "type": "string", "pattern": "^https://[a-z0-9.-]+(:[0-9]{1,5})?$" }
+      }
+    },
+    "editorSessionRedeemResponse": {
       "type": "object", "additionalProperties": false, "required": ["sessionId", "mode", "expiresAt"],
       "properties": {
         "sessionId": { "$ref": "common.schema.json#/$defs/sesId" },
         "mode": { "enum": ["edit", "preview", "readonly"] },
-        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp", "description": "Session lifetime 15 minutes, renewable only by the host." },
-        "handoffCode": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$", "description": "Dedicated-page fallback only. 60 seconds, single use, bound to this document, this user and the editor origin; delivered to the editor window by postMessage, never in a URL." },
-        "handoffExpiresAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      }
+    },
+    "recipientGrantReplay": {
+      "type": "object", "additionalProperties": false, "required": ["grantId", "artifactId", "recipient", "expiresAt", "download", "tokenAlreadyShown"],
+      "description": "What a repeated creating POST (same Idempotency-Key) returns: the grant as it is now, never the token. A client that lost the token revokes the grant and creates a new one.",
+      "properties": {
+        "grantId": { "$ref": "common.schema.json#/$defs/grtId" },
+        "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+        "recipient": { "type": "string", "maxLength": 254 },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "download": { "type": "boolean" },
+        "tokenAlreadyShown": { "const": true }
       }
     },
     "recipientGrantCreated": {

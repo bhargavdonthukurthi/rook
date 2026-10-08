@@ -27,6 +27,10 @@ REV = opaque("rev", "example-rev-1")
 TPL = opaque("tpl", "example-template")
 TPLV = opaque("tplv", "example-template-v1")
 ART = opaque("art", "example-artifact")
+ART_ISSUED = opaque("art", "example-issued-artifact")
+JOB_ISSUE = opaque("job", "example-issue-job")
+NONCE = opaque("x", "example-instance-nonce", 26)[2:]
+HANDOFF = opaque("x", "handoff", 32)[2:]
 JOB = opaque("job", "example-job")
 SES = opaque("ses", "example-session")
 SUG = opaque("sug", "example-suggestion")
@@ -120,7 +124,7 @@ def build_content() -> dict:
                  "cells": [{"dir": "auto", "content": [F("item", "name")]}, {"dir": "auto", "content": [F("item", "role")]}]},
             ]},
             {"id": nid("issued"), "type": "paragraph", "dir": "auto", "align": "start", "content": [
-                T("صدرت هذه الشهادة بتاريخ / Issued on "), F("system", "today", DATE_LONG), T(" - المرجع / Reference: "),
+                T("صدرت هذه الشهادة بتاريخ / Issued on "), F("system", "issue_date", DATE_LONG, on_missing="blank"), T(" - المرجع / Reference: "),
                 F("system", "reference", on_missing="blank")]},
             {"id": nid("signature"), "type": "signature", "role": "authorized_signatory", "widthMm": 60, "heightMm": 20,
              "label": {"en": "Authorized signatory", "ar": "المفوض بالتوقيع"}},
@@ -157,7 +161,6 @@ def build_resolved() -> dict:
         "input:projects": {"value": INPUT_VALUES["projects"], "origin": "input"},
         "input:signatory_name": {"value": INPUT_VALUES["signatory_name"], "origin": "input"},
         "input:signatory_title": {"value": INPUT_VALUES["signatory_title"], "origin": "input"},
-        "system:today": {"value": "2026-10-08", "origin": "system"},
     }
     return {"resolvedAt": "2026-10-08T07:35:00.000Z", "values": v}
 
@@ -300,6 +303,29 @@ def build_bridge(content, edited) -> list:
     return [ready, init, fq, fr, change, ack, areq, aresp, preq, pres1, pres2, err]
 
 
+def build_bridge_fallback(content) -> list:
+    n = [0]
+
+    def msg(kind, payload, nonce=True, reply=None):
+        n[0] += 1
+        m = {"protocol": "rook.bridge", "version": 1, "id": opaque("msg", f"fallback-{n[0]}"), "type": kind,
+             "sessionId": SES, "documentId": DOC, "payload": payload}
+        if nonce:
+            m["instanceNonce"] = NONCE
+        if reply:
+            m["inReplyTo"] = reply
+        return m
+
+    ready = msg("ready", {"editorVersion": "1.0.0", "coreBuild": CORE_BUILD, "protocolVersions": [1]})
+    handoff = msg("handoff", {"code": HANDOFF}, nonce=False, reply=ready["id"])
+    ack = msg("handoffAck", {"code": HANDOFF}, reply=handoff["id"])
+    init = msg("init", {
+        "mode": "edit", "version": 7, "content": content, "inputValues": INPUT_VALUES,
+        "permissions": {"canEdit": True, "canPreview": True, "canUseAssistant": False},
+        "catalog": [], "theme": {"accent": "0F3284", "dark": False, "reducedMotion": True}, "locale": "en"}, nonce=False, reply=ack["id"])
+    return [ready, handoff, ack, init]
+
+
 def build_suggestion(edited) -> dict:
     return {
         "schema": "rook.suggestion", "schemaVersion": "1.0", "suggestionId": SUG, "documentId": DOC, "orgId": ORG,
@@ -348,9 +374,20 @@ def build_api(edited) -> list:
          "request": {"expectedVersion": 8, "targetLabel": "standard", "reason": "Salary line no longer needed."},
          "responseRef": "api.schema.json#/$defs/errorResponse",
          "response": {"detail": "The document still contains fields that require a higher classification.", "code": "classification_lowering_denied", "requestId": opaque("req", "r5")}},
-        {"name": "Issue an approved revision", "method": "POST", "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 200,
-         "headers": {"Idempotency-Key": "issue-0001"}, "responseRef": "api.schema.json#/$defs/issueResult",
-         "response": {"revisionId": REV, "state": "issued", "reference": "EXP-000124", "artifactId": ART, "issuedAt": "2026-10-08T07:50:00.000Z"}},
+        {"name": "Issue an approved revision (step 1: reference bound, render queued)", "method": "POST",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 202, "headers": {"Idempotency-Key": "issue-0001"},
+         "responseRef": "api.schema.json#/$defs/issueResult",
+         "response": {"revisionId": REV, "state": "issuing", "reference": "EXP-000124", "jobId": JOB_ISSUE, "issueStartedAt": "2026-10-08T07:50:00.000Z"}},
+        {"name": "The same revision once the issued PDF is committed (step 2)", "method": "GET",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 200,
+         "responseRef": "api.schema.json#/$defs/issueResult",
+         "response": {"revisionId": REV, "state": "issued", "reference": "EXP-000124", "artifactId": ART_ISSUED,
+                      "issueStartedAt": "2026-10-08T07:50:00.000Z", "issuedAt": "2026-10-08T07:50:12.000Z"}},
+        {"name": "Replaying issue after the issue was revoked is refused, never answered from a cache", "method": "POST",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 409, "headers": {"Idempotency-Key": "issue-0001"},
+         "responseRef": "api.schema.json#/$defs/errorResponse",
+         "response": {"detail": "This action is not allowed in the revision's current state.", "code": "invalid_transition",
+                      "requestId": opaque("req", "r6"), "allowed": ["correct"]}},
         {"name": "Page of approvals", "method": "GET", "path": f"{base}/approvals?state=pending&limit=25", "status": 200,
          "responseRef": "api.schema.json#/$defs/pageOf", "itemRef": "api.schema.json#/$defs/approval",
          "response": {"items": [approval], "nextCursor": None}},
@@ -360,12 +397,23 @@ def build_api(edited) -> list:
                       "ai": {"enabled": False, "consentRecordedAt": None, "allowConfidential": False},
                       "signing": {"enabled": False, "processorAgreementRecordedAt": None}}},
         {"name": "Open the editor in the dedicated-page fallback", "method": "POST", "path": f"{base}/documents/{DOC}/editor-sessions", "status": 201,
+         "requestRef": "api.schema.json#/$defs/editorSessionCreateRequest", "request": {"mode": "edit", "transport": "window"},
          "responseRef": "api.schema.json#/$defs/editorSessionCreate",
-         "response": {"sessionId": SES, "mode": "edit", "expiresAt": "2026-10-08T07:49:00.000Z",
-                      "handoffCode": opaque("x", "handoff", 32)[2:], "handoffExpiresAt": "2026-10-08T07:35:00.000Z"}},
-        {"name": "Create a recipient grant (token shown once)", "method": "POST", "path": f"{base}/artifacts/{ART}/recipient-grants", "status": 201,
+         "response": {"sessionId": SES, "mode": "edit", "transport": "window", "expiresAt": "2026-10-08T07:49:00.000Z",
+                      "handoffCode": HANDOFF, "handoffExpiresAt": "2026-10-08T07:35:00.000Z"}},
+        {"name": "The host redeems the handoff code with the user's session", "method": "POST", "path": f"{base}/editor-sessions/redeem", "status": 200,
+         "requestRef": "api.schema.json#/$defs/editorSessionRedeemRequest",
+         "request": {"sessionId": SES, "handoffCode": HANDOFF, "instanceNonce": NONCE, "editorOrigin": "https://editor.example.test"},
+         "responseRef": "api.schema.json#/$defs/editorSessionRedeemResponse",
+         "response": {"sessionId": SES, "mode": "edit", "expiresAt": "2026-10-08T07:49:00.000Z"}},
+        {"name": "Replaying a recipient grant creation returns the grant without its token", "method": "POST",
+         "path": f"{base}/artifacts/{ART_ISSUED}/recipient-grants", "status": 200, "headers": {"Idempotency-Key": "grant-0001", "Idempotent-Replay": "true"},
+         "responseRef": "api.schema.json#/$defs/recipientGrantReplay",
+         "response": {"grantId": GRT, "artifactId": ART_ISSUED, "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
+                      "download": False, "tokenAlreadyShown": True}},
+        {"name": "Create a recipient grant (token shown once)", "method": "POST", "path": f"{base}/artifacts/{ART_ISSUED}/recipient-grants", "status": 201,
          "responseRef": "api.schema.json#/$defs/recipientGrantCreated",
-         "response": {"grantId": GRT, "artifactId": ART, "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
+         "response": {"grantId": GRT, "artifactId": ART_ISSUED, "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
                       "download": False, "token": base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")}},
     ]
 
@@ -387,6 +435,7 @@ def main():
     write("artifact-manifest.json", manifest)
     write("job.json", build_job(manifest))
     write("bridge-session.json", build_bridge(content, edited))
+    write("bridge-fallback.json", build_bridge_fallback(content))
     write("suggestion.json", build_suggestion(edited))
     write("api-examples.json", build_api(edited))
     print("written to", OUT)

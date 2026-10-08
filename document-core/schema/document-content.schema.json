@@ -67,7 +67,7 @@
         },
         {
           "type": "object", "additionalProperties": false, "required": ["kind", "id"],
-          "properties": { "kind": { "const": "system" }, "id": { "enum": ["today", "reference"] } }
+          "properties": { "kind": { "const": "system" }, "id": { "enum": ["today", "issue_date", "reference"] } }
         }
       ]
     },

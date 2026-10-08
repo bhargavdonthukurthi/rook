@@ -12,15 +12,15 @@
   "worktree": "C:/Users/bdonthukurthi/Documents/Git/rook-d02-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": "2026-10-08T09:16:21.799857+00:00",
+  "updated_at": "2026-10-08T11:06:37.025626+00:00",
   "evidence": [
     "Human assigned D02 in this chat; D01 done and integrated at 242b143; claim checkpoint 81807b2.",
-    "Implementation commits ca2745c (contracts/interfaces.md, dependency-license-ledger.md, processor-checklist.md, document-core/schema/) then cae9d07, 5d2582b, 73b5a2c (gaps found before review: record ownership, server-chosen render mark, size limits, AI insert rules, declared classification and classification review, compact_previews job, ASCII-only keys) and the independent review checklist docs/document-engine/reviews/D02-review-checklist.md.",
-    "python document-core/schema/validate_examples.py: 10 example files valid, 12 bridge messages, 12 API samples, cross-file rules hold; same result on a clean git-archive export of the reviewed commit; python build_example.py regenerates the examples with no diff.",
-    "python document-core/schema/validate_examples.py --self-test: 37 broken-data variants all rejected; every deliberate schema or rule weakening tried (15 in total across three rounds) was caught.",
+    "Round 1: implementation commits ca2745c..455066a; independent review of 455066a (fresh agent, read-only) returned CHANGES REQUESTED with findings R1..R19; R1, R2 and a super-admin finding (R10) were verified against backend/app/idempotency.py, context.py and the example files by the author.",
+    "Round 2 amendment (this commit): R1 idempotent replay re-authorizes and stores no bodies (doceng_idempotency_keys); R2 issue is two committed steps with system:issue_date and a new issueResult union; R3 editor sandbox, CSP, exact targetOrigin, fragment bootstrap, handoff/handoffAck/redeem and strict bridge envelope; R10 doc-engine routes require real membership (D06 must add an org_context opt-out and a tenancy test).",
+    "python document-core/schema/validate_examples.py: 11 example files valid, 16 bridge messages, 16 API samples, cross-file rules hold; --self-test: 53 broken-data variants all rejected; the 8 weakenings tried for the round 2 rules were caught (one initially survived and led to an added negative case).",
     "python3 docs/document-engine/test_board.py: 4 passed. No path outside docs/document-engine/ and document-core/schema/ changed.",
-    "No runtime, migration, backend or Flutter change. Nothing rendered or run in a browser/provider/model; example PDF digest and asset bytes are placeholders; the validator is a custom JSON Schema subset, so a standard validator cross-check is the reviewer's first task (checklist section 2).",
-    "Open decision requests DR-1..DR-9 in interfaces.md section 15; DR-7 (signing provider licensing) blocks D26; orgs.public_id (DR-3) needed before D07. PR not opened; coordinator pushes, names an independent reviewer and integrates."
+    "NOT done: R4-R9 and R11-R19 from the first review remain open (listed in reviews/D02-review-checklist.md section 13); a standard JSON Schema validator cross-check has never been run; nothing rendered or run in a browser/provider/model.",
+    "Open decision requests DR-1..DR-11 in interfaces.md section 15; DR-7 blocks D26; DR-10 asks the coordinator to amend D01 for the issuing state. PR not opened; coordinator pushes, names an independent reviewer for round 2 and integrates."
   ],
   "reservations": [
     "docs/document-engine/contracts/interfaces.md",

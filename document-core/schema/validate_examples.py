@@ -201,7 +201,7 @@ def semantic_checks(ex) -> list[str]:
             need(alias in aliases, f"{ref}: '{alias}' is neither a record input nor 'organization'")
             need(f"{aliases.get(alias, '?')}.{field}" in catalog, f"{ref} is not in the field catalog")
         elif kind == "system":
-            need(key in ("today", "reference"), f"{ref} is not a system value")
+            need(key in ("today", "issue_date", "reference"), f"{ref} is not a system value")
     for b, _ in walk_blocks(content["body"]):
         if b["type"] == "table":
             for row in b["rows"]:
@@ -216,7 +216,7 @@ def semantic_checks(ex) -> list[str]:
                             need(node["ref"]["id"] in col_ids, "an item field names a column the collection does not have")
 
     # resolved values: exactly what visible branches need, nothing from a hidden branch (D01 P04)
-    expected = {r for r in visible_refs if r != "system:reference"}
+    expected = {r for r in visible_refs if r not in ("system:reference", "system:issue_date")}
     have = set(rev["resolved"]["values"])
     need(have == expected, f"resolved values differ from what visible content needs: missing {sorted(expected - have)}, extra {sorted(have - expected)}")
     hidden_only = {r for r in all_refs if r.startswith("source:")} - {r for r in visible_refs}
@@ -342,6 +342,41 @@ def semantic_checks(ex) -> list[str]:
             used_new_ids.add(new_id)
             need(all(n["type"] in ("text", "hardBreak") for n in op["block"]["content"]), "an inserted paragraph may hold text only")
 
+    # dedicated-page fallback: handoff, nonce and redeem agree (interfaces.md section 7)
+    fb = ex["bridge_fallback"]
+    kinds = [m["type"] for m in fb]
+    need(kinds == ["ready", "handoff", "handoffAck", "init"], "the fallback session must run ready, handoff, handoffAck, init in that order")
+    by_type = {m["type"]: m for m in fb}
+    editor_nonces = {m.get("instanceNonce") for m in fb if m["type"] in ("ready", "handoffAck")}
+    need(len(editor_nonces) == 1 and None not in editor_nonces, "every editor message in the fallback needs the same instanceNonce")
+    need("instanceNonce" not in by_type["handoff"] and "instanceNonce" not in by_type["init"], "host-to-editor messages carry no instanceNonce")
+    need(by_type["handoff"]["payload"]["code"] == by_type["handoffAck"]["payload"]["code"], "handoffAck must echo the handoff code")
+    need(all(m["sessionId"] == fb[0]["sessionId"] and m["documentId"] == rev["documentId"] for m in fb), "fallback messages disagree on session or document")
+    api_by_name = {a["name"]: a for a in ex["api"]}
+    sess = next((a for a in ex["api"] if a["path"].endswith("/editor-sessions") and a["method"] == "POST"), None)
+    redeem = next((a for a in ex["api"] if a["path"].endswith("/editor-sessions/redeem")), None)
+    need(sess is not None and redeem is not None, "API examples must show editor session creation and redeem")
+    if sess and redeem:
+        need(sess["response"]["transport"] == "window" and sess["response"]["handoffCode"] == by_type["handoff"]["payload"]["code"], "the session response and the handoff message must carry the same code")
+        need(redeem["request"]["handoffCode"] == by_type["handoff"]["payload"]["code"], "redeem must present the handoff code")
+        need(redeem["request"]["instanceNonce"] == by_type["ready"]["instanceNonce"], "redeem must present the editor's instanceNonce")
+        need(redeem["request"]["sessionId"] == fb[0]["sessionId"] == sess["response"]["sessionId"], "redeem, session and messages disagree on the session id")
+
+    # issue is two committed steps and the issued artifact is never the preview artifact
+    issuing = next((a for a in ex["api"] if a["method"] == "POST" and a["path"].endswith("/issue") and a["status"] == 202), None)
+    issued = next((a for a in ex["api"] if a["path"].endswith("/issue") and a["status"] == 200), None)
+    need(issuing is not None and issued is not None, "API examples must show issue step 1 (202 issuing) and step 2 (issued)")
+    if issuing and issued:
+        a, b = issuing["response"], issued["response"]
+        need(a["state"] == "issuing" and "jobId" in a and "artifactId" not in a, "issuing must name the job and no artifact")
+        need(b["state"] == "issued" and "artifactId" in b and "jobId" not in b, "issued must name the artifact and no job")
+        need(a["reference"] == b["reference"] and a["revisionId"] == b["revisionId"] == rev["revisionId"], "issuing and issued must agree on reference and revision")
+        need(a["issueStartedAt"] == b["issueStartedAt"], "issueStartedAt must not change between the two steps")
+        need(b["artifactId"] != manifest["artifactId"], "the issued artifact must differ from the preview artifact in the manifest")
+        need(manifest["settings"]["mark"] == "preview", "the example manifest is a preview artifact (mark preview)")
+    replay = next((a for a in ex["api"] if a["responseRef"].endswith("recipientGrantReplay")), None)
+    need(replay is not None and "token" not in replay["response"], "a replayed grant creation must not return the token")
+
     # api examples
     sch = SchemaSet()
     for ex_api in ex["api"]:
@@ -354,7 +389,7 @@ def semantic_checks(ex) -> list[str]:
             for i, item in enumerate(ex_api["response"]["items"]):
                 for e in sch.validate(item, ex_api["itemRef"]):
                     errs.append(f"api example '{ex_api['name']}' item {i}: {e}")
-        need(ex_api["status"] in (200, 201, 400, 403, 404, 409, 422), f"unexpected status in '{ex_api['name']}'")
+        need(ex_api["status"] in (200, 201, 202, 400, 403, 404, 409, 422), f"unexpected status in '{ex_api['name']}'")
         if ex_api["status"] >= 400:
             need(ex_api["response"].get("code") in sch.files["api.schema.json"]["$defs"]["errorCode"]["enum"], "error example has an unknown code")
     return errs
@@ -365,7 +400,7 @@ def load_all():
         "catalog": json.loads((HERE / "field-catalog.v1.json").read_text(encoding="utf-8")),
         "template": load("template.json"), "working_copy": load("working-copy.json"), "revision": load("revision.json"),
         "render_request": load("render-request.json"), "manifest": load("artifact-manifest.json"), "job": load("job.json"),
-        "bridge": load("bridge-session.json"), "suggestion": load("suggestion.json"), "api": load("api-examples.json"),
+        "bridge": load("bridge-session.json"), "bridge_fallback": load("bridge-fallback.json"), "suggestion": load("suggestion.json"), "api": load("api-examples.json"),
     }
 
 
@@ -387,6 +422,8 @@ def schema_checks(ex) -> list[str]:
     run("suggestion.json", ex["suggestion"], "suggestion.schema.json#/$defs/suggestion")
     for i, m in enumerate(ex["bridge"]):
         run(f"bridge-session.json[{i}] ({m.get('type')})", m, "bridge.schema.json#/$defs/message")
+    for i, m in enumerate(ex["bridge_fallback"]):
+        run(f"bridge-fallback.json[{i}] ({m.get('type')})", m, "bridge.schema.json#/$defs/message")
     return errs
 
 
@@ -461,6 +498,29 @@ def self_test() -> int:
     expect_schema_error("non-ASCII input key", lambda d: d["inputValues"].update({"اسم": "x"}), rref, rev)
     expect_schema_error("resolved key outside the allowed forms", lambda d: d["resolved"]["values"].update({"employee.name": {"value": "x", "origin": "input"}}), rref, rev)
     expect_schema_error("oversized typed input", lambda d: d["inputValues"].update(signatory_name="x" * 20001), rref, rev)
+    issue_schema = "api.schema.json#/$defs/issueResult"
+    api = ex["api"]
+    issuing_resp = next(a for a in api if a["status"] == 202)["response"]
+    issued_resp = next(a for a in api if a["path"].endswith("/issue") and a["status"] == 200)["response"]
+    expect_schema_error("issuing without a job", lambda d: d.pop("jobId"), issue_schema, issuing_resp)
+    expect_schema_error("issuing that already names an artifact", lambda d: d.update(artifactId=issued_resp["artifactId"]), issue_schema, issuing_resp)
+    expect_schema_error("issued without an artifact", lambda d: d.pop("artifactId"), issue_schema, issued_resp)
+    expect_schema_error("issued that still names a job", lambda d: d.update(jobId=issuing_resp["jobId"]), issue_schema, issued_resp)
+    session_resp = next(a for a in api if a["path"].endswith("/editor-sessions") and a["method"] == "POST")["response"]
+    expect_schema_error("window session without a handoff code", lambda d: d.pop("handoffCode"), "api.schema.json#/$defs/editorSessionCreate", session_resp)
+    redeem_req = next(a for a in api if a["path"].endswith("/redeem"))["request"]
+    expect_schema_error("redeem with an origin that has a path", lambda d: d.update(editorOrigin="https://editor.example.test/editor"), "api.schema.json#/$defs/editorSessionRedeemRequest", redeem_req)
+    expect_schema_error("redeem over plain http", lambda d: d.update(editorOrigin="http://editor.example.test"), "api.schema.json#/$defs/editorSessionRedeemRequest", redeem_req)
+    replay_resp = next(a for a in api if a["responseRef"].endswith("recipientGrantReplay"))["response"]
+    expect_schema_error("replayed grant that returns a token", lambda d: d.update(token="A" * 43), "api.schema.json#/$defs/recipientGrantReplay", replay_resp)
+    expect_schema_error("replayed grant claiming the token was not shown", lambda d: d.update(tokenAlreadyShown=False), "api.schema.json#/$defs/recipientGrantReplay", replay_resp)
+    expect_schema_error("bridge envelope with an unknown property", lambda d: d.update(origin="https://evil.example"), "bridge.schema.json#/$defs/message", ex["bridge"][0])
+    expect_schema_error("handoffAck without an instance nonce", lambda d: d.pop("instanceNonce"), "bridge.schema.json#/$defs/message", ex["bridge_fallback"][2])
+    expect_semantic_error("handoffAck echoes a different code", lambda d: d["bridge_fallback"][2]["payload"].update(code="0" * 32))
+    expect_semantic_error("fallback editor message with another nonce", lambda d: d["bridge_fallback"][2].update(instanceNonce="1" * 26))
+    expect_semantic_error("redeem presents another nonce", lambda d: next(a for a in d["api"] if a["path"].endswith("/redeem"))["request"].update(instanceNonce="2" * 26))
+    expect_semantic_error("issued artifact equals the preview artifact", lambda d: next(a for a in d["api"] if a["path"].endswith("/issue") and a["status"] == 200)["response"].update(artifactId=d["manifest"]["artifactId"]))
+    expect_semantic_error("issue steps disagree on the reference", lambda d: next(a for a in d["api"] if a["status"] == 202)["response"].update(reference="EXP-000999"))
     expect_semantic_error("unknown catalog field", lambda d: d["revision"]["content"]["body"][3]["content"].append({"type": "field", "ref": {"kind": "source", "path": "employee.shoe_size"}}))
 
     if failures:
@@ -482,7 +542,8 @@ def main() -> int:
         print("\n".join(" - " + e for e in errs))
         return 1
     n_nodes = sum(1 for _ in walk_blocks(ex["revision"]["content"]["body"]))
-    print(f"ok: 10 example files valid ({len(ex['bridge'])} bridge messages, {len(ex['api'])} API examples, {n_nodes} blocks, "
+    n_files = 1 + len(list(EX.glob("*.json")))
+    print(f"ok: {n_files} example files valid ({len(ex['bridge']) + len(ex['bridge_fallback'])} bridge messages, {len(ex['api'])} API examples, {n_nodes} blocks, "
           f"{len(ex['catalog']['fields'])} catalog fields); cross-file rules hold")
     return 0
 

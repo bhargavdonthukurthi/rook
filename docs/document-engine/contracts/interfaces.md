@@ -4,7 +4,7 @@ Contract version: 1.0 (draft for independent review). Planning date: 2026-10-08.
 Status: proposed; not implemented runtime behavior. Authority: root ARCHITECTURE.md, then D01 `contracts/domain.md` (v1.1), then this file.
 Machine-readable parts live in `document-core/schema/` (JSON Schema files, a field catalog, one mixed English/Arabic example set and a validator). Where this prose and a schema disagree, the schema wins and this file is wrong; report it.
 
-**What is verified and what is not.** Every schema validates and the example set passes the cross-file rules in `validate_examples.py` (identity, hashes, classification, required access, anchors, bridge flow, job key, suggestion scope); `--self-test` proves the validator rejects 37 kinds of broken data. Nothing was rendered: no PDF, browser, editor, signing provider or AI model was run, so the render, bridge, job and provider sections are design, not evidence. D04, D10 and D13 produce the runtime evidence.
+**What is verified and what is not.** Every schema validates and the example set passes the cross-file rules in `validate_examples.py` (identity, hashes, classification, required access, anchors, bridge flow, job key, suggestion scope); `--self-test` proves the validator rejects 53 kinds of broken data. Nothing was rendered: no PDF, browser, editor, signing provider or AI model was run, so the render, bridge, job and provider sections are design, not evidence. D04, D10 and D13 produce the runtime evidence.
 
 ## 1. Conventions every route and message follows
 
@@ -24,11 +24,13 @@ Machine-readable parts live in `document-core/schema/` (JSON Schema files, a fie
 
 **Concurrency.** The working copy and settings carry an integer `version`. A write sends `expectedVersion`; success returns `version + 1`; a mismatch returns 409 `version_conflict` with `current.version`. Existing financial documents use `expected_updated_at`; the new domain deliberately does not (D01 says "version token").
 
-**Idempotency.** `Idempotency-Key` is accepted on every POST that creates or advances state, using the existing mechanism (scoped to caller and organization, 14-day retention, same key and different body gives 422 `idempotency_key_reuse`). Lifecycle actions are also naturally idempotent: repeating `submit` for the same sealed revision returns the existing pending request; repeating `issue` returns the existing issue result and reference. Responses that contain secrets (recipient tokens, handoff codes) are never stored for replay.
+**Idempotency.** `Idempotency-Key` (1-200 characters) is accepted on every POST that creates or advances state, but doc-engine routes **do not use the financial-document replay cache**. That cache (`backend/app/idempotency.py`) returns the stored response bytes before the route's dependencies run and keeps them 14 days, so a demoted or removed user who repeats a request with the same key and body would be handed cached Restricted values, and an `issue` replayed after `revoke-issue` would still answer 200 (D01 P02, P33). Doc-engine routes use their own table, `doceng_idempotency_keys` (organization, caller, key, method, path, request fingerprint, status code, `resultRef`, created time; 14-day retention), which stores **no response body**: only the fingerprint, the status and a `resultRef` (`{type, id}` of the resource the action created or advanced). Replay order: (1) authenticate and run the route's full `org_context` dependencies (membership, role, strict module), exactly as for a first call; (2) find the key; a different fingerprint gives 422 `idempotency_key_reuse`; (3) re-check that the caller can still read `resultRef` (otherwise 404, existence hiding); (4) answer from live state: if the action's outcome still holds, return the same status with the resource's current representation produced by the normal read path (redaction included); if state has moved on (for example the issue was revoked) return 409 `invalid_transition` with `allowed`. A replay never runs the action again and never returns bytes captured earlier; it adds `Idempotent-Replay: true`. Secret-bearing creates replay without the secret: a repeated recipient-grant POST returns `recipientGrantReplay` (`tokenAlreadyShown: true`, no token; a client that lost the token revokes the grant and creates a new one), and a repeated editor-session POST returns the session without its `handoffCode`. Lifecycle actions are also naturally idempotent (repeating `submit` returns the existing pending request). `doceng_idempotency_keys` joins export, purge and the restore drill (section 12). (Separately from this contract: the existing financial `idempotency_keys` export redaction in `backend/app/tenant.py` names a column that does not exist; that is an existing defect reported as its own task.)
 
 **Module, roles, agents.** Every route uses `org_context(modules=("letters",), strict_modules=True)` and the role from the D01 permission matrix. No route is added to `scopes.py`, so API keys are denied by the existing human-only default (D01 P10, P42). Source fields additionally need the module and capability named in the catalog.
 
-**Events.** Every mutating route records exactly one catalogued `document_engine.*` event inside the same unit of work (D01 section 6). Events added by this contract: `suggestion.proposed`, `suggestion.rejected`, `suggestion.undone`, `org.processor_settings_changed`, `editor_session.created`. Names must be registered in `events.EVENT_TYPES` by the task that first emits them.
+**No implicit platform access.** Today `org_context` gives any user flagged `is_super_admin` the role `owner` in every organization even without a membership. Doc-engine routes must not inherit that: they require a real, active membership in the route's organization, and a super-admin without one gets the same 404 as any outsider (D01 P01), including for Confidential and Restricted content. D06 adds a parameter to `org_context` (for example `allow_super_admin=False`, default unchanged so existing routes behave as before) and the doc-engine route table passes it; the tenancy matrix gains a case that a super-admin with no membership is refused on every doc-engine route. Break-glass support access to customer documents is out of scope for v1 (decision request DR-11).
+
+**Events.** Every mutating route records exactly one catalogued `document_engine.*` event inside the same unit of work (D01 section 6). Events added by this contract: `document.issue_started`, `suggestion.proposed`, `suggestion.rejected`, `suggestion.undone`, `org.processor_settings_changed`, `editor_session.created`. Names must be registered in `events.EVENT_TYPES` by the task that first emits them.
 
 ## 2. Traceability to D01
 
@@ -38,7 +40,7 @@ Machine-readable parts live in `document-core/schema/` (JSON Schema files, a fie
 | `required_access` captured per revision | `revision.requiredAccess` (capability, source type and id, field names, never values) |
 | Effective label = max of sources, `restricted_reason` | `revision.classification.{label, reason, contributors}`; catalog gives each field its label and capability |
 | Hidden branches still classify; authorization before evaluation | Section 3.4 resolution order; `resolved.values` excludes fields found only in hidden branches (example proves it) |
-| Issue allocates the reference once | `api.schema.json#/$defs/issueResult`; render `settings.mark` is `preview` until issued |
+| Issue allocates the reference once | Section 8 *Issue sequence* (step 1 binds it, step 2 prints it); `api.schema.json#/$defs/issueResult`; `settings.mark` is `preview` until issued; DR-10 proposes the matching D01 wording |
 | Artifact never overwritten, label never lowered | Section 8; `artifactManifest.classification` copied from the revision; put-if-absent storage key |
 | Job at-least-once, publication idempotent | Section 9; `job.schema.json` |
 | Delivery/signing machines | Provider interfaces (section 11) use D01's states; anchors in the manifest feed signing |
@@ -80,7 +82,7 @@ Input types: `text`, `multiline`, `date`, `number`, `currency`, `dropdown`, `che
 | `{kind: input, id}` | A custom input the author or user fills in |
 | `{kind: source, path: "alias.field"}` | A catalog field of a record. The alias is the id of a `record` input, or `organization`; the field must exist in `field-catalog.v1.json` for that alias's entity |
 | `{kind: item, id}` | A column of the current row inside a repeating table row |
-| `{kind: system, id: today\|reference}` | The render date, or the document reference (only after issue) |
+| `{kind: system, id: today\|issue_date\|reference}` | `today`: the date the revision was sealed (frozen in the snapshot). `issue_date` and `reference`: the date issue started and the document reference, supplied only by the issued render (they do not exist at checkpoint) |
 
 Custom inputs are never catalog fields and cannot read other records. A field node says what to do when a value is missing: `onMissing` `error` (default; blocks preview and issue) or `blank`. There is no silent placeholder text.
 
@@ -94,7 +96,7 @@ A `section` prints its body only when its `condition` is true. Conditions are a 
    Every `record` input is validated on the server: the record must exist in the same organization, be readable by the caller and belong to an enabled module. A foreign, deleted or unreadable record never resolves and gets the same `not_found` as a missing one (D01 P16, P17); the client never supplies a record's data, only its id.
 2. Read the values of the inputs that conditions use.
 3. Evaluate conditions; read source values only for fields in visible branches.
-4. Record the result in `resolved.values` (keyed `source:alias.field`, `input:id`, `system:id`) with `origin` (`input`, `record`, `override`, `default`, `system`, `missing`), the record's `recordUpdatedAt` for explicit refresh, and `sourceValue` when overridden. `system:reference` is never part of the snapshot: the reference does not exist until issue, so the issued render supplies it (`settings.mark = issued`) and a preview prints "Preview / not issued" instead.
+4. Record the result in `resolved.values` (keyed `source:alias.field`, `input:id`, `system:id`) with `origin` (`input`, `record`, `override`, `default`, `system`, `missing`), the record's `recordUpdatedAt` for explicit refresh, and `sourceValue` when overridden. `system:issue_date` and `system:reference` are never part of the snapshot: neither exists until issue starts, so the issued render supplies them (`settings.mark = issued`) and a preview prints "Preview / not issued" with no date or reference. Fields that use them should set `onMissing: blank`.
 
 The classification and `requiredAccess` come from step 1 (all branches), not step 3, and the author's `declaredClassification` (raise only; default standard) is one more contributor, so a hidden salary line still makes the document Restricted. Authors who want a Standard certificate and a Restricted one should publish two templates; D14/D17 own that guidance.
 
@@ -134,46 +136,74 @@ All paths are under `/api/v1/organizations/{org_id}/doc-engine` (tag `doc-engine
 | `GET /approvals` | read | Filter by `state`, reviewer |
 | `POST /approvals/{apr}/decision` | assigned reviewer | `approve`/`return`; Restricted rules and `soleApproverReason` per D01 amendment |
 | `POST /approvals/{apr}/withdraw`, `/reassign` | edit-own / manage | |
-| `POST /documents/{doc}/revisions/{rev}/issue` | manage, idempotent | Allocates the reference; returns `issueResult` |
+| `POST /documents/{doc}/revisions/{rev}/issue` | manage, idempotent | Starts issue: binds the reference and queues the issued render; answers 202 `issueResult` with `state: issuing` and the job id (section 8) |
+| `GET /documents/{doc}/revisions/{rev}/issue` | read | Current `issueResult`: `issuing` or `issued` (with the issued artifact id); 404 before issue starts |
 | `POST /documents/{doc}/revisions/{rev}/revoke-issue` | manage | Reason required |
 | `POST /documents/{doc}/archive`, `/restore`, `/delete-request`, `/delete-restore` | manage | D01 container machine |
-| `POST /documents/{doc}/revisions/{rev}/render-jobs` | read on that revision | Idempotent by `canonicalKey`; returns the existing job/artifact if one matches |
+| `POST /documents/{doc}/revisions/{rev}/render-jobs` | read on that revision | Preview renders only (`mark` is server-chosen and is always `preview` here); idempotent by `canonicalKey`; returns the existing job/artifact if one matches |
 | `GET /jobs/{job}` | read | |
 | `GET /artifacts/{art}` | read | Manifest |
 | `GET /artifacts/{art}/content` | read | Proxied bytes; always for Confidential/Restricted; re-authorized every call |
 | `POST /artifacts/{art}/download-links` | read, Standard only | Signed URL, at most 60 seconds |
 | `GET/POST/DELETE /documents/{doc}/access-grants` | manage | Internal user rights |
-| `POST/GET/DELETE /artifacts/{art}/recipient-grants` | manage | Token returned once (`recipientGrantCreated`); 256-bit random token stored only as a hash; default expiry 7 days; view-only unless `download` is set |
+| `POST/GET/DELETE /artifacts/{art}/recipient-grants` | manage | Issued artifacts only. Token returned once (`recipientGrantCreated`); 256-bit random token stored only as a hash; default expiry 7 days; view-only unless `download` is set; a replayed POST returns `recipientGrantReplay` without the token |
 | `POST /artifacts/{art}/deliveries`, `/{dlv}/confirm`, `/{dlv}/cancel` | manage | D01 delivery machine; D19 defines the body |
 | `POST /artifacts/{art}/signing-requests`, `/{sig}/cancel` | manage | D26 defines the body |
 | `GET /templates[/{tpl}]`, `POST /templates` (customize/create), `PUT /templates/{tpl}/draft`, `POST /templates/{tpl}/publish`, `/retire`, `/restore` | read / manage | D01 template table |
 | `GET /content-items…` | read / manage | Same shape as templates (D14) |
 | `GET /field-catalog` | read | Filtered to what the caller may use |
 | `GET/PUT /settings` | read / owner for exception | `expectedVersion`; `orgSettings` |
-| `POST /documents/{doc}/editor-sessions`, `POST /editor-sessions/redeem` | edit | Section 7 |
+| `POST /documents/{doc}/editor-sessions` | edit | Body `editorSessionCreateRequest` (`mode`, `transport` = `iframe` or `window`); window transport also returns the single-use `handoffCode` (section 7) |
+| `POST /editor-sessions/redeem` | edit | Called by the host only; body `editorSessionRedeemRequest`; one use per code (section 7) |
 | `POST /documents/{doc}/suggestions`, `POST /suggestions/{sug}/apply`, `/reject`, `/undo` | edit | Section 10; needs AI enabled |
 
 Public recipient pages live outside the organization path (`/api/v1/share/{token}/…`, defined by D19). They accept only a token and, for Confidential/Restricted, an email one-time code; they never take an organization id.
 
 ## 7. Editor bridge (`bridge.schema.json`, protocol `rook.bridge` v1)
 
-**Isolation.** The editor runs on a dedicated origin (deploy-configured, never the app or API origin), sandboxed, with a strict CSP that allows no outbound network. It holds no cookie, token or API URL. Its only I/O is `postMessage` with the host.
+**Isolation.** The editor runs on its own dedicated origin (deploy-configured, for example `https://editor.<deployment>`; never the app or API origin, and it sets no cookies). Every response from it carries `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors <the exact host origin(s)>`, plus `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. D04 may relax `style-src` only with evidence that Tiptap needs it. The editor holds no cookie, token or API URL; its only I/O is `postMessage` with the host.
 
-**Flow.** `ready` (editor) → `init` (host: mode, version, content, inputValues, permissions, a catalog subset limited to what the user may use, theme, locale) → `change` (editor: full content, `seq`, `baseVersion`, hash; debounced) → host saves via the API → `saveAck {seq, version, contentHash, updatedAt}` or `saveRejected {seq, code, currentVersion?}`. Also `fieldQuery`/`fieldResult` (field picker), `assetRequest`/`assetResponse` (bytes as base64, never a URL), `previewRequest`/`previewResult` (host checkpoints and queues a render, then reports `queued` then `ready` with the artifact id), and `error`.
+**Embedding (iframe transport).** `<iframe src="https://<editor-origin>/editor/#s=<sessionId>" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" allow="">`. `allow-same-origin` is required: a sandboxed frame without it reports the origin `"null"`, which the host rejects by design. It is safe here because the frame's origin is a different origin from the host's, so it gives the frame no access to the host. The sandbox deliberately omits `allow-top-navigation`, `allow-popups`, `allow-forms`, `allow-modals`, `allow-downloads` and `allow-pointer-lock`.
 
-**Host validation, in order, drop on first failure:** `event.origin` equals the configured editor origin exactly; `event.source` is the window the host opened; the envelope validates; `protocol` and `version` are supported; `sessionId` and `documentId` match the live session; `id` is unseen; `type` is one the host handles; payload validates; size at most 1 MiB (8 MiB for `assetResponse`); at most 10 `change` per second. Unknown or invalid messages get an `error` reply and are otherwise ignored.
+**Addressing.** The host calls `postMessage(message, editorOrigin)` with the exact origin, never `"*"`. The editor calls `postMessage(message, hostOrigin)` where `hostOrigin` is an exact origin from the editor's deployment configuration (one per environment); it is never read from a message, the referrer or `location.ancestorOrigins`, and never `"*"`. Together with `frame-ancestors` this means only the configured host can embed the editor and only the configured host receives its messages.
+
+**Bootstrap.** The host puts the `sessionId` in the URL fragment (fragments are not sent to servers). A session id is an identifier, not a credential: all authority rests on the host's checks below. The editor reads it, includes it in every message and sends `ready` as soon as it has loaded.
+
+**Message directions.**
+
+| Editor to host | Host to editor |
+|---|---|
+| `ready`, `change`, `previewRequest`, `assetRequest`, `fieldQuery`, `handoffAck` (window transport), `error` | `init`, `saveAck`, `saveRejected`, `previewResult`, `assetResponse`, `fieldResult`, `handoff` (window transport), `error` |
+
+**Flow.** `ready` (editor) → `init` (host: mode, version, content, inputValues, permissions, a catalog subset limited to what the user may use, theme, locale) → `change` (editor: full content, `seq`, `baseVersion`, hash; debounced) → host saves via the API → `saveAck {seq, version, contentHash, updatedAt}` or `saveRejected {seq, code, currentVersion?}`. Also `fieldQuery`/`fieldResult` (field picker; results are filtered by the same permission rules as the `init` catalog, so a field the user may not use is simply absent), `assetRequest`/`assetResponse` (bytes as base64, never a URL), `previewRequest`/`previewResult` (host checkpoints and queues a render, then reports `queued` then `ready` with the artifact id), and `error`. The host recomputes `contentHash` from the received content and refuses a mismatch before saving.
+
+**Host validation, in order, drop on first failure:** size at most 1 MiB (8 MiB for `assetResponse`) and at most 10 `change` per second, checked before parsing; `event.origin` equals the configured editor origin exactly; `event.source` is the frame or window the host opened for this session; the envelope validates (unknown properties are rejected); `protocol` and `version` are supported; `sessionId` and `documentId` match the live session; for window transport `instanceNonce` equals the redeemed nonce; `id` is unseen; `type` is a type the editor may send; the payload validates. Unknown or invalid messages get an `error` reply and are otherwise ignored. A second window or frame that sends `ready` for the same session is ignored.
 
 **The editor never receives source values.** `init` carries content, the author's own typed inputs and a catalog of field labels, not resolved employee, client or project values: field chips show labels, and values appear only in the rendered preview, which the host obtains through the normal authorized API. A compromised editor therefore cannot read Restricted data it was never sent.
 
 **No generic proxy.** The host performs only the enumerated operations, each scoped to the session's document. It never forwards a path, URL, header or method supplied by the editor, and never sends credentials or tokens into the editor. Source data travels as already-resolved values in `init` or API-checked results, never with credentials.
 
-**Sessions.** `POST .../editor-sessions` returns a `sessionId` valid 15 minutes (renewable only by the host). Dedicated-page fallback (iframe not usable): the response also includes a `handoffCode` valid 60 seconds and single use, bound to the document, the user and the editor origin. The host delivers it to the editor window with `postMessage`; it is never placed in a URL. `POST /editor-sessions/redeem` is called by the host (not the editor) to confirm the editor instance and bind it to the session; a second redeem fails. If the host window closes the session ends.
+**Sessions and the dedicated-page fallback.** `POST .../editor-sessions` (`editorSessionCreateRequest`) returns a `sessionId` valid 15 minutes, renewable only by the host; if the host window closes the session ends. When the iframe cannot be used the host sets `transport: window`, opens the editor with `window.open(url + "#s=" + sessionId)` **without** `noopener` (it needs `window.opener`), and the response includes a `handoffCode` valid 60 seconds and single use. The sequence is:
+
+1. The editor window generates a random `instanceNonce` (128 bits) and sends `ready` carrying it.
+2. The host validates the message (origin, source, nonce present) and sends `handoff {code}` to that window with the exact editor origin. The code travels only by `postMessage`, never in a URL.
+3. The editor echoes it in `handoffAck {code}`.
+4. The host calls `POST /editor-sessions/redeem` (`editorSessionRedeemRequest`: session id, code, `instanceNonce`, `editorOrigin`) using the user's own authenticated request. The server accepts it once, only if the code is unexpired and unused, belongs to this session, document and user, and `editorOrigin` equals the configured editor origin; it stores a hash of the nonce and marks the code used.
+5. The host sends `init`. From then on every editor message must carry the same `instanceNonce`.
+
+A stolen or replayed code is useless: redeeming needs the host's authenticated request, a code works once, and a second window cannot present the nonce of the first. The editor itself never calls the API.
 
 ## 8. Render and artifacts (`render.schema.json`)
 
 **One build.** A single document-core bundle (`coreBuild {version, sha256}`) is used by the editor and by the renderer. Python resolves values and hands the render page content plus resolved values; it never maps nodes to HTML itself.
 
-**Render request.** `{revisionId, coreBuild, settings}` where settings are page size, orientation, presentation, digits and `mark` (chosen by the server from the revision's state, never by the client: `preview` until the revision is issued, `issued` afterwards; the render-jobs route rejects a client-supplied `mark`) (`preview` prints "Preview / not issued" and no reference; `issued` prints the reference). The worker loads the render page in headless Chromium with network access denied except an in-process asset map (CSP and request interception), injects the payload, and waits for `window.__rookRender.status` to become `ready` or `error`. `ready` means fonts are loaded (`document.fonts.ready`), every image decoded and layout unchanged for two consecutive frames. It never prints on a timer. The signal also lists `pageCount`, `anchors` and structured `errors` (`missing_value`, `missing_asset`, `font_unavailable`, `unsupported_schema_version`, `invalid_content`, `layout_overflow`, `access_revoked`).
+**Render request.** `{revisionId, coreBuild, settings}` where settings are page size, orientation, presentation, digits and `mark`. The server chooses `mark`, never the client: `preview` prints "Preview / not issued" with no reference or issue date and is the only mark the render-jobs route produces (it rejects a client-supplied `mark`); `issued` prints the reference and the issue date and is created only by the issue action below. The worker loads the render page in headless Chromium with network access denied except an in-process asset map (CSP and request interception), injects the payload, and waits for `window.__rookRender.status` to become `ready` or `error`. `ready` means fonts are loaded (`document.fonts.ready`), every image decoded and layout unchanged for two consecutive frames. It never prints on a timer. The signal also lists `pageCount`, `anchors` and structured `errors` (`missing_value`, `missing_asset`, `font_unavailable`, `unsupported_schema_version`, `invalid_content`, `layout_overflow`, `access_revoked`).
+
+**Issue sequence.** D01 puts reference allocation and artifact verification in one unit of work, but an issued PDF prints the reference, so it cannot be verified before the reference exists. D02 specifies two committed steps behind one human action (decision request DR-10 asks the coordinator to record the wording in D01):
+
+1. `POST .../issue` (idempotent) runs, in one unit of work: the D01 guards (approved revision, current access and source capabilities, no existing issue); binding the document's reference (allocated on the document's first issue with the single-statement counter update; a retry after a failed issue reuses the reference already bound, so only revoke, cancel or delete ever leave gaps); moving the revision from `approved` to `issuing`; enqueuing a render job with `mark: issued`; and the event `document_engine.document.issue_started`. The answer is 202 `issueResult` with `state: issuing`, `reference`, `jobId` and `issueStartedAt`.
+2. The worker re-authorizes, renders with `mark: issued` (printing the reference and `system:issue_date`, the UTC date of `issueStartedAt`), verifies the result (hash, page count, anchors present, classification inherited), commits the artifact, and in one conditional update sets the revision to `issued` with the issued `artifactId` and `issuedAt`, emitting `document_engine.document.issued`. Clients poll `GET .../issue` or the job.
+3. A second `issue` call while the revision is `issuing` finds the conditional update already taken and returns the same 202 body (no second reference, no second job). `revoke-issue` while `issuing` requests cancellation of the render job and returns the revision to `approved`; an artifact that finishes after the cancel is discarded by the lease check, never published. If the render fails permanently the revision returns to `approved`; the reference stays bound to the document and the next issue reuses it. Approvals, grants, deliveries and signing requests may refer only to an `issued` artifact; the preview artifact is never the issued artifact.
 
 **Artifact manifest** `rook.artifact-manifest`: artifact, document, revision and org ids, `kind` (`rendered_pdf`, `signed_pdf`, `signing_evidence`, `import_original`, `overlay_pdf`), storage `state` (`pending` → `uploaded` → `committed`, or `quarantined`/`failed`), core build, browser name and version, fonts (family, sha256, license), settings, content schema version, `contentHash`, `resolvedHash`, `classification`, page sizes, signing `anchors`, the PDF's sha256 and size, and `storageKey`. Regeneration (new core build, new settings) always creates a new artifact id; bytes and hash of an existing artifact never change (D01 P19).
 
@@ -209,7 +239,7 @@ Adapters are small Python interfaces owned by later tasks; this contract fixes t
 
 ## 12. New persistence and platform obligations introduced by D02
 
-D01 reserved the `doceng_` tables. D02 adds two: `doceng_org_settings` (the `orgSettings` object: sole-approver exception, AI and signing consent, versioned) and `doceng_editor_sessions` (session id, document, user, editor origin, expiry, hashed handoff code). Both carry `org_id`, join D01's list for `tenant.ORG_TABLES`, export, purge and the restore drill. `orgs.public_id` (opaque org id) is an additive column, not a `doceng_` table. D05 owns column and index design; no DDL is applied by D02.
+D01 reserved the `doceng_` tables. D02 adds three: `doceng_org_settings` (the `orgSettings` object: sole-approver exception, AI and signing consent, versioned), `doceng_editor_sessions` (session id, document, user, transport, editor origin, expiry, hashed handoff code and hashed instance nonce) and `doceng_idempotency_keys` (section 1; no response bodies). Both carry `org_id`, join D01's list for `tenant.ORG_TABLES`, export, purge and the restore drill. `orgs.public_id` (opaque org id) is an additive column, not a `doceng_` table. D05 owns column and index design; no DDL is applied by D02.
 
 ## 13. Compatibility and versioning
 
@@ -247,14 +277,16 @@ D01 reserved the `doceng_` tables. D02 adds two: `doceng_org_settings` (the `org
 - **DR-7 Signing provider licensing.** DocuSeal's licensing and API/embedding terms are unresolved (see `dependency-license-ledger.md`). D26 must not start until a human confirms the license path or picks another provider behind the `SigningProvider` interface.
 - **DR-8 Optional restricted lines.** An optional salary line makes a whole template Restricted (example). Catalog authoring guidance: publish separate templates (D14, D17).
 - **DR-9 Reference format.** `<CATEGORY>-<sequence>` (for example `EXP-000124`), per organization and category, allocated at issue; category codes are chosen by D18.
+- **DR-10 Issue wording in D01.** D01's issue row says the reference is allocated in the same unit of work as artifact verification, which cannot hold because the issued PDF prints the reference. Proposal: D01 amendment A2 adds the revision state `issuing` (`approved` to `issuing` to `issued`, and `issuing` back to `approved` on permanent render failure) and rewords the guard to "reference bound and render queued in one unit of work; `issued` only after the verified artifact is committed". D02 follows section 8 meanwhile. D01 is closed, so only the coordinator can accept this.
+- **DR-11 Break-glass support access.** v1 has none: platform super-admins get no implicit access to customer documents (section 1). If support access is ever needed it needs its own versioned policy, explicit customer consent, time limits and an audit event.
 
 ## 16. Acceptance mapping and limitations
 
 | Packet requirement | Status |
 |---|---|
-| Versioned schemas and examples | Done: nine schema files, catalog, one example set; all validate; 37 negative cases rejected; 10 schema mutations caught |
-| API examples | Done for 12 representative calls (validated against the shapes above); request bodies for deliveries, signing and import are left to D19, D26 and D22 |
-| Editor protocol | Defined and validated on a 12-message session; not exercised in a browser |
+| Versioned schemas and examples | Done: nine schema files, catalog, one example set; all validate; 53 negative cases rejected; every deliberate schema or rule weakening tried so far was caught |
+| API examples | Done for 16 representative calls (validated against the shapes above); request bodies for deliveries, signing and import are left to D19, D26 and D22 |
+| Editor protocol | Defined and validated on a 12-message iframe session and a 4-message dedicated-page fallback; not exercised in a browser |
 | Dependency and license ledger | Done as an unresolved-risk ledger; several licences need human or counsel confirmation |
 | Processor checklist | Done as a per-processor checklist; production values are prerequisites, not claimed |
 | One mixed English/Arabic example satisfies all contracts | Done for the data contracts; rendering fidelity of Arabic shaping and bidi is unverified until D10 |

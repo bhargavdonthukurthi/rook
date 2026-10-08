@@ -1,7 +1,7 @@
 # D02 independent review checklist
 
 Task: D02 - Schema, bridge, render and provider contracts. Prepared by the D02 author on 2026-10-08 for an independent reviewer.
-Review target: branch `claude/doc-D02-contracts`, every commit after `48daaa0` (list them with `git log --oneline 48daaa0..HEAD`; the first is the claim-only checkpoint). Record the full SHA you reviewed in section 12.
+**Round 2** (after the first independent review returned *changes requested*; see section 13 for what changed and what is still open). Review target: branch `claude/doc-D02-contracts`, every commit after `48daaa0` (list them with `git log --oneline 48daaa0..HEAD`; the first is the claim-only checkpoint). Record the full SHA you reviewed in section 12.
 
 **Rules for the reviewer.**
 
@@ -21,8 +21,8 @@ Run from the repository root of the branch.
 |---|---|---|---|---|
 | 1.1 | Only the intended paths changed | `git diff --name-only 48daaa0..HEAD` | Only `docs/document-engine/contracts/`, `docs/document-engine/reviews/`, `docs/document-engine/tasks/D02.md`, `docs/document-engine/status/D02.json`, `document-core/schema/`. No `backend/`, `lib/`, `ARCHITECTURE.md`, lockfiles | |
 | 1.2 | No code outside the validator tooling | `git diff --stat 48daaa0..HEAD -- '*.py' '*.dart' '*.js'` | Only `document-core/schema/{schema_lib,build_example,validate_examples}.py` | |
-| 1.3 | Validator passes | `cd document-core/schema && python validate_examples.py` | Line starting `ok: 10 example files valid`, 12 bridge messages, 12 API examples | |
-| 1.4 | Validator can fail | `python validate_examples.py --self-test` | `self-test passed: 37 broken-data cases were all rejected` | |
+| 1.3 | Validator passes | `cd document-core/schema && python validate_examples.py` | Line starting `ok: 11 example files valid`, 16 bridge messages, 16 API examples | |
+| 1.4 | Validator can fail | `python validate_examples.py --self-test` | `self-test passed: 53 broken-data cases were all rejected` | |
 | 1.5 | Examples are reproducible | `python build_example.py` then `git diff --exit-code -- examples` | No diff (CR/LF warnings are fine) | |
 | 1.6 | Board test | `python docs/document-engine/test_board.py` | `OK` (4 tests) | |
 | 1.7 | Board state | `python docs/document-engine/board.py` | D02 in REVIEW, owner Claude | |
@@ -63,7 +63,7 @@ for m in json.loads((base / ex / "bridge-session.json").read_text("utf-8")):
 | # | Check | Result |
 |---|---|---|
 | 2.1 | Every example validates under a standard validator | |
-| 2.2 | Take 10 of the 37 broken variants in `validate_examples.py --self-test` (read the code), apply them by hand, and confirm the standard validator also rejects them | |
+| 2.2 | Take 10 of the 53 broken variants in `validate_examples.py --self-test` (read the code), apply them by hand, and confirm the standard validator also rejects them | |
 | 2.3 | Look for `oneOf` ambiguity: a value matching two variants (for example a `field` node vs a `hardBreak`, or two `valueRef` kinds). Standard validators reject double matches; the author's does too, but check the schemas, not only the examples | |
 | 2.4 | `$ref` with sibling keywords (for example `"$ref": ..., "description": ...`) and `allOf` + `if/then` behave as intended | |
 | 2.5 | The `bridge.schema.json` `message` union: does a message with the right `type` but a wrong `payload` always fail (and not slip through because `payload` is `{type: object}` in the envelope)? | |
@@ -111,8 +111,8 @@ Trace every place data can move and look for a field that could carry a credenti
 | # | Deliverable | Check | Result |
 |---|---|---|---|
 | 4.1 | Versioned schemas and examples | Nine schema files, catalog, example set exist and are listed in section 14 | |
-| 4.2 | API examples | 12 samples; covers errors, concurrency conflict, existence hiding, approval, issue, paging, settings, editor session, recipient grant, classification review. Judge whether a frontend could mock against them | |
-| 4.3 | Editor protocol | Section 7 plus `bridge.schema.json`; walk the 12-message session and ask what happens on reconnect, on a lost `saveAck`, on two tabs, and on an out-of-order `saveAck` | |
+| 4.2 | API examples | 16 samples; covers errors, concurrency conflict, existence hiding, approval, issue, paging, settings, editor session, recipient grant, classification review. Judge whether a frontend could mock against them | |
+| 4.3 | Editor protocol | Section 7 plus `bridge.schema.json`; walk the 12-message iframe session and the 4-message dedicated-page fallback and ask what happens on reconnect, on a lost `saveAck`, on two tabs, and on an out-of-order `saveAck` | |
 | 4.4 | Dependency and license ledger | Honest about what is verified? Spot-check at least three rows against the primary source (the project's own LICENSE or terms): Playwright, Tiptap, and DocuSeal. Confirm the Verification column matches what you find | |
 | 4.5 | Processor checklist | Every processor has purpose, payload, retention, region, subprocessors, terms, consent, failure mode. Are the "recorded value" cells honestly blank? Is any processor missing (for example an email provider for OTP, or OCR weights hosting)? | |
 
@@ -241,3 +241,32 @@ Commit reviewed (full SHA): ____________________
 Commands run and where output is kept: ____________________
 
 Verdict: ____________________
+
+## 13. Round 2: what changed since the first independent review
+
+The first review (commit `455066a`, verdict *changes requested*) raised R1 to R19. The author amended R1, R2, R3 and R10 first. Re-verify each by reading the new text and trying to break it; do not trust this table.
+
+| Finding | What changed | Where to re-verify |
+|---|---|---|
+| R1 Idempotent replay skipped authorization and cached Restricted values | Doc-engine routes no longer use the financial replay cache. New table `doceng_idempotency_keys` stores a fingerprint, status and `resultRef`, never a body. Replay re-runs `org_context`, re-checks read access, answers from live state, and returns 409 `invalid_transition` if state moved on. Secret-bearing creates replay without the secret (`recipientGrantReplay`) | `interfaces.md` section 1 *Idempotency* and section 12; `api.schema.json` `recipientGrantReplay`; API examples "Replaying issue after the issue was revoked" and "Replaying a recipient grant creation". Try: every POST in the route table; a replay by a demoted user; a replay after archive; a lost secret |
+| R2 Issue flow contradicted itself (reference vs verified artifact vs preview mark) | Issue is two committed steps: step 1 binds the reference, sets `issuing` and queues an issued render (202); step 2 renders with `mark: issued`, verifies, commits and sets `issued`. New `system:issue_date`; `system:today` now means the sealed date. `issueResult` is a two-variant union. DR-10 asks the coordinator to record the wording in D01 | `interfaces.md` section 8 *Issue sequence*, section 3.2, DR-10; `api.schema.json` `issueResult`; examples `issue` (202, GET, replay after revoke); `field-catalog.v1.json` `system.*`. Try: failure in step 2, two simultaneous issues, a revoke during `issuing`, which date prints |
+| R3 Editor handoff had no carrier; sandbox vs origin check; no targetOrigin rule | Exact sandbox flags and CSP, exact `targetOrigin` both ways, fragment bootstrap, new `handoff`/`handoffAck` messages, `instanceNonce`, redeem request/response schemas, strict envelope, direction table, size checked first, host recomputes `contentHash` | `interfaces.md` section 7; `bridge.schema.json`; `api.schema.json` `editorSession*`; `bridge-fallback.json`; redeem example. Try: the 18 scenarios again, especially 1, 2, 3 |
+| R10 Super-admin gets `owner` everywhere | Doc-engine routes require real membership; `org_context` needs an opt-out parameter (D06); tenancy test required; break-glass is out of scope (DR-11) | `interfaces.md` section 1 *No implicit platform access*; `backend/app/context.py` line ~166 |
+
+**Still open from round 1 (not amended in this round; each needs a fix or an explicit accepted condition):**
+
+| ID | One line |
+|---|---|
+| R4 | Canonical JSON: floats (`3.0` vs RFC 8785 `3`), lone surrogates raise, duplicate keys last-wins, row-object keys in `resolvedValue` unconstrained |
+| R5 | Job `input` fits only `render_pdf`; `expired` undefined; no delivery-dispatch or archive job kinds; artifact id per job vs per attempt undefined |
+| R6 | AI: `find/summarize/check/fields/message` cannot be expressed (ops required); undo has no pre-image; `onMissing` not covered by the field-preservation rule; duplicate insert ids within one suggestion |
+| R7 | Most route bodies and the document list item have no schema; `overrides` mentioned but not defined; `{type, id}` vs `{recordType, recordId}` wording |
+| R8 | Label drop by removing a field has no review gate or event; AI refusal for Restricted has no stated location or error code |
+| R9 | Manifest cannot describe imported or signed artifacts (browser/fonts required, no crop/media box) |
+| R11 | Nesting and condition-depth limits are prose only; nginx `client_max_body_size`; storage has no put-if-absent or short signed URLs |
+| R12 | Remaining bridge gaps: reconnect, lost `saveAck`, two tabs |
+| R13 | Schemas accept more than the prose: sample data with record refs, `override` without `sourceValue`, `legacyLetterId` with another origin, Restricted with no contributors, anonymous Standard grants, Python `$` newline |
+| R14 | Cloudflare missing from the processor list; `orgSettings` lacks consenting user and classification scope |
+| R15-R19 | Notes: free-text channels, cursor leak mechanism, mutation count wording, version rules for enum additions, event-name consistency and smaller items |
+
+Section 8 above still applies. The author's validator now rejects 53 broken variants and every deliberate weakening tried so far was caught, but four weakenings the first reviewer tried survived the older 37-case self-test (a suggestion `applied` rule, a template review rule, anchors `maxItems`, `errorResponse` extra properties); check whether the new self-test closes them.

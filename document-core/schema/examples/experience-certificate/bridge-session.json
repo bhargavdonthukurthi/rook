@@ -531,12 +531,13 @@
                 "type": "field",
                 "ref": {
                   "kind": "system",
-                  "id": "today"
+                  "id": "issue_date"
                 },
                 "format": {
                   "as": "date",
                   "style": "long"
-                }
+                },
+                "onMissing": "blank"
               },
               {
                 "type": "text",
@@ -1203,12 +1204,13 @@
                 "type": "field",
                 "ref": {
                   "kind": "system",
-                  "id": "today"
+                  "id": "issue_date"
                 },
                 "format": {
                   "as": "date",
                   "style": "long"
-                }
+                },
+                "onMissing": "blank"
               },
               {
                 "type": "text",
@@ -1264,7 +1266,7 @@
           }
         ]
       },
-      "contentHash": "3c01220947a10a217c21696c217d7fbb853fe1a667366e92e85362c08555b6c4"
+      "contentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42"
     }
   },
   {
@@ -1277,7 +1279,7 @@
     "payload": {
       "seq": 1,
       "version": 8,
-      "contentHash": "3c01220947a10a217c21696c217d7fbb853fe1a667366e92e85362c08555b6c4",
+      "contentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42",
       "updatedAt": "2026-10-08T07:34:20.000Z"
     },
     "inReplyTo": "msg_p8jhm7bsrfp7w1etc5m7gxwgrz"

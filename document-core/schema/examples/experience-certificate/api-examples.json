@@ -512,12 +512,13 @@
                 "type": "field",
                 "ref": {
                   "kind": "system",
-                  "id": "today"
+                  "id": "issue_date"
                 },
                 "format": {
                   "as": "date",
                   "style": "long"
-                }
+                },
+                "onMissing": "blank"
               },
               {
                 "type": "text",
@@ -1106,12 +1107,13 @@
                 "type": "field",
                 "ref": {
                   "kind": "system",
-                  "id": "today"
+                  "id": "issue_date"
                 },
                 "format": {
                   "as": "date",
                   "style": "long"
-                }
+                },
+                "onMissing": "blank"
               },
               {
                 "type": "text",
@@ -1702,12 +1704,13 @@
                 "type": "field",
                 "ref": {
                   "kind": "system",
-                  "id": "today"
+                  "id": "issue_date"
                 },
                 "format": {
                   "as": "date",
                   "style": "long"
-                }
+                },
+                "onMissing": "blank"
               },
               {
                 "type": "text",
@@ -1882,20 +1885,53 @@
     }
   },
   {
-    "name": "Issue an approved revision",
+    "name": "Issue an approved revision (step 1: reference bound, render queued)",
     "method": "POST",
     "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
-    "status": 200,
+    "status": 202,
     "headers": {
       "Idempotency-Key": "issue-0001"
     },
     "responseRef": "api.schema.json#/$defs/issueResult",
     "response": {
       "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+      "state": "issuing",
+      "reference": "EXP-000124",
+      "jobId": "job_p885252ak2pgzsnjabbcvtya4n",
+      "issueStartedAt": "2026-10-08T07:50:00.000Z"
+    }
+  },
+  {
+    "name": "The same revision once the issued PDF is committed (step 2)",
+    "method": "GET",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
+    "status": 200,
+    "responseRef": "api.schema.json#/$defs/issueResult",
+    "response": {
+      "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
       "state": "issued",
       "reference": "EXP-000124",
-      "artifactId": "art_ym907js7cp6mk3zkydfp3rgbkj",
-      "issuedAt": "2026-10-08T07:50:00.000Z"
+      "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
+      "issueStartedAt": "2026-10-08T07:50:00.000Z",
+      "issuedAt": "2026-10-08T07:50:12.000Z"
+    }
+  },
+  {
+    "name": "Replaying issue after the issue was revoked is refused, never answered from a cache",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
+    "status": 409,
+    "headers": {
+      "Idempotency-Key": "issue-0001"
+    },
+    "responseRef": "api.schema.json#/$defs/errorResponse",
+    "response": {
+      "detail": "This action is not allowed in the revision's current state.",
+      "code": "invalid_transition",
+      "requestId": "req_5h7ghf2xfmbgqegnqagfvkkzj0",
+      "allowed": [
+        "correct"
+      ]
     }
   },
   {
@@ -1946,24 +1982,68 @@
     "method": "POST",
     "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/editor-sessions",
     "status": 201,
+    "requestRef": "api.schema.json#/$defs/editorSessionCreateRequest",
+    "request": {
+      "mode": "edit",
+      "transport": "window"
+    },
     "responseRef": "api.schema.json#/$defs/editorSessionCreate",
     "response": {
       "sessionId": "ses_4t80vpzb2dtb6v63tde34y6m6y",
       "mode": "edit",
+      "transport": "window",
       "expiresAt": "2026-10-08T07:49:00.000Z",
       "handoffCode": "4jnyr61fspccmgpapqx9rnktz3ahgx7d",
       "handoffExpiresAt": "2026-10-08T07:35:00.000Z"
     }
   },
   {
+    "name": "The host redeems the handoff code with the user's session",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/editor-sessions/redeem",
+    "status": 200,
+    "requestRef": "api.schema.json#/$defs/editorSessionRedeemRequest",
+    "request": {
+      "sessionId": "ses_4t80vpzb2dtb6v63tde34y6m6y",
+      "handoffCode": "4jnyr61fspccmgpapqx9rnktz3ahgx7d",
+      "instanceNonce": "ynjxzrg1pefp0rt7kfgjvh64wt",
+      "editorOrigin": "https://editor.example.test"
+    },
+    "responseRef": "api.schema.json#/$defs/editorSessionRedeemResponse",
+    "response": {
+      "sessionId": "ses_4t80vpzb2dtb6v63tde34y6m6y",
+      "mode": "edit",
+      "expiresAt": "2026-10-08T07:49:00.000Z"
+    }
+  },
+  {
+    "name": "Replaying a recipient grant creation returns the grant without its token",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/artifacts/art_0nsx8p6sp6dcpzqtdf8mn16241/recipient-grants",
+    "status": 200,
+    "headers": {
+      "Idempotency-Key": "grant-0001",
+      "Idempotent-Replay": "true"
+    },
+    "responseRef": "api.schema.json#/$defs/recipientGrantReplay",
+    "response": {
+      "grantId": "grt_n5wnspd5nt7ndvjqzh3qewkad4",
+      "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
+      "recipient": "recipient@example.test",
+      "expiresAt": "2026-10-15T07:50:00.000Z",
+      "download": false,
+      "tokenAlreadyShown": true
+    }
+  },
+  {
     "name": "Create a recipient grant (token shown once)",
     "method": "POST",
-    "path": "/api/v1/organizations/7/doc-engine/artifacts/art_ym907js7cp6mk3zkydfp3rgbkj/recipient-grants",
+    "path": "/api/v1/organizations/7/doc-engine/artifacts/art_0nsx8p6sp6dcpzqtdf8mn16241/recipient-grants",
     "status": 201,
     "responseRef": "api.schema.json#/$defs/recipientGrantCreated",
     "response": {
       "grantId": "grt_n5wnspd5nt7ndvjqzh3qewkad4",
-      "artifactId": "art_ym907js7cp6mk3zkydfp3rgbkj",
+      "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
       "recipient": "recipient@example.test",
       "expiresAt": "2026-10-15T07:50:00.000Z",
       "download": false,

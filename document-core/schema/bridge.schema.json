@@ -6,8 +6,10 @@
     "msgId": { "type": "string", "pattern": "^msg_[0-9a-hjkmnp-tv-z]{26}$" },
     "envelope": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["protocol", "version", "id", "type", "sessionId", "documentId", "payload"],
       "properties": {
+        "instanceNonce": { "$ref": "common.schema.json#/$defs/instanceNonce", "description": "Present on every editor-to-host message when the session transport is window; the host rejects a mismatch. Absent for iframe sessions." },
         "protocol": { "const": "rook.bridge" },
         "version": { "const": 1 },
         "id": { "$ref": "#/$defs/msgId" },
@@ -29,6 +31,35 @@
     },
     "message": {
       "oneOf": [
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "handoff" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["code"],
+                  "properties": { "code": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$" } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "required": ["instanceNonce"],
+              "properties": {
+                "type": { "const": "handoffAck" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["code"],
+                  "properties": { "code": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$" } }
+                }
+              }
+            }
+          ]
+        },
         {
           "allOf": [
             { "$ref": "#/$defs/envelope" },

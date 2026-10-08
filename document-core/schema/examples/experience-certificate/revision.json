@@ -523,12 +523,13 @@
             "type": "field",
             "ref": {
               "kind": "system",
-              "id": "today"
+              "id": "issue_date"
             },
             "format": {
               "as": "date",
               "style": "long"
-            }
+            },
+            "onMissing": "blank"
           },
           {
             "type": "text",
@@ -679,10 +680,6 @@
       "input:signatory_title": {
         "value": "رئيس الموارد البشرية / Head of HR",
         "origin": "input"
-      },
-      "system:today": {
-        "value": "2026-10-08",
-        "origin": "system"
       }
     }
   },
@@ -738,7 +735,7 @@
       ]
     }
   ],
-  "contentHash": "3641b82892cad13fa3b9c4807674adf4d8cbd7ecfb341d5a07d4270cdb91aeac",
-  "resolvedHash": "f1982185b43f0f8346fb464805e1ad4af25b23ff231bae0f290433ac760e53d0",
-  "snapshotHash": "ae8d35a5c4dee2046e71be153e2549aebfda00dd04ea054a5c9ca83737d0ee31"
+  "contentHash": "a80e1b14d5c10532dc52c2c8a27d4020067a1dc33c3e4c82b2abba7b2463436b",
+  "resolvedHash": "7edf579da28b24c3e83157b19c7c5808aac6beb1ac27ba77730d50c3e5c51e36",
+  "snapshotHash": "11abfdbcdc93391ed41004d916b8a3f344536fbd266559dd50997aea81245061"
 }
