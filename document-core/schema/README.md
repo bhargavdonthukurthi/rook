@@ -6,7 +6,9 @@ The prose contract is `docs/document-engine/contracts/interfaces.md`; if it disa
 | Command (run in this folder) | What it does |
 |---|---|
 | `python validate_examples.py` | Validates every example file against its schema, then checks cross-file rules: one organization/document/revision/artifact across the set, hashes, classification and required access, resolved values, signing anchors, job key, bridge flow, suggestion scope, API samples |
-| `python validate_examples.py --self-test` | Feeds the validator 98 deliberately broken variants and fails unless every one is rejected |
+| `python validate_examples.py --self-test` | Feeds the validator 140 deliberately broken variants and fails unless every one is rejected. Each semantic case also names the rule it is meant to exercise and fails if a different rule rejected it; hashes are recomputed after a tamper so the hash check cannot hide the rule under test |
+| `python mutation_check.py` | Copies this folder to a temporary directory, weakens one rule at a time (57 rules) and fails if the validator and self-test do not notice. Never touches the repository |
+| `decimal-vectors.json` | Normative vectors for the decimal rule (`normalize_decimal`, `compare_decimal` in `schema_lib.py`); checked by the validator |
 | `python build_example.py` | Regenerates `examples/experience-certificate/*.json` (deterministic ids and hashes) |
 
 Standard library only; Python 3.10 or newer. The validator implements a small JSON Schema subset (see `schema_lib.py`), so schemas must not depend on any keyword outside it.

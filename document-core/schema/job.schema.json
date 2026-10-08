@@ -67,6 +67,10 @@
         "finishedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
       },
       "allOf": [
+        { "if": { "properties": { "kind": { "const": "render_pdf" } } }, "then": { "properties": { "input": { "required": ["revisionId", "renderRequest"] } } } },
+        { "if": { "properties": { "kind": { "const": "compact_previews" } } }, "then": { "properties": { "input": { "required": ["documentId"] } } } },
+        { "if": { "properties": { "status": { "const": "queued" } } }, "then": { "properties": { "leaseToken": false, "leaseExpiresAt": false, "heartbeatAt": false } } },
+        { "if": { "properties": { "status": { "const": "succeeded" }, "kind": { "const": "render_pdf" } } }, "then": { "properties": { "output": { "required": ["artifactId"] } } } },
         { "if": { "properties": { "kind": { "const": "render_pdf" } } }, "then": { "properties": { "requestedBy": { "properties": { "actorType": { "const": "user" } } } } } },
         { "if": { "properties": { "kind": { "const": "compact_previews" } } }, "then": { "properties": { "requestedBy": { "properties": { "actorType": { "const": "system" } } } } } },
         { "if": { "properties": { "status": { "const": "claimed" } } }, "then": { "required": ["leaseToken", "leaseExpiresAt", "heartbeatAt"] } },

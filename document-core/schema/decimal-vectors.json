@@ -1,0 +1,137 @@
+{
+  "description": "Normative test vectors for the decimal rule (interfaces.md section 5). Both Python and JavaScript implementations must produce these results.",
+  "normalize": [
+    {
+      "text": "2.5",
+      "decimals": 2,
+      "stored": "2.50"
+    },
+    {
+      "text": "2.505",
+      "decimals": 2,
+      "stored": "2.51"
+    },
+    {
+      "text": "-2.505",
+      "decimals": 2,
+      "stored": "-2.51"
+    },
+    {
+      "text": "2.504",
+      "decimals": 2,
+      "stored": "2.50"
+    },
+    {
+      "text": "0.5",
+      "decimals": 0,
+      "stored": "1"
+    },
+    {
+      "text": "-0.5",
+      "decimals": 0,
+      "stored": "-1"
+    },
+    {
+      "text": "2.5",
+      "decimals": 0,
+      "stored": "3"
+    },
+    {
+      "text": "007",
+      "decimals": 0,
+      "stored": "7"
+    },
+    {
+      "text": "-0.001",
+      "decimals": 2,
+      "stored": "0.00"
+    },
+    {
+      "text": "1234.5",
+      "decimals": 0,
+      "stored": "1235"
+    },
+    {
+      "text": "  5  ",
+      "decimals": 1,
+      "stored": "5.0"
+    },
+    {
+      "text": "١٢٫٥",
+      "decimals": 1,
+      "stored": "12.5"
+    },
+    {
+      "text": "٠٫٠٠٥",
+      "decimals": 2,
+      "stored": "0.01"
+    },
+    {
+      "text": "1,000",
+      "decimals": 2,
+      "stored": null
+    },
+    {
+      "text": "1e2",
+      "decimals": 0,
+      "stored": null
+    },
+    {
+      "text": ".5",
+      "decimals": 1,
+      "stored": null
+    },
+    {
+      "text": "5.",
+      "decimals": 1,
+      "stored": null
+    },
+    {
+      "text": "+5",
+      "decimals": 0,
+      "stored": null
+    },
+    {
+      "text": "5 5",
+      "decimals": 0,
+      "stored": null
+    },
+    {
+      "text": "",
+      "decimals": 0,
+      "stored": null
+    }
+  ],
+  "compare": [
+    {
+      "left": "2.50",
+      "right": "2.5",
+      "result": 0
+    },
+    {
+      "left": "10",
+      "right": "9",
+      "result": 1
+    },
+    {
+      "left": "-1",
+      "right": "0",
+      "result": -1
+    },
+    {
+      "left": 3,
+      "right": "3.00",
+      "result": 0
+    },
+    {
+      "left": "abc",
+      "right": "1",
+      "result": null
+    },
+    {
+      "left": true,
+      "right": 1,
+      "result": null
+    }
+  ]
+}

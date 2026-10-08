@@ -1,7 +1,7 @@
 # D02 independent review checklist
 
 Task: D02 - Schema, bridge, render and provider contracts. Prepared by the D02 author on 2026-10-08 for an independent reviewer.
-**Round 3** (after two independent reviews returned *changes requested*; see section 13 for what changed and what is still open). Review target: branch `claude/doc-D02-contracts`, every commit after `48daaa0` (list them with `git log --oneline 48daaa0..HEAD`; the first is the claim-only checkpoint). Record the full SHA you reviewed in section 12.
+**Round 4** (after three independent reviews returned *changes requested*; see section 13 for what changed and what is still open). Review target: branch `claude/doc-D02-contracts`, every commit after `48daaa0` (list them with `git log --oneline 48daaa0..HEAD`; the first is the claim-only checkpoint). Record the full SHA you reviewed in section 12.
 
 **Rules for the reviewer.**
 
@@ -21,8 +21,9 @@ Run from the repository root of the branch.
 |---|---|---|---|---|
 | 1.1 | Only the intended paths changed | `git diff --name-only 48daaa0..HEAD` | Only `docs/document-engine/contracts/`, `docs/document-engine/reviews/`, `docs/document-engine/tasks/D02.md`, `docs/document-engine/status/D02.json`, `document-core/schema/`. No `backend/`, `lib/`, `ARCHITECTURE.md`, lockfiles | |
 | 1.2 | No code outside the validator tooling | `git diff --stat 48daaa0..HEAD -- '*.py' '*.dart' '*.js'` | Only `document-core/schema/{schema_lib,build_example,validate_examples}.py` | |
-| 1.3 | Validator passes | `cd document-core/schema && python validate_examples.py` | Line starting `ok: 13 example files valid`, 16 bridge messages, 24 API examples | |
-| 1.4 | Validator can fail | `python validate_examples.py --self-test` | `self-test passed: 98 broken-data cases were all rejected` | |
+| 1.3 | Validator passes | `cd document-core/schema && python validate_examples.py` | Line starting `ok: 14 example files valid`, 16 bridge messages, 25 API examples | |
+| 1.4 | Validator can fail | `python validate_examples.py --self-test` | `self-test passed: 140 broken-data cases were all rejected` | |
+| 1.11 | The rule weakenings are caught | `python mutation_check.py` | Last line `57 caught, 0 survived or crashed, 0 bad anchors, 57 mutations`. Then write your own mutations (section 7b) and compare | |
 | 1.5 | Examples are reproducible | `python build_example.py` then `git diff --exit-code -- examples` | No diff (CR/LF warnings are fine) | |
 | 1.6 | Board test | `python docs/document-engine/test_board.py` | `OK` (4 tests) | |
 | 1.7 | Board state | `python docs/document-engine/board.py` | D02 in REVIEW, owner Claude | |
@@ -63,7 +64,7 @@ for m in json.loads((base / ex / "bridge-session.json").read_text("utf-8")):
 | # | Check | Result |
 |---|---|---|
 | 2.1 | Every example validates under a standard validator | |
-| 2.2 | Take 10 of the 98 broken variants in `validate_examples.py --self-test` (read the code), apply them by hand, and confirm the standard validator also rejects them | |
+| 2.2 | Take 10 of the 140 broken variants in `validate_examples.py --self-test` (read the code), apply them by hand, and confirm the standard validator also rejects them | |
 | 2.3 | Look for `oneOf` ambiguity: a value matching two variants (for example a `field` node vs a `hardBreak`, or two `valueRef` kinds). Standard validators reject double matches; the author's does too, but check the schemas, not only the examples | |
 | 2.4 | `$ref` with sibling keywords (for example `"$ref": ..., "description": ...`) and `allOf` + `if/then` behave as intended | |
 | 2.5 | The `bridge.schema.json` `message` union: does a message with the right `type` but a wrong `payload` always fail (and not slip through because `payload` is `{type: object}` in the envelope)? | |
@@ -111,7 +112,7 @@ Trace every place data can move and look for a field that could carry a credenti
 | # | Deliverable | Check | Result |
 |---|---|---|---|
 | 4.1 | Versioned schemas and examples | Nine schema files, catalog, example set exist and are listed in section 14 | |
-| 4.2 | API examples | 24 samples; covers errors, concurrency conflict, existence hiding, approval, issue, paging, settings, editor session, recipient grant, classification review. Judge whether a frontend could mock against them | |
+| 4.2 | API examples | 25 samples; covers errors, concurrency conflict, existence hiding, approval, issue, paging, settings, editor session, recipient grant, classification review. Judge whether a frontend could mock against them | |
 | 4.3 | Editor protocol | Section 7 plus `bridge.schema.json`; walk the 12-message iframe session and the 4-message dedicated-page fallback and ask what happens on reconnect, on a lost `saveAck`, on two tabs, and on an out-of-order `saveAck` | |
 | 4.4 | Dependency and license ledger | Honest about what is verified? Spot-check at least three rows against the primary source (the project's own LICENSE or terms): Playwright, Tiptap, and DocuSeal. Confirm the Verification column matches what you find | |
 | 4.5 | Processor checklist | Every processor has purpose, payload, retention, region, subprocessors, terms, consent, failure mode. Are the "recorded value" cells honestly blank? Is any processor missing (for example an email provider for OTP, or OCR weights hosting)? | |
@@ -199,7 +200,7 @@ For each, state the exact attack, which sentence or schema stops it, or log a fi
 - The two bundled fonts have no license text in the repository.
 - The 2 GB per-slot cap, 120 s render time, and p95 targets are budgets from SPEC, not measurements.
 - The route table is a design: no OpenAPI, no handler, no matrix test exists. Some bodies are deferred to D06, D19, D22, D26 (deliveries, signing, import).
-- The decision requests DR-1 to DR-9 were proposed by the author; none has been accepted by the coordinator.
+- The decision requests DR-1 to DR-13 were proposed by the author and are not accepted by the coordinator; DR-14 and DR-15 were decided by the coordinator.
 - Four gaps in the original handoff were found and fixed by the author before review (record ownership, render mark, size limits, AI insert rules) and three more (declared classification, classification review, preview compaction job). Treat that as a sign more may remain.
 
 ## 9. Decision requests for the coordinator
@@ -217,6 +218,12 @@ Mark each Accept, Change (with text) or Reject. All are proposals in `interfaces
 | DR-7 | Signing provider licensing: choose DocuSeal cloud, self-hosted DocuSeal, or another provider; blocks D26 | |
 | DR-8 | An optional Restricted line makes the whole template Restricted; publish separate templates | |
 | DR-9 | Reference format `<CATEGORY>-<sequence>`, category codes chosen by D18 | |
+| DR-10 | Amend D01 for the `issuing` state, failure event, `cancel-issue`, system actor and P32 handling | |
+| DR-11 | No break-glass support access in v1 | |
+| DR-12 | Record the doc-engine idempotency carve-out in ARCHITECTURE.md section 10.5 | |
+| DR-13 | The server recomputes `contentHash`; the Flutter host needs no canonical JSON | |
+| DR-14 | Printed dates are UTC (decided by the coordinator, 2026-10-08) | decided |
+| DR-15 | No AI on any Restricted document, whatever the reason (decided by the coordinator, 2026-10-08) | decided |
 
 ## 10. Verdict
 
@@ -242,29 +249,29 @@ Commands run and where output is kept: ____________________
 
 Verdict: ____________________
 
-## 13. Round 3: what changed since the second independent review
+## 13. Round 4: what changed since the third independent review
 
-History. Round 1 (HEAD `455066a`): *changes requested*, R1 to R19. Round 2 (HEAD `a31f9a4`): *changes requested (narrow)*: R1, R3 and R10 fixed in substance, R2 only partly, plus new findings N1 to N14. This round amends the points below. Re-verify each by reading the new text and trying to break it; do not trust this table.
+History. Round 1 (`455066a`): changes requested, R1 to R19. Round 2 (`a31f9a4`): changes requested, N1 to N14. Round 3 (`626ca86`): changes requested (narrow), M1 to M18; it also showed that the self-test caught only 9 of 60 independent mutations because it tampered without re-hashing and so hit the hash check first. This round answers round 3. Re-verify each by reading the text and trying to break it; do not trust this table.
 
 | Finding | What changed | Where to re-verify |
 |---|---|---|
-| N1 Issue failure and retry path (job key collision, stranded `issuing`, no principal, stale job, archive) | Issue record with `attempt`; `canonicalKey` unique only among live or succeeded jobs; `requestedBy` on jobs; step 2 conditional on state and job id; one write fails the job and the issue; sweeper; `failed` variant; `issue/cancel`; archive cancels | `interfaces.md` sections 8 and 9; `job.schema.json`; `api.schema.json` `issueResult`; examples "A first issue attempt failed" through "issued"; `issue-job.json` |
-| N2 Approvals wording; revoke vs cancel; reference gaps; D01 | Fixed sentence; `revoke-issue` only for `issued`, `cancel-issue` for in-progress; gap rule; DR-10 widened | section 8 step 3 and 4; DR-10 |
-| N3, N4 Idempotency (router, in-flight, failures, replay shapes, session replay, download links) | Separate router and route class, claim-first, `request_in_progress`, abandoned claim after 60 s, failures not remembered, replay answers 200, replay shape per route, `editorSessionReplay`, download links not idempotent, DR-12 | section 1 *Idempotency*; `api.schema.json` |
-| N5, N6, N12 Editor validation, session, hash side | Ordered host list, editor-side list, silent drops, retry/seq/tab rules, `X-Editor-Session`, accepted residual risks, server recomputes `contentHash` (DR-13) | section 7; `PUT working-copy` row |
-| N7 `require_org`/`membership` bypass; module strictness | Obligation widened; strict for every source module | section 1 *No implicit platform access*, *Modules are strict* |
-| N8 Stale counts | Updated (47 fields, 98 cases, 24 examples, 13 files) | grep the numbers |
-| N9 Survivors and missing temporal rules | 98 cases; the four old survivors and 19 new rules mutation-checked; temporal and sequence rules in the validator | `validate_examples.py`; run your own mutations |
-| N10 `mark` required but must be rejected | `renderJobCreateRequest` has no `mark` | `api.schema.json` |
-| N11 Manifest lacks printed values; time zone | `issued` block (reference, UTC date); UTC dates decided (DR-14) | `render.schema.json`; `issued-artifact-manifest.json` |
-| N13, N14 Export redaction, statuses, `allowed`, cookies | Hashed columns listed for redaction; status table `httpStatusOf`; action vocabulary; editor host must not share a cookie scope | section 12; section 1 *Errors* |
-| R4 Canonical JSON | I-JSON profile, integers/strings only in hashed data, rejection rules, ECMA `$` in the engine | section 1 *Size limits*, section 5 *Numbers* |
-| R5 Jobs | `requestedBy`, `expired` meaning, per-kind input for the two kinds this contract owns | section 9 |
-| R6 AI wording | whole-node equality incl. `onMissing`, `findings` for reporting kinds, `applied` pre-image, `numbers_changed`, insert anchors, eligibility and `classification_blocked`, DR-15 | section 10; `suggestion.schema.json` |
-| R7 Route bodies | `documentSummary`, `templateSummary`, `createDocumentRequest`, `createSuggestionRequest`; `overrides` defined | `api.schema.json`; section 6 |
-| R8 Label drops and AI refusal location | Checkpoint refuses a lower label without a classification review; AI refusal before any provider call | section 3.4 *Label drops*; section 10 |
-| R12, R13, R14 | Retry/seq/tab rules; stricter schemas (override needs `sourceValue`, legacy id only for legacy origin, contributors for non-standard labels, named vs anonymous grants, sample data without records); Cloudflare added | section 7; `envelope.schema.json`; `processor-checklist.md` |
+| M1 `contentHash` had no carrier | `contentHash` is an optional field of the save request; the server recomputes and refuses a mismatch; checked in the examples | `api.schema.json` `workingCopyUpdateRequest`; section 7 *Flow* |
+| M2 Stranded `issuing`, unordered step 2, orphan artifact | Job written first, issue record second (revision `issuing` is derived); orphan queued job ends as `canceled`; step 2 order (artifact, record, job) with resume rules; artifact `failed` plus sweeper; sweeper also resolves old `issuing` records and `claimed` jobs of `issued` records | section 8 steps 1 to 4 |
+| M3 AI eligibility loophole, D01 conflict, wrong codes | Strict reading (coordinator, DR-15): no AI on any Restricted document; codes fixed (`forbidden`, `processor_not_enabled`, `classification_blocked`); `canUseAssistant` false on Restricted; the AI example moved to a separate Standard document | section 10; `createSuggestionRequest`; `standard-working-copy.json`; `common` `restrictedReason` order |
+| M4 Window reload contradiction | Window-transport reload ends the session (new session, new handoff); iframe reload keeps its window; autosave bounds loss | section 7 *Ordering, retries and tabs* |
+| M5 Created grant lacked the named/anonymous rule | Added | `api.schema.json` `recipientGrantCreated` |
+| M6 Float tokens, 2^53 | Float tokens rejected at parse; integer bounds in the schema | section 1 *Size limits*; `common.schema.json` |
+| M7 Decimal rule underspecified | Normative section, vectors and a Python reference implementation (including Arabic-Indic input, scale, rounding, comparison) | section 5 *Numbers and decimals*; `decimal-vectors.json`; `schema_lib.py` |
+| M8 Idempotency crash/retry, claim ordering, abandon window | `resultId` pre-minted, claim as a dependency after `org_context`, abandon window tied to the request timeout | section 1 *Idempotency* |
+| M9 Inconsistent idempotent-route list | One table: which routes honour the key, with replay shapes | section 1 *Which routes honour the key* |
+| M10 P32 and revoked state | The second concurrent issue returns 200 with the live result; `revoked` variant and example | section 8; `issueResult` |
+| M11 Missing issue-record table | `doceng_issues` added | section 12 |
+| M12 Job schema gaps | Render input tied to kind, succeeded render needs its artifact, queued job holds no lease, attempts not above maximum (validator) | `job.schema.json` |
+| M13 Self-test proves less than claimed | Semantic cases re-hash and must match the intended rule's message; 140 cases; `mutation_check.py` committed (57 mutations, all caught); crashes on bad input are failures | `validate_examples.py`; `mutation_check.py` |
+| M14 Access error names a node | Forbidden for `access_revoked` | `render.schema.json` |
+| M15 Bridge details | Validation order renumbered (size and version folded in correctly), silent versus replied failures, renew/close routes, `X-Editor-Session` wording | section 7 |
+| M16 to M18 | Handoff rewritten as one current document; FastAPI error handlers; engine now rejects duplicate keys, NaN and treats `true` as not `1` | `interfaces.md` section 1; `schema_lib.py` |
 
-**Accepted conditions (not fixed here, listed in `interfaces.md` section 16):** R9 manifests for imported and signed artifacts; R11 depth guards, nginx body limit, storage put-if-absent and short signed URLs; full RFC 8785 vectors in both languages; R15 to R19 notes; the route bodies still without schemas; consent details. Judge whether each deserves to block done.
+**Accepted conditions (not fixed, `interfaces.md` section 16):** manifests for imported and signed artifacts; depth guards, nginx body limit, storage put-if-absent and short signed URLs; RFC 8785 vectors in both languages; free-text channels; route bodies still without schemas; consent details.
 
-Section 8 above still applies: the standard-validator cross-check (section 2) has never been run. Be aware that the author's validator and tests have been wrong in this review series before (a crash on unknown input, an over-strict rule, tests that only fired together with another rule), so treat a green run as a floor, not a proof.
+**Section 7b: write your own mutations.** The author's tests were wrong in this series four times (a crash on bad input, an over-strict rule, tests that only fired together with another rule, tests that fired for the wrong reason). Do not treat `mutation_check.py` as complete: remove or loosen at least 12 rules of your own and report which survive.

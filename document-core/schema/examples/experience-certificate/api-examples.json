@@ -593,7 +593,8 @@
         ],
         "signatory_name": "Layla Hassan",
         "signatory_title": "رئيس الموارد البشرية / Head of HR"
-      }
+      },
+      "contentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42"
     },
     "responseRef": "envelope.schema.json#/$defs/workingCopy",
     "response": {
@@ -1785,7 +1786,8 @@
         ],
         "signatory_name": "Layla Hassan",
         "signatory_title": "رئيس الموارد البشرية / Head of HR"
-      }
+      },
+      "contentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42"
     },
     "responseRef": "api.schema.json#/$defs/errorResponse",
     "response": {
@@ -1932,6 +1934,23 @@
       "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
       "issueStartedAt": "2026-10-08T07:50:00.000Z",
       "issuedAt": "2026-10-08T07:50:12.000Z"
+    }
+  },
+  {
+    "name": "After the issue was revoked the same route reports it (the artifact can no longer be shared or sent)",
+    "method": "GET",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
+    "status": 200,
+    "responseRef": "api.schema.json#/$defs/issueResult",
+    "response": {
+      "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+      "state": "revoked",
+      "attempt": 2,
+      "reference": "EXP-000124",
+      "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
+      "issueStartedAt": "2026-10-08T07:50:00.000Z",
+      "issuedAt": "2026-10-08T07:50:12.000Z",
+      "revokedAt": "2026-10-08T09:10:00.000Z"
     }
   },
   {
@@ -2178,13 +2197,10 @@
     }
   },
   {
-    "name": "A matching preview render request returns the existing job",
+    "name": "A preview render request that matches an earlier one returns that job (deduplicated by canonicalKey)",
     "method": "POST",
     "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/render-jobs",
     "status": 200,
-    "headers": {
-      "Idempotent-Replay": "true"
-    },
     "requestRef": "api.schema.json#/$defs/renderJobCreateRequest",
     "request": {
       "settings": {
@@ -2236,16 +2252,16 @@
     }
   },
   {
-    "name": "Ask for a suggestion on a paragraph with no Restricted fields",
+    "name": "Ask for a suggestion on a Standard document",
     "method": "POST",
-    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/suggestions",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_7djv0z7gyx6wc9p2khhec912ya/suggestions",
     "status": 201,
     "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
     "request": {
-      "baseVersion": 8,
+      "baseVersion": 3,
       "kind": "rewrite",
       "nodeIds": [
-        "n_jrs3ybvhhx"
+        "n_6csv2zj0xc"
       ],
       "instruction": "Make it more formal."
     },
@@ -2254,24 +2270,35 @@
       "schema": "rook.suggestion",
       "schemaVersion": "1.0",
       "suggestionId": "sug_69ezr5ecs08edt3pjv4qxv75s9",
-      "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+      "documentId": "doc_7djv0z7gyx6wc9p2khhec912ya",
       "orgId": "org_5jeebd8akxf6pf1wk4az612229",
-      "baseVersion": 8,
-      "baseContentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42",
+      "baseVersion": 3,
+      "baseContentHash": "737c7eca6d56d5bffb13ba7d90252b35733c0b92c547812acf33acc43a7ea517",
       "kind": "rewrite",
       "scope": {
         "nodeIds": [
-          "n_jrs3ybvhhx"
+          "n_6csv2zj0xc"
         ]
       },
       "ops": [
         {
           "op": "replaceInline",
-          "nodeId": "n_jrs3ybvhhx",
+          "nodeId": "n_6csv2zj0xc",
           "content": [
             {
               "type": "text",
-              "text": "Throughout their employment, their conduct and performance were consistently satisfactory."
+              "text": "Further to our discussion with "
+            },
+            {
+              "type": "field",
+              "ref": {
+                "kind": "source",
+                "path": "organization.name"
+              }
+            },
+            {
+              "type": "text",
+              "text": ", we confirm the arrangements and look forward to your reply."
             }
           ]
         }
@@ -2279,7 +2306,7 @@
       "sourceRefs": [
         {
           "kind": "node",
-          "ref": "n_jrs3ybvhhx"
+          "ref": "n_6csv2zj0xc"
         }
       ],
       "provider": {
@@ -2296,7 +2323,7 @@
     }
   },
   {
-    "name": "Refused before any provider call: the selected text refers to a Restricted field",
+    "name": "Refused before any provider call: the document is Restricted, whatever the selected text says",
     "method": "POST",
     "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/suggestions",
     "status": 403,
@@ -2305,12 +2332,12 @@
       "baseVersion": 8,
       "kind": "rewrite",
       "nodeIds": [
-        "n_yhry1xftqr"
+        "n_jrs3ybvhhx"
       ]
     },
     "responseRef": "api.schema.json#/$defs/errorResponse",
     "response": {
-      "detail": "AI assistance is not available for the selected text.",
+      "detail": "AI assistance is not available for this document.",
       "code": "classification_blocked",
       "requestId": "req_vqjm7fw7m1dp42va7e0exw7707"
     }

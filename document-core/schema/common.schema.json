@@ -40,9 +40,9 @@
     "language": { "enum": ["en", "ar"] },
     "direction": { "enum": ["ltr", "rtl"] },
     "classification": { "enum": ["standard", "confidential", "restricted"] },
-    "restrictedReason": { "enum": ["pii_source", "declared", "import"] },
-    "scalar": { "type": ["string", "integer", "boolean", "null"], "description": "I-JSON profile for hashed data: no floating point numbers. Decimal quantities and money are strings such as \"2.50\", produced by the resolver with the field's decimals (currency fields use the currency's exponent). Integers are limited to +/-9007199254740991." },
-    "boundedScalar": { "type": ["string", "integer", "boolean", "null"], "maxLength": 20000, "description": "A scalar typed by a user: strings are limited to 20,000 characters." },
+    "restrictedReason": { "enum": ["pii_source", "declared", "import"], "description": "Why a document is Restricted. When several causes apply the strictest is recorded; strictest first: pii_source, then declared, then import (D01 section 5). AI eligibility does not depend on the reason: any Restricted document gets no AI (DR-15)." },
+    "scalar": { "type": ["string", "integer", "boolean", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991, "description": "I-JSON profile for hashed data: no floating point numbers. Decimal quantities and money are strings such as \"2.50\", produced by the resolver with the field's decimals (currency fields use the currency's exponent). Integers are limited to +/-9007199254740991." },
+    "boundedScalar": { "type": ["string", "integer", "boolean", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991, "maxLength": 20000, "description": "A scalar typed by a user: strings are limited to 20,000 characters." },
     "text": { "type": "string", "maxLength": 500 },
     "localizedText": {
       "type": "object",

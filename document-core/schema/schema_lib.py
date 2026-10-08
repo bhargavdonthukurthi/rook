@@ -16,6 +16,35 @@ from pathlib import Path
 SCHEMA_DIR = Path(__file__).resolve().parent
 
 
+def load_json_strict(text: str):
+    """json.loads that follows the I-JSON profile for files in this folder: duplicate object keys and NaN/Infinity are errors
+    (plain json.loads keeps the last duplicate silently and accepts NaN)."""
+
+    def pairs(items):
+        out = {}
+        for key, value in items:
+            if key in out:
+                raise ValueError(f"duplicate object key {key!r}")
+            out[key] = value
+        return out
+
+    def bad_constant(name):
+        raise ValueError(f"{name} is not allowed in JSON data")
+
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=bad_constant)
+
+
+def same_json(a, b) -> bool:
+    """Equality the way JSON Schema defines it: true is not 1 and false is not 0."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def canonical(value) -> str:
     """Canonical JSON used for every hash in these contracts.
 
@@ -50,7 +79,7 @@ def opaque(prefix: str, seed: str, length: int = 26) -> str:
 
 class SchemaSet:
     def __init__(self, directory: Path = SCHEMA_DIR) -> None:
-        self.files = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.schema.json"))}
+        self.files = {p.name: load_json_strict(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.schema.json"))}
 
     def resolve(self, ref: str, current: str):
         file_part, _, pointer = ref.partition("#")
@@ -83,9 +112,9 @@ class SchemaSet:
             types = t if isinstance(t, list) else [t]
             if not any(_is_type(inst, x) for x in types):
                 return errors + [(path, f"expected {'/'.join(types)}, got {_name(inst)}")]
-        if "enum" in schema and inst not in schema["enum"]:
+        if "enum" in schema and not any(same_json(inst, option) for option in schema["enum"]):
             errors.append((path, f"{inst!r} is not one of {schema['enum']}"))
-        if "const" in schema and inst != schema["const"]:
+        if "const" in schema and not same_json(inst, schema["const"]):
             errors.append((path, f"must equal {schema['const']!r}"))
 
         if isinstance(inst, str):
@@ -153,6 +182,49 @@ class SchemaSet:
             elif "else" in schema:
                 errors += self._check(inst, schema["else"], file, path)
         return errors
+
+
+_ARABIC_INDIC = {ord(c): str(i) for i, c in enumerate("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669")}
+_DECIMAL_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+_DECIMAL_STORED = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?")
+
+
+def normalize_decimal(text: str, decimals: int):
+    """Reference implementation of the normative decimal rule (interfaces.md section 5, Decimals).
+
+    Accepts user text with Latin or Arabic-Indic digits and either decimal separator (. or U+066B), no thousands separators, no
+    sign other than a leading minus, no exponent and no spaces inside; leading and trailing spaces are ignored. Rounds half away
+    from zero (the rule `backend/app/money.py` uses) to exactly `decimals` digits and returns the stored string, or None when the
+    text is not a valid decimal. Negative zero is stored as zero."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    value = text.strip().translate(_ARABIC_INDIC).replace("\u066b", ".")
+    if not _DECIMAL_TEXT.fullmatch(value) or len(value) > 40:
+        return None
+    quantum = Decimal(1).scaleb(-decimals)
+    rounded = Decimal(value).quantize(quantum, rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        rounded = abs(rounded)
+    return format(rounded, "f")
+
+
+def compare_decimal(a, b):
+    """-1, 0 or 1 when both sides are stored decimals or integers (compared numerically, so '2.50' equals '2.5'), else None."""
+    from decimal import Decimal
+
+    def parse(x):
+        if isinstance(x, bool):
+            return None
+        if isinstance(x, int):
+            return Decimal(x)
+        if isinstance(x, str) and _DECIMAL_STORED.fullmatch(x):
+            return Decimal(x)
+        return None
+
+    left, right = parse(a), parse(b)
+    if left is None or right is None:
+        return None
+    return (left > right) - (left < right)
 
 
 def _ecma(pattern: str) -> str:

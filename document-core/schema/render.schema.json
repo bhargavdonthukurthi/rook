@@ -46,7 +46,8 @@
               "code": { "enum": ["missing_value", "missing_asset", "font_unavailable", "unsupported_schema_version", "invalid_content", "layout_overflow", "access_revoked"] },
               "message": { "type": "string", "maxLength": 300 },
               "nodeId": { "$ref": "common.schema.json#/$defs/nodeId" }
-            }
+            },
+            "allOf": [{ "if": { "properties": { "code": { "const": "access_revoked" } } }, "then": { "properties": { "nodeId": false } } }]
           }
         }
       }

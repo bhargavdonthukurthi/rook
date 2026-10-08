@@ -166,6 +166,8 @@
           }
         },
         "maxItems": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "decimals": { "type": "integer", "minimum": 0, "maximum": 6, "description": "number inputs: digits after the decimal point in the stored string (default 0). Stored values are normalized to exactly this scale (interfaces.md section 5, Decimals)." },
+        "currency": { "$ref": "common.schema.json#/$defs/currencyCode", "description": "currency inputs: the ISO 4217 code whose exponent sets the scale; absent means the organization currency." },
         "classification": { "$ref": "common.schema.json#/$defs/classification", "description": "Declared sensitivity of values typed into this input. It can raise the document label, never lower it." }
       },
       "allOf": [

@@ -2,24 +2,35 @@
   "schema": "rook.suggestion",
   "schemaVersion": "1.0",
   "suggestionId": "sug_69ezr5ecs08edt3pjv4qxv75s9",
-  "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+  "documentId": "doc_7djv0z7gyx6wc9p2khhec912ya",
   "orgId": "org_5jeebd8akxf6pf1wk4az612229",
-  "baseVersion": 8,
-  "baseContentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42",
+  "baseVersion": 3,
+  "baseContentHash": "737c7eca6d56d5bffb13ba7d90252b35733c0b92c547812acf33acc43a7ea517",
   "kind": "rewrite",
   "scope": {
     "nodeIds": [
-      "n_jrs3ybvhhx"
+      "n_6csv2zj0xc"
     ]
   },
   "ops": [
     {
       "op": "replaceInline",
-      "nodeId": "n_jrs3ybvhhx",
+      "nodeId": "n_6csv2zj0xc",
       "content": [
         {
           "type": "text",
-          "text": "Throughout their employment, their conduct and performance were consistently satisfactory."
+          "text": "Further to our discussion with "
+        },
+        {
+          "type": "field",
+          "ref": {
+            "kind": "source",
+            "path": "organization.name"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", we confirm the arrangements and look forward to your reply."
         }
       ]
     }
@@ -27,7 +38,7 @@
   "sourceRefs": [
     {
       "kind": "node",
-      "ref": "n_jrs3ybvhhx"
+      "ref": "n_6csv2zj0xc"
     }
   ],
   "provider": {

@@ -616,7 +616,7 @@
       "permissions": {
         "canEdit": true,
         "canPreview": true,
-        "canUseAssistant": true
+        "canUseAssistant": false
       },
       "catalog": [
         {

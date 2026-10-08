@@ -30,6 +30,7 @@ ART = opaque("art", "example-artifact")
 ART_ISSUED = opaque("art", "example-issued-artifact")
 JOB_ISSUE = opaque("job", "example-issue-job")
 DOC2 = opaque("doc", "example-doc-2")
+DOC_STD = opaque("doc", "example-doc-standard")
 SUG_REQ = opaque("sug", "example-refused-suggestion")
 NONCE = opaque("x", "example-instance-nonce", 26)[2:]
 HANDOFF = opaque("x", "handoff", 32)[2:]
@@ -313,7 +314,7 @@ def build_bridge(content, edited) -> list:
     ready = msg("ready", {"editorVersion": "1.0.0", "coreBuild": CORE_BUILD, "protocolVersions": [1]})
     init = msg("init", {
         "mode": "edit", "version": 7, "content": content, "inputValues": INPUT_VALUES,
-        "permissions": {"canEdit": True, "canPreview": True, "canUseAssistant": True},
+        "permissions": {"canEdit": True, "canPreview": True, "canUseAssistant": False},
         "catalog": [{"id": "employee.name", "type": "text", "label": {"en": "Full name", "ar": "الاسم الكامل"}, "classification": "standard"},
                     {"id": "employee.role", "type": "text", "label": {"en": "Job title", "ar": "المسمى الوظيفي"}, "classification": "standard"},
                     {"id": "employee.salary", "type": "currency", "label": {"en": "Salary", "ar": "الراتب"}, "classification": "restricted"}],
@@ -355,13 +356,33 @@ def build_bridge_fallback(content) -> list:
     return [ready, handoff, ack, init]
 
 
-def build_suggestion(edited) -> dict:
+def build_standard_content() -> dict:
+    """A small Standard document (a formal letter). The AI example lives here because AI help is refused on Restricted documents."""
     return {
-        "schema": "rook.suggestion", "schemaVersion": "1.0", "suggestionId": SUG, "documentId": DOC, "orgId": ORG,
-        "baseVersion": 8, "baseContentHash": chash(edited), "kind": "rewrite", "scope": {"nodeIds": [nid("conduct-en")]},
-        "ops": [{"op": "replaceInline", "nodeId": nid("conduct-en"),
-                 "content": [T("Throughout their employment, their conduct and performance were consistently satisfactory.")]}],
-        "sourceRefs": [{"kind": "node", "ref": nid("conduct-en")}], "provider": {"name": "openai", "model": "deploy-configured"},
+        "schema": "rook.document", "schemaVersion": "1.0", "title": "Formal business letter", "language": "en", "direction": "ltr", "digits": "latin",
+        "page": {"size": "A4", "orientation": "portrait", "marginsMm": {"top": 25, "right": 20, "bottom": 25, "left": 20}, "presentation": "clean"},
+        "inputs": [{"id": "subject_line", "type": "text", "required": True, "label": {"en": "Subject", "ar": "الموضوع"}}],
+        "body": [
+            {"id": nid("std-h"), "type": "heading", "level": 1, "dir": "ltr", "align": "start", "content": [F("input", "subject_line")]},
+            {"id": nid("std-intro"), "type": "paragraph", "dir": "ltr", "align": "justify", "content": [
+                T("We write to confirm the arrangements discussed with "), F("source", "organization.name"), T(" and look forward to your reply.")]},
+        ],
+    }
+
+
+def build_standard_working_copy(content) -> dict:
+    return {"schema": "rook.working-copy", "schemaVersion": "1.0", "documentId": DOC_STD, "orgId": ORG, "version": 3,
+            "updatedAt": "2026-10-08T07:39:00.000Z", "content": content, "inputValues": {"subject_line": "Confirmation of arrangements"}}
+
+
+def build_suggestion(std_content) -> dict:
+    node = nid("std-intro")
+    return {
+        "schema": "rook.suggestion", "schemaVersion": "1.0", "suggestionId": SUG, "documentId": DOC_STD, "orgId": ORG,
+        "baseVersion": 3, "baseContentHash": chash(std_content), "kind": "rewrite", "scope": {"nodeIds": [node]},
+        "ops": [{"op": "replaceInline", "nodeId": node, "content": [
+            T("Further to our discussion with "), F("source", "organization.name"), T(", we confirm the arrangements and look forward to your reply.")]}],
+        "sourceRefs": [{"kind": "node", "ref": node}], "provider": {"name": "openai", "model": "deploy-configured"},
         "usage": {"inputTokens": 410, "outputTokens": 38}, "status": "proposed",
         "createdAt": "2026-10-08T07:40:00.000Z", "expiresAt": "2026-10-08T07:55:00.000Z",
     }
@@ -370,7 +391,7 @@ def build_suggestion(edited) -> dict:
 def build_api(edited) -> list:
     base = "/api/v1/organizations/7/doc-engine"
     wc8 = build_working_copy(edited, version=8, updated="2026-10-08T07:34:20.000Z")
-    req = {"orgId": ORG, "expectedVersion": 7, "content": edited, "inputValues": INPUT_VALUES}
+    req = {"orgId": ORG, "expectedVersion": 7, "content": edited, "inputValues": INPUT_VALUES, "contentHash": chash(edited)}
     approval = {"approvalId": APR, "documentId": DOC, "revisionId": REV, "state": "pending", "requestedBy": 3, "reviewerUserId": 1, "createdAt": "2026-10-08T07:37:00.000Z"}
     return [
         {"name": "Save the working copy", "method": "PUT", "path": f"{base}/documents/{DOC}/working-copy", "status": 200,
@@ -417,6 +438,11 @@ def build_api(edited) -> list:
          "responseRef": "api.schema.json#/$defs/issueResult",
          "response": {"revisionId": REV, "state": "issued", "attempt": 2, "reference": REFERENCE, "artifactId": ART_ISSUED,
                       "issueStartedAt": ISSUE_STARTED, "issuedAt": "2026-10-08T07:50:12.000Z"}},
+        {"name": "After the issue was revoked the same route reports it (the artifact can no longer be shared or sent)", "method": "GET",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 200,
+         "responseRef": "api.schema.json#/$defs/issueResult",
+         "response": {"revisionId": REV, "state": "revoked", "attempt": 2, "reference": REFERENCE, "artifactId": ART_ISSUED,
+                      "issueStartedAt": ISSUE_STARTED, "issuedAt": "2026-10-08T07:50:12.000Z", "revokedAt": "2026-10-08T09:10:00.000Z"}},
         {"name": "Replaying issue after the issue was revoked is refused, never answered from a cache", "method": "POST",
          "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 409, "headers": {"Idempotency-Key": "issue-0001"},
          "responseRef": "api.schema.json#/$defs/errorResponse",
@@ -471,21 +497,21 @@ def build_api(edited) -> list:
          "response": {"items": [{"templateId": TPL, "versionId": TPLV, "versionNumber": 1, "kind": "catalog", "slug": "experience-certificate",
                                  "category": "people", "title": {"en": "Experience certificate", "ar": "شهادة خبرة"}, "locales": ["en", "ar"],
                                  "classification": "restricted", "reviewStatus": "unreviewed"}], "nextCursor": None}},
-        {"name": "A matching preview render request returns the existing job", "method": "POST",
-         "path": f"{base}/documents/{DOC}/revisions/{REV}/render-jobs", "status": 200, "headers": {"Idempotent-Replay": "true"},
+        {"name": "A preview render request that matches an earlier one returns that job (deduplicated by canonicalKey)", "method": "POST",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/render-jobs", "status": 200,
          "requestRef": "api.schema.json#/$defs/renderJobCreateRequest",
          "request": {"settings": {"pageSize": "A4", "orientation": "portrait", "presentation": "letterhead", "digits": "latin"}},
          "responseRef": "job.schema.json#/$defs/job", "response": "@job"},
-        {"name": "Ask for a suggestion on a paragraph with no Restricted fields", "method": "POST", "path": f"{base}/documents/{DOC}/suggestions", "status": 201,
+        {"name": "Ask for a suggestion on a Standard document", "method": "POST", "path": f"{base}/documents/{DOC_STD}/suggestions", "status": 201,
          "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
-         "request": {"baseVersion": 8, "kind": "rewrite", "nodeIds": [nid("conduct-en")], "instruction": "Make it more formal."},
+         "request": {"baseVersion": 3, "kind": "rewrite", "nodeIds": [nid("std-intro")], "instruction": "Make it more formal."},
          "responseRef": "suggestion.schema.json#/$defs/suggestion", "response": "@suggestion"},
-        {"name": "Refused before any provider call: the selected text refers to a Restricted field", "method": "POST",
+        {"name": "Refused before any provider call: the document is Restricted, whatever the selected text says", "method": "POST",
          "path": f"{base}/documents/{DOC}/suggestions", "status": 403,
          "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
-         "request": {"baseVersion": 8, "kind": "rewrite", "nodeIds": [nid("salary-en")]},
+         "request": {"baseVersion": 8, "kind": "rewrite", "nodeIds": [nid("conduct-en")]},
          "responseRef": "api.schema.json#/$defs/errorResponse",
-         "response": {"detail": "AI assistance is not available for the selected text.", "code": "classification_blocked", "requestId": opaque("req", "r7")}},
+         "response": {"detail": "AI assistance is not available for this document.", "code": "classification_blocked", "requestId": opaque("req", "r7")}},
     ]
 
 
@@ -519,7 +545,9 @@ def main():
     write("issue-job.json", build_issue_job())
     write("bridge-session.json", build_bridge(content, edited))
     write("bridge-fallback.json", build_bridge_fallback(content))
-    suggestion = build_suggestion(edited)
+    std_content = build_standard_content()
+    write("standard-working-copy.json", build_standard_working_copy(std_content))
+    suggestion = build_suggestion(std_content)
     write("suggestion.json", suggestion)
     write("api-examples.json", resolve_refs(build_api(edited), job, suggestion))
     print("written to", OUT)

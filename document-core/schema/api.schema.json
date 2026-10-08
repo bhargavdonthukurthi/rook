@@ -54,7 +54,9 @@
         "expectedVersion": { "type": "integer", "minimum": 1 },
         "content": { "$ref": "document-content.schema.json" },
         "inputValues": { "$ref": "envelope.schema.json#/$defs/inputValues" },
-        "declaredClassification": { "$ref": "common.schema.json#/$defs/classification" }
+        "overrides": { "$ref": "envelope.schema.json#/$defs/overrides" },
+        "declaredClassification": { "$ref": "common.schema.json#/$defs/classification" },
+        "contentHash": { "$ref": "common.schema.json#/$defs/sha256", "description": "Optional. The editor's hash of content, as a transport check. The server recomputes the canonical hash of the received content and refuses a mismatch with 422 validation_error (DR-13)." }
       }
     },
     "createDocumentRequest": {
@@ -132,7 +134,7 @@
     },
     "createSuggestionRequest": {
       "type": "object", "additionalProperties": false, "required": ["baseVersion", "kind", "nodeIds"],
-      "description": "Refused with 403 classification_blocked, before any provider call, when a selected node refers to a field above Standard (or Confidential without the org's consent), when the document's Restricted reason is declared or import, when AI is not enabled for the organization, or when the user cannot edit. The provider only ever sees node text with each field replaced by an opaque placeholder; it never receives resolved values.",
+      "description": "Refused before any provider call, in this order: 403 forbidden when the user cannot edit the document; 409 processor_not_enabled when the organization has not enabled AI or recorded consent; 403 classification_blocked when the document's effective label is Restricted (whatever the reason, DR-15) or is Confidential and the organization has not set allowConfidential. The provider only ever sees node text with each field replaced by an opaque placeholder; it never receives resolved values.",
       "properties": {
         "baseVersion": { "type": "integer", "minimum": 1 },
         "kind": { "enum": ["find", "draft", "rewrite", "translate", "fields", "summarize", "check", "message"] },
@@ -205,6 +207,20 @@
             "issueStartedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
             "failedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
             "code": { "enum": ["render_failed", "access_revoked", "canceled", "timeout"] }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["revisionId", "state", "attempt", "reference", "artifactId", "issueStartedAt", "issuedAt", "revokedAt"],
+          "description": "D01's terminal issue_revoked. The artifact id names the artifact that was issued; it can no longer be shared or sent.",
+          "properties": {
+            "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+            "state": { "const": "revoked" },
+            "attempt": { "type": "integer", "minimum": 1 },
+            "reference": { "$ref": "#/$defs/reference" },
+            "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+            "issueStartedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+            "issuedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+            "revokedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
           }
         },
         {
@@ -320,7 +336,8 @@
         "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp" },
         "download": { "type": "boolean" },
         "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "256 random bits, base64url, shown once in this response and stored only as a hash." }
-      }
+      },
+      "allOf": [{ "if": { "properties": { "access": { "const": "named" } } }, "then": { "required": ["recipient"] }, "else": { "properties": { "recipient": false } } }]
     }
   }
 }
