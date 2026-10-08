@@ -16,3 +16,7 @@
 ## 2024-10-07 - Bulk Fetching Employee Compensations Components
 **Learning:** Listing multiple compensations via `list_compensations` executed an N+1 query loop for compensation components since it individually invoked `_shape_compensation`, which sequentially queried for components using `await db.query(...)` if they weren't provided.
 **Action:** Always fetch nested or related entities for a collection using an `IN` clause (e.g., `await db.query(f"SELECT ... IN ({placeholders})")`), map them into a dictionary grouped by the parent ID, and pass the data down to shaping functions to prevent iterative roundtrips.
+
+## 2024-10-08 - N+1 Sequential Async Execution in Summary Functions
+**Learning:** Found N+1 sequential async execution happening inside `portfolio_profitability_summary` where `await project_profitability(db, org_id, int(p["id"]))` was called iteratively in a `for` loop, causing a sequential network roundtrip per project.
+**Action:** Always fetch derived/calculated data across an array concurrently using `asyncio.gather(*(func(args) for x in list))` to execute async I/O concurrently and map results using `zip()`.
