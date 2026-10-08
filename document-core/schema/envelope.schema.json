@@ -16,12 +16,30 @@
         "updatedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
         "content": { "$ref": "document-content.schema.json" },
         "inputValues": { "$ref": "#/$defs/inputValues" },
+        "overrides": { "$ref": "#/$defs/overrides" },
         "declaredClassification": { "$ref": "common.schema.json#/$defs/classification", "description": "The author's own label. It can raise the effective label, never lower it (D01 section 5). Lowering goes through a classification review. Absent means standard." }
+      }
+    },
+    "overrides": {
+      "type": "object", "maxProperties": 100,
+      "propertyNames": { "pattern": "^source:[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/boundedScalar" },
+      "description": "Author overrides of source values for this document only, keyed 'source:alias.field' (SPEC: overrides affect the document, never the record). Resolution records origin 'override' with the record's own value in sourceValue."
+    },
+    "sampleValues": {
+      "type": "object", "maxProperties": 60,
+      "propertyNames": { "$ref": "common.schema.json#/$defs/inputKey" },
+      "description": "Synthetic template preview values for non-record inputs. A record reference is not allowed here.",
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "common.schema.json#/$defs/boundedScalar" },
+          { "type": "array", "maxItems": 20, "items": { "type": "object", "maxProperties": 8, "propertyNames": { "$ref": "common.schema.json#/$defs/inputKey" }, "additionalProperties": { "$ref": "common.schema.json#/$defs/boundedScalar" } } }
+        ]
       }
     },
     "inputValues": {
       "type": "object",
-      "description": "What the author typed or picked, keyed by input id. A record input holds {type, id}. A collection holds an array of row objects keyed by column id. Overrides of a source value are kept separately in overrides.",
+      "description": "What the author typed or picked, keyed by input id. A record input holds {recordType, recordId}. A collection holds an array of row objects keyed by column id. Overrides of a source value live in the sibling overrides object.",
       "propertyNames": { "$ref": "common.schema.json#/$defs/inputKey" },
       "additionalProperties": { "$ref": "#/$defs/inputValue" },
       "maxProperties": 60
@@ -58,7 +76,10 @@
           }
         }
       },
-      "allOf": [{ "if": { "properties": { "label": { "const": "restricted" } } }, "then": { "required": ["reason"] } }]
+      "allOf": [
+        { "if": { "properties": { "label": { "const": "restricted" } } }, "then": { "required": ["reason"] } },
+        { "if": { "properties": { "label": { "enum": ["confidential", "restricted"] } } }, "then": { "properties": { "contributors": { "minItems": 1 } } } }
+      ]
     },
     "requiredAccess": {
       "type": "array",
@@ -95,7 +116,11 @@
           }
         },
         "sourceValue": { "$ref": "common.schema.json#/$defs/scalar", "description": "Present only when origin is override: the value the record held when it was overridden." }
-      }
+      },
+      "allOf": [
+        { "if": { "properties": { "origin": { "const": "override" } } }, "then": { "required": ["sourceValue"] }, "else": { "properties": { "sourceValue": false } } },
+        { "if": { "properties": { "origin": { "const": "record" } } }, "else": { "properties": { "record": false } } }
+      ]
     },
     "assetRef": {
       "type": "object", "additionalProperties": false, "required": ["assetId", "role", "mime", "bytes", "sha256"],
@@ -147,8 +172,9 @@
         "previousRevisionId": { "$ref": "common.schema.json#/$defs/revId" }
       },
       "allOf": [
-        { "if": { "properties": { "origin": { "const": "legacy_letter" } } }, "then": { "required": ["legacyLetterId"] } },
-        { "if": { "properties": { "origin": { "const": "correction" } } }, "then": { "required": ["previousRevisionId"] } }
+        { "if": { "properties": { "origin": { "const": "legacy_letter" } } }, "then": { "required": ["legacyLetterId"] }, "else": { "properties": { "legacyLetterId": false } } },
+        { "if": { "properties": { "origin": { "const": "correction" } } }, "then": { "required": ["previousRevisionId"] }, "else": { "properties": { "previousRevisionId": false } } },
+        { "if": { "properties": { "origin": { "const": "import" } } }, "then": { "required": ["importId"] }, "else": { "properties": { "importId": false } } }
       ]
     },
     "revision": {
@@ -242,7 +268,7 @@
           },
           "allOf": [{ "if": { "properties": { "status": { "const": "reviewed" } } }, "then": { "properties": { "reviews": { "minItems": 1 } } } }]
         },
-        "sampleData": { "$ref": "#/$defs/inputValues", "description": "Synthetic values for non-record inputs, used for template preview. Never real records." },
+        "sampleData": { "$ref": "#/$defs/sampleValues" },
         "sampleSource": {
           "type": "object", "maxProperties": 200,
           "propertyNames": { "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },

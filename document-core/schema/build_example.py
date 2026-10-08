@@ -29,6 +29,8 @@ TPLV = opaque("tplv", "example-template-v1")
 ART = opaque("art", "example-artifact")
 ART_ISSUED = opaque("art", "example-issued-artifact")
 JOB_ISSUE = opaque("job", "example-issue-job")
+DOC2 = opaque("doc", "example-doc-2")
+SUG_REQ = opaque("sug", "example-refused-suggestion")
 NONCE = opaque("x", "example-instance-nonce", 26)[2:]
 HANDOFF = opaque("x", "handoff", 32)[2:]
 JOB = opaque("job", "example-job")
@@ -225,6 +227,9 @@ def mm_to_pt(mm):
 
 
 SETTINGS = {"pageSize": "A4", "orientation": "portrait", "presentation": "letterhead", "digits": "latin", "mark": "preview"}
+ISSUED_SETTINGS = {**SETTINGS, "mark": "issued"}
+ISSUE_STARTED = "2026-10-08T07:50:00.000Z"
+REFERENCE = "EXP-000124"
 
 
 def build_manifest(rev, content) -> dict:
@@ -250,8 +255,32 @@ def build_job(manifest) -> dict:
     request = {"revisionId": REV, "orgId": ORG, "coreBuild": CORE_BUILD, "settings": SETTINGS}
     return {
         "schema": "rook.job", "schemaVersion": "1.0", "jobId": JOB, "orgId": ORG, "kind": "render_pdf", "status": "succeeded",
-        "canonicalKey": canonical_key, "input": {"revisionId": REV, "renderRequest": request}, "attempts": 1, "maxAttempts": 3,
+        "canonicalKey": canonical_key, "requestedBy": {"actorType": "user", "userId": 3}, "input": {"revisionId": REV, "renderRequest": request}, "attempts": 1, "maxAttempts": 3,
         "cancelRequested": False, "output": {"artifactId": ART}, "createdAt": "2026-10-08T07:36:00.000Z", "finishedAt": "2026-10-08T07:36:10.000Z",
+    }
+
+
+def build_issued_manifest(rev, content) -> dict:
+    m = build_manifest(rev, content)
+    m["artifactId"] = ART_ISSUED
+    m["createdAt"] = "2026-10-08T07:50:12.000Z"
+    m["settings"] = ISSUED_SETTINGS
+    pdf_placeholder = b"%PDF-1.7 example placeholder for the issued render - nothing was rendered"
+    m["pdf"] = {"sha256": sha256_hex(pdf_placeholder), "bytes": len(pdf_placeholder)}
+    m["issued"] = {"reference": REFERENCE, "issueDate": ISSUE_STARTED[:10]}
+    m["storageKey"] = "/".join(["org", ORG.split("_", 1)[1], "documents", DOC.split("_", 1)[1], "revisions", REV.split("_", 1)[1], "artifacts", ART_ISSUED.split("_", 1)[1]])
+    return m
+
+
+def build_issue_job() -> dict:
+    request = {"revisionId": REV, "orgId": ORG, "coreBuild": CORE_BUILD, "settings": ISSUED_SETTINGS}
+    key = sha256_hex("|".join(["render_pdf", REV, CORE_BUILD["sha256"], chash(ISSUED_SETTINGS)]))
+    return {
+        "schema": "rook.job", "schemaVersion": "1.0", "jobId": JOB_ISSUE, "orgId": ORG, "kind": "render_pdf", "status": "succeeded",
+        "canonicalKey": key, "requestedBy": {"actorType": "user", "userId": 3},
+        "input": {"revisionId": REV, "renderRequest": request, "issueAttempt": 2}, "attempts": 1, "maxAttempts": 3,
+        "cancelRequested": False, "output": {"artifactId": ART_ISSUED},
+        "createdAt": ISSUE_STARTED, "finishedAt": "2026-10-08T07:50:12.000Z",
     }
 
 
@@ -374,15 +403,20 @@ def build_api(edited) -> list:
          "request": {"expectedVersion": 8, "targetLabel": "standard", "reason": "Salary line no longer needed."},
          "responseRef": "api.schema.json#/$defs/errorResponse",
          "response": {"detail": "The document still contains fields that require a higher classification.", "code": "classification_lowering_denied", "requestId": opaque("req", "r5")}},
-        {"name": "Issue an approved revision (step 1: reference bound, render queued)", "method": "POST",
-         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 202, "headers": {"Idempotency-Key": "issue-0001"},
+        {"name": "A first issue attempt failed (the revision is approved again, the reference stays bound)", "method": "GET",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 200,
          "responseRef": "api.schema.json#/$defs/issueResult",
-         "response": {"revisionId": REV, "state": "issuing", "reference": "EXP-000124", "jobId": JOB_ISSUE, "issueStartedAt": "2026-10-08T07:50:00.000Z"}},
+         "response": {"revisionId": REV, "state": "failed", "attempt": 1, "reference": REFERENCE, "issueStartedAt": "2026-10-08T07:48:00.000Z",
+                      "failedAt": "2026-10-08T07:48:20.000Z", "code": "render_failed"}},
+        {"name": "Issue an approved revision again (step 1: attempt 2, same reference, render queued)", "method": "POST",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 202, "headers": {"Idempotency-Key": "issue-0002"},
+         "responseRef": "api.schema.json#/$defs/issueResult",
+         "response": {"revisionId": REV, "state": "issuing", "attempt": 2, "reference": REFERENCE, "jobId": JOB_ISSUE, "issueStartedAt": ISSUE_STARTED}},
         {"name": "The same revision once the issued PDF is committed (step 2)", "method": "GET",
          "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 200,
          "responseRef": "api.schema.json#/$defs/issueResult",
-         "response": {"revisionId": REV, "state": "issued", "reference": "EXP-000124", "artifactId": ART_ISSUED,
-                      "issueStartedAt": "2026-10-08T07:50:00.000Z", "issuedAt": "2026-10-08T07:50:12.000Z"}},
+         "response": {"revisionId": REV, "state": "issued", "attempt": 2, "reference": REFERENCE, "artifactId": ART_ISSUED,
+                      "issueStartedAt": ISSUE_STARTED, "issuedAt": "2026-10-08T07:50:12.000Z"}},
         {"name": "Replaying issue after the issue was revoked is refused, never answered from a cache", "method": "POST",
          "path": f"{base}/documents/{DOC}/revisions/{REV}/issue", "status": 409, "headers": {"Idempotency-Key": "issue-0001"},
          "responseRef": "api.schema.json#/$defs/errorResponse",
@@ -394,8 +428,8 @@ def build_api(edited) -> list:
         {"name": "Owner turns on the sole-approver exception", "method": "PUT", "path": f"{base}/settings", "status": 200,
          "responseRef": "api.schema.json#/$defs/orgSettings",
          "response": {"version": 3, "soleApproverException": True, "updatedAt": "2026-10-08T07:20:00.000Z",
-                      "ai": {"enabled": False, "consentRecordedAt": None, "allowConfidential": False},
-                      "signing": {"enabled": False, "processorAgreementRecordedAt": None}}},
+                      "ai": {"enabled": False, "consentRecordedAt": None, "consentRecordedBy": None, "allowConfidential": False},
+                      "signing": {"enabled": False, "processorAgreementRecordedAt": None, "processorAgreementRecordedBy": None}}},
         {"name": "Open the editor in the dedicated-page fallback", "method": "POST", "path": f"{base}/documents/{DOC}/editor-sessions", "status": 201,
          "requestRef": "api.schema.json#/$defs/editorSessionCreateRequest", "request": {"mode": "edit", "transport": "window"},
          "responseRef": "api.schema.json#/$defs/editorSessionCreate",
@@ -409,13 +443,59 @@ def build_api(edited) -> list:
         {"name": "Replaying a recipient grant creation returns the grant without its token", "method": "POST",
          "path": f"{base}/artifacts/{ART_ISSUED}/recipient-grants", "status": 200, "headers": {"Idempotency-Key": "grant-0001", "Idempotent-Replay": "true"},
          "responseRef": "api.schema.json#/$defs/recipientGrantReplay",
-         "response": {"grantId": GRT, "artifactId": ART_ISSUED, "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
+         "response": {"grantId": GRT, "artifactId": ART_ISSUED, "access": "named", "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
                       "download": False, "tokenAlreadyShown": True}},
         {"name": "Create a recipient grant (token shown once)", "method": "POST", "path": f"{base}/artifacts/{ART_ISSUED}/recipient-grants", "status": 201,
          "responseRef": "api.schema.json#/$defs/recipientGrantCreated",
-         "response": {"grantId": GRT, "artifactId": ART_ISSUED, "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
+         "response": {"grantId": GRT, "artifactId": ART_ISSUED, "access": "named", "recipient": "recipient@example.test", "expiresAt": "2026-10-15T07:50:00.000Z",
                       "download": False, "token": base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")}},
+        {"name": "Replaying an editor session creation returns the session without its handoff code", "method": "POST",
+         "path": f"{base}/documents/{DOC}/editor-sessions", "status": 200, "headers": {"Idempotency-Key": "session-0001", "Idempotent-Replay": "true"},
+         "responseRef": "api.schema.json#/$defs/editorSessionReplay",
+         "response": {"sessionId": SES, "mode": "edit", "transport": "window", "expiresAt": "2026-10-08T07:49:00.000Z", "handoffCodeAlreadyShown": True}},
+        {"name": "Create a document from a template version", "method": "POST", "path": f"{base}/documents", "status": 201,
+         "headers": {"Idempotency-Key": "create-0001"},
+         "requestRef": "api.schema.json#/$defs/createDocumentRequest", "request": {"templateVersionId": TPLV, "title": "شهادة خبرة / Experience Certificate"},
+         "responseRef": "api.schema.json#/$defs/documentSummary",
+         "response": {"documentId": DOC2, "orgId": ORG, "title": "شهادة خبرة / Experience Certificate", "state": "active", "classification": "restricted",
+                      "templateSlug": "experience-certificate", "workingVersion": 1, "approval": "none", "issue": "none", "createdByUserId": 3,
+                      "updatedAt": "2026-10-08T08:00:00.000Z"}},
+        {"name": "Page of documents the caller may read", "method": "GET", "path": f"{base}/documents?limit=25", "status": 200,
+         "responseRef": "api.schema.json#/$defs/pageOf", "itemRef": "api.schema.json#/$defs/documentSummary",
+         "response": {"items": [
+             {"documentId": DOC, "orgId": ORG, "title": "شهادة خبرة / Experience Certificate", "state": "active", "classification": "restricted",
+              "templateSlug": "experience-certificate", "workingVersion": 8, "latestRevisionId": REV, "approval": "approved", "issue": "issued",
+              "reference": REFERENCE, "createdByUserId": 3, "updatedAt": "2026-10-08T07:50:12.000Z"}], "nextCursor": None}},
+        {"name": "Page of templates", "method": "GET", "path": f"{base}/templates?category=people&limit=25", "status": 200,
+         "responseRef": "api.schema.json#/$defs/pageOf", "itemRef": "api.schema.json#/$defs/templateSummary",
+         "response": {"items": [{"templateId": TPL, "versionId": TPLV, "versionNumber": 1, "kind": "catalog", "slug": "experience-certificate",
+                                 "category": "people", "title": {"en": "Experience certificate", "ar": "شهادة خبرة"}, "locales": ["en", "ar"],
+                                 "classification": "restricted", "reviewStatus": "unreviewed"}], "nextCursor": None}},
+        {"name": "A matching preview render request returns the existing job", "method": "POST",
+         "path": f"{base}/documents/{DOC}/revisions/{REV}/render-jobs", "status": 200, "headers": {"Idempotent-Replay": "true"},
+         "requestRef": "api.schema.json#/$defs/renderJobCreateRequest",
+         "request": {"settings": {"pageSize": "A4", "orientation": "portrait", "presentation": "letterhead", "digits": "latin"}},
+         "responseRef": "job.schema.json#/$defs/job", "response": "@job"},
+        {"name": "Ask for a suggestion on a paragraph with no Restricted fields", "method": "POST", "path": f"{base}/documents/{DOC}/suggestions", "status": 201,
+         "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
+         "request": {"baseVersion": 8, "kind": "rewrite", "nodeIds": [nid("conduct-en")], "instruction": "Make it more formal."},
+         "responseRef": "suggestion.schema.json#/$defs/suggestion", "response": "@suggestion"},
+        {"name": "Refused before any provider call: the selected text refers to a Restricted field", "method": "POST",
+         "path": f"{base}/documents/{DOC}/suggestions", "status": 403,
+         "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
+         "request": {"baseVersion": 8, "kind": "rewrite", "nodeIds": [nid("salary-en")]},
+         "responseRef": "api.schema.json#/$defs/errorResponse",
+         "response": {"detail": "AI assistance is not available for the selected text.", "code": "classification_blocked", "requestId": opaque("req", "r7")}},
     ]
+
+
+def resolve_refs(api, job, suggestion):
+    for a in api:
+        if a.get("response") == "@job":
+            a["response"] = job
+        if a.get("response") == "@suggestion":
+            a["response"] = suggestion
+    return api
 
 
 def write(name, obj):
@@ -433,11 +513,15 @@ def main():
     manifest = build_manifest(rev, content)
     write("render-request.json", {"revisionId": REV, "orgId": ORG, "coreBuild": CORE_BUILD, "settings": SETTINGS})
     write("artifact-manifest.json", manifest)
-    write("job.json", build_job(manifest))
+    job = build_job(manifest)
+    write("job.json", job)
+    write("issued-artifact-manifest.json", build_issued_manifest(rev, content))
+    write("issue-job.json", build_issue_job())
     write("bridge-session.json", build_bridge(content, edited))
     write("bridge-fallback.json", build_bridge_fallback(content))
-    write("suggestion.json", build_suggestion(edited))
-    write("api-examples.json", build_api(edited))
+    suggestion = build_suggestion(edited)
+    write("suggestion.json", suggestion)
+    write("api-examples.json", resolve_refs(build_api(edited), job, suggestion))
     print("written to", OUT)
 
 

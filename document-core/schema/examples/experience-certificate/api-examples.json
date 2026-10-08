@@ -1885,17 +1885,34 @@
     }
   },
   {
-    "name": "Issue an approved revision (step 1: reference bound, render queued)",
+    "name": "A first issue attempt failed (the revision is approved again, the reference stays bound)",
+    "method": "GET",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
+    "status": 200,
+    "responseRef": "api.schema.json#/$defs/issueResult",
+    "response": {
+      "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+      "state": "failed",
+      "attempt": 1,
+      "reference": "EXP-000124",
+      "issueStartedAt": "2026-10-08T07:48:00.000Z",
+      "failedAt": "2026-10-08T07:48:20.000Z",
+      "code": "render_failed"
+    }
+  },
+  {
+    "name": "Issue an approved revision again (step 1: attempt 2, same reference, render queued)",
     "method": "POST",
     "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
     "status": 202,
     "headers": {
-      "Idempotency-Key": "issue-0001"
+      "Idempotency-Key": "issue-0002"
     },
     "responseRef": "api.schema.json#/$defs/issueResult",
     "response": {
       "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
       "state": "issuing",
+      "attempt": 2,
       "reference": "EXP-000124",
       "jobId": "job_p885252ak2pgzsnjabbcvtya4n",
       "issueStartedAt": "2026-10-08T07:50:00.000Z"
@@ -1910,6 +1927,7 @@
     "response": {
       "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
       "state": "issued",
+      "attempt": 2,
       "reference": "EXP-000124",
       "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
       "issueStartedAt": "2026-10-08T07:50:00.000Z",
@@ -1969,11 +1987,13 @@
       "ai": {
         "enabled": false,
         "consentRecordedAt": null,
+        "consentRecordedBy": null,
         "allowConfidential": false
       },
       "signing": {
         "enabled": false,
-        "processorAgreementRecordedAt": null
+        "processorAgreementRecordedAt": null,
+        "processorAgreementRecordedBy": null
       }
     }
   },
@@ -2029,6 +2049,7 @@
     "response": {
       "grantId": "grt_n5wnspd5nt7ndvjqzh3qewkad4",
       "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
+      "access": "named",
       "recipient": "recipient@example.test",
       "expiresAt": "2026-10-15T07:50:00.000Z",
       "download": false,
@@ -2044,10 +2065,254 @@
     "response": {
       "grantId": "grt_n5wnspd5nt7ndvjqzh3qewkad4",
       "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241",
+      "access": "named",
       "recipient": "recipient@example.test",
       "expiresAt": "2026-10-15T07:50:00.000Z",
       "download": false,
       "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    }
+  },
+  {
+    "name": "Replaying an editor session creation returns the session without its handoff code",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/editor-sessions",
+    "status": 200,
+    "headers": {
+      "Idempotency-Key": "session-0001",
+      "Idempotent-Replay": "true"
+    },
+    "responseRef": "api.schema.json#/$defs/editorSessionReplay",
+    "response": {
+      "sessionId": "ses_4t80vpzb2dtb6v63tde34y6m6y",
+      "mode": "edit",
+      "transport": "window",
+      "expiresAt": "2026-10-08T07:49:00.000Z",
+      "handoffCodeAlreadyShown": true
+    }
+  },
+  {
+    "name": "Create a document from a template version",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents",
+    "status": 201,
+    "headers": {
+      "Idempotency-Key": "create-0001"
+    },
+    "requestRef": "api.schema.json#/$defs/createDocumentRequest",
+    "request": {
+      "templateVersionId": "tplv_h3tqme5dnjm0761f4hv6qv5vrf",
+      "title": "شهادة خبرة / Experience Certificate"
+    },
+    "responseRef": "api.schema.json#/$defs/documentSummary",
+    "response": {
+      "documentId": "doc_6gs3wdvj2e6fa1d59s3xr5qhhe",
+      "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+      "title": "شهادة خبرة / Experience Certificate",
+      "state": "active",
+      "classification": "restricted",
+      "templateSlug": "experience-certificate",
+      "workingVersion": 1,
+      "approval": "none",
+      "issue": "none",
+      "createdByUserId": 3,
+      "updatedAt": "2026-10-08T08:00:00.000Z"
+    }
+  },
+  {
+    "name": "Page of documents the caller may read",
+    "method": "GET",
+    "path": "/api/v1/organizations/7/doc-engine/documents?limit=25",
+    "status": 200,
+    "responseRef": "api.schema.json#/$defs/pageOf",
+    "itemRef": "api.schema.json#/$defs/documentSummary",
+    "response": {
+      "items": [
+        {
+          "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+          "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+          "title": "شهادة خبرة / Experience Certificate",
+          "state": "active",
+          "classification": "restricted",
+          "templateSlug": "experience-certificate",
+          "workingVersion": 8,
+          "latestRevisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+          "approval": "approved",
+          "issue": "issued",
+          "reference": "EXP-000124",
+          "createdByUserId": 3,
+          "updatedAt": "2026-10-08T07:50:12.000Z"
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  {
+    "name": "Page of templates",
+    "method": "GET",
+    "path": "/api/v1/organizations/7/doc-engine/templates?category=people&limit=25",
+    "status": 200,
+    "responseRef": "api.schema.json#/$defs/pageOf",
+    "itemRef": "api.schema.json#/$defs/templateSummary",
+    "response": {
+      "items": [
+        {
+          "templateId": "tpl_v6537xakhym8vkmdec7xcn0v23",
+          "versionId": "tplv_h3tqme5dnjm0761f4hv6qv5vrf",
+          "versionNumber": 1,
+          "kind": "catalog",
+          "slug": "experience-certificate",
+          "category": "people",
+          "title": {
+            "en": "Experience certificate",
+            "ar": "شهادة خبرة"
+          },
+          "locales": [
+            "en",
+            "ar"
+          ],
+          "classification": "restricted",
+          "reviewStatus": "unreviewed"
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  {
+    "name": "A matching preview render request returns the existing job",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/render-jobs",
+    "status": 200,
+    "headers": {
+      "Idempotent-Replay": "true"
+    },
+    "requestRef": "api.schema.json#/$defs/renderJobCreateRequest",
+    "request": {
+      "settings": {
+        "pageSize": "A4",
+        "orientation": "portrait",
+        "presentation": "letterhead",
+        "digits": "latin"
+      }
+    },
+    "responseRef": "job.schema.json#/$defs/job",
+    "response": {
+      "schema": "rook.job",
+      "schemaVersion": "1.0",
+      "jobId": "job_kxt8r4mkjt2gsqzszfb2z8f7s4",
+      "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+      "kind": "render_pdf",
+      "status": "succeeded",
+      "canonicalKey": "d72de96a8670a865bd17b08a9fd30b7cf570f0a3aea093d2478c4059e264f4c7",
+      "requestedBy": {
+        "actorType": "user",
+        "userId": 3
+      },
+      "input": {
+        "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+        "renderRequest": {
+          "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+          "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+          "coreBuild": {
+            "version": "1.0.0",
+            "sha256": "a795cd1d73014a71c511cce3b007bf5dd1a931af9cc48830a9da746e2d64989b"
+          },
+          "settings": {
+            "pageSize": "A4",
+            "orientation": "portrait",
+            "presentation": "letterhead",
+            "digits": "latin",
+            "mark": "preview"
+          }
+        }
+      },
+      "attempts": 1,
+      "maxAttempts": 3,
+      "cancelRequested": false,
+      "output": {
+        "artifactId": "art_ym907js7cp6mk3zkydfp3rgbkj"
+      },
+      "createdAt": "2026-10-08T07:36:00.000Z",
+      "finishedAt": "2026-10-08T07:36:10.000Z"
+    }
+  },
+  {
+    "name": "Ask for a suggestion on a paragraph with no Restricted fields",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/suggestions",
+    "status": 201,
+    "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
+    "request": {
+      "baseVersion": 8,
+      "kind": "rewrite",
+      "nodeIds": [
+        "n_jrs3ybvhhx"
+      ],
+      "instruction": "Make it more formal."
+    },
+    "responseRef": "suggestion.schema.json#/$defs/suggestion",
+    "response": {
+      "schema": "rook.suggestion",
+      "schemaVersion": "1.0",
+      "suggestionId": "sug_69ezr5ecs08edt3pjv4qxv75s9",
+      "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+      "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+      "baseVersion": 8,
+      "baseContentHash": "a2e37e749f90ee50a19102db36f4b10cb3ca5381d08cd21ae802aa81b0952a42",
+      "kind": "rewrite",
+      "scope": {
+        "nodeIds": [
+          "n_jrs3ybvhhx"
+        ]
+      },
+      "ops": [
+        {
+          "op": "replaceInline",
+          "nodeId": "n_jrs3ybvhhx",
+          "content": [
+            {
+              "type": "text",
+              "text": "Throughout their employment, their conduct and performance were consistently satisfactory."
+            }
+          ]
+        }
+      ],
+      "sourceRefs": [
+        {
+          "kind": "node",
+          "ref": "n_jrs3ybvhhx"
+        }
+      ],
+      "provider": {
+        "name": "openai",
+        "model": "deploy-configured"
+      },
+      "usage": {
+        "inputTokens": 410,
+        "outputTokens": 38
+      },
+      "status": "proposed",
+      "createdAt": "2026-10-08T07:40:00.000Z",
+      "expiresAt": "2026-10-08T07:55:00.000Z"
+    }
+  },
+  {
+    "name": "Refused before any provider call: the selected text refers to a Restricted field",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/suggestions",
+    "status": 403,
+    "requestRef": "api.schema.json#/$defs/createSuggestionRequest",
+    "request": {
+      "baseVersion": 8,
+      "kind": "rewrite",
+      "nodeIds": [
+        "n_yhry1xftqr"
+      ]
+    },
+    "responseRef": "api.schema.json#/$defs/errorResponse",
+    "response": {
+      "detail": "AI assistance is not available for the selected text.",
+      "code": "classification_blocked",
+      "requestId": "req_vqjm7fw7m1dp42va7e0exw7707"
     }
   }
 ]

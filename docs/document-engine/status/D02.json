@@ -12,15 +12,15 @@
   "worktree": "C:/Users/bdonthukurthi/Documents/Git/rook-d02-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": "2026-10-08T11:06:37.025626+00:00",
+  "updated_at": "2026-10-08T13:40:15.206270+00:00",
   "evidence": [
     "Human assigned D02 in this chat; D01 done and integrated at 242b143; claim checkpoint 81807b2.",
-    "Round 1: implementation commits ca2745c..455066a; independent review of 455066a (fresh agent, read-only) returned CHANGES REQUESTED with findings R1..R19; R1, R2 and a super-admin finding (R10) were verified against backend/app/idempotency.py, context.py and the example files by the author.",
-    "Round 2 amendment (this commit): R1 idempotent replay re-authorizes and stores no bodies (doceng_idempotency_keys); R2 issue is two committed steps with system:issue_date and a new issueResult union; R3 editor sandbox, CSP, exact targetOrigin, fragment bootstrap, handoff/handoffAck/redeem and strict bridge envelope; R10 doc-engine routes require real membership (D06 must add an org_context opt-out and a tenancy test).",
-    "python document-core/schema/validate_examples.py: 11 example files valid, 16 bridge messages, 16 API samples, cross-file rules hold; --self-test: 53 broken-data variants all rejected; the 8 weakenings tried for the round 2 rules were caught (one initially survived and led to an added negative case).",
+    "Round 1: implementation commits ca2745c..455066a; independent review of 455066a returned CHANGES REQUESTED (R1..R19). Round 2: amendment a31f9a4 (R1, R2, R3, R10); independent review of a31f9a4 returned CHANGES REQUESTED (narrow): R1, R3, R10 fixed in substance, R2 partly, new findings N1..N14. Reviews were done by fresh read-only agents; the author verified R1, R2, R10, N3, N8 and N10 against the repo.",
+    "Round 3 amendment (this commit): issue failure/retry/cancel path with an issue record, job requester and job-id-conditional completion (N1, N2, N11); doc-engine idempotency on its own router with claim-first, in-flight and replay-200 rules and replay shapes (N3, N4); ordered host and editor validation, session enforcement, retry/seq/tab rules (N5, N6, N12); strict modules and membership bypass (N7); new request/summary schemas (N10, R7); I-JSON profile (R4); AI findings, pre-image and eligibility (R6, R8); stricter schemas (R13); Cloudflare in the processor checklist (R14); coordinator decision: printed dates are UTC (DR-14).",
+    "python document-core/schema/validate_examples.py: 13 example files valid, 16 bridge messages, 24 API samples, cross-file rules hold; --self-test: 98 broken-data variants all rejected; 23 deliberate weakenings of the latest rules (including the four that survived the first reviewer's mutations) were each caught.",
     "python3 docs/document-engine/test_board.py: 4 passed. No path outside docs/document-engine/ and document-core/schema/ changed.",
-    "NOT done: R4-R9 and R11-R19 from the first review remain open (listed in reviews/D02-review-checklist.md section 13); a standard JSON Schema validator cross-check has never been run; nothing rendered or run in a browser/provider/model.",
-    "Open decision requests DR-1..DR-11 in interfaces.md section 15; DR-7 blocks D26; DR-10 asks the coordinator to amend D01 for the issuing state. PR not opened; coordinator pushes, names an independent reviewer for round 2 and integrates."
+    "NOT done: a standard JSON Schema validator cross-check has never been run; nothing rendered or run in a browser/provider/model; accepted conditions listed in interfaces.md section 16 (R9, R11, R15..R19, remaining route bodies); decision requests DR-1..DR-15 need the coordinator (DR-10 asks to amend D01; DR-12 ARCHITECTURE 10.5; DR-15 AI eligibility).",
+    "PR not opened; coordinator pushes, names an independent reviewer for round 3 and integrates."
   ],
   "reservations": [
     "docs/document-engine/contracts/interfaces.md",

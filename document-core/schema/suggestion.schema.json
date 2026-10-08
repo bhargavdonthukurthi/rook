@@ -61,7 +61,28 @@
           "type": "object", "additionalProperties": false, "required": ["nodeIds"],
           "properties": { "nodeIds": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/nodeId" } } }
         },
-        "ops": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/op" } },
+        "ops": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/op" }, "description": "Patch operations. Present and non-empty for draft, rewrite and translate; empty for the kinds that only report (find, summarize, check, fields, message)." },
+        "findings": {
+          "type": "array", "minItems": 1, "maxItems": 50,
+          "description": "What the reporting kinds return instead of a patch: a short text per finding, optionally tied to a node. Never applied to the document.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["text"],
+            "properties": { "nodeId": { "$ref": "common.schema.json#/$defs/nodeId" }, "text": { "type": "string", "minLength": 1, "maxLength": 500 } }
+          }
+        },
+        "warnings": {
+          "type": "array", "maxItems": 5, "uniqueItems": true, "items": { "enum": ["numbers_changed"] },
+          "description": "numbers_changed: a replacement changed digits or amounts in literal text (field nodes are protected, typed numbers are not); the preview highlights it."
+        },
+        "applied": {
+          "type": "object", "additionalProperties": false, "required": ["appliedVersion", "appliedContentHash", "inverse"],
+          "description": "Recorded on apply so undo is possible: the working copy version and content hash after applying, and the pre-image as inverse operations. Undo is valid only while the content still hashes to appliedContentHash.",
+          "properties": {
+            "appliedVersion": { "type": "integer", "minimum": 2 },
+            "appliedContentHash": { "$ref": "common.schema.json#/$defs/sha256" },
+            "inverse": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/op" } }
+          }
+        },
         "sourceRefs": {
           "type": "array", "maxItems": 20,
           "items": {
@@ -82,7 +103,14 @@
         "createdAt": { "$ref": "common.schema.json#/$defs/timestamp" },
         "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp" }
       },
-      "allOf": [{ "if": { "properties": { "status": { "const": "applied" } } }, "then": { "required": ["appliedAt"] } }]
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "applied" } } }, "then": { "required": ["appliedAt", "applied"] } },
+        {
+          "if": { "properties": { "kind": { "enum": ["draft", "rewrite", "translate"] } } },
+          "then": { "properties": { "ops": { "minItems": 1 }, "findings": false } },
+          "else": { "properties": { "ops": { "maxItems": 0 } }, "required": ["findings"] }
+        }
+      ]
     }
   }
 }

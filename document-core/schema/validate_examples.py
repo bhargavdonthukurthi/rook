@@ -362,20 +362,74 @@ def semantic_checks(ex) -> list[str]:
         need(redeem["request"]["instanceNonce"] == by_type["ready"]["instanceNonce"], "redeem must present the editor's instanceNonce")
         need(redeem["request"]["sessionId"] == fb[0]["sessionId"] == sess["response"]["sessionId"], "redeem, session and messages disagree on the session id")
 
-    # issue is two committed steps and the issued artifact is never the preview artifact
-    issuing = next((a for a in ex["api"] if a["method"] == "POST" and a["path"].endswith("/issue") and a["status"] == 202), None)
-    issued = next((a for a in ex["api"] if a["path"].endswith("/issue") and a["status"] == 200), None)
-    need(issuing is not None and issued is not None, "API examples must show issue step 1 (202 issuing) and step 2 (issued)")
-    if issuing and issued:
-        a, b = issuing["response"], issued["response"]
-        need(a["state"] == "issuing" and "jobId" in a and "artifactId" not in a, "issuing must name the job and no artifact")
-        need(b["state"] == "issued" and "artifactId" in b and "jobId" not in b, "issued must name the artifact and no job")
-        need(a["reference"] == b["reference"] and a["revisionId"] == b["revisionId"] == rev["revisionId"], "issuing and issued must agree on reference and revision")
-        need(a["issueStartedAt"] == b["issueStartedAt"], "issueStartedAt must not change between the two steps")
+    # issue: a failed attempt, a retry that reuses the reference, then an issued artifact that is never the preview artifact
+    states = {}
+    for a_ in ex["api"]:
+        r_ = a_["response"]
+        if a_["path"].endswith("/issue") and a_["status"] in (200, 202) and isinstance(r_, dict) and r_.get("state") in ("issuing", "issued", "failed"):
+            states[r_["state"]] = r_
+    need({"failed", "issuing", "issued"} <= set(states), "API examples must show the issue states failed, issuing and issued")
+    if {"failed", "issuing", "issued"} <= set(states):
+        f, a, b = states["failed"], states["issuing"], states["issued"]
+        im, ij = ex["issued_manifest"], ex["issue_job"]
+        need(f["reference"] == a["reference"] == b["reference"], "a retry must reuse the reference bound at the first attempt")
+        need(f["revisionId"] == a["revisionId"] == b["revisionId"] == rev["revisionId"], "issue examples must all be about the example revision")
+        need(f["attempt"] == 1 and a["attempt"] == 2 == b["attempt"], "attempts must run 1 (failed), then 2 (issuing, issued)")
+        need(f["issueStartedAt"] < f["failedAt"] < a["issueStartedAt"], "the failed attempt must end before the retry starts")
+        need(a["issueStartedAt"] == b["issueStartedAt"], "issueStartedAt must not change between issuing and issued")
+        need(b["issuedAt"] > b["issueStartedAt"], "issuedAt must be after issueStartedAt")
+        need("jobId" in a and "artifactId" not in a and "artifactId" in b and "jobId" not in b, "issuing names the job; issued names the artifact")
         need(b["artifactId"] != manifest["artifactId"], "the issued artifact must differ from the preview artifact in the manifest")
-        need(manifest["settings"]["mark"] == "preview", "the example manifest is a preview artifact (mark preview)")
-    replay = next((a for a in ex["api"] if a["responseRef"].endswith("recipientGrantReplay")), None)
-    need(replay is not None and "token" not in replay["response"], "a replayed grant creation must not return the token")
+        need(manifest["settings"]["mark"] == "preview" and "issued" not in manifest, "the preview manifest is mark preview and records nothing printed")
+        need(im["artifactId"] == b["artifactId"] and im["revisionId"] == rev["revisionId"] and im["documentId"] == rev["documentId"] and im["orgId"] == rev["orgId"],
+             "the issued manifest must describe the issued artifact of this revision")
+        need(im["settings"]["mark"] == "issued" and im["issued"]["reference"] == b["reference"], "the issued manifest must record the reference it printed")
+        need(im["issued"]["issueDate"] == b["issueStartedAt"][:10], "the printed issue date must be the UTC date of issueStartedAt (DR-14)")
+        need(im["contentHash"] == rev["contentHash"] and im["resolvedHash"] == rev["resolvedHash"] and im["classification"] == rev["classification"]["label"],
+             "the issued manifest must copy hashes and classification from the revision")
+        need({(x["role"], x["nodeId"]) for x in im["anchors"]} == {(x["role"], x["nodeId"]) for x in manifest["anchors"]}, "issued and preview renders must anchor the same signature nodes")
+        need(im["storageKey"] != manifest["storageKey"] and im["storageKey"].endswith(b["artifactId"].split("_", 1)[1]), "the issued storage key must be built from the issued artifact id")
+        need(ij["jobId"] == a["jobId"] and ij["input"]["issueAttempt"] == a["attempt"], "the issue job must be the one issuing names, for the same attempt")
+        need(ij["output"]["artifactId"] == b["artifactId"] and ij["finishedAt"] == b["issuedAt"] and ij["createdAt"] == a["issueStartedAt"], "the issue job must create the issued artifact at the times the issue states report")
+        need(ij["input"]["renderRequest"]["settings"] == im["settings"] and ij["input"]["renderRequest"]["coreBuild"] == im["coreBuild"], "the issue job request must match the issued manifest")
+        need(ij["canonicalKey"] == sha256_hex("|".join(["render_pdf", rev["revisionId"], ij["input"]["renderRequest"]["coreBuild"]["sha256"], chash(ij["input"]["renderRequest"]["settings"])])), "the issue job canonicalKey does not match the documented recipe")
+        need(ij["requestedBy"]["actorType"] == "user" and job["requestedBy"]["actorType"] == "user", "renders are requested by a user, whose access the worker re-checks")
+    need(job["createdAt"] <= job["finishedAt"] <= manifest["createdAt"] or manifest["createdAt"] == job["finishedAt"], "preview manifest and job times are out of order")
+    revoked = [x for x in ex["api"] if x["method"] == "POST" and x["path"].endswith("/issue") and x["status"] == 409]
+    need(revoked and revoked[0]["response"]["code"] == "invalid_transition", "a replay after the issue was revoked must answer 409 invalid_transition")
+
+    # conventions: replays answer 200 with the replay header; errors use the status table; sessions and the iframe carry no nonce
+    status_table = SchemaSet().files["api.schema.json"]["$defs"]["httpStatusOf"]["const"]
+    for a_ in ex["api"]:
+        replay = a_.get("headers", {}).get("Idempotent-Replay") == "true"
+        need(not replay or a_["status"] == 200, f"'{a_['name']}': an idempotent replay answers 200")
+        if a_["status"] >= 400:
+            need(status_table.get(a_["response"]["code"]) == a_["status"], f"'{a_['name']}': status {a_['status']} does not match the table entry for {a_['response']['code']}")
+    need(all("instanceNonce" not in m for m in msgs), "an iframe session must not carry an instanceNonce")
+    need(sess is None or sess["response"]["handoffExpiresAt"] <= sess["response"]["expiresAt"], "the handoff code must expire no later than its session")
+
+    # AI eligibility (interfaces.md section 10): selected nodes may refer to Standard fields only, and a declared or imported Restricted document gets none
+    nodes_by_id = {b_["id"]: b_ for b_, _ in walk_blocks(edited["body"])} if edited else {}
+
+    def field_labels(node_id):
+        out = []
+        if node_id not in nodes_by_id:  # a missing node is reported by the scope checks above
+            return out
+        for inl in inline_nodes(nodes_by_id[node_id]):
+            if inl["type"] == "field" and inl["ref"]["kind"] == "source":
+                alias, field = inl["ref"]["path"].split(".")
+                out.append(catalog[f"{aliases[alias]}.{field}"]["classification"])
+        return out
+
+    need(rev["classification"].get("reason") not in ("declared", "import"), "this example's AI use needs a document that is not declared or imported Restricted")
+    need(all(lab == "standard" for n_ in sugg["scope"]["nodeIds"] for lab in field_labels(n_)), "an accepted suggestion's nodes must refer only to Standard fields")
+    create_req = next((x for x in ex["api"] if x["method"] == "POST" and x["path"].endswith("/suggestions") and x["status"] == 201), None)
+    refused = next((x for x in ex["api"] if x["method"] == "POST" and x["path"].endswith("/suggestions") and x["status"] == 403), None)
+    need(create_req is not None and refused is not None, "API examples must show an accepted and a refused suggestion request")
+    if create_req and refused:
+        need(create_req["request"]["nodeIds"] == sugg["scope"]["nodeIds"] and create_req["request"]["baseVersion"] == sugg["baseVersion"], "the accepted request must match the suggestion")
+        need(any(lab != "standard" for n_ in refused["request"]["nodeIds"] for lab in field_labels(n_)), "the refused request must select a node that refers to a non-Standard field")
+        need(refused["response"]["code"] == "classification_blocked", "AI refusal uses classification_blocked")
 
     # api examples
     sch = SchemaSet()
@@ -399,7 +453,7 @@ def load_all():
     return {
         "catalog": json.loads((HERE / "field-catalog.v1.json").read_text(encoding="utf-8")),
         "template": load("template.json"), "working_copy": load("working-copy.json"), "revision": load("revision.json"),
-        "render_request": load("render-request.json"), "manifest": load("artifact-manifest.json"), "job": load("job.json"),
+        "render_request": load("render-request.json"), "manifest": load("artifact-manifest.json"), "job": load("job.json"), "issued_manifest": load("issued-artifact-manifest.json"), "issue_job": load("issue-job.json"),
         "bridge": load("bridge-session.json"), "bridge_fallback": load("bridge-fallback.json"), "suggestion": load("suggestion.json"), "api": load("api-examples.json"),
     }
 
@@ -419,6 +473,8 @@ def schema_checks(ex) -> list[str]:
     run("render-request.json", ex["render_request"], "render.schema.json#/$defs/renderRequest")
     run("artifact-manifest.json", ex["manifest"], "render.schema.json#/$defs/artifactManifest")
     run("job.json", ex["job"], "job.schema.json#/$defs/job")
+    run("issued-artifact-manifest.json", ex["issued_manifest"], "render.schema.json#/$defs/artifactManifest")
+    run("issue-job.json", ex["issue_job"], "job.schema.json#/$defs/job")
     run("suggestion.json", ex["suggestion"], "suggestion.schema.json#/$defs/suggestion")
     for i, m in enumerate(ex["bridge"]):
         run(f"bridge-session.json[{i}] ({m.get('type')})", m, "bridge.schema.json#/$defs/message")
@@ -501,7 +557,8 @@ def self_test() -> int:
     issue_schema = "api.schema.json#/$defs/issueResult"
     api = ex["api"]
     issuing_resp = next(a for a in api if a["status"] == 202)["response"]
-    issued_resp = next(a for a in api if a["path"].endswith("/issue") and a["status"] == 200)["response"]
+    issued_resp = next(a for a in api if a["path"].endswith("/issue") and a["status"] == 200 and a["response"].get("state") == "issued")["response"]
+    failed_resp = next(a for a in api if a["path"].endswith("/issue") and a["status"] == 200 and a["response"].get("state") == "failed")["response"]
     expect_schema_error("issuing without a job", lambda d: d.pop("jobId"), issue_schema, issuing_resp)
     expect_schema_error("issuing that already names an artifact", lambda d: d.update(artifactId=issued_resp["artifactId"]), issue_schema, issuing_resp)
     expect_schema_error("issued without an artifact", lambda d: d.pop("artifactId"), issue_schema, issued_resp)
@@ -519,8 +576,73 @@ def self_test() -> int:
     expect_semantic_error("handoffAck echoes a different code", lambda d: d["bridge_fallback"][2]["payload"].update(code="0" * 32))
     expect_semantic_error("fallback editor message with another nonce", lambda d: d["bridge_fallback"][2].update(instanceNonce="1" * 26))
     expect_semantic_error("redeem presents another nonce", lambda d: next(a for a in d["api"] if a["path"].endswith("/redeem"))["request"].update(instanceNonce="2" * 26))
-    expect_semantic_error("issued artifact equals the preview artifact", lambda d: next(a for a in d["api"] if a["path"].endswith("/issue") and a["status"] == 200)["response"].update(artifactId=d["manifest"]["artifactId"]))
+    expect_semantic_error("issued artifact equals the preview artifact", lambda d: next(a for a in d["api"] if a["path"].endswith("/issue") and a["status"] == 200 and a["response"].get("state") == "issued")["response"].update(artifactId=d["manifest"]["artifactId"]))
     expect_semantic_error("issue steps disagree on the reference", lambda d: next(a for a in d["api"] if a["status"] == 202)["response"].update(reference="EXP-000999"))
+    sref = "suggestion.schema.json#/$defs/suggestion"
+    tref = "envelope.schema.json#/$defs/template"
+    sugg = ex["suggestion"]
+    expect_schema_error("applied suggestion without its pre-image", lambda d: d.update(status="applied", appliedAt="2026-10-08T07:41:00.000Z"), sref, sugg)
+    expect_schema_error("rewrite that also carries findings", lambda d: d.update(findings=[{"text": "x"}]), sref, sugg)
+    expect_schema_error("check kind that carries a patch", lambda d: d.update(kind="check", findings=[{"text": "x"}]), sref, sugg)
+    expect_schema_error("rewrite with an empty patch", lambda d: d.update(ops=[]), sref, sugg)
+    check_ok = {**sugg, "kind": "check", "ops": [], "findings": [{"text": "The paragraph repeats the previous sentence."}]}
+    if sch.validate(check_ok, sref):
+        failures.append("a valid reporting suggestion (kind check) was rejected")
+    expect_schema_error("reviewed template with no review", lambda d: d["review"].update(status="reviewed"), tref, ex["template"])
+    expect_schema_error("template sample data holding a record", lambda d: d["sampleData"].update(employee={"recordType": "employee", "recordId": 1}), tref, ex["template"])
+    anchor = ex["manifest"]["anchors"][0]
+    expect_schema_error("render signal with 21 anchors", lambda d: d.update(status="ready", anchors=[anchor] * 21), "render.schema.json#/$defs/renderSignal", {"status": "loading"})
+    err_example = next(a for a in api if a["status"] == 409 and a["response"]["code"] == "version_conflict")["response"]
+    expect_schema_error("error response with an extra property", lambda d: d.update(stack="trace"), "api.schema.json#/$defs/errorResponse", err_example)
+    expect_schema_error("issue result with a malformed reference", lambda d: d.update(reference="exp-1"), issue_schema, issuing_resp)
+    expect_schema_error("issuing without an attempt number", lambda d: d.pop("attempt"), issue_schema, issuing_resp)
+    expect_schema_error("failed issue without a code", lambda d: d.pop("code"), issue_schema, failed_resp)
+    expect_schema_error("redeem with a malformed handoff code", lambda d: d.update(handoffCode="ABC"), "api.schema.json#/$defs/editorSessionRedeemRequest", redeem_req)
+    expect_schema_error("handoff message with an extra payload property", lambda d: d["payload"].update(extra=1), "bridge.schema.json#/$defs/message", ex["bridge_fallback"][1])
+    expect_schema_error("iframe session that carries a handoff code", lambda d: d.update(transport="iframe"), "api.schema.json#/$defs/editorSessionCreate", session_resp)
+    expect_schema_error("float in typed inputs", lambda d: d["inputValues"].update(signatory_name=1.5), rref, rev)
+    expect_schema_error("document id with a trailing newline", lambda d: d.update(documentId=d["documentId"] + "\n"), rref, rev)
+    expect_schema_error("issued manifest without what it printed", lambda d: d.pop("issued"), "render.schema.json#/$defs/artifactManifest", ex["issued_manifest"])
+    expect_schema_error("preview manifest claiming a printed reference", lambda d: d.update(issued={"reference": "EXP-000124", "issueDate": "2026-10-08"}), "render.schema.json#/$defs/artifactManifest", ex["manifest"])
+    expect_schema_error("job without a requester", lambda d: d.pop("requestedBy"), "job.schema.json#/$defs/job", ex["job"])
+    expect_schema_error("render requested by the system", lambda d: d.update(requestedBy={"actorType": "system"}), "job.schema.json#/$defs/job", ex["job"])
+    expect_schema_error("a user requester without a user id", lambda d: d["requestedBy"].pop("userId"), "job.schema.json#/$defs/job", ex["job"])
+    expect_schema_error("override without the record's own value", lambda d: d["resolved"]["values"]["input:include_salary"].update(origin="override"), rref, rev)
+    expect_schema_error("restricted label with no contributors", lambda d: d["classification"].update(contributors=[]), rref, rev)
+    expect_schema_error("legacy letter id on a template revision", lambda d: d["provenance"].update(legacyLetterId=5), rref, rev)
+    grant_replay = replay_resp
+    expect_schema_error("named grant without a recipient", lambda d: d.pop("recipient"), "api.schema.json#/$defs/recipientGrantReplay", grant_replay)
+    expect_schema_error("anonymous grant that names a recipient", lambda d: d.update(access="anonymous"), "api.schema.json#/$defs/recipientGrantReplay", grant_replay)
+    expect_schema_error("preview render request that chooses its own mark", lambda d: d["settings"].update(mark="issued"), "api.schema.json#/$defs/renderJobCreateRequest", {"settings": {"pageSize": "A4", "orientation": "portrait", "presentation": "letterhead", "digits": "latin"}})
+    expect_schema_error("create request that names a template and a language", lambda d: d.update(language="en"), "api.schema.json#/$defs/createDocumentRequest", {"templateVersionId": ex["template"]["versionId"]})
+    expect_schema_error("overrides keyed by a bare field name", lambda d: d.update(overrides={"employee.name": "x"}), "envelope.schema.json#/$defs/workingCopy", ex["working_copy"])
+    def issued_before_start(d):
+        next(a for a in d["api"] if a["path"].endswith("/issue") and a["status"] == 200 and a["response"].get("state") == "issued")["response"].update(issuedAt="2026-10-08T07:49:59.000Z")
+        d["issue_job"].update(finishedAt="2026-10-08T07:49:59.000Z")
+    expect_semantic_error("issued before the issue started (job and state agree)", issued_before_start)
+    expect_semantic_error("failed attempt that ends after the retry started", lambda d: next(a for a in d["api"] if a["path"].endswith("/issue") and a["response"].get("state") == "failed")["response"].update(failedAt="2026-10-08T07:55:00.000Z"))
+    expect_semantic_error("revoked replay answered with the wrong code", lambda d: next(a for a in d["api"] if a["method"] == "POST" and a["path"].endswith("/issue") and a["status"] == 409)["response"].update(code="version_conflict"))
+    expect_schema_error("float in a resolved value", lambda d: d["resolved"]["values"]["source:employee.name"].update(value=1.5), rref, rev)
+    expect_semantic_error("issuedAt before the issue started", lambda d: next(a for a in d["api"] if a["path"].endswith("/issue") and a["status"] == 200 and a["response"].get("state") == "issued")["response"].update(issuedAt="2026-10-08T07:49:00.000Z"))
+    expect_semantic_error("retry that does not follow a failed attempt", lambda d: next(a for a in d["api"] if a["status"] == 202)["response"].update(attempt=5))
+    expect_semantic_error("printed issue date is not the UTC start date", lambda d: d["issued_manifest"]["issued"].update(issueDate="2026-10-07"))
+    expect_semantic_error("issued manifest printed another reference", lambda d: d["issued_manifest"]["issued"].update(reference="EXP-000001"))
+    expect_semantic_error("issue job belongs to another attempt", lambda d: d["issue_job"]["input"].update(issueAttempt=1))
+    expect_semantic_error("issued job with the preview job's key", lambda d: d["issue_job"].update(canonicalKey=d["job"]["canonicalKey"]))
+    expect_semantic_error("replay that answers 201", lambda d: next(a for a in d["api"] if a.get("headers", {}).get("Idempotent-Replay") == "true").update(status=201))
+    expect_semantic_error("error status that disagrees with the table", lambda d: next(a for a in d["api"] if a["status"] == 403 and a["response"]["code"] == "classification_blocked").update(status=404))
+    expect_semantic_error("iframe message carrying a nonce", lambda d: d["bridge"][0].update(instanceNonce="3" * 26))
+    expect_semantic_error("handoff code outliving its session", lambda d: next(a for a in d["api"] if a["path"].endswith("/editor-sessions") and a["method"] == "POST" and a["status"] == 201)["response"].update(handoffExpiresAt="2026-10-08T09:00:00.000Z"))
+    expect_semantic_error("AI refusal for a node with no restricted field", lambda d: next(a for a in d["api"] if a["status"] == 403 and a["response"]["code"] == "classification_blocked")["request"].update(nodeIds=d["suggestion"]["scope"]["nodeIds"]))
+    edited_c = ex["bridge"][4]["payload"]["content"]
+    salary_para = next(b_ for b_, _ in walk_blocks(edited_c["body"]) if b_["type"] == "paragraph" and any(i_["type"] == "field" and i_["ref"].get("path") == "employee.salary" for i_ in b_["content"]))
+
+    def ai_on_restricted(d):
+        d["suggestion"]["scope"] = {"nodeIds": [salary_para["id"]]}
+        d["suggestion"]["ops"] = [{"op": "replaceInline", "nodeId": salary_para["id"], "content": copy.deepcopy(salary_para["content"])}]
+        d["suggestion"]["sourceRefs"] = [{"kind": "node", "ref": salary_para["id"]}]
+        next(a for a in d["api"] if a["method"] == "POST" and a["path"].endswith("/suggestions") and a["status"] == 201)["request"]["nodeIds"] = [salary_para["id"]]
+    expect_semantic_error("accepted AI scope that refers to a restricted field", ai_on_restricted)
     expect_semantic_error("unknown catalog field", lambda d: d["revision"]["content"]["body"][3]["content"].append({"type": "field", "ref": {"kind": "source", "path": "employee.shoe_size"}}))
 
     if failures:

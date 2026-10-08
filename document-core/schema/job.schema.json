@@ -5,26 +5,43 @@
   "$defs": {
     "job": {
       "type": "object", "additionalProperties": false,
-      "required": ["schema", "schemaVersion", "jobId", "orgId", "kind", "status", "canonicalKey", "input", "attempts", "maxAttempts", "cancelRequested", "createdAt"],
+      "required": ["schema", "schemaVersion", "jobId", "orgId", "kind", "status", "canonicalKey", "requestedBy", "input", "attempts", "maxAttempts", "cancelRequested", "createdAt"],
       "properties": {
         "schema": { "const": "rook.job" },
         "schemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
         "jobId": { "$ref": "common.schema.json#/$defs/jobId" },
         "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
         "kind": { "enum": ["render_pdf", "scan_upload", "import_extract", "import_ocr", "overlay_compose", "ai_suggest", "signing_reconcile", "purge_reconcile", "compact_previews"] },
-        "status": { "enum": ["queued", "claimed", "succeeded", "failed", "canceled", "expired"] },
+        "status": { "enum": ["queued", "claimed", "succeeded", "failed", "canceled", "expired"], "description": "expired: the job was never claimed within 1 hour of creation, or its lease lapsed on the last allowed attempt; a sweeper marks it. failed, canceled and expired are terminal." },
         "canonicalKey": {
           "$ref": "common.schema.json#/$defs/sha256",
-          "description": "Unique per organization. For render_pdf: sha256 of 'render_pdf|<revisionId>|<coreBuild.sha256>|<sha256 of canonical settings>' joined with the pipe character. A second identical request returns the existing job or artifact instead of creating another."
+          "description": "Unique per organization among jobs that are queued, claimed or succeeded; a failed, canceled or expired job never blocks a new one. For render_pdf: sha256 of 'render_pdf|<revisionId>|<coreBuild.sha256>|<sha256 of canonical settings>' joined with the pipe character (settings include mark, so a preview and an issued render never share a key). A second identical request returns the existing live or succeeded job or artifact instead of creating another."
+        },
+        "requestedBy": {
+          "type": "object", "additionalProperties": false, "required": ["actorType"],
+          "description": "Whose access the worker re-checks at claim and again before publishing. A render is always requested by a user; maintenance jobs are system jobs.",
+          "properties": {
+            "actorType": { "enum": ["user", "system"] },
+            "userId": { "type": "integer", "minimum": 1 }
+          },
+          "allOf": [{ "if": { "properties": { "actorType": { "const": "user" } } }, "then": { "required": ["userId"] }, "else": { "properties": { "userId": false } } }]
         },
         "input": {
-          "type": "object", "additionalProperties": false, "required": ["revisionId"],
-          "properties": {
-            "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
-            "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
-            "renderRequest": { "$ref": "render.schema.json#/$defs/renderRequest" }
-          },
-          "description": "References only. A job never carries document bodies, source values, tokens or URLs with credentials; the worker reads the sealed revision itself after re-authorizing."
+          "description": "References only. A job never carries document bodies, source values, tokens or URLs with credentials; the worker reads the sealed revision itself after re-authorizing. Only the input shapes of the kinds this contract owns are defined here (render_pdf, compact_previews); the owning task adds the shape of each other kind with a minor version bump (D21 scan_upload, D22 import_*, D24 overlay_compose, D26 signing_reconcile, D28 ai_suggest).",
+          "oneOf": [
+            {
+              "type": "object", "additionalProperties": false, "required": ["revisionId", "renderRequest"],
+              "properties": {
+                "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+                "renderRequest": { "$ref": "render.schema.json#/$defs/renderRequest" },
+                "issueAttempt": { "type": "integer", "minimum": 1, "description": "Set only for an issued render: the attempt number of the issue it belongs to." }
+              }
+            },
+            {
+              "type": "object", "additionalProperties": false, "required": ["documentId"],
+              "properties": { "documentId": { "$ref": "common.schema.json#/$defs/docId" } }
+            }
+          ]
         },
         "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
         "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 },
@@ -50,6 +67,8 @@
         "finishedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
       },
       "allOf": [
+        { "if": { "properties": { "kind": { "const": "render_pdf" } } }, "then": { "properties": { "requestedBy": { "properties": { "actorType": { "const": "user" } } } } } },
+        { "if": { "properties": { "kind": { "const": "compact_previews" } } }, "then": { "properties": { "requestedBy": { "properties": { "actorType": { "const": "system" } } } } } },
         { "if": { "properties": { "status": { "const": "claimed" } } }, "then": { "required": ["leaseToken", "leaseExpiresAt", "heartbeatAt"] } },
         { "if": { "properties": { "status": { "const": "succeeded" } } }, "then": { "required": ["output", "finishedAt"] } },
         { "if": { "properties": { "status": { "enum": ["failed", "canceled", "expired"] } } }, "then": { "required": ["finishedAt"] } }

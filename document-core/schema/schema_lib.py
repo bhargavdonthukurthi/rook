@@ -20,7 +20,9 @@ def canonical(value) -> str:
     """Canonical JSON used for every hash in these contracts.
 
     Matches RFC 8785 (JCS) for the data used here: object keys sorted, no whitespace, UTF-8 text, integers without
-    exponents. Contract data contains no floating point numbers in hashed objects. One known difference: JCS sorts keys by
+    exponents. Hashed objects follow the I-JSON profile (RFC 7493): the schemas allow only integers (at most 2^53-1), strings,
+    booleans and null as scalars (decimal quantities travel as strings), the API rejects duplicate keys, lone surrogates and
+    NaN/Infinity before hashing, and that is what keeps this function and a JavaScript JCS library in agreement. One known difference: JCS sorts keys by
     UTF-16 code units and Python by code points, which only differs for characters above U+FFFF; keys in these contracts
     are ASCII (the schemas restrict input, resolved-value and sample keys with propertyNames), so the two orders agree. Production implementations in Python and JavaScript must use a real JCS library.
     """
@@ -67,6 +69,8 @@ class SchemaSet:
 
     # ------------------------------------------------------------------ engine
     def _check(self, inst, schema, file, path):
+        if schema is False:
+            return [(path, "this property is not allowed here")]
         if schema is True or schema == {}:
             return []
         errors: list = []
@@ -85,7 +89,7 @@ class SchemaSet:
             errors.append((path, f"must equal {schema['const']!r}"))
 
         if isinstance(inst, str):
-            if "pattern" in schema and not re.search(schema["pattern"], inst):
+            if "pattern" in schema and not re.search(_ecma(schema["pattern"]), inst):
                 errors.append((path, f"does not match pattern {schema['pattern']}"))
             if "minLength" in schema and len(inst) < schema["minLength"]:
                 errors.append((path, f"shorter than {schema['minLength']}"))
@@ -149,6 +153,14 @@ class SchemaSet:
             elif "else" in schema:
                 errors += self._check(inst, schema["else"], file, path)
         return errors
+
+
+def _ecma(pattern: str) -> str:
+    """JSON Schema patterns are ECMA-262, where a trailing `$` matches only at the very end of the string. Python's `$` also matches
+    before a final newline, so the engine uses `\\Z` instead; otherwise `doc_...\\n` would pass here and fail in a JavaScript validator."""
+    if pattern.endswith("$") and not pattern.endswith("\\$"):
+        return pattern[:-1] + "\\Z"
+    return pattern
 
 
 def _is_type(inst, t) -> bool:
