@@ -461,14 +461,14 @@ async def employees(org_id: int, request: Request, user: dict[str, Any] = Depend
 @app.post("/api/v1/organizations/{org_id}/employees", tags=["employees"])
 async def create_employee(org_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
     db = db_for(request)
-    return await domain.save_employee(db, org_id, payload)
+    return await domain.save_employee(db, org_id, payload, user_id=user.get("id"))
 
 
 @app.put("/api/v1/organizations/{org_id}/employees/{employee_id}", tags=["employees"])
 async def update_employee(org_id: int, employee_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
     db = db_for(request)
     await domain.verify_child(db, org_id, "employees", employee_id)
-    return await domain.save_employee(db, org_id, payload, employee_id)
+    return await domain.save_employee(db, org_id, payload, employee_id, user_id=user.get("id"))
 
 
 @app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/pii", tags=["employees"])

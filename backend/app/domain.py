@@ -682,7 +682,8 @@ async def save_employee(
         date_of_birth, payload.nationality.strip(), national_id, passport_number, payload.passport_expiry,
         json.dumps(payload.meta_json), pii_enc,
         payload.worker_type, emp_code, payload.employment_type, payload.manager_id,
-        payload.work_location.strip(), payload.address.strip()
+        payload.work_location.strip(), payload.address.strip(),
+        payload.contractor_type.strip(), payload.termination_reason.strip()
     ]
 
     uow = UnitOfWork(db, org_id)
@@ -695,8 +696,8 @@ async def save_employee(
             date_of_birth, nationality, national_id, passport_number, passport_expiry,
             meta_json, pii_enc,
             worker_type, employee_code, employment_type, manager_id,
-            work_location, address, created_by_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            work_location, address, contractor_type, termination_reason, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         [org_id, *values, user_id])
         uow.event("employee.created", entity_type="employees", entity_id=Latest("employees"))
 
@@ -717,7 +718,7 @@ async def save_employee(
             date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?,
             meta_json=?, pii_enc=?,
             worker_type=?, employee_code=?, employment_type=?, manager_id=?,
-            work_location=?, address=?, updated_by_user_id=?,
+            work_location=?, address=?, contractor_type=?, termination_reason=?, updated_by_user_id=?,
             updated_at=datetime('now')
             WHERE org_id = ? AND id = ?''', [*values, user_id, org_id, employee_id])
         uow.event("employee.updated", entity_type="employees", entity_id=employee_id)

@@ -1602,7 +1602,7 @@ class Organization {
     this.quoteNumberPrefix = 'Q-', this.invoiceNumberPrefix = 'INV-',
     this.defaultPaymentTerms = '', this.nextQuoteNumber = 1, this.nextInvoiceNumber = 1,
     this.defaultDueDays = 15, this.fiscalYearStartMonth = 1,
-    this.businessType = 'general',
+    this.businessType = 'custom',
     this.metaJson = const {},
   });
 
@@ -1637,7 +1637,7 @@ class Organization {
         nextInvoiceNumber: parseIntOrNull(r['next_invoice_number']) ?? 1,
         defaultDueDays: parseIntOrNull(r['default_due_days']) ?? 15,
         fiscalYearStartMonth: parseIntOrNull(r['fiscal_year_start_month']) ?? 1,
-        businessType: (r['business_type'] ?? 'general') as String,
+        businessType: (r['business_type'] ?? 'custom') as String,
         metaJson: r['meta_json'] is String
             ? (jsonDecode(r['meta_json']) as Map<String, dynamic>? ?? const {})
             : (r['meta_json'] is Map

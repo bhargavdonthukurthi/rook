@@ -258,3 +258,41 @@ async def test_timesheets_summary_analytics(world):
     mem_s = (await world.request("GET", f"/api/v1/organizations/{world.a.org_id}/timesheets/summary", world.a.member_id)).json()
     assert mem_s["cost_amount"] is None
     assert mem_s["cost_amount_minor"] is None
+
+
+@pytest.mark.asyncio
+async def test_edit_timesheet_hours_with_id_payload(world):
+    """Editing hours for an existing timesheet (which sends the existing id) succeeds."""
+    post_res = await world.request("POST", f"/api/v1/organizations/{world.a.org_id}/timesheets", world.a.member_id, json={
+        "employee_id": world.a.employee_id,
+        "work_date": "2026-03-01",
+        "total_hours": 8.0,
+        "regular_hours": 8.0,
+        "is_billable": True,
+        "billing_category": "standard",
+        "notes": "Initial day hours",
+    })
+    assert post_res.status_code == 200, post_res.text
+    ts_id = post_res.json()["id"]
+
+    # PUT request with id in payload (as sent by Flutter frontend)
+    put_res = await world.request("PUT", f"/api/v1/organizations/{world.a.org_id}/timesheets/{ts_id}", world.a.member_id, json={
+        "id": ts_id,
+        "employee_id": world.a.employee_id,
+        "work_date": "2026-03-01",
+        "total_hours": 9.5,
+        "regular_hours": 8.0,
+        "overtime_hours": 1.5,
+        "is_billable": True,
+        "billing_category": "standard",
+        "notes": "Updated day hours",
+        "location": "Site A",
+        "meta_json": {},
+    })
+    assert put_res.status_code == 200, put_res.text
+    updated = put_res.json()
+    assert updated["id"] == ts_id
+    assert updated["total_hours"] == 9.5
+    assert updated["regular_hours"] == 8.0
+    assert updated["overtime_hours"] == 1.5
+    assert updated["notes"] == "Updated day hours"

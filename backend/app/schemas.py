@@ -52,6 +52,14 @@ class OrganizationPayload(MetaJsonMixin):
     name: str = Field(min_length=1, max_length=255)
     business_type: BusinessType = "custom"
     enabled_modules: list[str] | None = None
+
+    @field_validator("business_type", mode="before")
+    @classmethod
+    def _normalize_business_type(cls, value: Any) -> Any:
+        if isinstance(value, str) and value.lower() in ("general", "none", ""):
+            return "custom"
+        return value
+
     tagline: str = ""
     industry: str = ""
     address: str = ""
@@ -88,7 +96,7 @@ class TaxRatePayload(APIModel):
     is_default: bool = False
 
 
-WorkerType = Literal["employee", "subcontractor"]
+WorkerType = Literal["employee", "contractor", "subcontractor"]
 EmploymentType = Literal["FULL_TIME", "PART_TIME", "CONTRACT", "TEMPORARY", "HOURLY"]
 PayType = Literal[
     "monthly_salary", "monthly_with_lop", "hourly", "daily", "shift",
@@ -192,12 +200,32 @@ class EmployeePayload(MetaJsonMixin):
     date_of_birth: str | None = None
     passport_expiry: str | None = None
     worker_type: WorkerType = "employee"
+    contractor_type: str = ""
     employee_code: str = ""
     employment_type: EmploymentType = "FULL_TIME"
     manager_id: int | None = None
     work_location: str = ""
     address: str = ""
+    termination_reason: str = ""
     compensation: CompensationPayload | None = None
+
+    @field_validator("employment_type", mode="before")
+    @classmethod
+    def _normalize_employment_type(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            norm = value.upper().replace("-", "_")
+            if norm in ("FULL_TIME", "PART_TIME", "CONTRACT", "TEMPORARY", "HOURLY"):
+                return norm
+        return value
+
+    @field_validator("worker_type", mode="before")
+    @classmethod
+    def _normalize_worker_type(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            norm = value.lower()
+            if norm in ("employee", "contractor", "subcontractor"):
+                return norm
+        return value
 
     @model_validator(mode="after")
     def compute_full_name(self) -> EmployeePayload:
@@ -242,12 +270,22 @@ class EmployeeAssignmentPayload(MetaJsonMixin):
     effective_to: str | None = None
     notes: str = ""
 
+    @field_validator("employment_type", mode="before")
+    @classmethod
+    def _normalize_assignment_employment_type(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            norm = value.upper().replace("-", "_")
+            if norm in ("FULL_TIME", "PART_TIME", "CONTRACT", "TEMPORARY", "HOURLY"):
+                return norm
+        return value
+
 
 TimesheetStatus = Literal["DRAFT", "SUBMITTED", "APPROVED", "RETURNED", "REJECTED", "LOCKED"]
 TimesheetBillingCategory = Literal["standard", "overtime", "travel", "on_call", "milestone"]
 
 
 class TimesheetPayload(MetaJsonMixin):
+    id: int | None = None
     employee_id: int
     project_id: int | None = None
     contract_id: int | None = None
@@ -265,8 +303,19 @@ class TimesheetPayload(MetaJsonMixin):
     billing_overtime_rate_minor: int | None = Field(default=None, ge=0)
     cost_rate_minor: int | None = Field(default=None, ge=0)
     cost_overtime_rate_minor: int | None = Field(default=None, ge=0)
+    cost_pay_type: str | None = None
     notes: str = ""
     location: str = ""
+    status: str | None = None
+
+    @field_validator("work_date", mode="before")
+    @classmethod
+    def _normalize_work_date(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+            if len(value) >= 10:
+                return value[:10]
+        return value
 
 
 class TimesheetStatusPayload(APIModel):

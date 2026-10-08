@@ -907,5 +907,18 @@ async def migrate(db: TursoPipelineClient) -> None:
         await db.execute("CREATE INDEX IF NOT EXISTS idx_employee_leaves_status ON employee_leaves(org_id, status)")
 
         await db.execute("INSERT INTO schema_migrations (version) VALUES (24)")
+    if 25 not in versions:
+        # Guarantee stamp_url and signature_url exist on orgs table
+        for statement in (
+            "ALTER TABLE orgs ADD COLUMN stamp_url TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN signature_url TEXT NOT NULL DEFAULT ''",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (25)")
+
 
 

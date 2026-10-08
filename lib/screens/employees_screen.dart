@@ -4094,6 +4094,9 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
             _e.workLocation = _workLocation.text.trim();
             _e.address = _address.text.trim();
             _e.leavingDate = _leavingDate;
+            if (!_e.piiHidden) {
+              _e.salary = double.tryParse(_salary.text.trim()) ?? 0;
+            }
             _e.metaJson = {
               ..._e.metaJson,
               'first_name': first,
