@@ -458,6 +458,8 @@ def self_test() -> int:
     expect_semantic_error("insert after a node outside scope", lambda d: d["suggestion"]["ops"].append({**insert_ok, "afterNodeId": "n_0000000000"}))
     expect_semantic_error("insert reuses an existing node id", lambda d: d["suggestion"]["ops"].append({**insert_ok, "block": {**insert_ok["block"], "id": d["suggestion"]["ops"][0]["nodeId"]}}))
     expect_schema_error("insert introduces a field", lambda d: d["ops"].append({**insert_ok, "block": {**insert_ok["block"], "content": [{"type": "field", "ref": {"kind": "input", "id": "signatory_name"}}]}}), "suggestion.schema.json#/$defs/suggestion", ex["suggestion"])
+    expect_schema_error("non-ASCII input key", lambda d: d["inputValues"].update({"اسم": "x"}), rref, rev)
+    expect_schema_error("resolved key outside the allowed forms", lambda d: d["resolved"]["values"].update({"employee.name": {"value": "x", "origin": "input"}}), rref, rev)
     expect_schema_error("oversized typed input", lambda d: d["inputValues"].update(signatory_name="x" * 20001), rref, rev)
     expect_semantic_error("unknown catalog field", lambda d: d["revision"]["content"]["body"][3]["content"].append({"type": "field", "ref": {"kind": "source", "path": "employee.shoe_size"}}))
 

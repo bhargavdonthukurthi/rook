@@ -3,7 +3,7 @@
 The validator implements only the subset of JSON Schema (2020-12) that these schemas use, so it needs no third-party
 package: $ref (to a file in this folder or a local pointer), type, enum, const, pattern, minLength, maxLength, minimum,
 maximum, exclusiveMinimum, items, minItems, maxItems, uniqueItems, properties, required, additionalProperties,
-maxProperties, allOf, anyOf, oneOf, if/then. Keywords it does not know are ignored, so a schema must not rely on any other
+maxProperties, propertyNames, allOf, anyOf, oneOf, if/then. Keywords it does not know are ignored, so a schema must not rely on any other
 keyword for correctness. `python validate_examples.py --self-test` proves it rejects bad data.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ def canonical(value) -> str:
     Matches RFC 8785 (JCS) for the data used here: object keys sorted, no whitespace, UTF-8 text, integers without
     exponents. Contract data contains no floating point numbers in hashed objects. One known difference: JCS sorts keys by
     UTF-16 code units and Python by code points, which only differs for characters above U+FFFF; keys in these contracts
-    are ASCII, so the two orders agree. Production implementations in Python and JavaScript must use a real JCS library.
+    are ASCII (the schemas restrict input, resolved-value and sample keys with propertyNames), so the two orders agree. Production implementations in Python and JavaScript must use a real JCS library.
     """
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -115,6 +115,9 @@ class SchemaSet:
                     errors.append((path, f"missing required property '{key}'"))
             if "maxProperties" in schema and len(inst) > schema["maxProperties"]:
                 errors.append((path, f"more than {schema['maxProperties']} properties"))
+            if "propertyNames" in schema:
+                for key in inst:
+                    errors += [(f"{path}/{key}", f"key: {m}") for _, m in self._check(key, schema["propertyNames"], file, path)]
             addl = schema.get("additionalProperties", True)
             for key, value in inst.items():
                 if key in props:

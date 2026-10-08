@@ -4,7 +4,7 @@ Contract version: 1.0 (draft for independent review). Planning date: 2026-10-08.
 Status: proposed; not implemented runtime behavior. Authority: root ARCHITECTURE.md, then D01 `contracts/domain.md` (v1.1), then this file.
 Machine-readable parts live in `document-core/schema/` (JSON Schema files, a field catalog, one mixed English/Arabic example set and a validator). Where this prose and a schema disagree, the schema wins and this file is wrong; report it.
 
-**What is verified and what is not.** Every schema validates and the example set passes the cross-file rules in `validate_examples.py` (identity, hashes, classification, required access, anchors, bridge flow, job key, suggestion scope); `--self-test` proves the validator rejects 35 kinds of broken data. Nothing was rendered: no PDF, browser, editor, signing provider or AI model was run, so the render, bridge, job and provider sections are design, not evidence. D04, D10 and D13 produce the runtime evidence.
+**What is verified and what is not.** Every schema validates and the example set passes the cross-file rules in `validate_examples.py` (identity, hashes, classification, required access, anchors, bridge flow, job key, suggestion scope); `--self-test` proves the validator rejects 37 kinds of broken data. Nothing was rendered: no PDF, browser, editor, signing provider or AI model was run, so the render, bridge, job and provider sections are design, not evidence. D04, D10 and D13 produce the runtime evidence.
 
 ## 1. Conventions every route and message follows
 
@@ -252,7 +252,7 @@ D01 reserved the `doceng_` tables. D02 adds two: `doceng_org_settings` (the `org
 
 | Packet requirement | Status |
 |---|---|
-| Versioned schemas and examples | Done: nine schema files, catalog, one example set; all validate; 35 negative cases rejected; 10 schema mutations caught |
+| Versioned schemas and examples | Done: nine schema files, catalog, one example set; all validate; 37 negative cases rejected; 10 schema mutations caught |
 | API examples | Done for 12 representative calls (validated against the shapes above); request bodies for deliveries, signing and import are left to D19, D26 and D22 |
 | Editor protocol | Defined and validated on a 12-message session; not exercised in a browser |
 | Dependency and license ledger | Done as an unresolved-risk ledger; several licences need human or counsel confirmation |

@@ -22,6 +22,7 @@
     "inputValues": {
       "type": "object",
       "description": "What the author typed or picked, keyed by input id. A record input holds {type, id}. A collection holds an array of row objects keyed by column id. Overrides of a source value are kept separately in overrides.",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/inputKey" },
       "additionalProperties": { "$ref": "#/$defs/inputValue" },
       "maxProperties": 60
     },
@@ -34,7 +35,7 @@
         },
         {
           "type": "array", "maxItems": 200,
-          "items": { "type": "object", "maxProperties": 8, "additionalProperties": { "$ref": "common.schema.json#/$defs/boundedScalar" } }
+          "items": { "type": "object", "maxProperties": 8, "propertyNames": { "$ref": "common.schema.json#/$defs/inputKey" }, "additionalProperties": { "$ref": "common.schema.json#/$defs/boundedScalar" } }
         }
       ]
     },
@@ -180,6 +181,7 @@
             "resolvedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
             "values": {
               "type": "object", "maxProperties": 400,
+              "propertyNames": { "pattern": "^(source:[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*|input:[a-z][a-z0-9_]{0,47}|system:(today|reference))$" },
               "description": "Keyed by 'source:<alias.field>', 'input:<id>' or 'system:<id>'. Only values reachable through branches that are visible at checkpoint time are resolved; a field that appears only in a hidden branch is not read.",
               "additionalProperties": { "$ref": "#/$defs/resolvedValue" }
             }
@@ -243,6 +245,7 @@
         "sampleData": { "$ref": "#/$defs/inputValues", "description": "Synthetic values for non-record inputs, used for template preview. Never real records." },
         "sampleSource": {
           "type": "object", "maxProperties": 200,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
           "additionalProperties": { "$ref": "common.schema.json#/$defs/scalar" },
           "description": "Synthetic values keyed by 'alias.field' for template preview, so authoring never reads real employee or client data."
         },
