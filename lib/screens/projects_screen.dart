@@ -5,9 +5,11 @@ import '../models/models.dart';
 import '../services/database.dart';
 import '../services/formatters.dart';
 import '../services/session.dart';
+import '../main.dart' show auth;
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/mobile/entity_list_tile.dart';
 import '../widgets/mobile/app_card.dart';
 import '../widgets/mobile/status_chip.dart';
 import 'invoice_form_screen.dart';
@@ -240,30 +242,33 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   onDelete: _deleteProject,
                 )
               else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 440,
-                    crossAxisSpacing: 18,
-                    mainAxisSpacing: 18,
-                    mainAxisExtent: 230,
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    border: Border.all(color: AppTheme.border),
+                    boxShadow: AppShadows.subtle(themeNotifier.isDark),
                   ),
-                  itemCount: list.length,
-                  itemBuilder: (context, i) {
-                    final p = list[i];
-                    return _ProjectCard(
-                      project: p,
-                      clientName: _getClientName(p.clientId),
-                      currencySymbol: _currency,
-                      onTap: () {
-                        setState(() {
-                          _activeProject = p;
-                        });
-                      },
-                      onDelete: () => _deleteProject(p),
-                    );
-                  },
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: list.length,
+                    separatorBuilder: (_, __) => entityListDivider(),
+                    itemBuilder: (context, i) {
+                      final p = list[i];
+                      return _ProjectListRow(
+                        project: p,
+                        clientName: _getClientName(p.clientId),
+                        currencySymbol: _currency,
+                        onTap: () {
+                          setState(() {
+                            _activeProject = p;
+                          });
+                        },
+                        onDelete: () => _deleteProject(p),
+                      );
+                    },
+                  ),
                 ),
             ],
           );
@@ -3531,3 +3536,221 @@ class _PortfolioProfitabilitySectionState extends State<_PortfolioProfitabilityS
   }
 }
 
+
+class _ProjectListRow extends StatefulWidget {
+  final Project project;
+  final String clientName;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+  final String currencySymbol;
+
+  const _ProjectListRow({
+    required this.project,
+    required this.clientName,
+    required this.onTap,
+    required this.onDelete,
+    required this.currencySymbol,
+  });
+
+  @override
+  State<_ProjectListRow> createState() => _ProjectListRowState();
+}
+
+class _ProjectListRowState extends State<_ProjectListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.project;
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 0);
+    final dateFmt = DateFormat('MMM d, yyyy');
+
+    final isCompleted = p.status.toLowerCase() == 'completed';
+    final isPaused = p.status.toLowerCase() == 'paused';
+    final statusColor = isCompleted
+        ? const Color(0xFF2563EB)
+        : isPaused
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+    final statusBg = isCompleted
+        ? const Color(0xFFEFF6FF)
+        : isPaused
+            ? const Color(0xFFFEF3C7)
+            : const Color(0xFFDCFCE7);
+
+    String? deadlineText;
+    Color? deadlineColor;
+    if (p.endDate != null) {
+      final days = p.endDate!.difference(DateTime.now()).inDays;
+      if (isCompleted) {
+        deadlineText = 'Ended ${dateFmt.format(p.endDate!)}';
+      } else if (days < 0) {
+        deadlineText = 'Overdue by ${-days}d';
+        deadlineColor = Colors.red.shade700;
+      } else if (days == 0) {
+        deadlineText = 'Due Today';
+        deadlineColor = Colors.orange.shade800;
+      } else if (days <= 14) {
+        deadlineText = 'Due in ${days}d';
+        deadlineColor = Colors.amber.shade900;
+      } else {
+        deadlineText = 'Target: ${dateFmt.format(p.endDate!)}';
+      }
+    }
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Container(
+          color: _hovered ? AppTheme.hover : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.lg),
+          child: Row(
+            children: [
+              // Avatar & Name
+              Expanded(
+                flex: 3,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        p.name.isNotEmpty ? p.name.substring(0, 1).toUpperCase() : 'P',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            p.name,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.clientName,
+                            style: TextStyle(color: AppTheme.muted, fontSize: 12.5),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Contract Value
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'CONTRACT VALUE',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.muted, letterSpacing: 0.5),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      numFmt.format(p.contractValue),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Deadline
+              Expanded(
+                flex: 2,
+                child: deadlineText != null
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.calendar_today_outlined, size: 12, color: deadlineColor ?? AppTheme.muted),
+                              const SizedBox(width: 4),
+                              Text(
+                                deadlineText,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: deadlineColor ?? AppTheme.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              const SizedBox(width: 16),
+              // Status
+              Expanded(
+                flex: 1,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: statusBg,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      p.status.toUpperCase(),
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
+                    ),
+                  ),
+                ),
+              ),
+              // Actions
+              SizedBox(
+                width: 50,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: PopupMenuButton<String>(
+                    icon: Icon(Icons.more_vert, size: 20, color: AppTheme.muted),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    tooltip: 'Actions',
+                    itemBuilder: (ctx) => [
+                      if (auth.isAdmin)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                              SizedBox(width: 8),
+                              Text('Delete Project', style: TextStyle(fontSize: 12.5, color: Colors.red)),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onSelected: (action) {
+                      if (action == 'delete') widget.onDelete();
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
