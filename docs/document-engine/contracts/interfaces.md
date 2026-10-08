@@ -96,7 +96,7 @@ A `section` prints its body only when its `condition` is true. Conditions are a 
 3. Evaluate conditions; read source values only for fields in visible branches.
 4. Record the result in `resolved.values` (keyed `source:alias.field`, `input:id`, `system:id`) with `origin` (`input`, `record`, `override`, `default`, `system`, `missing`), the record's `recordUpdatedAt` for explicit refresh, and `sourceValue` when overridden. `system:reference` is never part of the snapshot: the reference does not exist until issue, so the issued render supplies it (`settings.mark = issued`) and a preview prints "Preview / not issued" instead.
 
-The classification and `requiredAccess` come from step 1 (all branches), not step 3, so a hidden salary line still makes the document Restricted. Authors who want a Standard certificate and a Restricted one should publish two templates; D14/D17 own that guidance.
+The classification and `requiredAccess` come from step 1 (all branches), not step 3, and the author's `declaredClassification` (raise only; default standard) is one more contributor, so a hidden salary line still makes the document Restricted. Authors who want a Standard certificate and a Restricted one should publish two templates; D14/D17 own that guidance.
 
 ### 3.5 Limits (enforced by document-core and the API)
 
@@ -127,6 +127,7 @@ All paths are under `/api/v1/organizations/{org_id}/doc-engine` (tag `doc-engine
 | `GET/PUT /documents/{doc}/working-copy` | read/edit | `expectedVersion`; 409 `version_conflict` |
 | `POST /documents/{doc}/resolve` | edit | Resolve inputs; returns values and missing-value errors; writes nothing |
 | `POST /documents/{doc}/refresh-sources` | edit | Comparison only |
+| `POST /documents/{doc}/classification-reviews` | manage | Lower the declared label (`classificationReviewRequest`); 422 `classification_lowering_denied` while any branch still needs a higher label; writes a new working copy version, never touches existing artifacts |
 | `POST /documents/{doc}/revisions` | edit, idempotent | Checkpoint; `purpose` `preview` or `submit`; seals a revision |
 | `GET /documents/{doc}/revisions[/{rev}]` | read | Revision includes required-access evaluation result for the caller |
 | `POST /documents/{doc}/revisions/{rev}/approvals` | edit, idempotent | Submit; one pending request per revision |
@@ -184,7 +185,7 @@ Public recipient pages live outside the organization path (`/api/v1/share/{token
 
 ## 9. Jobs (`job.schema.json`)
 
-States `queued`, `claimed`, `succeeded`, `failed`, `canceled`, `expired`. Kinds: `render_pdf`, `scan_upload`, `import_extract`, `import_ocr`, `overlay_compose`, `ai_suggest`, `signing_reconcile`, `purge_reconcile`. A job holds references only (revision, artifact, render request); never document bodies, values, tokens or credentialed URLs. `canonicalKey` is unique per organization; for rendering it is `sha256("render_pdf|<revisionId>|<coreBuild.sha256>|<sha256 of canonical settings>")`, so an identical request returns the existing job or artifact.
+States `queued`, `claimed`, `succeeded`, `failed`, `canceled`, `expired`. Kinds: `render_pdf`, `scan_upload`, `import_extract`, `import_ocr`, `overlay_compose`, `ai_suggest`, `signing_reconcile`, `purge_reconcile`, `compact_previews`. A job holds references only (revision, artifact, render request); never document bodies, values, tokens or credentialed URLs. `canonicalKey` is unique per organization; for rendering it is `sha256("render_pdf|<revisionId>|<coreBuild.sha256>|<sha256 of canonical settings>")`, so an identical request returns the existing job or artifact.
 
 Claim: one conditional update (queued with attempts below max, or claimed with an expired lease) sets a new `leaseToken` and 120-second `leaseExpiresAt`. The worker heartbeats every 30 seconds. Publish: a conditional update that still matches the `leaseToken`; a stale worker changes nothing, and a second publish of the same job inserts nothing (artifact insert is keyed by job id). Execution is at-least-once, publication idempotent. Retries back off from 5 seconds doubling to 5 minutes, at most 3 attempts for rendering and 2 for import. Cancellation is cooperative (`cancelRequested`). The worker re-authorizes at claim and again before publishing; if access was revoked the job fails with `access_revoked` and publishes nothing (D01 P11). Limits: normal render 120 seconds, import or OCR 5 minutes, files 20 MB and 100 pages, 2 GB processing memory per slot (a budget to verify on the deployment hardware, not a measured result). Initial concurrency is 2 slots; contention on the single-writer database is a D09 load-test item.
 
@@ -252,7 +253,7 @@ D01 reserved the `doceng_` tables. D02 adds two: `doceng_org_settings` (the `org
 | Packet requirement | Status |
 |---|---|
 | Versioned schemas and examples | Done: nine schema files, catalog, one example set; all validate; 35 negative cases rejected; 10 schema mutations caught |
-| API examples | Done for 11 representative calls (validated against the shapes above); request bodies for deliveries, signing and import are left to D19, D26 and D22 |
+| API examples | Done for 12 representative calls (validated against the shapes above); request bodies for deliveries, signing and import are left to D19, D26 and D22 |
 | Editor protocol | Defined and validated on a 12-message session; not exercised in a browser |
 | Dependency and license ledger | Done as an unresolved-risk ledger; several licences need human or counsel confirmation |
 | Processor checklist | Done as a per-processor checklist; production values are prerequisites, not claimed |

@@ -44,7 +44,17 @@
         "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
         "expectedVersion": { "type": "integer", "minimum": 1 },
         "content": { "$ref": "document-content.schema.json" },
-        "inputValues": { "$ref": "envelope.schema.json#/$defs/inputValues" }
+        "inputValues": { "$ref": "envelope.schema.json#/$defs/inputValues" },
+        "declaredClassification": { "$ref": "common.schema.json#/$defs/classification" }
+      }
+    },
+    "classificationReviewRequest": {
+      "type": "object", "additionalProperties": false, "required": ["expectedVersion", "targetLabel", "reason"],
+      "description": "Owner/admin only. Succeeds only when nothing in the document, in any branch, still requires a higher label than targetLabel; otherwise 422 classification_lowering_denied. Success writes a new working copy version; the next checkpoint creates a revision with the lower label. Existing artifacts keep their label (D01 P23).",
+      "properties": {
+        "expectedVersion": { "type": "integer", "minimum": 1 },
+        "targetLabel": { "$ref": "common.schema.json#/$defs/classification" },
+        "reason": { "type": "string", "minLength": 10, "maxLength": 500 }
       }
     },
     "checkpointRequest": {

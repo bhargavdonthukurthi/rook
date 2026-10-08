@@ -233,7 +233,9 @@ def semantic_checks(ex) -> list[str]:
             entry = catalog.get(f"{aliases.get(alias, '?')}.{field}")
             if entry is not None:  # an unknown field was already reported above
                 contributed[entry["id"]] = entry["classification"]
-    label = max(["standard", *contributed.values(), *[i.get("classification", "standard") for i in content["inputs"]]], key=RANK.get)
+    declared = [c["label"] for c in rev["classification"]["contributors"] if c["source"] in ("author", "import")]
+    label = max(["standard", *contributed.values(), *declared, *[i.get("classification", "standard") for i in content["inputs"]]], key=RANK.get)
+    need(RANK[wc.get("declaredClassification", "standard")] <= RANK[label], "the declared classification must be reflected in the label")
     need(rev["classification"]["label"] == label, f"classification label should be {label}")
     listed = {c["ref"] for c in rev["classification"]["contributors"] if c["source"] == "field"}
     for fid, cls in contributed.items():

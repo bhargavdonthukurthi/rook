@@ -15,7 +15,8 @@
         "version": { "type": "integer", "minimum": 1, "description": "Optimistic token. Every save sends expectedVersion and gets version + 1 back, or a version_conflict." },
         "updatedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
         "content": { "$ref": "document-content.schema.json" },
-        "inputValues": { "$ref": "#/$defs/inputValues" }
+        "inputValues": { "$ref": "#/$defs/inputValues" },
+        "declaredClassification": { "$ref": "common.schema.json#/$defs/classification", "description": "The author's own label. It can raise the effective label, never lower it (D01 section 5). Lowering goes through a classification review. Absent means standard." }
       }
     },
     "inputValues": {

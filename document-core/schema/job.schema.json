@@ -11,7 +11,7 @@
         "schemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
         "jobId": { "$ref": "common.schema.json#/$defs/jobId" },
         "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
-        "kind": { "enum": ["render_pdf", "scan_upload", "import_extract", "import_ocr", "overlay_compose", "ai_suggest", "signing_reconcile", "purge_reconcile"] },
+        "kind": { "enum": ["render_pdf", "scan_upload", "import_extract", "import_ocr", "overlay_compose", "ai_suggest", "signing_reconcile", "purge_reconcile", "compact_previews"] },
         "status": { "enum": ["queued", "claimed", "succeeded", "failed", "canceled", "expired"] },
         "canonicalKey": {
           "$ref": "common.schema.json#/$defs/sha256",

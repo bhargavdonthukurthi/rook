@@ -1864,6 +1864,24 @@
     }
   },
   {
+    "name": "Lowering the label is refused while a Restricted field remains",
+    "method": "POST",
+    "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/classification-reviews",
+    "status": 422,
+    "requestRef": "api.schema.json#/$defs/classificationReviewRequest",
+    "request": {
+      "expectedVersion": 8,
+      "targetLabel": "standard",
+      "reason": "Salary line no longer needed."
+    },
+    "responseRef": "api.schema.json#/$defs/errorResponse",
+    "response": {
+      "detail": "The document still contains fields that require a higher classification.",
+      "code": "classification_lowering_denied",
+      "requestId": "req_yj2ep5j69kp2fkdbcf1a6fy3km"
+    }
+  },
+  {
     "name": "Issue an approved revision",
     "method": "POST",
     "path": "/api/v1/organizations/7/doc-engine/documents/doc_s7sfhgx1q585jn3d64e2hgyhkp/revisions/rev_2s08akj47kpv91bsb9tayc1m8s/issue",
