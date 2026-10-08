@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import pytest
-from app import domain
-from app.schemas import EmployeeDocumentPayload, EmployeePayload, EmployeeTerminatePayload
 
 
 @pytest.mark.asyncio

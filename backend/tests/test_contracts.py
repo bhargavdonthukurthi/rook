@@ -1,9 +1,9 @@
 import pytest
 from app import domain
 from app.schemas import (
-    ChangeOrderPayload, ChangeOrderStatusPayload, ClientPayload, ContractItemPayload,
+    ChangeOrderPayload, ContractItemPayload,
     ContractPayload, EmployeePayload, GenerateContractInvoicePayload, MilestonePayload,
-    ProjectPayload, TimesheetPayload, TimesheetStatusPayload,
+    TimesheetPayload,
 )
 
 

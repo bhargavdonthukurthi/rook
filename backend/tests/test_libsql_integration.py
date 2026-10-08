@@ -7,7 +7,6 @@ Skipped unless ROOK_TEST_LIBSQL_URL points at a throwaway local server (see test
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 
 import pytest

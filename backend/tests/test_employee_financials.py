@@ -8,7 +8,6 @@ from app.schemas import (
     EmployeePayload,
     LoanPayload,
     LoanRepayPayload,
-    ProjectPayload,
     ReimbursementPayPayload,
     ReimbursementPayload,
 )
