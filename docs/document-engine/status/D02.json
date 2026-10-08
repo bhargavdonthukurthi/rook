@@ -6,15 +6,21 @@
   "dependencies": [
     "D01"
   ],
-  "status": "in_progress",
+  "status": "review",
   "owner": "Claude (Claude Code) \u2014 user-assigned D02 developer",
   "branch": "claude/doc-D02-contracts",
   "worktree": "C:/Users/bdonthukurthi/Documents/Git/rook-d02-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": "2026-10-08T07:59:25.776154+00:00",
+  "updated_at": "2026-10-08T08:19:58.196634+00:00",
   "evidence": [
-    "Human assigned D02 in this chat; D01 done and integrated at 242b143; board reported D02 READY and unclaimed. Claim-only checkpoint: no contract content written yet."
+    "Human assigned D02 in this chat; D01 done and integrated at 242b143; claim checkpoint 81807b2.",
+    "Implementation commit ca2745c: contracts/interfaces.md, dependency-license-ledger.md, processor-checklist.md and document-core/schema/ (9 JSON Schemas, 46-field catalog, mixed English/Arabic example set, stdlib validator).",
+    "python document-core/schema/validate_examples.py: 10 example files valid, 12 bridge messages, 11 API samples, cross-file rules hold; also passes on a clean git-archive export of ca2745c.",
+    "python document-core/schema/validate_examples.py --self-test: 31 broken-data variants all rejected; 10 deliberate schema weakenings all caught.",
+    "python3 docs/document-engine/test_board.py: 4 passed.",
+    "No runtime, migration, backend or Flutter change. Nothing rendered or run in a browser/provider/model; example PDF digest and asset bytes are placeholders.",
+    "Open decision requests DR-1..DR-9 in interfaces.md section 15; DR-7 (signing provider licensing) blocks D26; orgs.public_id (DR-3) needed before D07. PR not opened; coordinator to push and integrate."
   ],
   "reservations": [
     "docs/document-engine/contracts/interfaces.md",
