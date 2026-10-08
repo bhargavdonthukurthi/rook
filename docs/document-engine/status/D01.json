@@ -16,12 +16,14 @@
     "python3 docs/document-engine/test_board.py: 4 passed.",
     "git diff --check: passed.",
     "No runtime or migration changes; P01-P24 downstream acceptance specified.",
-    "Implementation commit 672ffa5; PR #42 awaits independent review."
+    "Implementation commit 672ffa5; PR #42 awaits independent review.",
+    "Amendment A1 (contract v1.1) drafted after independent review; applied on branch claude/doc-D01-amendment-a1, awaiting coordinator integration. Status unchanged."
   ],
   "reservations": [
     "docs/document-engine/contracts/domain.md",
     "docs/document-engine/adr/001-general-document-domain.md",
-    "docs/document-engine/tasks/D01.md"
+    "docs/document-engine/tasks/D01.md",
+    "ARCHITECTURE.md"
   ],
   "integrated_commit": null
 }

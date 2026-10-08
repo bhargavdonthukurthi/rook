@@ -31,3 +31,15 @@ Use the role and transition matrices and P01–P24 scenarios as downstream tests
 ## Master-spec alignment
 
 Tenant isolation, soft toggles, actor restrictions, capped extensibility, event audit and financial invariants remain unchanged. The dedicated structured document body is separate from meta_json, which remains capped. Catalog manifests are read-only; tenant copies remain strictly scoped. Transactional event behavior must reflect actual existing deployment settings.
+
+## Amendment A1 (2026-10-08)
+
+Review of v1.0 found state and role gaps; contract v1.1 closes them. Decisions recorded:
+
+- **Issue** is the only finalization. It allocates the document reference once, freezes the artifact, and is required before any share, delivery or signing. Issued output can be revoked but its reference is never reused.
+- **Delivery and signing are separate machines**, with terminal `failed`, `blocked_review` (access lost before dispatch) and a distinct signed-copy archive state.
+- **Restricted has two causes.** PII-driven Restricted stays owner/admin only. Declared or import-driven Restricted can be granted to members explicitly.
+- **Sole-approver exception.** Restricted approval needs a different reviewer by default. An owner may enable an audited, reasoned self-approval for organizations with exactly one eligible approver.
+- **Processor policy by classification** (AI denied for Restricted in v1), organization export/purge/encryption obligations for the new tables, and an explicit module-availability rule.
+
+Status remains proposed until independent integration review.
