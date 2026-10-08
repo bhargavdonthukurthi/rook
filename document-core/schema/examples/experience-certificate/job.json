@@ -1,0 +1,35 @@
+{
+  "schema": "rook.job",
+  "schemaVersion": "1.0",
+  "jobId": "job_kxt8r4mkjt2gsqzszfb2z8f7s4",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "kind": "render_pdf",
+  "status": "succeeded",
+  "canonicalKey": "d72de96a8670a865bd17b08a9fd30b7cf570f0a3aea093d2478c4059e264f4c7",
+  "input": {
+    "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+    "renderRequest": {
+      "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+      "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+      "coreBuild": {
+        "version": "1.0.0",
+        "sha256": "a795cd1d73014a71c511cce3b007bf5dd1a931af9cc48830a9da746e2d64989b"
+      },
+      "settings": {
+        "pageSize": "A4",
+        "orientation": "portrait",
+        "presentation": "letterhead",
+        "digits": "latin",
+        "mark": "preview"
+      }
+    }
+  },
+  "attempts": 1,
+  "maxAttempts": 3,
+  "cancelRequested": false,
+  "output": {
+    "artifactId": "art_ym907js7cp6mk3zkydfp3rgbkj"
+  },
+  "createdAt": "2026-10-08T07:36:00.000Z",
+  "finishedAt": "2026-10-08T07:36:10.000Z"
+}

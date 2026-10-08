@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rook Documents - API shapes shared by every route (contract 1.0)",
+  "description": "Errors keep the existing 'detail' string that the Flutter client already reads (lib/services/api_client.dart reads detail), and add machine-readable siblings. A principal who cannot read a resource always gets not_found (404), never forbidden, so existence is not revealed (D01 P01, P25, P28). A principal who can read but not perform an action gets forbidden (403).",
+  "$defs": {
+    "errorCode": {
+      "enum": [
+        "validation_error", "org_mismatch", "not_found", "forbidden", "module_disabled", "version_conflict", "invalid_transition",
+        "already_decided", "stale_suggestion", "unsupported_schema_version", "missing_value", "classification_lowering_denied",
+        "idempotency_key_reuse", "processor_not_enabled", "access_revoked", "limit_exceeded", "payload_too_large", "rate_limited", "internal"
+      ]
+    },
+    "errorResponse": {
+      "type": "object", "additionalProperties": false, "required": ["detail", "code"],
+      "properties": {
+        "detail": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Human readable and safe: never a value, a title of a document the caller cannot read, or a stack trace." },
+        "code": { "$ref": "#/$defs/errorCode" },
+        "requestId": { "$ref": "common.schema.json#/$defs/requestId" },
+        "errors": {
+          "type": "array", "maxItems": 50,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["path", "message"],
+            "properties": { "path": { "type": "string", "maxLength": 200 }, "message": { "type": "string", "maxLength": 200 } }
+          }
+        },
+        "current": {
+          "type": "object", "additionalProperties": false, "required": ["version", "updatedAt"],
+          "properties": { "version": { "type": "integer", "minimum": 1 }, "updatedAt": { "$ref": "common.schema.json#/$defs/timestamp" } }
+        },
+        "allowed": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 40 }, "description": "For invalid_transition: the actions that are allowed now." },
+        "retryAfterSeconds": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "pageOf": {
+      "type": "object", "additionalProperties": false, "required": ["items", "nextCursor"],
+      "properties": {
+        "items": { "type": "array", "maxItems": 100 },
+        "nextCursor": { "type": ["string", "null"], "maxLength": 200, "description": "Opaque. Null on the last page. Requested with limit (1-100, default 25) and cursor." }
+      }
+    },
+    "workingCopyUpdateRequest": {
+      "type": "object", "additionalProperties": false, "required": ["expectedVersion", "content", "inputValues"],
+      "properties": {
+        "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
+        "expectedVersion": { "type": "integer", "minimum": 1 },
+        "content": { "$ref": "document-content.schema.json" },
+        "inputValues": { "$ref": "envelope.schema.json#/$defs/inputValues" }
+      }
+    },
+    "checkpointRequest": {
+      "type": "object", "additionalProperties": false, "required": ["expectedVersion"],
+      "properties": { "expectedVersion": { "type": "integer", "minimum": 1 }, "purpose": { "enum": ["preview", "submit"] } }
+    },
+    "approvalSubmitRequest": {
+      "type": "object", "additionalProperties": false, "required": ["reviewerUserId"],
+      "properties": { "reviewerUserId": { "type": "integer", "minimum": 1 }, "note": { "type": "string", "maxLength": 1000 } }
+    },
+    "approvalDecisionRequest": {
+      "type": "object", "additionalProperties": false, "required": ["decision"],
+      "properties": {
+        "decision": { "enum": ["approve", "return"] },
+        "comment": { "type": "string", "maxLength": 2000 },
+        "soleApproverReason": { "type": "string", "minLength": 10, "maxLength": 500, "description": "Required only when the sole-approver exception applies to a Restricted revision." }
+      }
+    },
+    "approval": {
+      "type": "object", "additionalProperties": false, "required": ["approvalId", "documentId", "revisionId", "state", "requestedBy", "reviewerUserId", "createdAt"],
+      "properties": {
+        "approvalId": { "$ref": "common.schema.json#/$defs/aprId" },
+        "documentId": { "$ref": "common.schema.json#/$defs/docId" },
+        "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+        "state": { "enum": ["pending", "approved", "returned", "withdrawn"] },
+        "requestedBy": { "type": "integer", "minimum": 1 },
+        "reviewerUserId": { "type": "integer", "minimum": 1 },
+        "decidedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "selfApproved": { "type": "boolean" },
+        "createdAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      }
+    },
+    "issueResult": {
+      "type": "object", "additionalProperties": false, "required": ["revisionId", "state", "reference", "artifactId", "issuedAt"],
+      "properties": {
+        "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+        "state": { "const": "issued" },
+        "reference": { "type": "string", "pattern": "^[A-Z]{2,6}-[0-9]{4,8}$", "description": "Allocated once per document inside the issue action, never reused. Category prefix and a per-organization sequence." },
+        "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+        "issuedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      }
+    },
+    "orgSettings": {
+      "type": "object", "additionalProperties": false, "required": ["version", "soleApproverException", "ai", "signing", "updatedAt"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "soleApproverException": { "type": "boolean", "description": "Owner only. Off by default (D01 amendment A1)." },
+        "ai": {
+          "type": "object", "additionalProperties": false, "required": ["enabled", "consentRecordedAt", "allowConfidential"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "consentRecordedAt": { "oneOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] },
+            "allowConfidential": { "type": "boolean" }
+          }
+        },
+        "signing": {
+          "type": "object", "additionalProperties": false, "required": ["enabled", "processorAgreementRecordedAt"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "processorAgreementRecordedAt": { "oneOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] }
+          }
+        },
+        "updatedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      }
+    },
+    "editorSessionCreate": {
+      "type": "object", "additionalProperties": false, "required": ["sessionId", "mode", "expiresAt"],
+      "properties": {
+        "sessionId": { "$ref": "common.schema.json#/$defs/sesId" },
+        "mode": { "enum": ["edit", "preview", "readonly"] },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp", "description": "Session lifetime 15 minutes, renewable only by the host." },
+        "handoffCode": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$", "description": "Dedicated-page fallback only. 60 seconds, single use, bound to this document, this user and the editor origin; delivered to the editor window by postMessage, never in a URL." },
+        "handoffExpiresAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      }
+    },
+    "recipientGrantCreated": {
+      "type": "object", "additionalProperties": false, "required": ["grantId", "artifactId", "recipient", "expiresAt", "token", "download"],
+      "properties": {
+        "grantId": { "$ref": "common.schema.json#/$defs/grtId" },
+        "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+        "recipient": { "type": "string", "maxLength": 254, "description": "Named recipient email. Required for Confidential and Restricted (email OTP)." },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "download": { "type": "boolean" },
+        "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "256 random bits, base64url, shown once in this response and stored only as a hash." }
+      }
+    }
+  }
+}

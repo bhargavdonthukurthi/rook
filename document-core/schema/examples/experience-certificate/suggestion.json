@@ -1,0 +1,44 @@
+{
+  "schema": "rook.suggestion",
+  "schemaVersion": "1.0",
+  "suggestionId": "sug_69ezr5ecs08edt3pjv4qxv75s9",
+  "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "baseVersion": 8,
+  "baseContentHash": "3c01220947a10a217c21696c217d7fbb853fe1a667366e92e85362c08555b6c4",
+  "kind": "rewrite",
+  "scope": {
+    "nodeIds": [
+      "n_jrs3ybvhhx"
+    ]
+  },
+  "ops": [
+    {
+      "op": "replaceInline",
+      "nodeId": "n_jrs3ybvhhx",
+      "content": [
+        {
+          "type": "text",
+          "text": "Throughout their employment, their conduct and performance were consistently satisfactory."
+        }
+      ]
+    }
+  ],
+  "sourceRefs": [
+    {
+      "kind": "node",
+      "ref": "n_jrs3ybvhhx"
+    }
+  ],
+  "provider": {
+    "name": "openai",
+    "model": "deploy-configured"
+  },
+  "usage": {
+    "inputTokens": 410,
+    "outputTokens": 38
+  },
+  "status": "proposed",
+  "createdAt": "2026-10-08T07:40:00.000Z",
+  "expiresAt": "2026-10-08T07:55:00.000Z"
+}

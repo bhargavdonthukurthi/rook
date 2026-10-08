@@ -1,0 +1,744 @@
+{
+  "schema": "rook.revision",
+  "schemaVersion": "1.0",
+  "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+  "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "sequence": 1,
+  "sealedAt": "2026-10-08T07:35:00.000Z",
+  "sealedBy": {
+    "actorType": "user",
+    "userId": 3
+  },
+  "authoredWithCoreBuild": {
+    "version": "1.0.0",
+    "sha256": "a795cd1d73014a71c511cce3b007bf5dd1a931af9cc48830a9da746e2d64989b"
+  },
+  "template": {
+    "templateId": "tpl_v6537xakhym8vkmdec7xcn0v23",
+    "templateVersionId": "tplv_h3tqme5dnjm0761f4hv6qv5vrf",
+    "versionNumber": 1
+  },
+  "content": {
+    "schema": "rook.document",
+    "schemaVersion": "1.0",
+    "title": "شهادة خبرة / Experience Certificate",
+    "language": "ar",
+    "direction": "rtl",
+    "digits": "latin",
+    "page": {
+      "size": "A4",
+      "orientation": "portrait",
+      "marginsMm": {
+        "top": 25,
+        "right": 20,
+        "bottom": 25,
+        "left": 20
+      },
+      "presentation": "letterhead",
+      "letterheadSafeMm": {
+        "top": 45,
+        "bottom": 25
+      }
+    },
+    "inputs": [
+      {
+        "id": "employee",
+        "type": "record",
+        "recordType": "employee",
+        "required": true,
+        "label": {
+          "en": "Employee",
+          "ar": "الموظف"
+        }
+      },
+      {
+        "id": "include_conduct",
+        "type": "checkbox",
+        "required": false,
+        "default": true,
+        "label": {
+          "en": "Include conduct statement",
+          "ar": "إضافة عبارة حسن السيرة"
+        }
+      },
+      {
+        "id": "include_salary",
+        "type": "checkbox",
+        "required": false,
+        "default": false,
+        "label": {
+          "en": "Include last drawn salary",
+          "ar": "إضافة آخر راتب"
+        },
+        "help": {
+          "en": "Makes the finished document Restricted.",
+          "ar": "يجعل المستند النهائي مقيدًا."
+        }
+      },
+      {
+        "id": "projects",
+        "type": "collection",
+        "required": false,
+        "maxItems": 20,
+        "label": {
+          "en": "Projects worked on",
+          "ar": "المشاريع التي شارك فيها"
+        },
+        "columns": [
+          {
+            "id": "name",
+            "type": "text",
+            "label": {
+              "en": "Project",
+              "ar": "المشروع"
+            }
+          },
+          {
+            "id": "role",
+            "type": "text",
+            "label": {
+              "en": "Role",
+              "ar": "الدور"
+            }
+          }
+        ]
+      },
+      {
+        "id": "signatory_name",
+        "type": "text",
+        "required": true,
+        "label": {
+          "en": "Signatory name",
+          "ar": "اسم الموقّع"
+        }
+      },
+      {
+        "id": "signatory_title",
+        "type": "text",
+        "required": false,
+        "label": {
+          "en": "Signatory title",
+          "ar": "منصب الموقّع"
+        }
+      }
+    ],
+    "body": [
+      {
+        "id": "n_hf53wydnp1",
+        "type": "image",
+        "assetId": "ast_0xdsp8npznk88wajv65dh30m95",
+        "widthMm": 40,
+        "align": "center",
+        "alt": {
+          "en": "Company logo",
+          "ar": "شعار الشركة"
+        }
+      },
+      {
+        "id": "n_1jepana1ma",
+        "type": "heading",
+        "level": 1,
+        "dir": "rtl",
+        "align": "center",
+        "content": [
+          {
+            "type": "text",
+            "text": "شهادة خبرة"
+          }
+        ]
+      },
+      {
+        "id": "n_38yv95aqrg",
+        "type": "heading",
+        "level": 2,
+        "dir": "ltr",
+        "align": "center",
+        "content": [
+          {
+            "type": "text",
+            "text": "Experience Certificate"
+          }
+        ]
+      },
+      {
+        "id": "n_2zm86r4qew",
+        "type": "paragraph",
+        "dir": "rtl",
+        "align": "justify",
+        "content": [
+          {
+            "type": "text",
+            "text": "نشهد نحن في شركة "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "organization.name_arabic"
+            }
+          },
+          {
+            "type": "text",
+            "text": " بأن "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.name"
+            }
+          },
+          {
+            "type": "text",
+            "text": " قد عمل لدينا بوظيفة "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.role"
+            }
+          },
+          {
+            "type": "text",
+            "text": " في الفترة من "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.joining_date"
+            },
+            "format": {
+              "as": "date",
+              "style": "long"
+            }
+          },
+          {
+            "type": "text",
+            "text": " إلى "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.leaving_date"
+            },
+            "format": {
+              "as": "date",
+              "style": "long"
+            }
+          },
+          {
+            "type": "text",
+            "text": "."
+          }
+        ]
+      },
+      {
+        "id": "n_f6b5thrj08",
+        "type": "paragraph",
+        "dir": "ltr",
+        "align": "justify",
+        "content": [
+          {
+            "type": "text",
+            "text": "This is to certify that "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.name"
+            }
+          },
+          {
+            "type": "text",
+            "text": " worked with "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "organization.name"
+            }
+          },
+          {
+            "type": "text",
+            "text": " as "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.role"
+            }
+          },
+          {
+            "type": "text",
+            "text": " from "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.joining_date"
+            },
+            "format": {
+              "as": "date",
+              "style": "long"
+            }
+          },
+          {
+            "type": "text",
+            "text": " to "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "employee.leaving_date"
+            },
+            "format": {
+              "as": "date",
+              "style": "long"
+            }
+          },
+          {
+            "type": "text",
+            "text": "."
+          }
+        ]
+      },
+      {
+        "id": "n_8ryhsntgxq",
+        "type": "section",
+        "condition": {
+          "op": "eq",
+          "left": {
+            "kind": "input",
+            "id": "include_conduct"
+          },
+          "right": {
+            "kind": "literal",
+            "value": true
+          }
+        },
+        "body": [
+          {
+            "id": "n_4d48hj05kw",
+            "type": "paragraph",
+            "dir": "rtl",
+            "align": "justify",
+            "content": [
+              {
+                "type": "text",
+                "text": "وقد كان حسن السيرة والسلوك طوال فترة عمله."
+              }
+            ]
+          },
+          {
+            "id": "n_jrs3ybvhhx",
+            "type": "paragraph",
+            "dir": "ltr",
+            "align": "justify",
+            "content": [
+              {
+                "type": "text",
+                "text": "Their conduct and performance were satisfactory throughout their employment."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "n_03mnh0qgfr",
+        "type": "section",
+        "condition": {
+          "op": "eq",
+          "left": {
+            "kind": "input",
+            "id": "include_salary"
+          },
+          "right": {
+            "kind": "literal",
+            "value": true
+          }
+        },
+        "body": [
+          {
+            "id": "n_gf7fw61yrx",
+            "type": "paragraph",
+            "dir": "rtl",
+            "align": "start",
+            "content": [
+              {
+                "type": "text",
+                "text": "آخر راتب شهري: "
+              },
+              {
+                "type": "field",
+                "ref": {
+                  "kind": "source",
+                  "path": "employee.salary"
+                },
+                "format": {
+                  "as": "currency",
+                  "currency": "AED"
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_yhry1xftqr",
+            "type": "paragraph",
+            "dir": "ltr",
+            "align": "start",
+            "content": [
+              {
+                "type": "text",
+                "text": "Last drawn monthly salary: "
+              },
+              {
+                "type": "field",
+                "ref": {
+                  "kind": "source",
+                  "path": "employee.salary"
+                },
+                "format": {
+                  "as": "currency",
+                  "currency": "AED"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "n_jzbw964206",
+        "type": "paragraph",
+        "dir": "auto",
+        "align": "start",
+        "content": [
+          {
+            "type": "text",
+            "text": "المشاريع التي شارك فيها / Projects worked on:",
+            "marks": [
+              "bold"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "n_se8svhwp46",
+        "type": "table",
+        "dir": "rtl",
+        "columns": [
+          {
+            "widthPct": 60
+          },
+          {
+            "widthPct": 40
+          }
+        ],
+        "rows": [
+          {
+            "id": "n_0b2jcvgc2e",
+            "header": true,
+            "cells": [
+              {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "المشروع / Project",
+                    "marks": [
+                      "bold"
+                    ]
+                  }
+                ]
+              },
+              {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "الدور / Role",
+                    "marks": [
+                      "bold"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_mdwz6w35dp",
+            "repeat": {
+              "over": {
+                "kind": "input",
+                "id": "projects"
+              },
+              "as": "item"
+            },
+            "cells": [
+              {
+                "dir": "auto",
+                "content": [
+                  {
+                    "type": "field",
+                    "ref": {
+                      "kind": "item",
+                      "id": "name"
+                    }
+                  }
+                ]
+              },
+              {
+                "dir": "auto",
+                "content": [
+                  {
+                    "type": "field",
+                    "ref": {
+                      "kind": "item",
+                      "id": "role"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "n_aps1rbpegn",
+        "type": "paragraph",
+        "dir": "auto",
+        "align": "start",
+        "content": [
+          {
+            "type": "text",
+            "text": "صدرت هذه الشهادة بتاريخ / Issued on "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "system",
+              "id": "today"
+            },
+            "format": {
+              "as": "date",
+              "style": "long"
+            }
+          },
+          {
+            "type": "text",
+            "text": " - المرجع / Reference: "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "system",
+              "id": "reference"
+            },
+            "onMissing": "blank"
+          }
+        ]
+      },
+      {
+        "id": "n_4yag1kmw21",
+        "type": "signature",
+        "role": "authorized_signatory",
+        "widthMm": 60,
+        "heightMm": 20,
+        "label": {
+          "en": "Authorized signatory",
+          "ar": "المفوض بالتوقيع"
+        }
+      },
+      {
+        "id": "n_6kb8mqaw50",
+        "type": "paragraph",
+        "dir": "auto",
+        "align": "start",
+        "content": [
+          {
+            "type": "field",
+            "ref": {
+              "kind": "input",
+              "id": "signatory_name"
+            },
+            "onMissing": "error"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "input",
+              "id": "signatory_title"
+            },
+            "onMissing": "blank"
+          }
+        ]
+      }
+    ]
+  },
+  "inputValues": {
+    "employee": {
+      "recordType": "employee",
+      "recordId": 42
+    },
+    "include_conduct": true,
+    "include_salary": false,
+    "projects": [
+      {
+        "name": "Al Noor Tower - Phase 2",
+        "role": "Site Engineer"
+      },
+      {
+        "name": "مشروع واحة الخليج السكني",
+        "role": "مهندس موقع"
+      }
+    ],
+    "signatory_name": "Layla Hassan",
+    "signatory_title": "رئيس الموارد البشرية / Head of HR"
+  },
+  "resolved": {
+    "resolvedAt": "2026-10-08T07:35:00.000Z",
+    "values": {
+      "source:organization.name": {
+        "value": "Elite Contracting LLC",
+        "origin": "record"
+      },
+      "source:organization.name_arabic": {
+        "value": "شركة النخبة للمقاولات ذ.م.م",
+        "origin": "record"
+      },
+      "source:employee.name": {
+        "value": "Omar Khalid Al-Farsi",
+        "origin": "record",
+        "record": {
+          "recordType": "employee",
+          "recordId": 42,
+          "recordUpdatedAt": "2026-08-31T09:00:00.000Z"
+        }
+      },
+      "source:employee.role": {
+        "value": "Site Engineer",
+        "origin": "record",
+        "record": {
+          "recordType": "employee",
+          "recordId": 42,
+          "recordUpdatedAt": "2026-08-31T09:00:00.000Z"
+        }
+      },
+      "source:employee.joining_date": {
+        "value": "2022-03-14",
+        "origin": "record",
+        "record": {
+          "recordType": "employee",
+          "recordId": 42,
+          "recordUpdatedAt": "2026-08-31T09:00:00.000Z"
+        }
+      },
+      "source:employee.leaving_date": {
+        "value": "2026-08-31",
+        "origin": "record",
+        "record": {
+          "recordType": "employee",
+          "recordId": 42,
+          "recordUpdatedAt": "2026-08-31T09:00:00.000Z"
+        }
+      },
+      "input:include_conduct": {
+        "value": true,
+        "origin": "input"
+      },
+      "input:include_salary": {
+        "value": false,
+        "origin": "input"
+      },
+      "input:projects": {
+        "value": [
+          {
+            "name": "Al Noor Tower - Phase 2",
+            "role": "Site Engineer"
+          },
+          {
+            "name": "مشروع واحة الخليج السكني",
+            "role": "مهندس موقع"
+          }
+        ],
+        "origin": "input"
+      },
+      "input:signatory_name": {
+        "value": "Layla Hassan",
+        "origin": "input"
+      },
+      "input:signatory_title": {
+        "value": "رئيس الموارد البشرية / Head of HR",
+        "origin": "input"
+      },
+      "system:today": {
+        "value": "2026-10-08",
+        "origin": "system"
+      }
+    }
+  },
+  "assets": [
+    {
+      "assetId": "ast_0xdsp8npznk88wajv65dh30m95",
+      "role": "logo",
+      "mime": "image/png",
+      "bytes": 46,
+      "sha256": "c4b940954ec568643d99ccc03792fae0544d08de9b271c8550118a81cef62c6a"
+    },
+    {
+      "assetId": "ast_c85pqt175r2h2fg27yge06ddxy",
+      "role": "letterhead",
+      "mime": "image/png",
+      "bytes": 52,
+      "sha256": "6bd306151afcbd57d402335164253d04655d6457be98a50d1e05ec6352f8807e"
+    }
+  ],
+  "branding": {
+    "name": "Elite Contracting LLC",
+    "nameArabic": "شركة النخبة للمقاولات ذ.م.م",
+    "brandColor": "0F3284",
+    "logoAssetId": "ast_0xdsp8npznk88wajv65dh30m95",
+    "letterheadAssetId": "ast_c85pqt175r2h2fg27yge06ddxy"
+  },
+  "provenance": {
+    "origin": "template"
+  },
+  "classification": {
+    "label": "restricted",
+    "reason": "pii_source",
+    "contributors": [
+      {
+        "source": "field",
+        "ref": "employee.salary",
+        "label": "restricted"
+      },
+      {
+        "source": "template",
+        "ref": "experience-certificate",
+        "label": "restricted"
+      }
+    ]
+  },
+  "requiredAccess": [
+    {
+      "capability": "employee_pii",
+      "sourceType": "employee",
+      "sourceId": 42,
+      "fields": [
+        "salary"
+      ]
+    }
+  ],
+  "contentHash": "3641b82892cad13fa3b9c4807674adf4d8cbd7ecfb341d5a07d4270cdb91aeac",
+  "resolvedHash": "f1982185b43f0f8346fb464805e1ad4af25b23ff231bae0f290433ac760e53d0",
+  "snapshotHash": "ae8d35a5c4dee2046e71be153e2549aebfda00dd04ea054a5c9ca83737d0ee31"
+}

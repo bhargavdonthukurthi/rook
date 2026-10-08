@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rook Documents - durable job record (contract 1.0)",
+  "description": "A job is a retryable processing intent for fixed input. Execution is at-least-once; publication is idempotent. The worker claims with one conditional UPDATE (status queued and attempts below max, or status claimed with an expired lease) that sets a new leaseToken, and publishes its output only with a conditional UPDATE that still matches that leaseToken. A stale worker's publish therefore changes nothing.",
+  "$defs": {
+    "job": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "schemaVersion", "jobId", "orgId", "kind", "status", "canonicalKey", "input", "attempts", "maxAttempts", "cancelRequested", "createdAt"],
+      "properties": {
+        "schema": { "const": "rook.job" },
+        "schemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
+        "jobId": { "$ref": "common.schema.json#/$defs/jobId" },
+        "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
+        "kind": { "enum": ["render_pdf", "scan_upload", "import_extract", "import_ocr", "overlay_compose", "ai_suggest", "signing_reconcile", "purge_reconcile"] },
+        "status": { "enum": ["queued", "claimed", "succeeded", "failed", "canceled", "expired"] },
+        "canonicalKey": {
+          "$ref": "common.schema.json#/$defs/sha256",
+          "description": "Unique per organization. For render_pdf: sha256 of 'render_pdf|<revisionId>|<coreBuild.sha256>|<sha256 of canonical settings>' joined with the pipe character. A second identical request returns the existing job or artifact instead of creating another."
+        },
+        "input": {
+          "type": "object", "additionalProperties": false, "required": ["revisionId"],
+          "properties": {
+            "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+            "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+            "renderRequest": { "$ref": "render.schema.json#/$defs/renderRequest" }
+          },
+          "description": "References only. A job never carries document bodies, source values, tokens or URLs with credentials; the worker reads the sealed revision itself after re-authorizing."
+        },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "leaseToken": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{26}$" },
+        "leaseExpiresAt": { "$ref": "common.schema.json#/$defs/timestamp", "description": "Lease is 120 seconds; the worker heartbeats every 30 seconds." },
+        "heartbeatAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "nextAttemptAt": { "$ref": "common.schema.json#/$defs/timestamp", "description": "Backoff 5 s doubling per attempt, capped at 5 minutes." },
+        "cancelRequested": { "type": "boolean" },
+        "output": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+            "error": {
+              "type": "object", "additionalProperties": false, "required": ["code", "message"],
+              "properties": {
+                "code": { "enum": ["access_revoked", "render_failed", "scan_unavailable", "infected", "unsupported_file", "limit_exceeded", "timeout", "provider_error", "canceled"] },
+                "message": { "type": "string", "maxLength": 300, "description": "Safe text: no values, names, paths or stack traces." }
+              }
+            }
+          }
+        },
+        "createdAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "finishedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "claimed" } } }, "then": { "required": ["leaseToken", "leaseExpiresAt", "heartbeatAt"] } },
+        { "if": { "properties": { "status": { "const": "succeeded" } } }, "then": { "required": ["output", "finishedAt"] } },
+        { "if": { "properties": { "status": { "enum": ["failed", "canceled", "expired"] } } }, "then": { "required": ["finishedAt"] } }
+      ]
+    }
+  }
+}

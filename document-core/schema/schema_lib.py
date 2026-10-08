@@ -1,0 +1,170 @@
+"""Standard-library helpers for the Rook Documents contracts: canonical JSON, hashing and a small JSON Schema validator.
+
+The validator implements only the subset of JSON Schema (2020-12) that these schemas use, so it needs no third-party
+package: $ref (to a file in this folder or a local pointer), type, enum, const, pattern, minLength, maxLength, minimum,
+maximum, exclusiveMinimum, items, minItems, maxItems, uniqueItems, properties, required, additionalProperties,
+maxProperties, allOf, anyOf, oneOf, if/then. Keywords it does not know are ignored, so a schema must not rely on any other
+keyword for correctness. `python validate_examples.py --self-test` proves it rejects bad data.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+SCHEMA_DIR = Path(__file__).resolve().parent
+
+
+def canonical(value) -> str:
+    """Canonical JSON used for every hash in these contracts.
+
+    Matches RFC 8785 (JCS) for the data used here: object keys sorted, no whitespace, UTF-8 text, integers without
+    exponents. Contract data contains no floating point numbers in hashed objects. One known difference: JCS sorts keys by
+    UTF-16 code units and Python by code points, which only differs for characters above U+FFFF; keys in these contracts
+    are ASCII, so the two orders agree. Production implementations in Python and JavaScript must use a real JCS library.
+    """
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_hex(text_or_bytes) -> str:
+    data = text_or_bytes if isinstance(text_or_bytes, (bytes, bytearray)) else text_or_bytes.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def chash(value) -> str:
+    return sha256_hex(canonical(value))
+
+
+_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+
+
+def opaque(prefix: str, seed: str, length: int = 26) -> str:
+    """Deterministic example identifier: prefix_ + base32 characters taken from sha256(seed)."""
+    digest = hashlib.sha256(seed.encode("utf-8")).digest()
+    chars = "".join(_ALPHABET[b % 32] for b in digest)
+    return f"{prefix}_{chars[:length]}"
+
+
+class SchemaSet:
+    def __init__(self, directory: Path = SCHEMA_DIR) -> None:
+        self.files = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.schema.json"))}
+
+    def resolve(self, ref: str, current: str):
+        file_part, _, pointer = ref.partition("#")
+        name = file_part or current
+        node = self.files[name]
+        if pointer:
+            for token in pointer.lstrip("/").split("/"):
+                node = node[token.replace("~1", "/").replace("~0", "~")]
+        return node, name
+
+    def validate(self, instance, ref: str) -> list[str]:
+        """Validate against 'file.schema.json' or 'file.schema.json#/$defs/name'. Returns error strings; empty means valid."""
+        file_part, _, _ = ref.partition("#")
+        schema, name = self.resolve(ref if "#" in ref else ref + "#", file_part)
+        return [f"{p or '$'}: {m}" for p, m in self._check(instance, schema, name, "")]
+
+    # ------------------------------------------------------------------ engine
+    def _check(self, inst, schema, file, path):
+        if schema is True or schema == {}:
+            return []
+        errors: list = []
+        if "$ref" in schema:
+            target, tfile = self.resolve(schema["$ref"], file)
+            errors += self._check(inst, target, tfile, path)
+
+        t = schema.get("type")
+        if t is not None:
+            types = t if isinstance(t, list) else [t]
+            if not any(_is_type(inst, x) for x in types):
+                return errors + [(path, f"expected {'/'.join(types)}, got {_name(inst)}")]
+        if "enum" in schema and inst not in schema["enum"]:
+            errors.append((path, f"{inst!r} is not one of {schema['enum']}"))
+        if "const" in schema and inst != schema["const"]:
+            errors.append((path, f"must equal {schema['const']!r}"))
+
+        if isinstance(inst, str):
+            if "pattern" in schema and not re.search(schema["pattern"], inst):
+                errors.append((path, f"does not match pattern {schema['pattern']}"))
+            if "minLength" in schema and len(inst) < schema["minLength"]:
+                errors.append((path, f"shorter than {schema['minLength']}"))
+            if "maxLength" in schema and len(inst) > schema["maxLength"]:
+                errors.append((path, f"longer than {schema['maxLength']}"))
+        if isinstance(inst, (int, float)) and not isinstance(inst, bool):
+            if "minimum" in schema and inst < schema["minimum"]:
+                errors.append((path, f"below minimum {schema['minimum']}"))
+            if "maximum" in schema and inst > schema["maximum"]:
+                errors.append((path, f"above maximum {schema['maximum']}"))
+            if "exclusiveMinimum" in schema and inst <= schema["exclusiveMinimum"]:
+                errors.append((path, f"must be greater than {schema['exclusiveMinimum']}"))
+        if isinstance(inst, list):
+            if "minItems" in schema and len(inst) < schema["minItems"]:
+                errors.append((path, f"fewer than {schema['minItems']} items"))
+            if "maxItems" in schema and len(inst) > schema["maxItems"]:
+                errors.append((path, f"more than {schema['maxItems']} items"))
+            if schema.get("uniqueItems") and len({canonical(x) for x in inst}) != len(inst):
+                errors.append((path, "items are not unique"))
+            if "items" in schema:
+                for i, item in enumerate(inst):
+                    errors += self._check(item, schema["items"], file, f"{path}/{i}")
+        if isinstance(inst, dict):
+            props = schema.get("properties", {})
+            for key in schema.get("required", []):
+                if key not in inst:
+                    errors.append((path, f"missing required property '{key}'"))
+            if "maxProperties" in schema and len(inst) > schema["maxProperties"]:
+                errors.append((path, f"more than {schema['maxProperties']} properties"))
+            addl = schema.get("additionalProperties", True)
+            for key, value in inst.items():
+                if key in props:
+                    errors += self._check(value, props[key], file, f"{path}/{key}")
+                elif addl is False:
+                    errors.append((f"{path}/{key}", "property is not allowed"))
+                elif isinstance(addl, dict):
+                    errors += self._check(value, addl, file, f"{path}/{key}")
+
+        for sub in schema.get("allOf", []):
+            errors += self._check(inst, sub, file, path)
+        if "anyOf" in schema:
+            results = [self._check(inst, sub, file, path) for sub in schema["anyOf"]]
+            if not any(not r for r in results):
+                errors.append((path, "matches none of the allowed alternatives"))
+        if "oneOf" in schema:
+            results = [self._check(inst, sub, file, path) for sub in schema["oneOf"]]
+            matched = [r for r in results if not r]
+            if len(matched) == 0:
+                best = min(results, key=len)
+                errors.append((path, "matches none of the allowed variants; closest variant reports:"))
+                errors += best
+            elif len(matched) > 1:
+                errors.append((path, f"matches {len(matched)} variants, exactly one is allowed"))
+        if "if" in schema:
+            if not self._check(inst, schema["if"], file, path):
+                if "then" in schema:
+                    errors += self._check(inst, schema["then"], file, path)
+            elif "else" in schema:
+                errors += self._check(inst, schema["else"], file, path)
+        return errors
+
+
+def _is_type(inst, t) -> bool:
+    if t == "object":
+        return isinstance(inst, dict)
+    if t == "array":
+        return isinstance(inst, list)
+    if t == "string":
+        return isinstance(inst, str)
+    if t == "boolean":
+        return isinstance(inst, bool)
+    if t == "null":
+        return inst is None
+    if t == "integer":
+        return isinstance(inst, int) and not isinstance(inst, bool)
+    if t == "number":
+        return isinstance(inst, (int, float)) and not isinstance(inst, bool)
+    return False
+
+
+def _name(inst) -> str:
+    return "null" if inst is None else type(inst).__name__

@@ -1,0 +1,68 @@
+{
+  "schema": "rook.artifact-manifest",
+  "schemaVersion": "1.0",
+  "artifactId": "art_ym907js7cp6mk3zkydfp3rgbkj",
+  "documentId": "doc_s7sfhgx1q585jn3d64e2hgyhkp",
+  "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "kind": "rendered_pdf",
+  "state": "committed",
+  "createdAt": "2026-10-08T07:36:10.000Z",
+  "coreBuild": {
+    "version": "1.0.0",
+    "sha256": "a795cd1d73014a71c511cce3b007bf5dd1a931af9cc48830a9da746e2d64989b"
+  },
+  "browser": {
+    "name": "chromium",
+    "version": "131.0.6778.33"
+  },
+  "fonts": [
+    {
+      "family": "Noto Naskh Arabic",
+      "sha256": "ea3dc89317339ef864aef318a2cf461c89b646caf6cf1500361ecb6dd548e800",
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Inter",
+      "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+      "license": "OFL-1.1"
+    }
+  ],
+  "settings": {
+    "pageSize": "A4",
+    "orientation": "portrait",
+    "presentation": "letterhead",
+    "digits": "latin",
+    "mark": "preview"
+  },
+  "contentSchemaVersion": "1.0",
+  "contentHash": "3641b82892cad13fa3b9c4807674adf4d8cbd7ecfb341d5a07d4270cdb91aeac",
+  "resolvedHash": "f1982185b43f0f8346fb464805e1ad4af25b23ff231bae0f290433ac760e53d0",
+  "classification": "restricted",
+  "pages": [
+    {
+      "index": 0,
+      "widthPt": 595.28,
+      "heightPt": 841.89,
+      "rotation": 0
+    }
+  ],
+  "anchors": [
+    {
+      "role": "authorized_signatory",
+      "nodeId": "n_4yag1kmw21",
+      "page": 0,
+      "rect": {
+        "x": 90.0,
+        "y": 150.0,
+        "w": 170.08,
+        "h": 56.69
+      }
+    }
+  ],
+  "pdf": {
+    "sha256": "07f52bc977fbfef0cb7bcbbd2acf2edfcf703710b0505be10eb1acd16eecb92c",
+    "bytes": 51
+  },
+  "storageKey": "org/5jeebd8akxf6pf1wk4az612229/documents/s7sfhgx1q585jn3d64e2hgyhkp/revisions/2s08akj47kpv91bsb9tayc1m8s/artifacts/ym907js7cp6mk3zkydfp3rgbkj"
+}
