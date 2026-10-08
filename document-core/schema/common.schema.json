@@ -41,6 +41,7 @@
     "classification": { "enum": ["standard", "confidential", "restricted"] },
     "restrictedReason": { "enum": ["pii_source", "declared", "import"] },
     "scalar": { "type": ["string", "number", "boolean", "null"] },
+    "boundedScalar": { "type": ["string", "number", "boolean", "null"], "maxLength": 20000, "description": "A scalar typed by a user: strings are limited to 20,000 characters." },
     "text": { "type": "string", "maxLength": 500 },
     "localizedText": {
       "type": "object",

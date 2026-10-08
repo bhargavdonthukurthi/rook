@@ -25,11 +25,24 @@
                 "id": { "$ref": "common.schema.json#/$defs/nodeId" },
                 "type": { "const": "paragraph" },
                 "dir": { "enum": ["auto", "ltr", "rtl"] },
-                "content": { "type": "array", "maxItems": 200, "items": { "$ref": "document-content.schema.json#/$defs/inline" } }
+                "content": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/plainInline" }, "description": "Text and line breaks only: an AI-inserted paragraph can never introduce a field." }
               }
             }
           }
         }
+      ]
+    },
+    "plainInline": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "text"],
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string", "maxLength": 20000 },
+            "marks": { "type": "array", "uniqueItems": true, "items": { "enum": ["bold", "italic", "underline"] } }
+          }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "hardBreak" } } }
       ]
     },
     "suggestion": {

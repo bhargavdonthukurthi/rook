@@ -331,6 +331,14 @@ def semantic_checks(ex) -> list[str]:
                 after = [canonical(n) for n in op["content"] if n["type"] == "field"]
                 need(before == after, "a patch must keep exactly the same field nodes")
     need(all(n in by_id for n in scope), "scope names a node that does not exist")
+    used_new_ids = set()
+    for op in sugg["ops"]:
+        if op["op"] == "insertParagraph":
+            need(op["afterNodeId"] in scope, "an insert is placed after a node outside the declared scope")
+            new_id = op["block"]["id"]
+            need(new_id not in by_id and new_id not in used_new_ids, "an inserted block reuses an existing node id")
+            used_new_ids.add(new_id)
+            need(all(n["type"] in ("text", "hardBreak") for n in op["block"]["content"]), "an inserted paragraph may hold text only")
 
     # api examples
     sch = SchemaSet()
@@ -439,6 +447,16 @@ def self_test() -> int:
     expect_semantic_error("patch changes a field node", lambda d: d["suggestion"]["ops"][0].update(content=[{"type": "field", "ref": {"kind": "input", "id": "signatory_name"}}]))
     expect_semantic_error("patch outside its scope", lambda d: d["suggestion"].update(scope={"nodeIds": [d["suggestion"]["ops"][0]["nodeId"], "n_0000000000"]}))
     expect_semantic_error("stale suggestion", lambda d: d["suggestion"].update(baseContentHash="1" * 64))
+    insert_ok = {"op": "insertParagraph", "afterNodeId": ex["suggestion"]["ops"][0]["nodeId"],
+                 "block": {"id": "n_zzzzzzzzzz", "type": "paragraph", "content": [{"type": "text", "text": "Added sentence."}]}}
+    with_insert = copy.deepcopy(ex)
+    with_insert["suggestion"]["ops"].append(insert_ok)
+    if semantic_checks(with_insert) or sch.validate(with_insert["suggestion"], "suggestion.schema.json#/$defs/suggestion"):
+        failures.append("a valid insertParagraph op was rejected")
+    expect_semantic_error("insert after a node outside scope", lambda d: d["suggestion"]["ops"].append({**insert_ok, "afterNodeId": "n_0000000000"}))
+    expect_semantic_error("insert reuses an existing node id", lambda d: d["suggestion"]["ops"].append({**insert_ok, "block": {**insert_ok["block"], "id": d["suggestion"]["ops"][0]["nodeId"]}}))
+    expect_schema_error("insert introduces a field", lambda d: d["ops"].append({**insert_ok, "block": {**insert_ok["block"], "content": [{"type": "field", "ref": {"kind": "input", "id": "signatory_name"}}]}}), "suggestion.schema.json#/$defs/suggestion", ex["suggestion"])
+    expect_schema_error("oversized typed input", lambda d: d["inputValues"].update(signatory_name="x" * 20001), rref, rev)
     expect_semantic_error("unknown catalog field", lambda d: d["revision"]["content"]["body"][3]["content"].append({"type": "field", "ref": {"kind": "source", "path": "employee.shoe_size"}}))
 
     if failures:
