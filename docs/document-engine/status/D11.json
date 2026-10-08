@@ -6,14 +6,22 @@
   "dependencies": [
     "D02"
   ],
-  "status": "todo",
-  "owner": null,
-  "branch": null,
-  "worktree": null,
+  "status": "in_progress",
+  "owner": "Codex \u2014 user-assigned D11 UI preparation",
+  "branch": "codex/doc-D11-ui-preparation",
+  "worktree": "/tmp/rook-d11-ui-preparation",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": null,
-  "evidence": [],
-  "reservations": [],
-  "integrated_commit": null
+  "updated_at": "2026-10-08T08:02:09.453208+00:00",
+  "evidence": [
+    "User explicitly authorized contract-independent UI preparation while Claude handles D02; dependency not bypassed."
+  ],
+  "reservations": [
+    "docs/document-engine/design/D11-ui-preparation.md"
+  ],
+  "integrated_commit": null,
+  "phase": "preparation_only",
+  "waiting_on_implementation": [
+    "D02"
+  ]
 }
