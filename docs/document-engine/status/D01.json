@@ -4,26 +4,23 @@
   "title": "Domain, lifecycle and permission contracts",
   "track": "Architecture",
   "dependencies": [],
-  "status": "review",
+  "status": "done",
   "owner": "Codex \u2014 current user-assigned D01 developer",
   "branch": "codex/doc-D01-domain-contracts",
   "worktree": "/tmp/rook-d01-domain-contracts",
   "pr": "https://github.com/bhargavdonthukurthi/rook/pull/42",
   "blocked_reason": null,
-  "updated_at": "2026-10-06T11:57:45.616839+00:00",
+  "updated_at": "2026-10-08T07:22:14.674728+00:00",
   "evidence": [
     "contracts/domain.md and adr/001-general-document-domain.md delivered; static review against actual role/PII/context/events code.",
     "python3 docs/document-engine/test_board.py: 4 passed.",
     "git diff --check: passed.",
     "No runtime or migration changes; P01-P24 downstream acceptance specified.",
-    "Implementation commit 672ffa5; PR #42 awaits independent review.",
-    "Amendment A1 (contract v1.1) drafted after independent review; applied on branch claude/doc-D01-amendment-a1, awaiting coordinator integration. Status unchanged."
+    "Human confirmed acceptance and requested done status in this chat.",
+    "PR #42 merged at aaa7d7b7f4ba3f803ea8cb77295650216f608512; amendment A1 integrated by PR #46 at 242b143ac27f9e73dd5d8efb1efa9f7af1579178.",
+    "Contract v1.1 and ADR amendment are present on shared branch; reservations released.",
+    "Completion validation: 4 board tests pass; board reports D02 ready; git diff --check passes."
   ],
-  "reservations": [
-    "docs/document-engine/contracts/domain.md",
-    "docs/document-engine/adr/001-general-document-domain.md",
-    "docs/document-engine/tasks/D01.md",
-    "ARCHITECTURE.md"
-  ],
-  "integrated_commit": null
+  "reservations": [],
+  "integrated_commit": "242b143ac27f9e73dd5d8efb1efa9f7af1579178"
 }
