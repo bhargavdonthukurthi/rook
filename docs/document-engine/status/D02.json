@@ -6,14 +6,22 @@
   "dependencies": [
     "D01"
   ],
-  "status": "todo",
-  "owner": null,
-  "branch": null,
-  "worktree": null,
+  "status": "in_progress",
+  "owner": "Claude (Claude Code) \u2014 user-assigned D02 developer",
+  "branch": "claude/doc-D02-contracts",
+  "worktree": "C:/Users/bdonthukurthi/Documents/Git/rook-d02-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": null,
-  "evidence": [],
-  "reservations": [],
+  "updated_at": "2026-10-08T07:59:25.776154+00:00",
+  "evidence": [
+    "Human assigned D02 in this chat; D01 done and integrated at 242b143; board reported D02 READY and unclaimed. Claim-only checkpoint: no contract content written yet."
+  ],
+  "reservations": [
+    "docs/document-engine/contracts/interfaces.md",
+    "docs/document-engine/contracts/dependency-license-ledger.md",
+    "docs/document-engine/contracts/processor-checklist.md",
+    "document-core/schema/",
+    "docs/document-engine/tasks/D02.md"
+  ],
   "integrated_commit": null
 }
