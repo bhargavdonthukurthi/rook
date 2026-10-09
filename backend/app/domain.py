@@ -897,6 +897,37 @@ async def list_employee_documents(
     db: TursoPipelineClient, org_id: int, employee_id: int, warning_days: int = 30
 ) -> list[dict[str, Any]]:
     await verify_child(db, org_id, "employees", employee_id)
+
+    # Automatically discover any unlinked attachments uploaded for this employee
+    # and synchronize them into employee_documents so all documents are unified
+    unlinked_attachments = await db.query(
+        "SELECT a.* FROM attachments a "
+        "LEFT JOIN employee_documents ed ON ed.org_id = a.org_id AND ed.attachment_id = a.id "
+        "WHERE a.org_id = ? AND a.owner_type = 'employee' AND a.owner_id = ? AND ed.id IS NULL",
+        [org_id, employee_id],
+    )
+    for att in unlinked_attachments:
+        await db.execute(
+            '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked,
+               status, file_url, attachment_id, notes, meta_json, created_at, updated_at)
+               VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, COALESCE(?, datetime('now')), datetime('now'))''',
+            [
+                org_id,
+                employee_id,
+                att.get("filename") or "Attachment",
+                f"/api/v1/organizations/{org_id}/attachments/{att['id']}/content",
+                att["id"],
+                f"Attachment ({att.get('size_bytes', 0)} bytes)",
+                json.dumps({
+                    "source": "attachment",
+                    "filename": att.get("filename"),
+                    "mime_type": att.get("mime_type"),
+                    "size_bytes": att.get("size_bytes"),
+                }),
+                att.get("created_at"),
+            ],
+        )
+
     rows = await db.query(
         "SELECT * FROM employee_documents WHERE org_id = ? AND employee_id = ? ORDER BY id DESC",
         [org_id, employee_id]
@@ -962,10 +993,13 @@ async def delete_employee_document(
     db: TursoPipelineClient, org_id: int, employee_id: int, doc_id: int, user_id: int | None = None
 ) -> None:
     await verify_child(db, org_id, "employees", employee_id)
-    await verify_child(db, org_id, "employee_documents", doc_id)
+    doc = await verify_child(db, org_id, "employee_documents", doc_id)
+    att_id = doc.get("attachment_id")
     uow = UnitOfWork(db, org_id)
     uow.add("DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?", [org_id, employee_id, doc_id])
-    uow.event("employee.document_deleted", entity_type="employees", entity_id=employee_id, payload={"document_id": doc_id})
+    if att_id:
+        uow.add("DELETE FROM attachments WHERE org_id = ? AND id = ?", [org_id, att_id])
+    uow.event("employee.document_deleted", entity_type="employees", entity_id=employee_id, payload={"document_id": doc_id, "attachment_id": att_id})
     await uow.commit()
 
 
@@ -1609,7 +1643,31 @@ async def add_attachment(
     uow.event("attachment.created", entity_type="attachments", entity_id=Latest("attachments"),
               payload={"owner_type": owner_type, "owner_id": owner_id, "size_bytes": size_bytes})
     results = await uow.commit()
-    return (await db.one(f"SELECT {_ATTACHMENT_COLUMNS} FROM attachments WHERE id = ? AND org_id = ?", [results[0].last_insert_id, org_id])) or {}
+    att_id = results[0].last_insert_id
+    if owner_type == "employee":
+        try:
+            await db.execute(
+                '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked,
+                   status, file_url, attachment_id, notes, meta_json, created_at, updated_at)
+                   VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))''',
+                [
+                    org_id,
+                    owner_id,
+                    filename or "Attachment",
+                    f"/api/v1/organizations/{org_id}/attachments/{att_id}/content",
+                    att_id,
+                    f"Attachment ({size_bytes} bytes)",
+                    json.dumps({
+                        "source": "attachment",
+                        "filename": filename,
+                        "mime_type": mime_type,
+                        "size_bytes": size_bytes,
+                    }),
+                ],
+            )
+        except Exception:
+            pass
+    return (await db.one(f"SELECT {_ATTACHMENT_COLUMNS} FROM attachments WHERE id = ? AND org_id = ?", [att_id, org_id])) or {}
 
 
 async def delete_attachment(db: TursoPipelineClient, org_id: int, attachment_id: int) -> dict[str, Any]:
@@ -1617,6 +1675,7 @@ async def delete_attachment(db: TursoPipelineClient, org_id: int, attachment_id:
     row = await verify_child(db, org_id, "attachments", attachment_id)
     uow = UnitOfWork(db, org_id)
     uow.add("DELETE FROM attachments WHERE id = ? AND org_id = ?", [attachment_id, org_id])
+    uow.add("DELETE FROM employee_documents WHERE org_id = ? AND attachment_id = ?", [org_id, attachment_id])
     uow.event("attachment.deleted", entity_type="attachments", entity_id=attachment_id)
     await uow.commit()
     return row

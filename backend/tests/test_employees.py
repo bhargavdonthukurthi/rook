@@ -251,3 +251,74 @@ async def test_employee_documents_masking_and_temporal_expiry(world):
     doc3_id = d3_json["id"]
     res_del_doc = await world.request("DELETE", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents/{doc3_id}", owner_id)
     assert res_del_doc.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_unified_employee_document_management_surfaces_attachments(world):
+    """Attachments uploaded for an employee are surfaced in list_employee_documents and synchronized."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # Create new employee
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Sarah Connor",
+        "email": "sarah@example.com",
+        "joining_date": "2026-01-01",
+    })
+    assert emp_res.status_code == 200
+    emp_id = emp_res.json()["id"]
+
+    # 1. Upload an attachment directly via attachments endpoint
+    upload_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees/{emp_id}/attachments",
+        owner_id,
+        files={"file": ("signed_offer_letter.pdf", b"%PDF-1.4 binary content here", "application/pdf")},
+    )
+    assert upload_res.status_code == 200
+    att_json = upload_res.json()
+    att_id = att_json["id"]
+
+    # 2. List documents via documents endpoint: the uploaded attachment must appear!
+    docs_res = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id)
+    assert docs_res.status_code == 200
+    docs = docs_res.json()
+    assert len(docs) >= 1
+    att_doc = next((d for d in docs if d.get("attachment_id") == att_id), None)
+    assert att_doc is not None
+    assert att_doc["title"] == "signed_offer_letter.pdf"
+    assert att_doc["document_type"] == "ATTACHMENT"
+    assert att_doc["status"] == "VERIFIED"
+    assert f"/api/v1/organizations/{org_id}/attachments/{att_id}/content" in att_doc["file_url"]
+
+    # 3. Add a structured compliance document (e.g. PASSPORT)
+    doc_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id, json={
+        "document_type": "PASSPORT",
+        "title": "Diplomatic Passport",
+        "document_number": "P99887766",
+        "expiry_date": "2030-01-01",
+    })
+    assert doc_res.status_code == 200
+
+    # 4. List documents again: both structured doc and attachment are present
+    docs_res2 = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id)
+    docs2 = docs_res2.json()
+    assert len(docs2) == 2
+    types = {d["document_type"] for d in docs2}
+    assert types == {"ATTACHMENT", "PASSPORT"}
+
+    # 5. Delete the attachment document via documents endpoint: both document and attachment are removed
+    del_res = await world.request("DELETE", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents/{att_doc['id']}", owner_id)
+    assert del_res.status_code == 204
+
+    # Verify attachment is gone from attachments list
+    remaining_att = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/attachments", owner_id)
+    assert remaining_att.status_code == 200
+    assert not any(a["id"] == att_id for a in remaining_att.json())
+
+    # Verify document is gone from documents list
+    docs_res3 = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/documents", owner_id)
+    docs3 = docs_res3.json()
+    assert len(docs3) == 1
+    assert docs3[0]["document_type"] == "PASSPORT"
+
