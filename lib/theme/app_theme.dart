@@ -142,23 +142,18 @@ class AppTheme {
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.control),
           borderSide: BorderSide.none, // remove strict borders for fluid look
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.control),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.control),
           borderSide: BorderSide(color: scheme.primary, width: 2), // stronger focus ring
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.control),
           borderSide: BorderSide(color: errorColor, width: 1.5),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.control),
           borderSide: BorderSide(color: errorColor, width: 2),
         ),
         hintStyle: TextStyle(color: hint, fontSize: 14, fontWeight: FontWeight.w400),
@@ -384,11 +379,7 @@ class AppTheme {
         ),
       );
 
-  static OutlineInputBorder _border(Color c, {double width = 1}) =>
-      OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        borderSide: BorderSide(color: c, width: width),
-      );
+
 }
 
 /// Bold numeral display for dashboard KPI values and monetary metrics.
