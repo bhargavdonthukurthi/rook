@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../services/database.dart';
+import '../services/formatters.dart';
 import '../services/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../utils/money.dart';
 import '../widgets/common.dart';
 import 'employee_financials_widgets.dart';
 import 'timesheets_screen.dart';
@@ -1151,7 +1154,7 @@ class _CompensationTab extends StatelessWidget {
 // Documents & Compliance Tab
 // ─────────────────────────────────────────────────────────────
 
-class _DocumentsTab extends StatelessWidget {
+class _DocumentsTab extends StatefulWidget {
   final List<EmployeeDocument> documents;
   final bool loading;
   final DateFormat dateFormat;
@@ -1167,29 +1170,78 @@ class _DocumentsTab extends StatelessWidget {
   });
 
   @override
+  State<_DocumentsTab> createState() => _DocumentsTabState();
+}
+
+class _DocumentsTabState extends State<_DocumentsTab> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _selectedType = 'ALL';
+
+  static const List<String> _typeFilters = [
+    'ALL',
+    'PASSPORT',
+    'VISA',
+    'NATIONAL_ID',
+    'CONTRACT',
+    'CERTIFICATE',
+    'ATTACHMENT',
+    'OTHER',
+  ];
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (loading) return const Center(child: CircularProgressIndicator());
+    if (widget.loading) return const Center(child: CircularProgressIndicator());
+
+    final query = _searchCtrl.text.trim().toLowerCase();
+    final filtered = widget.documents.where((d) {
+      if (_selectedType != 'ALL') {
+        final docType = d.documentType.toUpperCase();
+        if (_selectedType == 'OTHER') {
+          final standard = {'PASSPORT', 'VISA', 'NATIONAL_ID', 'CONTRACT', 'CERTIFICATE', 'ATTACHMENT'};
+          if (standard.contains(docType)) return false;
+        } else if (docType != _selectedType) {
+          return false;
+        }
+      }
+      if (query.isNotEmpty) {
+        final inTitle = d.title.toLowerCase().contains(query);
+        final inNum = d.documentNumberMasked.toLowerCase().contains(query);
+        final inType = d.documentType.toLowerCase().contains(query);
+        final inNotes = d.notes.toLowerCase().contains(query);
+        if (!inTitle && !inNum && !inType && !inNotes) return false;
+      }
+      return true;
+    }).toList();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Worker Identity & Compliance Documents', style: AppTextStyles.h3(AppTheme.text)),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Stored identifiers are masked server-side for PII security.',
-                    style: TextStyle(fontSize: 12.5, color: AppTheme.muted),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Worker Identity & Compliance Documents', style: AppTextStyles.h3(AppTheme.text)),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Unified store for compliance records, attachments, and government credentials.',
+                      style: TextStyle(fontSize: 12.5, color: AppTheme.muted),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 12),
               ElevatedButton.icon(
-                onPressed: onAddDocument,
+                onPressed: widget.onAddDocument,
                 icon: const Icon(LucideIcons.filePlus, size: 16),
                 label: const Text('Add Document'),
               ),
@@ -1197,20 +1249,112 @@ class _DocumentsTab extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          if (documents.isEmpty)
+          // Search & Filter Bar
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(AppRadius.card),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'Search documents by title, number, or notes...',
+                    prefixIcon: Icon(LucideIcons.search, size: 16, color: AppTheme.muted),
+                    suffixIcon: _searchCtrl.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(LucideIcons.x, size: 14),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() {});
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      borderSide: BorderSide(color: AppTheme.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      borderSide: BorderSide(color: AppTheme.border),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: _typeFilters.map((type) {
+                      final isSelected = _selectedType == type;
+                      final count = type == 'ALL'
+                          ? widget.documents.length
+                          : type == 'OTHER'
+                              ? widget.documents.where((d) => !{'PASSPORT', 'VISA', 'NATIONAL_ID', 'CONTRACT', 'CERTIFICATE', 'ATTACHMENT'}.contains(d.documentType.toUpperCase())).length
+                              : widget.documents.where((d) => d.documentType.toUpperCase() == type).length;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: FilterChip(
+                          label: Text('$type ($count)'),
+                          selected: isSelected,
+                          onSelected: (_) => setState(() => _selectedType = type),
+                          selectedColor: AppTheme.accent.withValues(alpha: 0.15),
+                          checkmarkColor: AppTheme.accent,
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                            color: isSelected ? AppTheme.accent : AppTheme.text,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          if (widget.documents.isEmpty)
+            SectionCard(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 36),
+                child: Center(
+                  child: Column(
+                    children: [
+                      Icon(LucideIcons.fileText, size: 40, color: AppTheme.muted),
+                      const SizedBox(height: 12),
+                      Text('No documents uploaded yet', style: AppTextStyles.h3(AppTheme.text)),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Upload passports, visas, employment contracts, certificates, and attachments.',
+                        style: TextStyle(color: AppTheme.muted, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (filtered.isEmpty)
             SectionCard(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 32),
                 child: Center(
                   child: Column(
                     children: [
-                      Icon(LucideIcons.fileText, size: 36, color: AppTheme.muted),
+                      Icon(LucideIcons.searchX, size: 36, color: AppTheme.muted),
                       const SizedBox(height: 12),
-                      Text('No documents uploaded', style: AppTextStyles.h3(AppTheme.text)),
+                      Text('No matching documents found', style: AppTextStyles.h3(AppTheme.text)),
                       const SizedBox(height: 4),
                       Text(
-                        'Track Passports, Visas, National IDs, or Employment Contracts.',
-                        style: TextStyle(color: AppTheme.muted),
+                        'Try clearing the search query or changing the category filter.',
+                        style: TextStyle(color: AppTheme.muted, fontSize: 13),
                       ),
                     ],
                   ),
@@ -1221,11 +1365,12 @@ class _DocumentsTab extends StatelessWidget {
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: documents.length,
+              itemCount: filtered.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (ctx, idx) {
-                final d = documents[idx];
-                final expiryStr = d.expiryDate != null ? dateFormat.format(d.expiryDate!) : 'No Expiry';
+                final d = filtered[idx];
+                final expiryStr = d.expiryDate != null ? widget.dateFormat.format(d.expiryDate!) : 'No Expiry';
+                final hasFile = d.fileUrl.isNotEmpty;
 
                 return Container(
                   padding: const EdgeInsets.all(16),
@@ -1251,7 +1396,13 @@ class _DocumentsTab extends StatelessWidget {
                           children: [
                             Row(
                               children: [
-                                Text(d.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                                Flexible(
+                                  child: Text(
+                                    d.title,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                                 const SizedBox(width: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -1267,9 +1418,11 @@ class _DocumentsTab extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 4),
-                            Row(
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
                               children: [
-                                if (d.documentNumberMasked.isNotEmpty) ...[
+                                if (d.documentNumberMasked.isNotEmpty)
                                   Text(
                                     'Number: ${d.documentNumberMasked}',
                                     style: TextStyle(
@@ -1278,12 +1431,17 @@ class _DocumentsTab extends StatelessWidget {
                                       fontFeatures: const [FontFeature.tabularFigures()],
                                     ),
                                   ),
-                                  const SizedBox(width: 12),
-                                ],
                                 Text(
                                   'Expires: $expiryStr',
                                   style: TextStyle(fontSize: 12, color: AppTheme.muted),
                                 ),
+                                if (d.notes.isNotEmpty)
+                                  Text(
+                                    'Notes: ${d.notes}',
+                                    style: TextStyle(fontSize: 12, color: AppTheme.muted, fontStyle: FontStyle.italic),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                               ],
                             ),
                           ],
@@ -1291,10 +1449,25 @@ class _DocumentsTab extends StatelessWidget {
                       ),
                       _DocumentExpiryPill(doc: d),
                       const SizedBox(width: 8),
+                      if (hasFile) ...[
+                        IconButton(
+                          icon: const Icon(LucideIcons.externalLink, size: 16),
+                          tooltip: 'Open / View File',
+                          onPressed: () async {
+                            final uri = Uri.tryParse(d.fileUrl);
+                            if (uri != null) {
+                              try {
+                                await launchUrl(uri, mode: LaunchMode.externalApplication);
+                              } catch (_) {}
+                            }
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       IconButton(
                         icon: const Icon(LucideIcons.trash2, size: 16, color: Colors.red),
                         tooltip: 'Delete Document',
-                        onPressed: () => onDeleteDocument(d),
+                        onPressed: () => widget.onDeleteDocument(d),
                       ),
                     ],
                   ),
@@ -1318,6 +1491,8 @@ class _DocumentsTab extends StatelessWidget {
         return LucideIcons.fileCheck;
       case 'CERTIFICATE':
         return LucideIcons.award;
+      case 'ATTACHMENT':
+        return LucideIcons.paperclip;
       default:
         return LucideIcons.fileText;
     }
@@ -1371,39 +1546,447 @@ class _DocumentExpiryPill extends StatelessWidget {
 // Financials & Activity Tab
 // ─────────────────────────────────────────────────────────────
 
-class _FinancialsTab extends StatelessWidget {
+class _FinancialsTab extends StatefulWidget {
   final Employee employee;
 
   const _FinancialsTab({required this.employee});
 
   @override
+  State<_FinancialsTab> createState() => _FinancialsTabState();
+}
+
+class _FinancialsTabState extends State<_FinancialsTab> {
+  bool _loading = true;
+  String? _error;
+  EmployeeFinancialSummary? _summary;
+  List<EmployeeLedgerEntry> _recentLedger = [];
+
+  String get _currency {
+    if (widget.employee.currency.isNotEmpty) return widget.employee.currency;
+    if (widget.employee.activeCompensation?.currency != null &&
+        widget.employee.activeCompensation!.currency.isNotEmpty) {
+      return widget.employee.activeCompensation!.currency;
+    }
+    return Session.currency.isNotEmpty ? Session.currency : 'USD';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFinancials();
+  }
+
+  Future<void> _loadFinancials() async {
+    if (widget.employee.id == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final empId = widget.employee.id!;
+      final results = await Future.wait([
+        Database.getEmployeeFinancialSummary(empId),
+        Database.listEmployeeLedger(empId),
+      ]);
+      if (mounted) {
+        final ledger = results[1] as List<EmployeeLedgerEntry>;
+        setState(() {
+          _summary = results[0] as EmployeeFinancialSummary;
+          _recentLedger = ledger.take(5).toList();
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openFinancialHub() async {
+    await showDialog(
+      context: context,
+      builder: (_) => EmployeeFinancialsHub(
+        employee: widget.employee,
+        currencySymbol: _currency,
+      ),
+    );
+    if (mounted) {
+      _loadFinancials();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final s = _summary ?? EmployeeFinancialSummary(employeeId: widget.employee.id ?? 0);
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionCard(
-            title: 'Employee Financial Hub',
-            subtitle: 'Direct management of advances, company loans, and reimbursement claims.',
-            icon: LucideIcons.wallet,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ElevatedButton.icon(
-                  onPressed: () {
-                    showDialog(
-                      context: context,
-                      builder: (_) => EmployeeFinancialsHub(
-                        employee: employee,
-                        currencySymbol: employee.currency.isNotEmpty ? employee.currency : Session.currency,
-                      ),
-                    );
-                  },
-                  icon: const Icon(LucideIcons.externalLink, size: 16),
-                  label: const Text('Open Financial Ledger & Advances'),
+          // Header Row with Hub Action
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Employee Financial Snapshot', style: AppTextStyles.h3(AppTheme.text)),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Real-time overview of advances, company loans, pending claims, and audit ledger.',
+                      style: TextStyle(fontSize: 12.5, color: AppTheme.muted),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+              const SizedBox(width: 12),
+              ElevatedButton.icon(
+                onPressed: _openFinancialHub,
+                icon: const Icon(LucideIcons.externalLink, size: 16),
+                label: const Text('Open Full Financial Hub'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+
+          if (_loading) ...[
+            const LinearProgressIndicator(),
+            const SizedBox(height: 16),
+          ],
+
+          if (_error != null) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: AppTheme.danger.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                border: Border.all(color: AppTheme.danger.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.alertCircle, size: 16, color: AppTheme.danger),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Could not sync latest ledger totals ($_error). Cached totals shown below.',
+                      style: TextStyle(fontSize: 12, color: AppTheme.danger),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loadFinancials,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
             ),
+          ],
+
+          // 4 KPI Cards
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth > 850;
+              final cards = [
+                _metricCard(
+                  title: 'Outstanding Advances',
+                  value: Formatters.currency(s.totalAdvanceBalance(_currency), currency: _currency),
+                  subtitle: '${s.activeAdvancesCount} active advance(s)',
+                  icon: LucideIcons.banknote,
+                  color: AppTheme.primary,
+                ),
+                _metricCard(
+                  title: 'Active Loans',
+                  value: Formatters.currency(s.totalLoanBalance(_currency), currency: _currency),
+                  subtitle: '${s.activeLoansCount} active loan(s)',
+                  icon: LucideIcons.landmark,
+                  color: const Color(0xFF6366F1),
+                ),
+                _metricCard(
+                  title: 'Pending Reimbursements',
+                  value: Formatters.currency(s.totalPendingReimbursement(_currency), currency: _currency),
+                  subtitle: '${s.pendingReimbursementsCount} claim(s) pending/approved',
+                  icon: LucideIcons.receipt,
+                  color: AppTheme.warning,
+                ),
+                _metricCard(
+                  title: s.netReceivableMinor >= 0 ? 'Net Debt Receivable' : 'Net Company Payable',
+                  value: Formatters.currency(
+                    fromMinor(s.netReceivableMinor.abs(), exponentForCurrency(_currency)),
+                    currency: _currency,
+                  ),
+                  subtitle: s.netReceivableMinor > 0
+                      ? 'Employee owes company'
+                      : s.netReceivableMinor < 0
+                          ? 'Company owes employee'
+                          : 'Zero balance (Settled)',
+                  icon: LucideIcons.scale,
+                  color: s.netReceivableMinor > 0
+                      ? AppTheme.warning
+                      : s.netReceivableMinor < 0
+                          ? AppTheme.info
+                          : AppTheme.success,
+                ),
+              ];
+
+              if (isWide) {
+                return Row(
+                  children: cards
+                      .map((c) => Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: c,
+                            ),
+                          ))
+                      .toList(),
+                );
+              } else {
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: cards.map((c) => SizedBox(width: (constraints.maxWidth - 12) / 2, child: c)).toList(),
+                );
+              }
+            },
+          ),
+          const SizedBox(height: 24),
+
+          // Recent Activity Preview Section
+          SectionCard(
+            title: 'Recent Financial Ledger Activity',
+            subtitle: 'Last 5 chronological transactions posted to the employee financial ledger.',
+            icon: LucideIcons.history,
+            child: _recentLedger.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          Icon(LucideIcons.fileClock, size: 32, color: AppTheme.muted),
+                          const SizedBox(height: 8),
+                          Text('No transactions recorded in the financial ledger yet.',
+                              style: TextStyle(color: AppTheme.muted, fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      // Header Row
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.subtle,
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                          border: Border(bottom: BorderSide(color: AppTheme.border)),
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 90,
+                              child: Text('Date', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                            ),
+                            SizedBox(
+                              width: 140,
+                              child: Text('Event Type', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                            ),
+                            Expanded(
+                              child: Text('Description', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                            ),
+                            SizedBox(
+                              width: 110,
+                              child: Center(
+                                child: Text('Direction', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 110,
+                              child: Text('Amount', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                            ),
+                            SizedBox(
+                              width: 110,
+                              child: Text('Running Balance', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.muted)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Rows
+                      ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _recentLedger.length,
+                        separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border),
+                        itemBuilder: (context, idx) {
+                          final e = _recentLedger[idx];
+                          final isDebit = e.direction == 'DEBIT';
+                          final isPayout = e.direction == 'PAYOUT';
+                          final entryCurr = e.currency.isNotEmpty ? e.currency : _currency;
+
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 90,
+                                  child: Text(e.entryDate, style: TextStyle(fontSize: 12, color: AppTheme.muted)),
+                                ),
+                                SizedBox(
+                                  width: 140,
+                                  child: Text(
+                                    e.entryType.replaceAll('_', ' '),
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    e.description,
+                                    style: TextStyle(fontSize: 12.5, color: AppTheme.text),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 110,
+                                  child: Center(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: isPayout
+                                            ? AppTheme.primary.withValues(alpha: 0.12)
+                                            : isDebit
+                                                ? AppTheme.warning.withValues(alpha: 0.12)
+                                                : AppTheme.success.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        isPayout
+                                            ? 'SALARY PAYOUT'
+                                            : isDebit
+                                                ? 'DISBURSEMENT (+)'
+                                                : 'REPAYMENT (-)',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isPayout
+                                              ? AppTheme.primary
+                                              : isDebit
+                                                  ? AppTheme.warning
+                                                  : AppTheme.success,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 110,
+                                  child: Text(
+                                    Formatters.currency(e.amount, currency: entryCurr),
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isPayout ? AppTheme.primary : (isDebit ? AppTheme.warning : AppTheme.success),
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 110,
+                                  child: Text(
+                                    Formatters.currency(e.balanceAfter, currency: entryCurr),
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.text,
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metricCard({
+    required String title,
+    required String value,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.muted,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: Icon(icon, size: 16, color: color),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.text,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 11,
+              color: AppTheme.muted,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),

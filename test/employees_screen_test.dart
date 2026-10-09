@@ -237,7 +237,20 @@ void main() {
       expect(find.text('Documents & Compliance'), findsOneWidget);
       expect(find.text('Activity & Financials'), findsOneWidget);
 
+      // Verify Documents tab search and category chips
+      await tester.tap(find.text('Documents & Compliance'));
       await tester.pumpAndSettle();
+      expect(find.text('Worker Identity & Compliance Documents'), findsOneWidget);
+      expect(find.textContaining('ALL'), findsWidgets);
+
+      // Verify Financials tab inline KPI cards & action
+      await tester.tap(find.text('Activity & Financials'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open Full Financial Hub'), findsOneWidget);
+      expect(find.text('Employee Financial Snapshot'), findsOneWidget);
+      expect(find.text('Outstanding Advances'), findsOneWidget);
+      expect(find.text('Active Loans'), findsOneWidget);
+
       expect(tester.takeException(), isNull);
     });
   });
