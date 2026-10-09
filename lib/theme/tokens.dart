@@ -25,19 +25,19 @@ class AppRadius {
   static const double xs = 6; // micro tags, icon containers
   static const double sm = 8; // small chips, badges
   static const double md = 10; // modern inputs, buttons, list rows
-  static const double card = 14; // modern card standard
-  static const double lg = 16; // mobile cards, modal dialogs
-  static const double xl = 20; // large popups, bottom sheets
+  static const double card = 16; // modern card standard
+  static const double lg = 24; // mobile cards, modal dialogs
+  static const double xl = 32; // large popups, bottom sheets
   static const double pill = 999; // status chips, fully-rounded pills
 
   /// Buttons, inputs, dropdowns, nav items, segmented filters.
-  static const double control = 8;
+  static const double control = 999; // FLUID!
 
   /// Tables, toolbars, metric strips, framed panels.
-  static const double panel = 12;
+  static const double panel = 24; // FLUID!
 
   /// Status badges and count tags.
-  static const double badge = 6;
+  static const double badge = 12;
 }
 
 /// Control heights. Every interactive control on a page should land on one
@@ -49,10 +49,10 @@ class AppControl {
   static const double sm = 32;
 
   /// Default buttons, inputs, dropdowns.
-  static const double md = 36;
+  static const double md = 40; // slightly taller for fluid feel
 
   /// Touch-first contexts (mobile primary actions).
-  static const double lg = 44;
+  static const double lg = 48; // slightly taller
 }
 
 /// Icon sizes. Nav and buttons use [md]; inline metadata uses [sm].
@@ -61,8 +61,8 @@ class AppIconSize {
   static const double xs = 12;
   static const double sm = 14;
   static const double md = 16;
-  static const double lg = 18;
-  static const double xl = 20;
+  static const double lg = 20; // slightly larger for modern feel
+  static const double xl = 24;
 }
 
 /// Application-shell dimensions.
@@ -70,7 +70,7 @@ class AppShell {
   AppShell._();
   static const double sidebarWidth = 232;
   static const double sidebarCollapsedWidth = 64;
-  static const double topBarHeight = 56;
+  static const double topBarHeight = 64; // fluid top bar
 
   /// Below this content width the sidebar auto-collapses to icons unless the
   /// user has explicitly expanded it.
@@ -80,7 +80,7 @@ class AppShell {
   static const double gutter = 24;
   static const double gutterCompact = 16;
 
-  static const Duration motion = Duration(milliseconds: 160);
+  static const Duration motion = Duration(milliseconds: 250); // smoother motion
 }
 
 /// Elevation and depth tokens with subtle, crisp shadows.
@@ -88,25 +88,25 @@ class AppShadows {
   AppShadows._();
   static List<BoxShadow> subtle(bool isDark) => [
         BoxShadow(
-          color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.03),
-          blurRadius: 10,
-          offset: const Offset(0, 2),
+          color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.08),
+          blurRadius: 16,
+          offset: const Offset(0, 4),
         ),
       ];
 
   static List<BoxShadow> card(bool isDark) => [
         BoxShadow(
-          color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.05),
-          blurRadius: 12,
-          offset: const Offset(0, 4),
+          color: Colors.black.withValues(alpha: isDark ? 0.6 : 0.12),
+          blurRadius: 24,
+          offset: const Offset(0, 8),
         ),
       ];
 
   static List<BoxShadow> elevated(bool isDark) => [
         BoxShadow(
-          color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.08),
-          blurRadius: 20,
-          offset: const Offset(0, 8),
+          color: Colors.black.withValues(alpha: isDark ? 0.7 : 0.16),
+          blurRadius: 32,
+          offset: const Offset(0, 12),
         ),
       ];
 }
@@ -120,7 +120,7 @@ class AppMobile {
   static const double listRowHeight = 72;
   /// Height of [_MobileBottomBar] in home_shell.dart -- kept in sync manually
   /// since the bottom bar isn't itself built from this token file.
-  static const double bottomNavHeight = 62;
+  static const double bottomNavHeight = 72; // modern fluid
   /// Trailing scroll padding so content isn't hidden behind the bottom nav.
   static const double scrollBottomClearance = bottomNavHeight + AppSpace.lg;
   /// Additional trailing clearance when a screen also has a FAB.
