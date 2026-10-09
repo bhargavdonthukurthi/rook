@@ -181,5 +181,31 @@ void main() {
       expect(parsed.employeeName, 'Ananya Sharma');
       expect(parsed.projectName, 'Highway Flyover');
     });
+
+    test('EmployeeLedgerEntry fromRow preserves currency (AED) and handles PAYOUT direction', () {
+      final serverRow = <String, dynamic>{
+        'id': 404,
+        'org_id': 1,
+        'employee_id': 42,
+        'entry_type': 'PAYROLL_NET_PAY',
+        'direction': 'PAYOUT',
+        'amount_minor': 415000,
+        'balance_after_minor': 168000,
+        'currency': 'AED',
+        'entry_date': '2026-02-01',
+        'description': 'Net salary payout for Jan 2026',
+        'employee_name': 'Zaid Khan',
+      };
+
+      final parsed = EmployeeLedgerEntry.fromRow(serverRow);
+      expect(parsed.id, 404);
+      expect(parsed.employeeId, 42);
+      expect(parsed.entryType, 'PAYROLL_NET_PAY');
+      expect(parsed.direction, 'PAYOUT');
+      expect(parsed.amountMinor, 415000);
+      expect(parsed.balanceAfterMinor, 168000);
+      expect(parsed.currency, 'AED');
+      expect(parsed.entryDate, '2026-02-01');
+    });
   });
 }

@@ -295,7 +295,7 @@ class _EmployeeProfileScreenState extends State<EmployeeProfileScreen>
                 context: context,
                 builder: (_) => EmployeeFinancialsHub(
                   employee: emp,
-                  currencySymbol: Session.currency,
+                  currencySymbol: emp.currency.isNotEmpty ? emp.currency : Session.currency,
                 ),
               );
             },
@@ -1395,7 +1395,7 @@ class _FinancialsTab extends StatelessWidget {
                       context: context,
                       builder: (_) => EmployeeFinancialsHub(
                         employee: employee,
-                        currencySymbol: Session.currency,
+                        currencySymbol: employee.currency.isNotEmpty ? employee.currency : Session.currency,
                       ),
                     );
                   },
