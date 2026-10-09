@@ -1105,12 +1105,12 @@ class _CompensationTab extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('BASE PAY', style: AppTextStyles.overline(AppTheme.muted)),
+                        Text(employee.payCardHeader, style: AppTextStyles.overline(AppTheme.muted)),
                         const SizedBox(height: 4),
                         Text(
                           employee.salary > 0
-                              ? '$currency ${NumberFormat('#,##0.00').format(employee.salary)} / month'
-                              : 'No base salary configured',
+                              ? '$currency ${NumberFormat('#,##0.00').format(employee.salary)} ${employee.ratePeriodLabel}'
+                              : 'No base rate configured',
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,

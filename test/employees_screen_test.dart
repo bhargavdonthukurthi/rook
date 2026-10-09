@@ -253,6 +253,156 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('EmployeeProfileScreen formats HOURLY compensation with / hour instead of / month', (tester) async {
+      final hourlyEmp = Employee(
+        id: 101,
+        name: 'James Worker',
+        firstName: 'James',
+        lastName: 'Worker',
+        email: 'james@rook.io',
+        role: 'Site Welder',
+        department: 'Operations',
+        workerType: 'employee',
+        employmentType: 'HOURLY',
+        status: 'Active',
+        salary: 40.0,
+        metaJson: {'currency': 'AED'},
+        joiningDate: DateTime(2026, 1, 1),
+      );
+
+      await _pump(
+        tester,
+        EmployeeProfileScreen(
+          employeeId: 101,
+          initialEmployee: hourlyEmp,
+        ),
+      );
+
+      // Switch to Compensation tab
+      await tester.tap(find.text('Compensation'));
+      await tester.pumpAndSettle();
+
+      // Verify Compensation tab shows HOURLY RATE header and / hour
+      expect(find.text('HOURLY RATE'), findsOneWidget);
+      expect(find.text('AED 40.00 / hour'), findsOneWidget);
+      expect(find.textContaining('/ month'), findsNothing);
+
+      expect(tester.takeException(), isNull);
+    });
+
+    test('Employee rate period getters correctly distinguish hourly, daily, shift, annual, and monthly', () {
+      final hourly = Employee(employmentType: 'HOURLY', salary: 40.0);
+      expect(hourly.isHourly, isTrue);
+      expect(hourly.isMonthly, isFalse);
+      expect(hourly.ratePeriodLabel, '/ hour');
+      expect(hourly.ratePeriodShort, '/ hr');
+      expect(hourly.payTypeLabel, 'Hourly Rate');
+      expect(hourly.payCardHeader, 'HOURLY RATE');
+
+      final monthly = Employee(employmentType: 'FULL_TIME', salary: 5000.0);
+      expect(monthly.isHourly, isFalse);
+      expect(monthly.isMonthly, isTrue);
+      expect(monthly.ratePeriodLabel, '/ month');
+      expect(monthly.ratePeriodShort, '/ mo');
+      expect(monthly.payTypeLabel, 'Monthly Salary');
+      expect(monthly.payCardHeader, 'MONTHLY BASE PAY');
+
+      final daily = Employee(
+        employmentType: 'CONTRACT',
+        salary: 300.0,
+        activeCompensation: Compensation(payType: 'daily', rateMinor: 30000),
+      );
+      expect(daily.isDaily, isTrue);
+      expect(daily.ratePeriodLabel, '/ day');
+      expect(daily.ratePeriodShort, '/ day');
+      expect(daily.payTypeLabel, 'Daily Rate');
+      expect(daily.payCardHeader, 'DAILY RATE');
+
+      final annual = Employee(
+        employmentType: 'FULL_TIME',
+        salary: 120000.0,
+        activeCompensation: Compensation(payType: 'annual_salary', rateMinor: 12000000),
+      );
+      expect(annual.isAnnual, isTrue);
+      expect(annual.ratePeriodLabel, '/ year');
+      expect(annual.ratePeriodShort, '/ yr');
+      expect(annual.payTypeLabel, 'Annual Salary');
+      expect(annual.payCardHeader, 'ANNUAL BASE PAY');
+    });
+
+    testWidgets('EmployeeCard renders HOURLY RATE and compact rate period / hr', (tester) async {
+      final hourlyEmp = Employee(
+        id: 77,
+        name: 'Bob Worker',
+        role: 'Site Electrician',
+        department: 'Operations',
+        employmentType: 'HOURLY',
+        salary: 40.0,
+      );
+
+      await _pump(
+        tester,
+        EmployeeCard(
+          employee: hourlyEmp,
+          currencySymbol: 'AED',
+          canDelete: false,
+          onView: () {},
+          onQuickView: () {},
+          onEdit: () {},
+          onDelete: () {},
+          onTimesheets: () {},
+          onFinancials: () {},
+          onTerminate: () {},
+          onArchive: () {},
+          onRestore: () {},
+        ),
+      );
+
+      expect(find.text('HOURLY RATE'), findsOneWidget);
+      expect(find.text('AED 40.00 / hr'), findsOneWidget);
+      expect(find.text('MONTHLY BASE PAY'), findsNothing);
+    });
+
+    testWidgets('EmployeeKpiStrip correctly handles pure hourly and mixed workforce', (tester) async {
+      // 1. Pure hourly workforce: no fixed monthly obligations
+      await _pump(
+        tester,
+        const EmployeeKpiStrip(
+          totalCount: 1,
+          activeCount: 1,
+          directStaffCount: 1,
+          activeDirectCount: 1,
+          contractorCount: 0,
+          activeContractorCount: 0,
+          salaryByCurrency: {},
+          hourlyWorkerCount: 1,
+          primaryCurrency: 'AED',
+        ),
+      );
+
+      expect(find.text('Timesheet Based'), findsOneWidget);
+      expect(find.text('1 Hourly / variable worker'), findsOneWidget);
+
+      // 2. Mixed workforce: salaried base + hourly timesheets
+      await _pump(
+        tester,
+        const EmployeeKpiStrip(
+          totalCount: 3,
+          activeCount: 3,
+          directStaffCount: 2,
+          activeDirectCount: 2,
+          contractorCount: 1,
+          activeContractorCount: 1,
+          salaryByCurrency: {'AED': 10000.0},
+          hourlyWorkerCount: 1,
+          primaryCurrency: 'AED',
+        ),
+      );
+
+      expect(find.text('AED 10,000.00'), findsOneWidget);
+      expect(find.text('Monthly base · +1 hourly (timesheets)'), findsOneWidget);
+    });
   });
 }
 

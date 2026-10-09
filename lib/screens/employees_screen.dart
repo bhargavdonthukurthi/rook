@@ -109,9 +109,15 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
 
           final primaryCurrency = _org?.currency.isNotEmpty == true ? _org!.currency : Session.currency;
           final Map<String, double> salaryByCurrency = {};
+          int hourlyWorkerCount = 0;
           for (final e in all.where((e) => e.status == 'Active' && e.salary > 0)) {
-            final curr = e.currency.isNotEmpty ? e.currency : primaryCurrency;
-            salaryByCurrency[curr] = (salaryByCurrency[curr] ?? 0.0) + e.salary;
+            if (e.isHourly || e.isDaily || e.isShift) {
+              hourlyWorkerCount++;
+            } else {
+              final curr = e.currency.isNotEmpty ? e.currency : primaryCurrency;
+              final monthlyVal = e.isAnnual ? e.salary / 12.0 : e.salary;
+              salaryByCurrency[curr] = (salaryByCurrency[curr] ?? 0.0) + monthlyVal;
+            }
           }
 
           // Extract departments dynamically
@@ -152,6 +158,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                 contractorCount: contractorCount,
                 activeContractorCount: activeContractorCount,
                 salaryByCurrency: salaryByCurrency,
+                hourlyWorkerCount: hourlyWorkerCount,
                 primaryCurrency: primaryCurrency,
               ),
               const SizedBox(height: 16),
@@ -781,7 +788,9 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
 //  Executive Workforce KPI Strip
 // ─────────────────────────────────────────────────────────
 
-class _EmployeeKpiStrip extends StatelessWidget {
+typedef _EmployeeKpiStrip = EmployeeKpiStrip;
+
+class EmployeeKpiStrip extends StatelessWidget {
   final int totalCount;
   final int activeCount;
   final int directStaffCount;
@@ -789,9 +798,10 @@ class _EmployeeKpiStrip extends StatelessWidget {
   final int contractorCount;
   final int activeContractorCount;
   final Map<String, double> salaryByCurrency;
+  final int hourlyWorkerCount;
   final String primaryCurrency;
 
-  const _EmployeeKpiStrip({
+  const EmployeeKpiStrip({
     required this.totalCount,
     required this.activeCount,
     required this.directStaffCount,
@@ -799,6 +809,7 @@ class _EmployeeKpiStrip extends StatelessWidget {
     required this.contractorCount,
     required this.activeContractorCount,
     required this.salaryByCurrency,
+    this.hourlyWorkerCount = 0,
     required this.primaryCurrency,
   });
 
@@ -807,19 +818,32 @@ class _EmployeeKpiStrip extends StatelessWidget {
     String payrollDisplay;
     String payrollSubtitle;
     if (salaryByCurrency.isEmpty) {
-      payrollDisplay = Formatters.currency(0, currency: primaryCurrency);
-      payrollSubtitle = 'Active monthly base salary';
+      if (hourlyWorkerCount > 0) {
+        payrollDisplay = 'Timesheet Based';
+        payrollSubtitle = '$hourlyWorkerCount Hourly / variable worker${hourlyWorkerCount == 1 ? '' : 's'}';
+      } else {
+        payrollDisplay = Formatters.currency(0, currency: primaryCurrency);
+        payrollSubtitle = 'Active monthly base salary';
+      }
     } else if (salaryByCurrency.length == 1) {
       final entry = salaryByCurrency.entries.first;
       payrollDisplay = Formatters.currency(entry.value, currency: entry.key);
-      payrollSubtitle = 'Active monthly base salary';
+      if (hourlyWorkerCount > 0) {
+        payrollSubtitle = 'Monthly base · +$hourlyWorkerCount hourly (timesheets)';
+      } else {
+        payrollSubtitle = 'Active monthly base salary';
+      }
     } else {
       // Multi-currency safe formatting: never sum mixed currencies
       final sorted = salaryByCurrency.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
       final top = sorted.first;
       payrollDisplay = Formatters.currency(top.value, currency: top.key);
       final others = sorted.skip(1).map((e) => Formatters.currency(e.value, currency: e.key)).join(' + ');
-      payrollSubtitle = '+ $others';
+      if (hourlyWorkerCount > 0) {
+        payrollSubtitle = '+ $others · +$hourlyWorkerCount hourly';
+      } else {
+        payrollSubtitle = '+ $others';
+      }
     }
 
     return LayoutBuilder(builder: (context, constraints) {
@@ -1979,7 +2003,7 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                             ),
                           ),
                           Text(
-                            '/ month',
+                            e.ratePeriodLabel,
                             style: TextStyle(
                               fontSize: 10,
                               color: AppTheme.muted,
@@ -2240,7 +2264,7 @@ class _EmployeeMobileTile extends StatelessWidget {
                   if (employee.salary > 0) ...[
                     const SizedBox(height: 3),
                     Text(
-                      '${Formatters.currency(employee.salary, currency: currencySymbol)} / mo',
+                      '${Formatters.currency(employee.salary, currency: currencySymbol)} ${employee.ratePeriodShort}',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -2277,7 +2301,9 @@ class _EmployeeMobileTile extends StatelessWidget {
 //  Employee Visual Directory Card
 // ─────────────────────────────────────────────────────────
 
-class _EmployeeCard extends StatelessWidget {
+typedef _EmployeeCard = EmployeeCard;
+
+class EmployeeCard extends StatelessWidget {
   final Employee employee;
   final String currencySymbol;
   final bool canDelete;
@@ -2291,7 +2317,7 @@ class _EmployeeCard extends StatelessWidget {
   final VoidCallback? onArchive;
   final VoidCallback? onRestore;
 
-  const _EmployeeCard({
+  const EmployeeCard({
     required this.employee,
     this.currencySymbol = '₹',
     required this.canDelete,
@@ -2453,7 +2479,7 @@ class _EmployeeCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'MONTHLY BASE PAY',
+                  employee.payCardHeader,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
@@ -2463,7 +2489,7 @@ class _EmployeeCard extends StatelessWidget {
                 ),
                 Text(
                   employee.salary > 0
-                      ? Formatters.currency(employee.salary, currency: currencySymbol)
+                      ? '${Formatters.currency(employee.salary, currency: currencySymbol)} ${employee.ratePeriodShort}'
                       : '—',
                   style: AppTextStyles.tabular(
                     AppTheme.text,
@@ -2767,8 +2793,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
             _detailRow('Work Location', employee.workLocation),
           if (employee.address.isNotEmpty)
             _detailRow('Address', employee.address),
-          _detailRow('Salary (Base)',
-              employee.piiHidden ? 'Hidden' : (employee.salary == 0 ? 'Not configured' : '${Formatters.currency(employee.salary, currency: employee.currency.isNotEmpty ? employee.currency : Session.currency)} / mo')),
+          _detailRow('Salary / Rate',
+              employee.piiHidden ? 'Hidden' : (employee.salary == 0 ? 'Not configured' : '${Formatters.currency(employee.salary, currency: employee.currency.isNotEmpty ? employee.currency : Session.currency)} ${employee.ratePeriodLabel} (${employee.payTypeLabel})')),
           _detailRow('Joining date', df.format(employee.joiningDate)),
           if (employee.leavingDate != null)
             _detailRow('Leaving date', df.format(employee.leavingDate!)),
@@ -4125,6 +4151,13 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
             if (!_e.piiHidden) {
               _e.salary = double.tryParse(_salary.text.trim()) ?? 0;
             }
+            if (_employmentType == 'HOURLY') {
+              if (_e.activeCompensation != null) {
+                _e.activeCompensation!.payType = 'hourly';
+              }
+            } else if (_e.activeCompensation != null && _e.activeCompensation!.payType == 'hourly') {
+              _e.activeCompensation!.payType = 'monthly_salary';
+            }
             _e.metaJson = {
               ..._e.metaJson,
               'first_name': first,
@@ -4453,9 +4486,13 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
     ]),
     const SizedBox(height: 12),
     Row(children: [
-      Expanded(child: TField(label: 'Salary / Base Rate', controller: _salary,
+      Expanded(child: TField(
+          label: _employmentType == 'HOURLY' ? 'Hourly Rate' : 'Salary / Base Rate',
+          controller: _salary,
           readOnly: _e.piiHidden,
-          hint: _e.piiHidden ? 'Hidden' : null,
+          hint: _e.piiHidden
+              ? 'Hidden'
+              : (_employmentType == 'HOURLY' ? 'e.g. 40.00 / hour' : 'e.g. 5000.00 / month'),
           keyboard: TextInputType.number,
           onChanged: (v) => _e.salary = double.tryParse(v) ?? 0)),
     ]),

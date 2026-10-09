@@ -514,6 +514,44 @@ class Compensation {
         'components': components.map((c) => c.toJson()).toList(),
         'meta_json': metaJson,
       };
+
+  bool get isHourly => payType.toLowerCase() == 'hourly';
+  bool get isDaily => payType.toLowerCase() == 'daily';
+  bool get isShift => payType.toLowerCase() == 'shift';
+  bool get isAnnual => payType.toLowerCase() == 'annual_salary';
+  bool get isMonthly => !isHourly && !isDaily && !isShift && !isAnnual;
+
+  String get ratePeriodLabel {
+    if (isHourly) return '/ hour';
+    if (isDaily) return '/ day';
+    if (isShift) return '/ shift';
+    if (isAnnual) return '/ year';
+    return '/ month';
+  }
+
+  String get ratePeriodShort {
+    if (isHourly) return '/ hr';
+    if (isDaily) return '/ day';
+    if (isShift) return '/ shift';
+    if (isAnnual) return '/ yr';
+    return '/ mo';
+  }
+
+  String get payTypeLabel {
+    if (isHourly) return 'Hourly Rate';
+    if (isDaily) return 'Daily Rate';
+    if (isShift) return 'Shift Rate';
+    if (isAnnual) return 'Annual Salary';
+    return 'Monthly Salary';
+  }
+
+  String get payCardHeader {
+    if (isHourly) return 'HOURLY RATE';
+    if (isDaily) return 'DAILY RATE';
+    if (isShift) return 'SHIFT RATE';
+    if (isAnnual) return 'ANNUAL BASE PAY';
+    return 'MONTHLY BASE PAY';
+  }
 }
 
 class PayGroup {
@@ -912,6 +950,55 @@ class Employee {
   String get ifscCode => (metaJson['ifsc_code'] ?? '') as String;
   String get upiId => (metaJson['upi_id'] ?? '') as String;
   String get currency => activeCompensation?.currency ?? (metaJson['currency'] as String?) ?? '';
+
+  bool get isHourly {
+    final pt = activeCompensation?.payType.toLowerCase();
+    if (pt == 'hourly') return true;
+    final et = employmentType.toUpperCase().replaceAll('-', '_');
+    if (et == 'HOURLY') return true;
+    return false;
+  }
+
+  bool get isDaily => activeCompensation?.payType.toLowerCase() == 'daily';
+  bool get isShift => activeCompensation?.payType.toLowerCase() == 'shift';
+  bool get isAnnual => activeCompensation?.payType.toLowerCase() == 'annual_salary';
+  bool get isMonthly => !isHourly && !isDaily && !isShift && !isAnnual;
+
+  /// Full rate period label with leading slash, e.g. '/ hour', '/ day', '/ shift', '/ year', '/ month'
+  String get ratePeriodLabel {
+    if (isHourly) return '/ hour';
+    if (isDaily) return '/ day';
+    if (isShift) return '/ shift';
+    if (isAnnual) return '/ year';
+    return '/ month';
+  }
+
+  /// Compact rate period label with leading slash, e.g. '/ hr', '/ day', '/ shift', '/ yr', '/ mo'
+  String get ratePeriodShort {
+    if (isHourly) return '/ hr';
+    if (isDaily) return '/ day';
+    if (isShift) return '/ shift';
+    if (isAnnual) return '/ yr';
+    return '/ mo';
+  }
+
+  /// Human-readable pay unit label, e.g. 'Hourly Rate', 'Daily Rate', 'Shift Rate', 'Annual Salary', 'Monthly Salary'
+  String get payTypeLabel {
+    if (isHourly) return 'Hourly Rate';
+    if (isDaily) return 'Daily Rate';
+    if (isShift) return 'Shift Rate';
+    if (isAnnual) return 'Annual Salary';
+    return 'Monthly Salary';
+  }
+
+  /// Card/container header, e.g. 'HOURLY RATE', 'DAILY RATE', 'SHIFT RATE', 'ANNUAL BASE PAY', 'MONTHLY BASE PAY'
+  String get payCardHeader {
+    if (isHourly) return 'HOURLY RATE';
+    if (isDaily) return 'DAILY RATE';
+    if (isShift) return 'SHIFT RATE';
+    if (isAnnual) return 'ANNUAL BASE PAY';
+    return 'MONTHLY BASE PAY';
+  }
 }
 
 class EmployeeDocument {

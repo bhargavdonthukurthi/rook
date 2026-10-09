@@ -767,19 +767,63 @@ async def save_employee(
         await save_compensation(db, org_id, int(new_id), payload.compensation)
     elif employee_id is None and salary and float(salary) > 0:
         eff_from = payload.joining_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        pay_type = "hourly" if payload.employment_type == "HOURLY" else "monthly_salary"
+        comp_name = "Hourly Rate" if pay_type == "hourly" else "Basic Salary"
         initial_comp = CompensationPayload(
-            pay_type="monthly_salary",
+            pay_type=pay_type,
             rate=float(salary),
             effective_from=eff_from,
             overtime_multiplier=1.5,
             components=[CompensationComponentPayload(
                 component_type="EARNING",
-                name="Basic Salary",
+                name=comp_name,
                 amount=float(salary),
                 frequency="RECURRING",
             )],
         )
         await save_compensation(db, org_id, int(new_id), initial_comp)
+    elif employee_id is not None and payload.compensation is None:
+        if type_changed or (salary is not None and existing.get("salary") != float(salary)):
+            active_comp = await get_active_compensation(db, org_id, employee_id)
+            if active_comp:
+                target_pay_type = active_comp.get("pay_type")
+                if type_changed:
+                    if payload.employment_type == "HOURLY" and target_pay_type in ("monthly_salary", "monthly_with_lop"):
+                        target_pay_type = "hourly"
+                    elif payload.employment_type in ("FULL_TIME", "PART_TIME") and target_pay_type == "hourly":
+                        target_pay_type = "monthly_salary"
+
+                target_rate = float(salary) if salary is not None else (active_comp.get("rate_minor", 0) / 100.0)
+                target_rate_minor = int(round(target_rate * 100))
+
+                if target_pay_type != active_comp.get("pay_type") or target_rate_minor != active_comp.get("rate_minor"):
+                    await db.execute(
+                        "UPDATE employee_compensation SET pay_type = ?, rate_minor = ? WHERE org_id = ? AND id = ?",
+                        [target_pay_type, target_rate_minor, org_id, active_comp["id"]],
+                    )
+                    comps = active_comp.get("components") or []
+                    if len(comps) == 1:
+                        await db.execute(
+                            "UPDATE compensation_components SET amount_minor = ? WHERE org_id = ? AND id = ?",
+                            [target_rate_minor, org_id, comps[0]["id"]],
+                        )
+            elif salary and float(salary) > 0:
+                eff_from = payload.joining_date or datetime.now(UTC).strftime("%Y-%m-%d")
+                pay_type = "hourly" if payload.employment_type == "HOURLY" else "monthly_salary"
+                comp_name = "Hourly Rate" if pay_type == "hourly" else "Basic Salary"
+                initial_comp = CompensationPayload(
+                    pay_type=pay_type,
+                    rate=float(salary),
+                    effective_from=eff_from,
+                    overtime_multiplier=1.5,
+                    components=[CompensationComponentPayload(
+                        component_type="EARNING",
+                        name=comp_name,
+                        amount=float(salary),
+                        frequency="RECURRING",
+                    )],
+                )
+                await save_compensation(db, org_id, employee_id, initial_comp)
 
     return await get_employee(db, org_id, int(new_id))
 

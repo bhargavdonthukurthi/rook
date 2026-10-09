@@ -209,3 +209,65 @@ async def test_compensation_delete_and_audit(world):
     # Verify audit event compensation.deleted was recorded
     ev = await world.db.one("SELECT * FROM events WHERE org_id = ? AND event_type = 'compensation.deleted' AND entity_id = ?", [org_id, str(comp_id)])
     assert ev is not None
+
+
+@pytest.mark.asyncio
+async def test_hourly_employment_type_compensation_sync(world):
+    """Creating or switching an employee to HOURLY automatically creates or synchronizes compensation to hourly pay_type."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # 1. Create an hourly employee with salary 40 (e.g. 40 AED / hour)
+    hourly_payload = {
+        "name": "Hourly Specialist",
+        "email": "hourly@example.com",
+        "employment_type": "HOURLY",
+        "salary": 40.0,
+        "joining_date": "2026-03-01",
+    }
+    res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json=hourly_payload)
+    assert res.status_code == 200, res.text
+    emp_data = res.json()
+    assert emp_data["employment_type"] == "HOURLY"
+    assert emp_data["salary"] == 40.0
+
+    active_comp = emp_data.get("active_compensation")
+    assert active_comp is not None
+    assert active_comp["pay_type"] == "hourly"
+    assert active_comp["rate"] == 40.0
+    assert active_comp["rate_minor"] == 4000
+    assert len(active_comp["components"]) == 1
+    assert active_comp["components"][0]["name"] == "Hourly Rate"
+
+    # 2. Create a salaried employee, then update their employment_type to HOURLY
+    salary_payload = {
+        "name": "Transitioning Worker",
+        "email": "transition@example.com",
+        "employment_type": "FULL_TIME",
+        "salary": 5000.0,
+        "joining_date": "2026-01-01",
+    }
+    res_salary = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json=salary_payload)
+    assert res_salary.status_code == 200
+    emp_t = res_salary.json()
+    assert emp_t["active_compensation"]["pay_type"] == "monthly_salary"
+
+    # Update to HOURLY and rate to 50
+    update_payload = {
+        "name": "Transitioning Worker",
+        "employment_type": "HOURLY",
+        "salary": 50.0,
+        "joining_date": "2026-01-01",
+    }
+    res_up = await world.request("PUT", f"/api/v1/organizations/{org_id}/employees/{emp_t['id']}", owner_id, json=update_payload)
+    assert res_up.status_code == 200
+    emp_updated = res_up.json()
+    assert emp_updated["employment_type"] == "HOURLY"
+    assert emp_updated["salary"] == 50.0
+
+    updated_comp = emp_updated.get("active_compensation")
+    assert updated_comp is not None
+    assert updated_comp["pay_type"] == "hourly"
+    assert updated_comp["rate"] == 50.0
+    assert updated_comp["rate_minor"] == 5000
+
