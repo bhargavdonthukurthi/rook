@@ -445,8 +445,8 @@ class PdfService {
     // Per-org branding assets -- fetched from the org's uploaded URLs rather
     // than bundled with the app, so an unconfigured org degrades gracefully
     // instead of inheriting any other org's identity.
-    final logoImage = await _fetchBrandingImage(org.logoUrl);
-    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
+    final logoImage = await _fetchBrandingImage(org.logoUrl, fallbackAsset: 'assets/logo.png');
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl, fallbackAsset: 'assets/letterhead.jpeg');
     final brandColor = _parseBrandColor(org.brandColor);
 
     // Shared infrastructure font -- renders any org's Arabic name, not a
@@ -461,9 +461,12 @@ class PdfService {
     }
 
     // 'letterhead' only gets the full-bleed image treatment once the org has
-    // actually uploaded one -- otherwise it degrades to the same drawn
+    // actually uploaded one or has a bundled asset -- otherwise it degrades to the same drawn
     // header/footer as 'modern', rather than a blank page.
-    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final effectivePdfLayout = pdfLayout.trim().isNotEmpty
+        ? pdfLayout.trim()
+        : (org.defaultPdfTemplate.trim().isNotEmpty ? org.defaultPdfTemplate.trim() : 'letterhead');
+    final usingLetterheadImage = effectivePdfLayout == 'letterhead' && letterheadImage != null;
     final contactLine = _contactLine(org);
 
     final effectivePageFormat = pageFormat ??
@@ -789,17 +792,42 @@ class PdfService {
         .toList();
   }
 
-  static Future<pw.MemoryImage?> _fetchBrandingImage(String url) async {
-    if (url.isEmpty) return null;
-    try {
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode != 200) return null;
-      return pw.MemoryImage(response.bodyBytes);
-    } catch (e) {
-      // ignore: avoid_print
-      print('[PDF] Error loading branding asset $url: $e');
-      return null;
+  static Future<pw.MemoryImage?> _fetchBrandingImage(
+    String url, {
+    String? fallbackAsset,
+  }) async {
+    final trimmedUrl = url.trim();
+    if (trimmedUrl.isNotEmpty) {
+      if (trimmedUrl.startsWith('assets/')) {
+        try {
+          final data = await rootBundle.load(trimmedUrl);
+          return pw.MemoryImage(data.buffer.asUint8List());
+        } catch (e) {
+          // ignore: avoid_print
+          print('[PDF] Error loading branding asset $trimmedUrl: $e');
+        }
+      } else {
+        try {
+          final response = await http.get(Uri.parse(trimmedUrl));
+          if (response.statusCode == 200) {
+            return pw.MemoryImage(response.bodyBytes);
+          }
+        } catch (e) {
+          // ignore: avoid_print
+          print('[PDF] Error loading branding asset $trimmedUrl: $e');
+        }
+      }
     }
+    if (fallbackAsset != null && fallbackAsset.isNotEmpty) {
+      try {
+        final data = await rootBundle.load(fallbackAsset);
+        return pw.MemoryImage(data.buffer.asUint8List());
+      } catch (e) {
+        // ignore: avoid_print
+        print('[PDF] Error loading fallback asset $fallbackAsset: $e');
+      }
+    }
+    return null;
   }
 
   static PdfColor _parseBrandColor(String hex) {
@@ -836,10 +864,13 @@ class PdfService {
     final doc = pw.Document();
     final df = DateFormat.yMMMd();
 
-    final logoImage = await _fetchBrandingImage(org.logoUrl);
-    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
+    final logoImage = await _fetchBrandingImage(org.logoUrl, fallbackAsset: 'assets/logo.png');
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl, fallbackAsset: 'assets/letterhead.jpeg');
     final brandColor = _parseBrandColor(org.brandColor);
-    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final effectivePdfLayout = pdfLayout.trim().isNotEmpty
+        ? pdfLayout.trim()
+        : (org.defaultPdfTemplate.trim().isNotEmpty ? org.defaultPdfTemplate.trim() : 'letterhead');
+    final usingLetterheadImage = effectivePdfLayout == 'letterhead' && letterheadImage != null;
     final contactLine = _contactLine(org);
 
     doc.addPage(pw.MultiPage(
@@ -964,8 +995,11 @@ class PdfService {
     final fontNormal = pw.Font.helvetica();
     final fontBold = pw.Font.helveticaBold();
 
-    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
-    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl, fallbackAsset: 'assets/letterhead.jpeg');
+    final effectivePdfLayout = pdfLayout.trim().isNotEmpty
+        ? pdfLayout.trim()
+        : (org.defaultPdfTemplate.trim().isNotEmpty ? org.defaultPdfTemplate.trim() : 'letterhead');
+    final usingLetterheadImage = effectivePdfLayout == 'letterhead' && letterheadImage != null;
 
     doc.addPage(pw.MultiPage(
       footer: (c) => usingLetterheadImage

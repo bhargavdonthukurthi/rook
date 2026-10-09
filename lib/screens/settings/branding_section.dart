@@ -264,6 +264,7 @@ class _BrandingSectionState extends State<BrandingSection> {
                   label: 'Logo',
                   hint: 'Square mark used on documents and letters.',
                   url: org.logoUrl,
+                  defaultAsset: 'assets/logo.png',
                 ),
                 Divider(height: 32, color: AppTheme.border),
                 _assetRow(
@@ -271,6 +272,7 @@ class _BrandingSectionState extends State<BrandingSection> {
                   label: 'Letterhead',
                   hint: 'Full-page background for the Letterhead template.',
                   url: org.letterheadUrl,
+                  defaultAsset: 'assets/letterhead.jpeg',
                 ),
                 Divider(height: 32, color: AppTheme.border),
                 _assetRow(
@@ -299,12 +301,13 @@ class _BrandingSectionState extends State<BrandingSection> {
     required String label,
     required String hint,
     required String url,
+    String? defaultAsset,
   }) {
     final busy = _uploadingAsset == assetType;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _assetPreview(url),
+        _assetPreview(url, defaultAsset: defaultAsset),
         const SizedBox(width: 16),
         Expanded(
           child: Column(
@@ -319,7 +322,7 @@ class _BrandingSectionState extends State<BrandingSection> {
                 icon: busy
                     ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.upload_outlined, size: 16),
-                label: Text(busy ? 'Uploading…' : (url.isEmpty ? 'Upload' : 'Replace')),
+                label: Text(busy ? 'Uploading…' : (url.isEmpty && defaultAsset == null ? 'Upload' : 'Replace')),
               ),
             ],
           ),
@@ -328,8 +331,9 @@ class _BrandingSectionState extends State<BrandingSection> {
     );
   }
 
-  Widget _assetPreview(String url) {
-    if (url.isEmpty) {
+  Widget _assetPreview(String url, {String? defaultAsset}) {
+    final effectiveUrl = url.trim().isNotEmpty ? url.trim() : (defaultAsset ?? '');
+    if (effectiveUrl.isEmpty) {
       return Container(
         width: 88,
         height: 88,
@@ -341,10 +345,21 @@ class _BrandingSectionState extends State<BrandingSection> {
         child: Icon(Icons.image_outlined, color: AppTheme.muted),
       );
     }
+    if (effectiveUrl.startsWith('assets/')) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.asset(
+          effectiveUrl,
+          width: 88,
+          height: 88,
+          fit: BoxFit.contain,
+        ),
+      );
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: CachedNetworkImage(
-        imageUrl: url,
+        imageUrl: effectiveUrl,
         width: 88,
         height: 88,
         fit: BoxFit.contain,

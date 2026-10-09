@@ -274,7 +274,7 @@ class _LettersScreenState extends State<LettersScreen> {
                   if (_pdfLayout == 'letterhead' && (_org?.letterheadUrl.isEmpty ?? true)) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'No letterhead image uploaded in Organization Settings. It will use the company branding header.',
+                      'Using default company letterhead.',
                       style: TextStyle(fontSize: 12, color: AppTheme.muted),
                     ),
                   ],
