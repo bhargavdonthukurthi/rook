@@ -919,6 +919,21 @@ async def migrate(db: TursoPipelineClient) -> None:
                 if not _is_duplicate_column(exc):
                     raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (25)")
+    if 26 not in versions:
+        # Multi-currency support across employee financial tables (Task 1):
+        # Explicit currency tracking for ledger, advances, loans, and reimbursements.
+        for statement in (
+            "ALTER TABLE employee_ledger ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employee_advances ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employee_loans ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employee_reimbursements ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (26)")
 
 
 

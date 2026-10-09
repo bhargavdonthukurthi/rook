@@ -1994,6 +1994,29 @@ async def _org_currency(db: TursoPipelineClient, org_id: int) -> str:
     return normalize_currency((row or {}).get("currency")) or DEFAULT_CURRENCY
 
 
+async def _employee_currency(db: TursoPipelineClient, org_id: int, employee_id: int) -> str:
+    comp_row = await db.one(
+        "SELECT currency FROM employee_compensation WHERE org_id = ? AND employee_id = ? "
+        "ORDER BY effective_from DESC, id DESC LIMIT 1",
+        [org_id, employee_id]
+    )
+    if comp_row and comp_row.get("currency"):
+        code = normalize_currency(comp_row["currency"])
+        if code:
+            return code
+    emp_row = await db.one("SELECT meta_json FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
+    if emp_row and emp_row.get("meta_json"):
+        try:
+            meta = json.loads(emp_row["meta_json"])
+            if meta.get("currency"):
+                code = normalize_currency(meta["currency"])
+                if code:
+                    return code
+        except Exception:
+            pass
+    return await _org_currency(db, org_id)
+
+
 def _document_exponent(document: dict[str, Any]) -> int:
     return currency_exponent(normalize_currency(document.get("currency")))
 
@@ -4125,6 +4148,8 @@ async def save_advance(
     if payload.purpose:
         meta.setdefault("purpose", payload.purpose)
 
+    curr = normalize_currency(payload.currency) or await _employee_currency(db, org_id, employee_id)
+
     if advance_id is None:
         adv_num = payload.advance_number or await _generate_advance_number(db, org_id)
         disbursed_dt = payload.disbursed_date if payload.status == "DISBURSED" else None
@@ -4132,26 +4157,26 @@ async def save_advance(
             '''INSERT INTO employee_advances (
                 org_id, employee_id, advance_number, advance_type, amount_minor,
                 disbursed_date, status, approved_by_user_id, approved_date,
-                repaid_amount_minor, recovery_method, notes, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)''',
+                repaid_amount_minor, recovery_method, notes, currency, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)''',
             [
                 org_id, employee_id, adv_num, payload.advance_type, payload.amount_minor,
                 disbursed_dt, payload.status,
                 user_id if payload.status in ("APPROVED", "DISBURSED") else None,
                 datetime.now().strftime("%Y-%m-%d") if payload.status in ("APPROVED", "DISBURSED") else None,
-                payload.recovery_method, payload.notes, json.dumps(meta)
+                payload.recovery_method, payload.notes, curr, json.dumps(meta)
             ]
         )
         if payload.status == "DISBURSED":
             uow.add(
                 '''INSERT INTO employee_ledger (
                     org_id, employee_id, entry_date, entry_type, amount_minor,
-                    direction, reference_type, reference_id, notes
+                    direction, reference_type, reference_id, notes, currency
                 ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance',
-                    LAST_INSERT_ROWID(), ?)''',
+                    LAST_INSERT_ROWID(), ?, ?)''',
                 [
                     org_id, employee_id, disbursed_dt or datetime.now().strftime("%Y-%m-%d"),
-                    payload.amount_minor, f"Advance #{adv_num} ({payload.advance_type}) disbursed"
+                    payload.amount_minor, f"Advance #{adv_num} ({payload.advance_type}) disbursed", curr
                 ]
             )
             uow.event("advance.disbursed", entity_type="employee_advances", entity_id=Latest("employee_advances"),
@@ -4170,11 +4195,11 @@ async def save_advance(
         uow.add(
             '''UPDATE employee_advances SET
                 advance_type = ?, amount_minor = ?, recovery_method = ?,
-                notes = ?, meta_json = ?, updated_at = (datetime('now'))
+                notes = ?, currency = ?, meta_json = ?, updated_at = (datetime('now'))
             WHERE org_id = ? AND id = ?''',
             [
                 payload.advance_type, payload.amount_minor, payload.recovery_method,
-                payload.notes, json.dumps(meta), org_id, advance_id
+                payload.notes, curr, json.dumps(meta), org_id, advance_id
             ]
         )
         uow.event("advance.updated", entity_type="employee_advances", entity_id=advance_id,
@@ -4200,6 +4225,7 @@ async def disburse_advance(
     if existing["status"] == "CANCELLED":
         raise HTTPException(status_code=400, detail="Cancelled advance cannot be disbursed")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     dt = disbursed_date or datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4212,11 +4238,11 @@ async def disburse_advance(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, existing["amount_minor"],
-            advance_id, f"Advance #{existing['advance_number']} ({existing['advance_type']}) disbursed"
+            advance_id, f"Advance #{existing['advance_number']} ({existing['advance_type']}) disbursed", curr
         ]
     )
     uow.event("advance.disbursed", entity_type="employee_advances", entity_id=advance_id,
@@ -4240,6 +4266,7 @@ async def repay_advance(
     if payload.amount_minor > remaining:
         raise HTTPException(status_code=400, detail=f"Repayment amount ({payload.amount_minor}) exceeds outstanding balance ({remaining})")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     new_repaid = existing["repaid_amount_minor"] + payload.amount_minor
     new_status = "REPAID" if new_repaid >= existing["amount_minor"] else "DISBURSED"
     dt = payload.repayment_date or payload.repaid_date or datetime.now().strftime("%Y-%m-%d")
@@ -4254,11 +4281,11 @@ async def repay_advance(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, payload.amount_minor,
-            advance_id, payload.notes or f"Repayment on advance #{existing['advance_number']}"
+            advance_id, payload.notes or f"Repayment on advance #{existing['advance_number']}", curr
         ]
     )
     uow.event("advance.repaid", entity_type="employee_advances", entity_id=advance_id,
@@ -4331,6 +4358,8 @@ async def save_loan(
     if monthly_emi is None or monthly_emi <= 0:
         monthly_emi = _calculate_loan_installment(payload.principal_minor, payload.interest_rate, payload.term_months)
 
+    curr = normalize_currency(payload.currency) or await _employee_currency(db, org_id, employee_id)
+
     if loan_id is None:
         ln_num = payload.loan_number or await _generate_loan_number(db, org_id)
         disbursed_dt = payload.disbursed_date if payload.status == "ACTIVE" else None
@@ -4339,27 +4368,27 @@ async def save_loan(
                 org_id, employee_id, loan_number, principal_minor, interest_rate,
                 term_months, monthly_installment_minor, disbursed_date, status,
                 total_repaid_minor, balance_minor, approved_by_user_id, approved_date,
-                notes, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)''',
+                notes, currency, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)''',
             [
                 org_id, employee_id, ln_num, payload.principal_minor, payload.interest_rate,
                 payload.term_months, monthly_emi, disbursed_dt, payload.status,
                 payload.principal_minor,
                 user_id if payload.status in ("APPROVED", "ACTIVE") else None,
                 datetime.now().strftime("%Y-%m-%d") if payload.status in ("APPROVED", "ACTIVE") else None,
-                payload.notes, json.dumps(meta)
+                payload.notes, curr, json.dumps(meta)
             ]
         )
         if payload.status == "ACTIVE":
             uow.add(
                 '''INSERT INTO employee_ledger (
                     org_id, employee_id, entry_date, entry_type, amount_minor,
-                    direction, reference_type, reference_id, notes
+                    direction, reference_type, reference_id, notes, currency
                 ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan',
-                    LAST_INSERT_ROWID(), ?)''',
+                    LAST_INSERT_ROWID(), ?, ?)''',
                 [
                     org_id, employee_id, disbursed_dt or datetime.now().strftime("%Y-%m-%d"),
-                    payload.principal_minor, f"Company loan #{ln_num} principal disbursed"
+                    payload.principal_minor, f"Company loan #{ln_num} principal disbursed", curr
                 ]
             )
             uow.event("loan.disbursed", entity_type="employee_loans", entity_id=Latest("employee_loans"),
@@ -4378,11 +4407,11 @@ async def save_loan(
         uow.add(
             '''UPDATE employee_loans SET
                 interest_rate = ?, term_months = ?, monthly_installment_minor = ?,
-                notes = ?, meta_json = ?, updated_at = (datetime('now'))
+                notes = ?, currency = ?, meta_json = ?, updated_at = (datetime('now'))
             WHERE org_id = ? AND id = ?''',
             [
                 payload.interest_rate, payload.term_months, monthly_emi,
-                payload.notes, json.dumps(meta), org_id, loan_id
+                payload.notes, curr, json.dumps(meta), org_id, loan_id
             ]
         )
         uow.event("loan.updated", entity_type="employee_loans", entity_id=loan_id,
@@ -4408,6 +4437,7 @@ async def disburse_loan(
     if existing["status"] == "CANCELLED":
         raise HTTPException(status_code=400, detail="Cancelled loan cannot be disbursed")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     dt = disbursed_date or datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4421,11 +4451,11 @@ async def disburse_loan(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, existing["principal_minor"],
-            loan_id, f"Company loan #{existing['loan_number']} principal disbursed"
+            loan_id, f"Company loan #{existing['loan_number']} principal disbursed", curr
         ]
     )
     uow.event("loan.disbursed", entity_type="employee_loans", entity_id=loan_id,
@@ -4448,6 +4478,7 @@ async def repay_loan(
     if payload.amount_minor > existing["balance_minor"]:
         raise HTTPException(status_code=400, detail=f"Repayment amount ({payload.amount_minor}) exceeds outstanding balance ({existing['balance_minor']})")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     new_balance = max(0, existing["balance_minor"] - payload.amount_minor)
     new_repaid = existing["total_repaid_minor"] + payload.amount_minor
     new_status = "PAID_OFF" if new_balance == 0 else "ACTIVE"
@@ -4463,11 +4494,11 @@ async def repay_loan(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, payload.amount_minor,
-            loan_id, payload.notes or f"EMI / Repayment on loan #{existing['loan_number']}"
+            loan_id, payload.notes or f"EMI / Repayment on loan #{existing['loan_number']}", curr
         ]
     )
     uow.event("loan.repaid", entity_type="employee_loans", entity_id=loan_id,
@@ -4532,6 +4563,8 @@ async def save_reimbursement(
     if payload.currency:
         meta.setdefault("currency", payload.currency)
 
+    curr = normalize_currency(payload.currency) or await _employee_currency(db, org_id, employee_id)
+
     uow = UnitOfWork(db, org_id)
     if claim_id is None:
         c_num = payload.claim_number or await _generate_claim_number(db, org_id)
@@ -4539,13 +4572,13 @@ async def save_reimbursement(
             '''INSERT INTO employee_reimbursements (
                 org_id, employee_id, claim_number, expense_date, category,
                 amount_minor, description, receipt_url, project_id, contract_id,
-                is_billable, status, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)''',
+                is_billable, status, currency, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?)''',
             [
                 org_id, employee_id, c_num, payload.expense_date, payload.category,
                 payload.amount_minor, payload.description, payload.receipt_url,
                 payload.project_id, payload.contract_id, int(payload.is_billable),
-                json.dumps(meta)
+                curr, json.dumps(meta)
             ]
         )
         uow.event("reimbursement.created", entity_type="employee_reimbursements", entity_id=Latest("employee_reimbursements"),
@@ -4562,12 +4595,12 @@ async def save_reimbursement(
             '''UPDATE employee_reimbursements SET
                 expense_date = ?, category = ?, amount_minor = ?, description = ?,
                 receipt_url = ?, project_id = ?, contract_id = ?, is_billable = ?,
-                meta_json = ?, updated_at = (datetime('now'))
+                currency = ?, meta_json = ?, updated_at = (datetime('now'))
             WHERE org_id = ? AND id = ?''',
             [
                 payload.expense_date, payload.category, payload.amount_minor,
                 payload.description, payload.receipt_url, payload.project_id,
-                payload.contract_id, int(payload.is_billable), json.dumps(meta),
+                payload.contract_id, int(payload.is_billable), curr, json.dumps(meta),
                 org_id, claim_id
             ]
         )
@@ -4607,6 +4640,7 @@ async def approve_reimbursement(
     if existing["status"] != "SUBMITTED":
         raise HTTPException(status_code=400, detail=f"Only submitted claims can be approved (currently {existing['status']})")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     today = datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4619,12 +4653,12 @@ async def approve_reimbursement(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'REIMBURSEMENT_APPROVED', ?, 'CREDIT', 'reimbursement', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'REIMBURSEMENT_APPROVED', ?, 'CREDIT', 'reimbursement', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], existing["expense_date"],
             existing["amount_minor"], claim_id,
-            f"Approved expense claim #{existing['claim_number']} ({existing['category']})"
+            f"Approved expense claim #{existing['claim_number']} ({existing['category']})", curr
         ]
     )
     uow.event("reimbursement.approved", entity_type="employee_reimbursements", entity_id=claim_id,
@@ -4667,6 +4701,7 @@ async def pay_reimbursement(
     if existing["status"] != "APPROVED":
         raise HTTPException(status_code=400, detail="Only approved claims can be marked paid")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     dt = payload.paid_date or datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4679,11 +4714,11 @@ async def pay_reimbursement(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, existing["amount_minor"],
-            claim_id, payload.notes or f"Paid reimbursement #{existing['claim_number']} via {payload.payment_method}"
+            claim_id, payload.notes or f"Paid reimbursement #{existing['claim_number']} via {payload.payment_method}", curr
         ]
     )
     uow.event("reimbursement.paid", entity_type="employee_reimbursements", entity_id=claim_id,
@@ -4740,6 +4775,7 @@ async def list_employee_ledger(
     employee_id: int,
 ) -> list[dict[str, Any]]:
     await verify_child(db, org_id, "employees", employee_id)
+    emp_currency = await _employee_currency(db, org_id, employee_id)
     rows = await db.query(
         "SELECT * FROM employee_ledger WHERE org_id = ? AND employee_id = ? ORDER BY entry_date ASC, id ASC",
         [org_id, employee_id]
@@ -4747,15 +4783,17 @@ async def list_employee_ledger(
     # Compute running net balance:
     # DEBIT (+): Company disburse advance/loan, or pay reimbursement -> employee owes more / payable settled
     # CREDIT (-): Employee repay advance/loan, or company approves expense claim -> employee owes less / company owes employee
+    # PAYOUT: Informational payroll disbursement -> does NOT alter employee debt receivable balance
     running = 0
     results: list[dict[str, Any]] = []
     for r in rows:
         amt = int(r["amount_minor"])
         if r["direction"] == "DEBIT":
             running += amt
-        else:
+        elif r["direction"] == "CREDIT":
             running -= amt
         entry = dict(r)
+        entry["currency"] = normalize_currency(r.get("currency")) or emp_currency
         entry["balance_after_minor"] = running
         results.append(entry)
     return list(reversed(results))
@@ -5579,6 +5617,8 @@ async def pay_payroll_run(
         emp_id = ps["employee_id"]
         line_items = json.loads(ps["line_items_json"]) if ps["line_items_json"] else []
 
+        run_curr = normalize_currency(run.get("currency")) or await _org_currency(db, org_id)
+
         for item in line_items:
             ref_type = item.get("reference_type")
             ref_id = item.get("reference_id")
@@ -5593,9 +5633,9 @@ async def pay_payroll_run(
                     [amt, amt, ref_id, org_id],
                 )
                 uow.add(
-                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                    "VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?)",
-                    [org_id, emp_id, paid_date, amt, ref_id, f"Deducted in payroll {run['run_number']}"],
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                    "VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"Deducted in payroll {run['run_number']}", run_curr],
                 )
             elif ref_type == "loan" and ref_id:
                 # Update loan
@@ -5607,9 +5647,9 @@ async def pay_payroll_run(
                     [amt, amt, amt, ref_id, org_id],
                 )
                 uow.add(
-                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                    "VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?)",
-                    [org_id, emp_id, paid_date, amt, ref_id, f"EMI deducted in payroll {run['run_number']}"],
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                    "VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"EMI deducted in payroll {run['run_number']}", run_curr],
                 )
             elif ref_type == "reimbursement" and ref_id:
                 # Settle reimbursement
@@ -5619,18 +5659,18 @@ async def pay_payroll_run(
                     [paid_date, ref_id, org_id],
                 )
                 uow.add(
-                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                    "VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?)",
-                    [org_id, emp_id, paid_date, amt, ref_id, f"Paid in payroll {run['run_number']}"],
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                    "VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"Paid in payroll {run['run_number']}", run_curr],
                 )
 
-        # Net pay payout ledger entry
+        # Net pay payout ledger entry (Informational payout; direction PAYOUT does not alter employee debt balance)
         net_pay = int(ps["net_pay_minor"])
         if net_pay > 0:
             uow.add(
-                "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                "VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'DEBIT', 'payroll', ?, ?)",
-                [org_id, emp_id, paid_date, net_pay, ps["id"], f"Net salary payout for {run['title']}"],
+                "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                "VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'PAYOUT', 'payroll', ?, ?, ?)",
+                [org_id, emp_id, paid_date, net_pay, ps["id"], f"Net salary payout for {run['title']}", run_curr],
             )
 
     uow.event("payroll.run_paid", entity_type="payroll_runs", entity_id=run_id,
