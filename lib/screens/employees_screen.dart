@@ -1968,7 +1968,10 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.currencyFormat.format(e.salary),
+                            Formatters.currency(
+                              e.salary,
+                              currency: e.currency.isNotEmpty ? e.currency : (Session.currency.isNotEmpty ? Session.currency : 'AED'),
+                            ),
                             style: AppTextStyles.tabular(
                               AppTheme.text,
                               fontSize: 13,
@@ -3339,6 +3342,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
               child: Labeled(
                 label: 'Pay Type',
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _payType,
                   items: const [
                     DropdownMenuItem(value: 'monthly_salary', child: Text('Monthly Salary')),
@@ -3375,6 +3379,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
                 child: Labeled(
                   label: 'LOP Daily Rate Divisor Policy',
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: ['period_workdays', '30', '26', '22', '20'].contains(_lopDivisorController.text)
                         ? _lopDivisorController.text
                         : 'period_workdays',
@@ -3399,6 +3404,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
                 child: Labeled(
                   label: 'Daily Qualification Method',
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _dailyMethod,
                     items: const [
                       DropdownMenuItem(value: 'THRESHOLD', child: Text('Threshold (Full / Half Day)')),
@@ -3474,11 +3480,12 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
               child: Labeled(
                 label: 'Pay Group / Schedule',
                 child: DropdownButtonFormField<int?>(
+                  isExpanded: true,
                   initialValue: _payGroupId,
                   items: [
                     const DropdownMenuItem<int?>(value: null, child: Text('Default / None')),
                     for (final g in _payGroups)
-                      DropdownMenuItem<int?>(value: g.id, child: Text('${g.name} (${g.frequency})')),
+                      DropdownMenuItem<int?>(value: g.id, child: Text('${g.name} (${g.frequency})', overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (v) => setState(() => _payGroupId = v),
                 ),
@@ -3563,6 +3570,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
               SizedBox(
                 width: 130,
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _compType,
                   decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
                   items: const [
@@ -4218,6 +4226,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
       Labeled(
         label: 'Contractor Classification',
         child: DropdownButtonFormField<String>(
+          isExpanded: true,
           value: _contractorType.isNotEmpty ? _contractorType : 'subcontractor',
           items: const [
             DropdownMenuItem(value: 'subcontractor', child: Text('Subcontractor (Trade / Site)')),
@@ -4351,6 +4360,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
         child: Labeled(
           label: 'Employment type',
           child: DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _employmentType,
             items: const [
               DropdownMenuItem(value: 'FULL_TIME', child: Text('Full-time')),
@@ -4378,18 +4388,28 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
         child: Labeled(
           label: 'Reporting Manager',
           child: DropdownButtonFormField<int?>(
+            isExpanded: true,
             value: _managerId,
             decoration: const InputDecoration(isDense: true),
+            selectedItemBuilder: (context) => [
+              const Text('None (Top Level / Direct)', overflow: TextOverflow.ellipsis, maxLines: 1),
+              ..._managerCandidates.map((m) => Text(
+                    '${m.displayName}${m.role.isNotEmpty ? ' (${m.role})' : ''}',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  )),
+            ],
             items: [
               const DropdownMenuItem<int?>(
                 value: null,
-                child: Text('None (Top Level / Direct)'),
+                child: Text('None (Top Level / Direct)', overflow: TextOverflow.ellipsis, maxLines: 1),
               ),
               ..._managerCandidates.map((m) => DropdownMenuItem<int?>(
                     value: m.id,
                     child: Text(
                       '${m.displayName}${m.role.isNotEmpty ? ' (${m.role})' : ''}',
                       overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
                     ),
                   )),
             ],
@@ -4402,6 +4422,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
         child: Labeled(
           label: 'Status',
           child: DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _e.status,
             items: const [
               DropdownMenuItem(value: 'Active', child: Text('Active')),

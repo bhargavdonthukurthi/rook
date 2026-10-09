@@ -322,3 +322,50 @@ async def test_unified_employee_document_management_surfaces_attachments(world):
     assert len(docs3) == 1
     assert docs3[0]["document_type"] == "PASSPORT"
 
+
+@pytest.mark.asyncio
+async def test_update_employee_manager_and_contractor_type(world):
+    """Updating an employee with manager assignment and contractor type succeeds without 500 internal server error."""
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # 1. Create Manager
+    mgr_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "Bala Murali krishna",
+        "role": "Accounts Manager",
+        "department": "Accounts & Finance",
+        "status": "Active",
+    })
+    assert mgr_res.status_code == 200
+    mgr_id = mgr_res.json()["id"]
+
+    # 2. Create Employee
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", owner_id, json={
+        "name": "udai kiran",
+        "role": "Formen",
+        "department": "Electrician",
+        "salary": 40.0,
+        "joining_date": "2026-05-01",
+        "status": "Active",
+    })
+    assert emp_res.status_code == 200
+    emp_id = emp_res.json()["id"]
+
+    # 3. Update Employee with manager_id and contractor_type
+    update_res = await world.request("PUT", f"/api/v1/organizations/{org_id}/employees/{emp_id}", owner_id, json={
+        "name": "udai kiran",
+        "role": "Formen",
+        "department": "Electrician",
+        "salary": 40.0,
+        "joining_date": "2026-05-01",
+        "status": "Active",
+        "manager_id": mgr_id,
+        "worker_type": "contractor",
+        "contractor_type": "subcontractor",
+    })
+    assert update_res.status_code == 200
+    data = update_res.json()
+    assert data["manager_id"] == mgr_id
+    assert data["manager_name"] == "Bala Murali krishna"
+    assert data["contractor_type"] == "subcontractor"
+

@@ -934,6 +934,14 @@ async def migrate(db: TursoPipelineClient) -> None:
                 if not _is_duplicate_column(exc):
                     raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (26)")
+    if 27 not in versions:
+        # Guarantee contractor_type exists on employees table
+        try:
+            await db.execute("ALTER TABLE employees ADD COLUMN contractor_type TEXT NOT NULL DEFAULT ''")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (27)")
 
 
 
