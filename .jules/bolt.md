@@ -20,3 +20,7 @@
 ## 2024-10-08 - N+1 Sequential Async Execution in Summary Functions
 **Learning:** Found N+1 sequential async execution happening inside `portfolio_profitability_summary` where `await project_profitability(db, org_id, int(p["id"]))` was called iteratively in a `for` loop, causing a sequential network roundtrip per project.
 **Action:** Always fetch derived/calculated data across an array concurrently using `asyncio.gather(*(func(args) for x in list))` to execute async I/O concurrently and map results using `zip()`.
+
+## 2024-10-09 - N+1 Query in Bulk Status Operations
+**Learning:** Functions like `submit_timesheets` that apply status changes to multiple entities iteratively called `await verify_child` inside a loop, causing an N+1 query bottleneck.
+**Action:** Always bulk fetch affected entities using an `IN` clause (e.g. `await db.query(...)`) mapped by ID, and replace `verify_child` inside loops with a dictionary lookup to eliminate sequential network roundtrips.
