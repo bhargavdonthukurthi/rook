@@ -43,7 +43,19 @@ class _EmployeeFinancialsHubState extends State<EmployeeFinancialsHub>
   // Reimbursement filter: 'ALL', 'DRAFT', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED'
   String _reimFilter = 'ALL';
 
-  String get _currency => widget.currencySymbol ?? widget.employee.activeCompensation?.currency ?? Session.currency;
+  String get _currency {
+    if (widget.currencySymbol != null && widget.currencySymbol!.isNotEmpty) {
+      return widget.currencySymbol!;
+    }
+    if (widget.employee.currency.isNotEmpty) {
+      return widget.employee.currency;
+    }
+    if (widget.employee.activeCompensation?.currency != null &&
+        widget.employee.activeCompensation!.currency.isNotEmpty) {
+      return widget.employee.activeCompensation!.currency;
+    }
+    return Session.currency.isNotEmpty ? Session.currency : 'USD';
+  }
 
   @override
   void initState() {
@@ -564,13 +576,18 @@ class _EmployeeFinancialsHubState extends State<EmployeeFinancialsHub>
                   AppTheme.warning,
                 ),
                 _metricCard(
-                  'Net Receivable',
-                  Formatters.currency(s.netReceivable(_currency), currency: _currency),
+                  s.netReceivableMinor >= 0
+                      ? 'Net Debt Receivable'
+                      : 'Net Company Payable',
+                  Formatters.currency(
+                    fromMinor(s.netReceivableMinor.abs(), exponentForCurrency(_currency)),
+                    currency: _currency,
+                  ),
                   s.netReceivableMinor > 0
-                      ? 'Employee owes company'
+                      ? 'Employee owes company (Advances + Loans - Claims)'
                       : s.netReceivableMinor < 0
-                          ? 'Company owes employee'
-                          : 'Fully settled',
+                          ? 'Company owes employee (Net claim liability)'
+                          : 'Zero balance (Fully settled)',
                   Icons.account_balance_outlined,
                   s.netReceivableMinor > 0
                       ? AppTheme.warning
@@ -680,6 +697,7 @@ class _EmployeeFinancialsHubState extends State<EmployeeFinancialsHub>
                         itemBuilder: (context, index) {
                           final e = filteredLedger[index];
                           final isDebit = e.direction == 'DEBIT';
+                          final isPayout = e.direction == 'PAYOUT';
                           return Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                             child: Row(
@@ -706,17 +724,27 @@ class _EmployeeFinancialsHubState extends State<EmployeeFinancialsHub>
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(
-                                        color: isDebit
-                                            ? AppTheme.warning.withOpacity(0.12)
-                                            : AppTheme.success.withOpacity(0.12),
+                                        color: isPayout
+                                            ? AppTheme.primary.withOpacity(0.12)
+                                            : isDebit
+                                                ? AppTheme.warning.withOpacity(0.12)
+                                                : AppTheme.success.withOpacity(0.12),
                                         borderRadius: BorderRadius.circular(4),
                                       ),
                                       child: Text(
-                                        isDebit ? 'DEBIT (+)' : 'CREDIT (-)',
+                                        isPayout
+                                            ? 'SALARY PAYOUT'
+                                            : isDebit
+                                                ? 'DISBURSEMENT (+)'
+                                                : 'REPAYMENT (-)',
                                         style: TextStyle(
-                                          fontSize: 10.5,
+                                          fontSize: 10,
                                           fontWeight: FontWeight.w700,
-                                          color: isDebit ? AppTheme.warning : AppTheme.success,
+                                          color: isPayout
+                                              ? AppTheme.primary
+                                              : isDebit
+                                                  ? AppTheme.warning
+                                                  : AppTheme.success,
                                         ),
                                       ),
                                     ),
@@ -730,7 +758,11 @@ class _EmployeeFinancialsHubState extends State<EmployeeFinancialsHub>
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
-                                      color: isDebit ? AppTheme.warning : AppTheme.success,
+                                      color: isPayout
+                                          ? AppTheme.primary
+                                          : isDebit
+                                              ? AppTheme.warning
+                                              : AppTheme.success,
                                     ),
                                   ),
                                 ),
@@ -820,6 +852,7 @@ class _EmployeeFinancialsHubState extends State<EmployeeFinancialsHub>
       'LOAN_REPAYMENT' => ('Loan Repaid', Colors.blue),
       'REIMBURSEMENT_APPROVED' => ('Claim Approved', Colors.orange),
       'REIMBURSEMENT_PAID' => ('Claim Paid', Colors.green),
+      'PAYROLL_NET_PAY' => ('Payroll Net Pay', Colors.indigo),
       _ => (type.replaceAll('_', ' '), Colors.grey),
     };
 

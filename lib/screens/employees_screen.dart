@@ -18,6 +18,7 @@ import 'employee_financials_widgets.dart';
 import 'payroll_screen.dart';
 import 'employee_profile_screen.dart';
 import '../widgets/workspace.dart';
+import '../widgets/quick_add_employee_dialog.dart';
 
 class EmployeesScreen extends StatefulWidget {
   const EmployeesScreen({super.key});
@@ -108,9 +109,15 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
 
           final primaryCurrency = _org?.currency.isNotEmpty == true ? _org!.currency : Session.currency;
           final Map<String, double> salaryByCurrency = {};
+          int hourlyWorkerCount = 0;
           for (final e in all.where((e) => e.status == 'Active' && e.salary > 0)) {
-            final curr = e.currency.isNotEmpty ? e.currency : primaryCurrency;
-            salaryByCurrency[curr] = (salaryByCurrency[curr] ?? 0.0) + e.salary;
+            if (e.isHourly || e.isDaily || e.isShift) {
+              hourlyWorkerCount++;
+            } else {
+              final curr = e.currency.isNotEmpty ? e.currency : primaryCurrency;
+              final monthlyVal = e.isAnnual ? e.salary / 12.0 : e.salary;
+              salaryByCurrency[curr] = (salaryByCurrency[curr] ?? 0.0) + monthlyVal;
+            }
           }
 
           // Extract departments dynamically
@@ -151,6 +158,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                 contractorCount: contractorCount,
                 activeContractorCount: activeContractorCount,
                 salaryByCurrency: salaryByCurrency,
+                hourlyWorkerCount: hourlyWorkerCount,
                 primaryCurrency: primaryCurrency,
               ),
               const SizedBox(height: 16),
@@ -474,7 +482,25 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
       );
 
   Future<void> _addEmployee() async {
-    final saved = await showResponsiveDialog<Employee>(context, (_) => _EmployeeDialog());
+    final saved = await showResponsiveDialog<Employee>(
+      context,
+      (_) => QuickAddEmployeeDialog(
+        onOpenFullForm: () async {
+          final fullSaved = await showResponsiveDialog<Employee>(
+            context,
+            (_) => const _EmployeeDialog(),
+          );
+          if (fullSaved != null) {
+            try {
+              await Database.createEmployee(fullSaved);
+              _reload();
+            } catch (e) {
+              if (mounted) showSnack(context, 'Error: $e');
+            }
+          }
+        },
+      ),
+    );
     if (saved != null) {
       try {
         await Database.createEmployee(saved);
@@ -762,7 +788,9 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
 //  Executive Workforce KPI Strip
 // ─────────────────────────────────────────────────────────
 
-class _EmployeeKpiStrip extends StatelessWidget {
+typedef _EmployeeKpiStrip = EmployeeKpiStrip;
+
+class EmployeeKpiStrip extends StatelessWidget {
   final int totalCount;
   final int activeCount;
   final int directStaffCount;
@@ -770,9 +798,10 @@ class _EmployeeKpiStrip extends StatelessWidget {
   final int contractorCount;
   final int activeContractorCount;
   final Map<String, double> salaryByCurrency;
+  final int hourlyWorkerCount;
   final String primaryCurrency;
 
-  const _EmployeeKpiStrip({
+  const EmployeeKpiStrip({
     required this.totalCount,
     required this.activeCount,
     required this.directStaffCount,
@@ -780,6 +809,7 @@ class _EmployeeKpiStrip extends StatelessWidget {
     required this.contractorCount,
     required this.activeContractorCount,
     required this.salaryByCurrency,
+    this.hourlyWorkerCount = 0,
     required this.primaryCurrency,
   });
 
@@ -788,19 +818,32 @@ class _EmployeeKpiStrip extends StatelessWidget {
     String payrollDisplay;
     String payrollSubtitle;
     if (salaryByCurrency.isEmpty) {
-      payrollDisplay = Formatters.currency(0, currency: primaryCurrency);
-      payrollSubtitle = 'Active monthly base salary';
+      if (hourlyWorkerCount > 0) {
+        payrollDisplay = 'Timesheet Based';
+        payrollSubtitle = '$hourlyWorkerCount Hourly / variable worker${hourlyWorkerCount == 1 ? '' : 's'}';
+      } else {
+        payrollDisplay = Formatters.currency(0, currency: primaryCurrency);
+        payrollSubtitle = 'Active monthly base salary';
+      }
     } else if (salaryByCurrency.length == 1) {
       final entry = salaryByCurrency.entries.first;
       payrollDisplay = Formatters.currency(entry.value, currency: entry.key);
-      payrollSubtitle = 'Active monthly base salary';
+      if (hourlyWorkerCount > 0) {
+        payrollSubtitle = 'Monthly base · +$hourlyWorkerCount hourly (timesheets)';
+      } else {
+        payrollSubtitle = 'Active monthly base salary';
+      }
     } else {
       // Multi-currency safe formatting: never sum mixed currencies
       final sorted = salaryByCurrency.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
       final top = sorted.first;
       payrollDisplay = Formatters.currency(top.value, currency: top.key);
       final others = sorted.skip(1).map((e) => Formatters.currency(e.value, currency: e.key)).join(' + ');
-      payrollSubtitle = '+ $others';
+      if (hourlyWorkerCount > 0) {
+        payrollSubtitle = '+ $others · +$hourlyWorkerCount hourly';
+      } else {
+        payrollSubtitle = '+ $others';
+      }
     }
 
     return LayoutBuilder(builder: (context, constraints) {
@@ -1949,7 +1992,10 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.currencyFormat.format(e.salary),
+                            Formatters.currency(
+                              e.salary,
+                              currency: e.currency.isNotEmpty ? e.currency : (Session.currency.isNotEmpty ? Session.currency : 'AED'),
+                            ),
                             style: AppTextStyles.tabular(
                               AppTheme.text,
                               fontSize: 13,
@@ -1957,7 +2003,7 @@ class _EmployeeTableRowState extends State<_EmployeeTableRow> {
                             ),
                           ),
                           Text(
-                            '/ month',
+                            e.ratePeriodLabel,
                             style: TextStyle(
                               fontSize: 10,
                               color: AppTheme.muted,
@@ -2218,7 +2264,7 @@ class _EmployeeMobileTile extends StatelessWidget {
                   if (employee.salary > 0) ...[
                     const SizedBox(height: 3),
                     Text(
-                      '${Formatters.currency(employee.salary, currency: currencySymbol)} / mo',
+                      '${Formatters.currency(employee.salary, currency: currencySymbol)} ${employee.ratePeriodShort}',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -2255,7 +2301,9 @@ class _EmployeeMobileTile extends StatelessWidget {
 //  Employee Visual Directory Card
 // ─────────────────────────────────────────────────────────
 
-class _EmployeeCard extends StatelessWidget {
+typedef _EmployeeCard = EmployeeCard;
+
+class EmployeeCard extends StatelessWidget {
   final Employee employee;
   final String currencySymbol;
   final bool canDelete;
@@ -2269,7 +2317,7 @@ class _EmployeeCard extends StatelessWidget {
   final VoidCallback? onArchive;
   final VoidCallback? onRestore;
 
-  const _EmployeeCard({
+  const EmployeeCard({
     required this.employee,
     this.currencySymbol = '₹',
     required this.canDelete,
@@ -2431,7 +2479,7 @@ class _EmployeeCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'MONTHLY BASE PAY',
+                  employee.payCardHeader,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
@@ -2441,7 +2489,7 @@ class _EmployeeCard extends StatelessWidget {
                 ),
                 Text(
                   employee.salary > 0
-                      ? Formatters.currency(employee.salary, currency: currencySymbol)
+                      ? '${Formatters.currency(employee.salary, currency: currencySymbol)} ${employee.ratePeriodShort}'
                       : '—',
                   style: AppTextStyles.tabular(
                     AppTheme.text,
@@ -2745,8 +2793,8 @@ class _EmployeeOverviewDialogState extends State<_EmployeeOverviewDialog> {
             _detailRow('Work Location', employee.workLocation),
           if (employee.address.isNotEmpty)
             _detailRow('Address', employee.address),
-          _detailRow('Salary (Base)',
-              employee.piiHidden ? 'Hidden' : (employee.salary == 0 ? 'Not configured' : '${Formatters.currency(employee.salary, currency: employee.currency.isNotEmpty ? employee.currency : Session.currency)} / mo')),
+          _detailRow('Salary / Rate',
+              employee.piiHidden ? 'Hidden' : (employee.salary == 0 ? 'Not configured' : '${Formatters.currency(employee.salary, currency: employee.currency.isNotEmpty ? employee.currency : Session.currency)} ${employee.ratePeriodLabel} (${employee.payTypeLabel})')),
           _detailRow('Joining date', df.format(employee.joiningDate)),
           if (employee.leavingDate != null)
             _detailRow('Leaving date', df.format(employee.leavingDate!)),
@@ -3320,6 +3368,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
               child: Labeled(
                 label: 'Pay Type',
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _payType,
                   items: const [
                     DropdownMenuItem(value: 'monthly_salary', child: Text('Monthly Salary')),
@@ -3356,6 +3405,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
                 child: Labeled(
                   label: 'LOP Daily Rate Divisor Policy',
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: ['period_workdays', '30', '26', '22', '20'].contains(_lopDivisorController.text)
                         ? _lopDivisorController.text
                         : 'period_workdays',
@@ -3380,6 +3430,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
                 child: Labeled(
                   label: 'Daily Qualification Method',
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _dailyMethod,
                     items: const [
                       DropdownMenuItem(value: 'THRESHOLD', child: Text('Threshold (Full / Half Day)')),
@@ -3455,11 +3506,12 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
               child: Labeled(
                 label: 'Pay Group / Schedule',
                 child: DropdownButtonFormField<int?>(
+                  isExpanded: true,
                   initialValue: _payGroupId,
                   items: [
                     const DropdownMenuItem<int?>(value: null, child: Text('Default / None')),
                     for (final g in _payGroups)
-                      DropdownMenuItem<int?>(value: g.id, child: Text('${g.name} (${g.frequency})')),
+                      DropdownMenuItem<int?>(value: g.id, child: Text('${g.name} (${g.frequency})', overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (v) => setState(() => _payGroupId = v),
                 ),
@@ -3544,6 +3596,7 @@ class _CompensationRevisionDialogState extends State<_CompensationRevisionDialog
               SizedBox(
                 width: 130,
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _compType,
                   decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
                   items: const [
@@ -4000,6 +4053,7 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
   late final _accountNumber = TextEditingController(text: _e.accountNumber);
   late final _ifscCode = TextEditingController(text: _e.ifscCode);
   late final _upiId = TextEditingController(text: _e.upiId);
+  int _selectedSection = 0;
 
   @override
   void initState() {
@@ -4097,6 +4151,13 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
             if (!_e.piiHidden) {
               _e.salary = double.tryParse(_salary.text.trim()) ?? 0;
             }
+            if (_employmentType == 'HOURLY') {
+              if (_e.activeCompensation != null) {
+                _e.activeCompensation!.payType = 'hourly';
+              }
+            } else if (_e.activeCompensation != null && _e.activeCompensation!.payType == 'hourly') {
+              _e.activeCompensation!.payType = 'monthly_salary';
+            }
             _e.metaJson = {
               ..._e.metaJson,
               'first_name': first,
@@ -4126,415 +4187,540 @@ class _EmployeeDialogState extends State<_EmployeeDialog> {
         ),
       ]),
       body: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _section('Basics'),
-                    Labeled(
-                      label: 'Worker Type',
-                      child: SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment<String>(
-                            value: 'employee',
-                            label: Text('Direct Staff'),
-                            icon: Icon(Icons.badge_outlined, size: 16),
-                          ),
-                          ButtonSegment<String>(
-                            value: 'contractor',
-                            label: Text('Contractor'),
-                            icon: Icon(Icons.handshake_outlined, size: 16),
-                          ),
-                        ],
-                        selected: {(_workerType == 'subcontractor' || _workerType == 'contractor') ? 'contractor' : 'employee'},
-                        onSelectionChanged: (Set<String> newSelection) {
-                          setState(() {
-                            _workerType = newSelection.first;
-                          });
-                        },
-                      ),
-                    ),
-                    if (_workerType == 'contractor' || _workerType == 'subcontractor') ...[
-                      const SizedBox(height: 12),
-                      Labeled(
-                        label: 'Contractor Classification',
-                        child: DropdownButtonFormField<String>(
-                          value: _contractorType.isNotEmpty ? _contractorType : 'subcontractor',
-                          items: const [
-                            DropdownMenuItem(value: 'subcontractor', child: Text('Subcontractor (Trade / Site)')),
-                            DropdownMenuItem(value: 'freelancer', child: Text('Freelancer (Direct)')),
-                            DropdownMenuItem(value: 'consultant', child: Text('Consultant (Professional)')),
-                            DropdownMenuItem(value: 'agency_temp', child: Text('Agency / Temp Staff')),
-                          ],
-                          onChanged: (v) => setState(() => _contractorType = v ?? 'subcontractor'),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        flex: 2,
-                        child: TField(
-                          label: 'Worker ID / Code',
-                          controller: _employeeCode,
-                          hint: (_workerType == 'contractor' || _workerType == 'subcontractor') ? 'e.g. SUB-001' : 'e.g. EMP-101',
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 3,
-                        child: TField(
-                          label: 'First name *',
-                          controller: _firstName,
-                          onChanged: (v) {
-                            _name.text = [_firstName.text.trim(), _middleName.text.trim(), _lastName.text.trim()].where((s) => s.isNotEmpty).join(' ');
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 3,
-                        child: TField(
-                          label: 'Last name',
-                          controller: _lastName,
-                          onChanged: (v) {
-                            _name.text = [_firstName.text.trim(), _middleName.text.trim(), _lastName.text.trim()].where((s) => s.isNotEmpty).join(' ');
-                          },
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Middle name (Optional)',
-                          controller: _middleName,
-                          onChanged: (v) {
-                            _name.text = [_firstName.text.trim(), _middleName.text.trim(), _lastName.text.trim()].where((s) => s.isNotEmpty).join(' ');
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Preferred name / Alias (Optional)',
-                          controller: _preferredName,
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Work Email',
-                          controller: _email,
-                          keyboard: TextInputType.emailAddress,
-                          onChanged: (v) => _e.email = v,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Personal Email (Optional)',
-                          controller: _personalEmail,
-                          keyboard: TextInputType.emailAddress,
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Primary Phone',
-                          controller: _phone,
-                          keyboard: TextInputType.phone,
-                          onChanged: (v) => _e.phone = v,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Alternate Phone (Optional)',
-                          controller: _altPhone,
-                          keyboard: TextInputType.phone,
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(child: TField(label: 'Role / position',
-                          controller: _role, onChanged: (v) => _e.role = v)),
-                      const SizedBox(width: 12),
-                      Expanded(child: TField(label: 'Department',
-                          controller: _dept, onChanged: (v) => _e.department = v)),
-                    ]),
-                    const SizedBox(height: 12),
-                    TField(
-                      label: 'Physical Address',
-                      controller: _address,
-                      hint: 'Street address, city, state, postal code',
-                    ),
-                    const SizedBox(height: 20),
-                    _section('Employment'),
-                    Row(children: [
-                      Expanded(
-                        child: Labeled(
-                          label: 'Employment type',
-                          child: DropdownButtonFormField<String>(
-                            initialValue: _employmentType,
-                            items: const [
-                              DropdownMenuItem(value: 'FULL_TIME', child: Text('Full-time')),
-                              DropdownMenuItem(value: 'PART_TIME', child: Text('Part-time')),
-                              DropdownMenuItem(value: 'CONTRACT', child: Text('Contract')),
-                              DropdownMenuItem(value: 'TEMPORARY', child: Text('Temporary / Intern')),
-                              DropdownMenuItem(value: 'HOURLY', child: Text('Hourly')),
-                            ],
-                            onChanged: (v) => setState(() => _employmentType = v ?? 'FULL_TIME'),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Work location / site',
-                          controller: _workLocation,
-                          hint: 'e.g. Headquarters, Remote, Site #3',
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: Labeled(
-                          label: 'Reporting Manager',
-                          child: DropdownButtonFormField<int?>(
-                            value: _managerId,
-                            decoration: const InputDecoration(isDense: true),
-                            items: [
-                              const DropdownMenuItem<int?>(
-                                value: null,
-                                child: Text('None (Top Level / Direct)'),
-                              ),
-                              ..._managerCandidates.map((m) => DropdownMenuItem<int?>(
-                                    value: m.id,
-                                    child: Text(
-                                      '${m.displayName}${m.role.isNotEmpty ? ' (${m.role})' : ''}',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  )),
-                            ],
-                            onChanged: _loadingManagers ? null : (v) => setState(() => _managerId = v),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Labeled(
-                          label: 'Status',
-                          child: DropdownButtonFormField<String>(
-                            initialValue: _e.status,
-                            items: const [
-                              DropdownMenuItem(value: 'Active', child: Text('Active')),
-                              DropdownMenuItem(value: 'On leave', child: Text('On leave')),
-                              DropdownMenuItem(value: 'Notice Period', child: Text('Notice Period')),
-                              DropdownMenuItem(value: 'Terminated', child: Text('Terminated')),
-                            ],
-                            onChanged: (v) => setState(() => _e.status = v ?? 'Active'),
-                          ),
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(child: DateField(label: 'Joining date', value: _e.joiningDate,
-                          onChanged: (d) => setState(() => _e.joiningDate = d))),
-                      const SizedBox(width: 12),
-                      Expanded(child: _OptionalDateField(label: 'Probation End Date (Optional)', value: _probationEndDate,
-                          onChanged: (d) => setState(() => _probationEndDate = d))),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(child: _OptionalDateField(label: 'Notice Start Date (Optional)', value: _noticeStartDate,
-                          onChanged: (d) => setState(() => _noticeStartDate = d))),
-                      const SizedBox(width: 12),
-                      Expanded(child: _OptionalDateField(label: 'Leaving date (Optional)', value: _leavingDate,
-                          onChanged: (d) => setState(() => _leavingDate = d))),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(child: TField(label: 'Salary / Base Rate', controller: _salary,
-                          readOnly: _e.piiHidden,
-                          hint: _e.piiHidden ? 'Hidden' : null,
-                          keyboard: TextInputType.number,
-                          onChanged: (v) => _e.salary = double.tryParse(v) ?? 0)),
-                    ]),
-                    const SizedBox(height: 20),
-                    _section('Identity & documents'),
-                    if (_e.piiHidden) ...[
-                      Text(
-                        _e.piiUnavailable
-                            ? 'Personal details cannot be read right now, so they are not editable and will not be changed.'
-                            : 'Salary, date of birth, national ID and passport number are hidden for your role and will not be changed.',
-                        style: TextStyle(fontSize: 12, color: AppTheme.muted),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    Row(children: [
-                      Expanded(
-                        child: IgnorePointer(
-                          ignoring: _e.piiHidden,
-                          child: Opacity(
-                            opacity: _e.piiHidden ? 0.5 : 1,
-                            child: _OptionalDateField(
-                              label: 'Date of birth',
-                              value: _e.piiHidden ? null : _e.dateOfBirth,
-                              onChanged: (d) => setState(() => _e.dateOfBirth = d),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(label: 'Nationality', controller: _nationality,
-                            hint: 'e.g. Indian, American',
-                            onChanged: (v) => _e.nationality = v),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    TField(label: 'National ID / SSN / Aadhaar',
-                        controller: _nationalId,
-                        readOnly: _e.piiHidden,
-                        hint: 'Government-issued ID number',
-                        onChanged: (v) => _e.nationalId = v),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: TField(label: 'Passport number',
-                            controller: _passport,
-                            readOnly: _e.piiHidden,
-                            onChanged: (v) => _e.passportNumber = v),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _OptionalDateField(
-                          label: 'Passport expiry',
-                          value: _e.passportExpiry,
-                          onChanged: (d) => setState(() => _e.passportExpiry = d),
-                        ),
-                      ),
-                    ]),
-                    if (_e.passportExpiringSoon) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFFECACA)),
-                        ),
-                        child: Row(children: const [
-                          Icon(Icons.warning_amber_rounded,
-                              size: 16, color: Color(0xFFB91C1C)),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Passport expires within 90 days — consider renewing soon.',
-                              style: TextStyle(fontSize: 12, color: Color(0xFF991B1B)),
-                            ),
-                          ),
-                        ]),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    _section('Emergency Contact'),
-                    Row(children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Emergency contact name',
-                          controller: _emergencyName,
-                          hint: 'e.g. Jane Doe',
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Relationship',
-                          controller: _emergencyRelation,
-                          hint: 'e.g. Spouse, Parent, Sibling',
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    TField(
-                      label: 'Emergency contact phone',
-                      controller: _emergencyPhone,
-                      keyboard: TextInputType.phone,
-                      hint: 'e.g. +91 98765 43210',
-                    ),
-                    const SizedBox(height: 20),
-                    _section('Bank & Payout Information'),
-                    Row(children: [
-                      Expanded(
-                        child: TField(
-                          label: 'Bank name',
-                          controller: _bankName,
-                          hint: 'e.g. HDFC Bank, Chase',
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'Account number / IBAN',
-                          controller: _accountNumber,
-                          hint: 'Account #',
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: TField(
-                          label: 'IFSC / Routing / SWIFT code',
-                          controller: _ifscCode,
-                          hint: 'e.g. HDFC0001234',
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TField(
-                          label: 'UPI ID (Optional)',
-                          controller: _upiId,
-                          hint: 'e.g. name@okhdfc',
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 20),
-                    _section('Attachments'),
-                    if (_e.id == null)
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surface,
-                          border: Border.all(color: AppTheme.border),
-                          borderRadius: BorderRadius.circular(AppRadius.panel),
-                        ),
-                        child: Row(children: [
-                          Icon(Icons.info_outline,
-                              size: 16, color: AppTheme.muted),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Save this employee first, then re-open to attach documents '
-                              '(passport scans, ID cards, signed offer letters, etc.).',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                        ]),
-                      )
-                    else
-                      _AttachmentsList(ownerType: 'employee', ownerId: _e.id!),
-                  ],
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment<int>(
+                  value: 0,
+                  label: Text('Personal'),
+                  icon: Icon(Icons.person_outline, size: 16),
+                ),
+                ButtonSegment<int>(
+                  value: 1,
+                  label: Text('Employment'),
+                  icon: Icon(Icons.work_outline, size: 16),
+                ),
+                ButtonSegment<int>(
+                  value: 2,
+                  label: Text('Identity'),
+                  icon: Icon(Icons.badge_outlined, size: 16),
+                ),
+                ButtonSegment<int>(
+                  value: 3,
+                  label: Text('Banking'),
+                  icon: Icon(Icons.account_balance_outlined, size: 16),
+                ),
+              ],
+              selected: {_selectedSection},
+              onSelectionChanged: (Set<int> newSelection) {
+                setState(() => _selectedSection = newSelection.first);
+              },
+            ),
+          ),
+          if (_selectedSection == 0) ..._buildPersonalSection(),
+          if (_selectedSection == 1) ..._buildEmploymentSection(),
+          if (_selectedSection == 2) ..._buildIdentitySection(),
+          if (_selectedSection == 3) ..._buildFinanceEmergencySection(),
+        ],
       ),
     );
   }
+
+  List<Widget> _buildPersonalSection() => [
+    _section('Worker Type & Category'),
+    Labeled(
+      label: 'Worker Type',
+      child: SegmentedButton<String>(
+        segments: const [
+          ButtonSegment<String>(
+            value: 'employee',
+            label: Text('Direct Staff'),
+            icon: Icon(Icons.badge_outlined, size: 16),
+          ),
+          ButtonSegment<String>(
+            value: 'contractor',
+            label: Text('Contractor'),
+            icon: Icon(Icons.handshake_outlined, size: 16),
+          ),
+        ],
+        selected: {(_workerType == 'subcontractor' || _workerType == 'contractor') ? 'contractor' : 'employee'},
+        onSelectionChanged: (Set<String> newSelection) {
+          setState(() {
+            _workerType = newSelection.first;
+          });
+        },
+      ),
+    ),
+    if (_workerType == 'contractor' || _workerType == 'subcontractor') ...[
+      const SizedBox(height: 12),
+      Labeled(
+        label: 'Contractor Classification',
+        child: DropdownButtonFormField<String>(
+          isExpanded: true,
+          value: _contractorType.isNotEmpty ? _contractorType : 'subcontractor',
+          items: const [
+            DropdownMenuItem(value: 'subcontractor', child: Text('Subcontractor (Trade / Site)')),
+            DropdownMenuItem(value: 'freelancer', child: Text('Freelancer (Direct)')),
+            DropdownMenuItem(value: 'consultant', child: Text('Consultant (Professional)')),
+            DropdownMenuItem(value: 'agency_temp', child: Text('Agency / Temp Staff')),
+          ],
+          onChanged: (v) => setState(() => _contractorType = v ?? 'subcontractor'),
+        ),
+      ),
+    ],
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        flex: 2,
+        child: TField(
+          label: 'Worker ID / Code',
+          controller: _employeeCode,
+          hint: (_workerType == 'contractor' || _workerType == 'subcontractor') ? 'e.g. SUB-001' : 'e.g. EMP-101',
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        flex: 3,
+        child: TField(
+          label: 'First name *',
+          controller: _firstName,
+          onChanged: (v) {
+            _name.text = [_firstName.text.trim(), _middleName.text.trim(), _lastName.text.trim()].where((s) => s.isNotEmpty).join(' ');
+          },
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        flex: 3,
+        child: TField(
+          label: 'Last name',
+          controller: _lastName,
+          onChanged: (v) {
+            _name.text = [_firstName.text.trim(), _middleName.text.trim(), _lastName.text.trim()].where((s) => s.isNotEmpty).join(' ');
+          },
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: TField(
+          label: 'Middle name (Optional)',
+          controller: _middleName,
+          onChanged: (v) {
+            _name.text = [_firstName.text.trim(), _middleName.text.trim(), _lastName.text.trim()].where((s) => s.isNotEmpty).join(' ');
+          },
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'Preferred name / Alias (Optional)',
+          controller: _preferredName,
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: TField(
+          label: 'Work Email',
+          controller: _email,
+          keyboard: TextInputType.emailAddress,
+          onChanged: (v) => _e.email = v,
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'Personal Email (Optional)',
+          controller: _personalEmail,
+          keyboard: TextInputType.emailAddress,
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: TField(
+          label: 'Primary Phone',
+          controller: _phone,
+          keyboard: TextInputType.phone,
+          onChanged: (v) => _e.phone = v,
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'Alternate Phone (Optional)',
+          controller: _altPhone,
+          keyboard: TextInputType.phone,
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    TField(
+      label: 'Physical Address',
+      controller: _address,
+      hint: 'Street address, city, state, postal code',
+    ),
+    const SizedBox(height: 16),
+    Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        onPressed: () => setState(() => _selectedSection = 1),
+        icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+        label: const Text('Next: Employment Details'),
+      ),
+    ),
+  ];
+
+  List<Widget> _buildEmploymentSection() => [
+    _section('Role & Assignment'),
+    Row(children: [
+      Expanded(child: TField(label: 'Role / position',
+          controller: _role, onChanged: (v) => _e.role = v)),
+      const SizedBox(width: 12),
+      Expanded(child: TField(label: 'Department',
+          controller: _dept, onChanged: (v) => _e.department = v)),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: Labeled(
+          label: 'Employment type',
+          child: DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _employmentType,
+            items: const [
+              DropdownMenuItem(value: 'FULL_TIME', child: Text('Full-time')),
+              DropdownMenuItem(value: 'PART_TIME', child: Text('Part-time')),
+              DropdownMenuItem(value: 'CONTRACT', child: Text('Contract')),
+              DropdownMenuItem(value: 'TEMPORARY', child: Text('Temporary / Intern')),
+              DropdownMenuItem(value: 'HOURLY', child: Text('Hourly')),
+            ],
+            onChanged: (v) => setState(() => _employmentType = v ?? 'FULL_TIME'),
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'Work location / Branch',
+          controller: _workLocation,
+          hint: 'e.g. Headquarters, Site Office',
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: Labeled(
+          label: 'Reporting Manager',
+          child: DropdownButtonFormField<int?>(
+            isExpanded: true,
+            value: _managerId,
+            decoration: const InputDecoration(isDense: true),
+            selectedItemBuilder: (context) => [
+              const Text('None (Top Level / Direct)', overflow: TextOverflow.ellipsis, maxLines: 1),
+              ..._managerCandidates.map((m) => Text(
+                    '${m.displayName}${m.role.isNotEmpty ? ' (${m.role})' : ''}',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  )),
+            ],
+            items: [
+              const DropdownMenuItem<int?>(
+                value: null,
+                child: Text('None (Top Level / Direct)', overflow: TextOverflow.ellipsis, maxLines: 1),
+              ),
+              ..._managerCandidates.map((m) => DropdownMenuItem<int?>(
+                    value: m.id,
+                    child: Text(
+                      '${m.displayName}${m.role.isNotEmpty ? ' (${m.role})' : ''}',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                  )),
+            ],
+            onChanged: _loadingManagers ? null : (v) => setState(() => _managerId = v),
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Labeled(
+          label: 'Status',
+          child: DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _e.status,
+            items: const [
+              DropdownMenuItem(value: 'Active', child: Text('Active')),
+              DropdownMenuItem(value: 'On leave', child: Text('On leave')),
+              DropdownMenuItem(value: 'Notice Period', child: Text('Notice Period')),
+              DropdownMenuItem(value: 'Terminated', child: Text('Terminated')),
+            ],
+            onChanged: (v) => setState(() => _e.status = v ?? 'Active'),
+          ),
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(child: DateField(label: 'Joining date', value: _e.joiningDate,
+          onChanged: (d) => setState(() => _e.joiningDate = d))),
+      const SizedBox(width: 12),
+      Expanded(child: _OptionalDateField(label: 'Probation End Date (Optional)', value: _probationEndDate,
+          onChanged: (d) => setState(() => _probationEndDate = d))),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(child: _OptionalDateField(label: 'Notice Start Date (Optional)', value: _noticeStartDate,
+          onChanged: (d) => setState(() => _noticeStartDate = d))),
+      const SizedBox(width: 12),
+      Expanded(child: _OptionalDateField(label: 'Leaving date (Optional)', value: _leavingDate,
+          onChanged: (d) => setState(() => _leavingDate = d))),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(child: TField(
+          label: _employmentType == 'HOURLY' ? 'Hourly Rate' : 'Salary / Base Rate',
+          controller: _salary,
+          readOnly: _e.piiHidden,
+          hint: _e.piiHidden
+              ? 'Hidden'
+              : (_employmentType == 'HOURLY' ? 'e.g. 40.00 / hour' : 'e.g. 5000.00 / month'),
+          keyboard: TextInputType.number,
+          onChanged: (v) => _e.salary = double.tryParse(v) ?? 0)),
+    ]),
+    const SizedBox(height: 16),
+    Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        TextButton.icon(
+          onPressed: () => setState(() => _selectedSection = 0),
+          icon: const Icon(Icons.arrow_back_rounded, size: 16),
+          label: const Text('Back: Personal'),
+        ),
+        TextButton.icon(
+          onPressed: () => setState(() => _selectedSection = 2),
+          icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+          label: const Text('Next: Identity & Compliance'),
+        ),
+      ],
+    ),
+  ];
+
+  List<Widget> _buildIdentitySection() => [
+    _section('Identity & documents'),
+    if (_e.piiHidden) ...[
+      Text(
+        _e.piiUnavailable
+            ? 'Personal details cannot be read right now, so they are not editable and will not be changed.'
+            : 'Salary, date of birth, national ID and passport number are hidden for your role and will not be changed.',
+        style: TextStyle(fontSize: 12, color: AppTheme.muted),
+      ),
+      const SizedBox(height: 8),
+    ],
+    Row(children: [
+      Expanded(
+        child: IgnorePointer(
+          ignoring: _e.piiHidden,
+          child: Opacity(
+            opacity: _e.piiHidden ? 0.5 : 1,
+            child: _OptionalDateField(
+              label: 'Date of birth',
+              value: _e.piiHidden ? null : _e.dateOfBirth,
+              onChanged: (d) => setState(() => _e.dateOfBirth = d),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(label: 'Nationality', controller: _nationality,
+            hint: 'e.g. Indian, American, Emirati',
+            onChanged: (v) => _e.nationality = v),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: IgnorePointer(
+          ignoring: _e.piiHidden,
+          child: Opacity(
+            opacity: _e.piiHidden ? 0.5 : 1,
+            child: TField(
+              label: 'National ID / Iqama / SSN',
+              controller: _nationalId,
+              hint: _e.piiHidden ? 'Hidden' : 'ID number',
+              onChanged: (v) => _e.nationalId = v,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: IgnorePointer(
+          ignoring: _e.piiHidden,
+          child: Opacity(
+            opacity: _e.piiHidden ? 0.5 : 1,
+            child: TField(
+              label: 'Passport number',
+              controller: _passport,
+              hint: _e.piiHidden ? 'Hidden' : 'Passport #',
+              onChanged: (v) => _e.passportNumber = v,
+            ),
+          ),
+        ),
+      ),
+    ]),
+    _OptionalDateField(
+      label: 'Passport expiry date',
+      value: _e.passportExpiry,
+      onChanged: (d) => setState(() => _e.passportExpiry = d),
+    ),
+    if (_e.passportExpiringSoon) ...[
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFFECACA)),
+        ),
+        child: Row(children: const [
+          Icon(Icons.warning_amber_rounded,
+              size: 16, color: Color(0xFFB91C1C)),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Passport expires within 90 days — consider renewing soon.',
+              style: TextStyle(fontSize: 12, color: Color(0xFF991B1B)),
+            ),
+          ),
+        ]),
+      ),
+    ],
+    const SizedBox(height: 16),
+    Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        TextButton.icon(
+          onPressed: () => setState(() => _selectedSection = 1),
+          icon: const Icon(Icons.arrow_back_rounded, size: 16),
+          label: const Text('Back: Employment'),
+        ),
+        TextButton.icon(
+          onPressed: () => setState(() => _selectedSection = 3),
+          icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+          label: const Text('Next: Finance & Emergency'),
+        ),
+      ],
+    ),
+  ];
+
+  List<Widget> _buildFinanceEmergencySection() => [
+    _section('Emergency Contact'),
+    Row(children: [
+      Expanded(
+        child: TField(
+          label: 'Emergency contact name',
+          controller: _emergencyName,
+          hint: 'e.g. Jane Doe',
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'Relationship',
+          controller: _emergencyRelation,
+          hint: 'e.g. Spouse, Parent, Sibling',
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    TField(
+      label: 'Emergency contact phone',
+      controller: _emergencyPhone,
+      keyboard: TextInputType.phone,
+      hint: 'e.g. +91 98765 43210',
+    ),
+    const SizedBox(height: 20),
+    _section('Bank & Payout Information'),
+    Row(children: [
+      Expanded(
+        child: TField(
+          label: 'Bank name',
+          controller: _bankName,
+          hint: 'e.g. HDFC Bank, Chase, ENBD',
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'Account number / IBAN',
+          controller: _accountNumber,
+          hint: 'Account #',
+        ),
+      ),
+    ]),
+    const SizedBox(height: 12),
+    Row(children: [
+      Expanded(
+        child: TField(
+          label: 'IFSC / Routing / SWIFT code',
+          controller: _ifscCode,
+          hint: 'e.g. HDFC0001234',
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: TField(
+          label: 'UPI ID (Optional)',
+          controller: _upiId,
+          hint: 'e.g. name@okhdfc',
+        ),
+      ),
+    ]),
+    const SizedBox(height: 20),
+    _section('Attachments'),
+    if (_e.id == null)
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          border: Border.all(color: AppTheme.border),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+        ),
+        child: Row(children: [
+          Icon(Icons.info_outline,
+              size: 16, color: AppTheme.muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Save this employee first, then re-open to attach documents '
+              '(passport scans, ID cards, signed offer letters, etc.).',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ]),
+      )
+    else
+      _AttachmentsList(ownerType: 'employee', ownerId: _e.id!),
+    const SizedBox(height: 16),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () => setState(() => _selectedSection = 2),
+        icon: const Icon(Icons.arrow_back_rounded, size: 16),
+        label: const Text('Back: Identity & Compliance'),
+      ),
+    ),
+  ];
 
   Widget _section(String title) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
