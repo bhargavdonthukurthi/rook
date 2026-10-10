@@ -13,6 +13,7 @@ import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { readBrandingAsset } from "../../api/branding-assets";
 import { loadDocumentFonts } from "../../api/document-fonts";
+import { requiresShaping } from "../../document-engine/text-shaping";
 export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
   d: DocumentDraft,
@@ -223,9 +224,14 @@ export async function createDocumentPdf(
       >
     | undefined;
   try {
-    const text =
-      JSON.stringify(spec.blocks) + JSON.stringify(spec.branding.details);
-    if (/[\u0600-\u06ff]/.test(text)) {
+    const text = JSON.stringify([
+      spec.title,
+      spec.reference,
+      spec.branding.name,
+      spec.branding.details,
+      spec.blocks,
+    ]);
+    if (requiresShaping(text)) {
       const { loadArabicDocumentFont } =
         await import("../../api/document-fonts");
       const { createBrowserTextShaper } =

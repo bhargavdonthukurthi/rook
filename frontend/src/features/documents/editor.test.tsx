@@ -67,3 +67,38 @@ test("Shift Enter retains a line break and Enter during composition does not nav
   fireEvent.keyDown(cell, { key: "Enter", isComposing: true });
   expect(cell).toHaveFocus();
 });
+test("inserting and duplicating resized rows keeps content paired with its original height", async () => {
+  const user = userEvent.setup();
+  function Resized() {
+    const [table, setTable] = useState<CustomTable>({
+      ...defaultTable(),
+      rows: [
+        ["1", "First", "1", "2", ""],
+        ["2", "Second", "1", "3", ""],
+      ],
+      rowHeights: [70, 110],
+    });
+    return (
+      <>
+        <DocumentTableEditor table={table} currency="USD" onChange={setTable} />
+        <output data-testid="state">{JSON.stringify(table)}</output>
+      </>
+    );
+  }
+  render(<Resized />);
+  await user.click(screen.getByRole("button", { name: "Insert above row 2" }));
+  expect(state().rows.map((row: string[]) => row[1])).toEqual([
+    "First",
+    "",
+    "Second",
+  ]);
+  expect(state().rowHeights).toEqual([70, 40, 110]);
+  await user.click(screen.getByRole("button", { name: "Duplicate row 3" }));
+  expect(state().rows.map((row: string[]) => row[1])).toEqual([
+    "First",
+    "",
+    "Second",
+    "Second",
+  ]);
+  expect(state().rowHeights).toEqual([70, 40, 110, 110]);
+});

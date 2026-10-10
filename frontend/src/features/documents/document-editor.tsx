@@ -236,7 +236,7 @@ export function DocumentEditor({
   );
   const save = useCallback(
     async (v: DocumentForm, mode: "draft" | "issue" | "changes") => {
-      if (pending) return;
+      if (pending || role === "viewer" || !active()) return;
       setPending(true);
       setNotice("");
       setFailure(null);
@@ -290,13 +290,13 @@ export function DocumentEditor({
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        if (!pending && !unfinished)
+        if (role !== "viewer" && !pending && !unfinished)
           void form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))();
       }
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [form, pending, unfinished, pre, save]);
+  }, [form, pending, unfinished, pre, save, role]);
   return (
     <FormPage
       title={`${saved ? "Edit" : "New"} ${base.kind}`}

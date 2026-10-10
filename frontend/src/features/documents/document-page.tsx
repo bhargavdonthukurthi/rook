@@ -39,7 +39,30 @@ export default function DocumentPage() {
   const { documentId } = useParams();
   const location = useLocation();
   const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
-  const id = Number(documentId);
+  const { context } = useWorkspace();
+  return (
+    <DocumentDetail
+      key={JSON.stringify([
+        context.sessionKey,
+        context.userId,
+        context.generation,
+        context.orgId,
+        kind,
+        documentId,
+      ])}
+      id={Number(documentId)}
+      kind={kind}
+    />
+  );
+}
+/** Owns dialogs, preview URLs and cancellation for one immutable record identity. */
+function DocumentDetail({
+  id,
+  kind,
+}: {
+  id: number;
+  kind: "invoice" | "quote";
+}) {
   const valid = Number.isSafeInteger(id) && id > 0;
   const query = useDocument(valid ? id : null);
   const transitions = useTransitions(valid ? id : null);

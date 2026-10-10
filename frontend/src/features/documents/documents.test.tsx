@@ -572,3 +572,23 @@ test("document list search retains legal-name matching while displaying the save
   );
   expect(screen.getByText("Short Client")).toBeVisible();
 });
+test("viewer keyboard save and direct form submission never send a document write", async () => {
+  handlers();
+  let writes = 0;
+  server.use(
+    http.put(`${base}/organizations/21/documents/8`, () => {
+      writes++;
+      return HttpResponse.json({ ...doc, updated_at: "v2" });
+    }),
+  );
+  const { user } = await coreSetup("/org/21/invoices/8/edit", "viewer");
+  const input = await screen.findByLabelText(/^Client name/);
+  await user.keyboard("{Control>}s{/Control}");
+  await act(async () => {
+    input
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(writes).toBe(0);
+  expect(screen.queryByText("Document saved.")).toBeNull();
+});

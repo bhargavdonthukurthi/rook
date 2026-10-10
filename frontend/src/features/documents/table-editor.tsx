@@ -599,13 +599,14 @@ export function DocumentTableEditor({
                         disabled={disabled}
                         variant="ghost"
                         onClick={() =>
-                          change((t) =>
+                          change((t) => {
                             t.rows.splice(
                               ri,
                               0,
                               t.headers.map(() => ""),
-                            ),
-                          )
+                            );
+                            t.rowHeights?.splice(ri, 0, 40);
+                          })
                         }
                       >
                         Insert above row {ri + 1}
@@ -614,13 +615,18 @@ export function DocumentTableEditor({
                         disabled={disabled}
                         variant="ghost"
                         onClick={() =>
-                          change((t) =>
+                          change((t) => {
                             t.rows.splice(
                               ri + 1,
                               0,
                               row.map((v) => (v === "^^" ? "" : v)),
-                            ),
-                          )
+                            );
+                            t.rowHeights?.splice(
+                              ri + 1,
+                              0,
+                              t.rowHeights[ri] ?? 40,
+                            );
+                          })
                         }
                       >
                         Duplicate row {ri + 1}

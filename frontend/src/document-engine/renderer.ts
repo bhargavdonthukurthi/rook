@@ -32,8 +32,7 @@ import {
   wrapText,
   type Measure,
 } from "./table-layout";
-const requiresShaping = (value: string) =>
-  /[\u0590-\u08ff\ufb1d-\ufeff]/u.test(value);
+import { requiresShaping } from "./text-shaping";
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
