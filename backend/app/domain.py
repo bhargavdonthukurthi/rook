@@ -2843,43 +2843,65 @@ async def portfolio_profitability_summary(db: TursoPipelineClient, org_id: int) 
 
 
 async def dashboard(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
-    counts = await db.one('''SELECT (SELECT COUNT(*) FROM employees WHERE org_id=?) AS employees,
-        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='quote') AS quotes,
-        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='invoice') AS invoices''', [org_id, org_id, org_id])
-    retentions = await db.query("SELECT * FROM documents WHERE org_id=? AND kind='invoice' AND retention_percent > 0 AND retention_status='held' AND status != 'void' ORDER BY retention_release_date", [org_id])
     currency = await _org_currency(db, org_id)
     exponent = currency_exponent(currency)
-    total_expenses = await db.one("SELECT COALESCE(SUM(e.amount_minor),0) AS total FROM project_expenses e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?", [org_id])
-    # Whole numbers in minor units; only invoices in the organization's own currency count towards a project's revenue,
-    # because amounts in different currencies cannot be added.
-    profit_rows = await db.query('''SELECT p.id, p.name, p.contract_value_minor, p.status, COALESCE(inv.revenue,0) AS revenue_minor,
+
+    batch_results = await db.query_all([
+        (
+            '''SELECT (SELECT COUNT(*) FROM employees WHERE org_id=?) AS employees,
+        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='quote') AS quotes,
+        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='invoice') AS invoices''',
+            [org_id, org_id, org_id],
+        ),
+        (
+            "SELECT * FROM documents WHERE org_id=? AND kind='invoice' AND retention_percent > 0 AND retention_status='held' AND status != 'void' ORDER BY retention_release_date",
+            [org_id],
+        ),
+        (
+            "SELECT COALESCE(SUM(e.amount_minor),0) AS total FROM project_expenses e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?",
+            [org_id],
+        ),
+        (
+            '''SELECT p.id, p.name, p.contract_value_minor, p.status, COALESCE(inv.revenue,0) AS revenue_minor,
         COALESCE(exp.cost,0) AS cost_minor FROM projects p
         LEFT JOIN (SELECT project_id, SUM(total_minor) AS revenue FROM documents WHERE org_id=? AND kind='invoice' AND currency=? AND status NOT IN ('draft', 'void') GROUP BY project_id) inv ON inv.project_id=p.id
         LEFT JOIN (SELECT project_id, SUM(amount_minor) AS cost FROM project_expenses GROUP BY project_id) exp ON exp.project_id=p.id
-        WHERE p.org_id=? ORDER BY p.name''', [org_id, currency, org_id])
+        WHERE p.org_id=? ORDER BY p.name''',
+            [org_id, currency, org_id],
+        ),
+        (
+            '''SELECT
+        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total ELSE 0 END), 0) AS total_invoiced,
+        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due ELSE 0 END), 0) AS total_outstanding,
+        COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount ELSE 0 END), 0) AS total_retention_locked,
+        COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total ELSE 0 END), 0) AS month_billing
+        FROM documents WHERE org_id = ? AND kind = 'invoice' ''',
+            [org_id],
+        ),
+        (
+            '''SELECT currency,
+        COALESCE(SUM(total_minor), 0) AS total_invoiced_minor, COALESCE(SUM(balance_due_minor), 0) AS total_outstanding_minor
+        FROM documents WHERE org_id = ? AND kind = 'invoice' AND status NOT IN ('draft', 'void') GROUP BY currency ORDER BY currency''',
+            [org_id],
+        ),
+        (
+            "SELECT * FROM documents WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 5",
+            [org_id],
+        ),
+    ])
+
+    counts = batch_results[0][0] if batch_results[0] else None
+    retentions = batch_results[1]
+    total_expenses = batch_results[2][0] if batch_results[2] else None
+    profit_rows = batch_results[3]
     profitability = [
         {**row, "currency": currency, "profit_minor": row["revenue_minor"] - row["cost_minor"],
          "contract_value": from_minor(row["contract_value_minor"], exponent), "revenue": from_minor(row["revenue_minor"], exponent),
          "cost": from_minor(row["cost_minor"], exponent), "profit": from_minor(row["revenue_minor"] - row["cost_minor"], exponent)}
         for row in profit_rows]
-
-    # Pre-calculated aggregates so clients avoid downloading entire document tables
-    doc_aggregates = await db.one('''SELECT
-        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total ELSE 0 END), 0) AS total_invoiced,
-        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due ELSE 0 END), 0) AS total_outstanding,
-        COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount ELSE 0 END), 0) AS total_retention_locked,
-        COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total ELSE 0 END), 0) AS month_billing
-        FROM documents WHERE org_id = ? AND kind = 'invoice' ''', [org_id])
-
-    # Amounts in different currencies must never be added together: report each currency on its own.
-    by_currency = await db.query('''SELECT currency,
-        COALESCE(SUM(total_minor), 0) AS total_invoiced_minor, COALESCE(SUM(balance_due_minor), 0) AS total_outstanding_minor
-        FROM documents WHERE org_id = ? AND kind = 'invoice' AND status NOT IN ('draft', 'void') GROUP BY currency ORDER BY currency''', [org_id])
-
-    recent_documents = await db.query(
-        "SELECT * FROM documents WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 5",
-        [org_id],
-    )
+    doc_aggregates = batch_results[4][0] if batch_results[4] else None
+    by_currency = batch_results[5]
+    recent_documents = batch_results[6]
 
     return {
         "stats": counts or {"employees": 0, "quotes": 0, "invoices": 0},
