@@ -8,7 +8,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 
 - [x] Task 1: toolchain and shared foundations (independent review approved after two fix rounds)
 - [x] Task 2: transport/auth/organization shell/team (local implementation and independent review approved; live checks pending)
-- [ ] Task 3: money/drafts/import/PDF contracts
+- [x] Task 3: money/drafts/import/PDF contracts (local engine implementation and independent review approved; template/live/vector Arabic checks pending)
 - [ ] Task 4: settings/clients/project core
 - [ ] Task 5: documents/payment workflows
 - [ ] Task 6: contract and linked financial workflows
@@ -34,3 +34,5 @@ Anonymous Flutter login benchmark: 10 cold + 10 warm local Chromium navigations 
 Shared foundation evidence: commit d23c55b, following initial 32b3249 and fixes c3dcf45. Full suite 29 tests passed before the final isolated logic fix; final focused foundation suite 22/22 passed (four added lifecycle regressions). Full production browser matrix 16/16 and subsequent six focused accessibility checks passed. Strict build and zero-warning lint passed after the final change. Storybook build passed with documented sandbox-settings/chunk advisories; jsx-a11y declares an older peer range although actual rules are tested under ESLint 10. No migrated business-module acceptance claim.
 
 Identity milestone: bc9b2e3 after f39de49. Full frontend67/67 passed; strictbuild and zero-warning lint passed; configured production browser4/4 plus storage regression1/1 passed against test-only MSW loopback API. Independent review found and verified a cross-tab bootstrap replacement fix. Real staging password/Google and deployed cross-tab rotation remain pending. Refresh persistence is an explicit browser-readable compatibility boundary.
+
+Engine milestone: `1522604` after `bd46fda`. Original full frontend suite 237/237; amended covering suite 40/40; strict build and zero-warning lint passed; rebuilt actual Chromium worker/PDF checks 2/2 passed. Independent review verified pre-allocation XLSX row/column bounds, boxed PDF money geometry and recoverable malformed asset errors. Shared 144 source money fixtures retain exact hash. Arabic appearance was manually inspected for one fixture; shaped Arabic is raster and nonsearchable, with mixed-script/vector acceptance pending. ExcelJS deprecated transitives and lazy engine chunk advisories are disclosed debt. Durable reviewed reports are in `implementation-evidence/`.
