@@ -18,6 +18,8 @@ import type {
 } from "../api/generated";
 export const AUTH_STORAGE_KEY = "solohq.auth.v1";
 export const ORG_STORAGE_KEY = "solohq.org.v1";
+export const STORAGE_WARNING =
+  "Your browser could not save this session. Keep this tab open, or allow browser storage.";
 export type StorageAdapter = Pick<
   Storage,
   "getItem" | "setItem" | "removeItem"
@@ -41,6 +43,7 @@ export type SessionState = Readonly<{
 export type SessionOptions = {
   baseUrl: string;
   storage: StorageAdapter;
+  storageWarning?: string;
   queryClient: QueryClient;
   google?: () => Promise<string | null>;
   lock?: <T>(work: () => Promise<T>) => Promise<T>;
@@ -69,7 +72,8 @@ export class SessionStore {
   private listeners = new Set<() => void>();
   private refreshFlight: { epoch: number; promise: Promise<string> } | null =
     null;
-  private bootstrapFlight: Promise<void> | null = null;
+  private bootstrapFlight: { epoch: number; promise: Promise<void> } | null =
+    null;
   private state: SessionState = Object.freeze({
     status: "bootstrapping",
     user: null,
@@ -79,6 +83,10 @@ export class SessionStore {
     generation: 0,
   });
   constructor(private options: SessionOptions) {
+    this.state = Object.freeze({
+      ...this.state,
+      storageWarning: options.storageWarning,
+    });
     this.authApi = new ApiClient(options.baseUrl);
     this.api = new ApiClient(options.baseUrl, {
       token: (context) =>
@@ -135,8 +143,7 @@ export class SessionStore {
       else this.options.storage.setItem(key, value);
     } catch {
       this.publish({
-        storageWarning:
-          "Your browser could not save this session. Keep this tab open, or allow browser storage.",
+        storageWarning: STORAGE_WARNING,
       });
     }
   }
@@ -280,12 +287,13 @@ export class SessionStore {
     }
   }
   bootstrap(): Promise<void> {
-    if (this.bootstrapFlight) return this.bootstrapFlight;
+    if (this.bootstrapFlight?.epoch === this.epoch)
+      return this.bootstrapFlight.promise;
     const work = this.doBootstrap();
-    this.bootstrapFlight = work;
+    this.bootstrapFlight = { epoch: this.epoch, promise: work };
     void work
       .finally(() => {
-        if (this.bootstrapFlight === work) this.bootstrapFlight = null;
+        if (this.bootstrapFlight?.promise === work) this.bootstrapFlight = null;
       })
       .catch(() => undefined);
     return work;

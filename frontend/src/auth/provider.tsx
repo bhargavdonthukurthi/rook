@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   AUTH_STORAGE_KEY,
+  STORAGE_WARNING,
   SessionStore,
   type SessionState,
   type StorageAdapter,
@@ -49,13 +50,16 @@ export function useAuth(): AuthContextValue {
 // Web Locks serialize rotating refresh sessions across tabs. Unsupported browsers use tab-local persistence.
 export function browserPersistence(): {
   storage: StorageAdapter;
+  storageWarning?: string;
   lock?: <T>(work: () => Promise<T>) => Promise<T>;
 } {
   const fallback = new Map<string, string>();
   let storage: StorageAdapter;
+  let storageWarning: string | undefined;
   try {
     storage = navigator.locks ? localStorage : sessionStorage;
   } catch {
+    storageWarning = STORAGE_WARNING;
     storage = {
       getItem: (key) => fallback.get(key) ?? null,
       setItem: (key, value) => {
@@ -68,6 +72,7 @@ export function browserPersistence(): {
   }
   return {
     storage,
+    storageWarning,
     lock: navigator.locks
       ? async <T,>(work: () => Promise<T>): Promise<T> =>
           await navigator.locks.request("solohq-refresh-v1", work)

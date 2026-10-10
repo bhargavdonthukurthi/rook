@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -312,6 +312,127 @@ test("bootstrap provider/network failure is retryable and retains the stored ref
   server.resetHandlers();
   await store.bootstrap();
   expect(store.getSnapshot().status).toBe("authenticated");
+});
+test("a new stored session during bootstrap authenticates the replacement identity", async () => {
+  const storage = memoryStorage();
+  storage.setItem(
+    "solohq.auth.v1",
+    JSON.stringify({ sessionKey: "first", ...tokens }),
+  );
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  const entered = gate<void>();
+  const release = gate<void>();
+  const sessions: string[] = [];
+  server.use(
+    http.post(`${base}/auth/refresh`, async ({ request }) => {
+      const body = (await request.json()) as { session_id: string };
+      sessions.push(body.session_id);
+      if (body.session_id === "session-first") {
+        entered.resolve();
+        await release.promise;
+        return HttpResponse.json({ tokens: rotated });
+      }
+      return HttpResponse.json({
+        tokens: {
+          ...rotated,
+          access_token: "replacement-access",
+          session_id: "replacement-rotated",
+          refresh_token: "replacement-refresh-rotated",
+        },
+      });
+    }),
+    http.get(`${base}/auth/me`, ({ request }) =>
+      request.headers.get("Authorization") === "Bearer replacement-access"
+        ? HttpResponse.json({
+            user: { ...identity.user, id: 91, username: "replacement" },
+            organizations: [
+              {
+                id: 31,
+                slug: "replacement",
+                name: "Replacement",
+                role: "viewer",
+              },
+            ],
+          })
+        : HttpResponse.json(identity),
+    ),
+  );
+  const original = store.bootstrap();
+  await entered.promise;
+  storage.setItem(
+    "solohq.auth.v1",
+    JSON.stringify({
+      sessionKey: "second",
+      session_id: "replacement-session",
+      refresh_token: "replacement-refresh",
+    }),
+  );
+  store.syncStorage();
+  release.resolve();
+  await original;
+  await vi.waitFor(() =>
+    expect(store.getSnapshot().status).toBe("authenticated"),
+  );
+  expect(store.getSnapshot().user?.id).toBe(91);
+  expect(store.getSnapshot().orgId).toBe(31);
+  expect(store.getSnapshot().sessionKey).toBe("second");
+  expect(sessions).toEqual(["session-first", "replacement-session"]);
+  expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
+    "replacement-rotated",
+  );
+});
+test("a stale bootstrap finalizer preserves the replacement single flight", async () => {
+  const storage = memoryStorage();
+  storage.setItem(
+    "solohq.auth.v1",
+    JSON.stringify({ sessionKey: "first", ...tokens }),
+  );
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  const entered = gate<void>();
+  const firstRelease = gate<void>();
+  const secondRelease = gate<void>();
+  let refreshes = 0;
+  server.use(
+    http.post(`${base}/auth/refresh`, async ({ request }) => {
+      const body = (await request.json()) as { session_id: string };
+      refreshes++;
+      if (body.session_id === "session-first") {
+        entered.resolve();
+        await firstRelease.promise;
+      } else await secondRelease.promise;
+      return HttpResponse.json({ tokens: rotated });
+    }),
+  );
+  const original = store.bootstrap();
+  await entered.promise;
+  storage.setItem(
+    "solohq.auth.v1",
+    JSON.stringify({
+      sessionKey: "second",
+      session_id: "replacement-session",
+      refresh_token: "replacement-refresh",
+    }),
+  );
+  store.syncStorage();
+  firstRelease.resolve();
+  await original;
+  await vi.waitFor(() => expect(refreshes).toBe(2));
+  const replacement = store.bootstrap();
+  expect(store.bootstrap()).toBe(replacement);
+  expect(refreshes).toBe(2);
+  secondRelease.resolve();
+  await replacement;
+  expect(store.getSnapshot().status).toBe("authenticated");
+  expect(store.getSnapshot().sessionKey).toBe("second");
+  expect(refreshes).toBe(2);
 });
 test("successful Google identity exchanges only into an existing business session", async () => {
   const storage = memoryStorage();

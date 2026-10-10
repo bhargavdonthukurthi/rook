@@ -1,5 +1,32 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+test("blocked storage getter announces temporary persistence and still permits login/logout", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Storage blocked", "SecurityError");
+      },
+    });
+  });
+  await page.goto("/login");
+  const warning = page
+    .getByRole("status")
+    .filter({ hasText: "could not save this session" });
+  await expect(warning).toBeVisible();
+  await page.getByLabel("Email or username").fill("owner");
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Choose an organization" }),
+  ).toBeVisible();
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in to SoloHQ" }),
+  ).toBeVisible();
+});
 test("real login, tenant shell, role controls and form clearing stay usable on desktop/mobile", async ({
   page,
 }, testInfo) => {
