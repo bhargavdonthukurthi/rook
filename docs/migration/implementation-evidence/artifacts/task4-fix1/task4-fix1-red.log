@@ -1,0 +1,3988 @@
+$ vitest run src/app/core-modules.test.tsx src/features/settings/settings.test.tsx src/api/branding-assets.test.ts
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/api/branding-assets.test.ts (5 tests | 3 failed) 119ms
+   × rejected response cancels its actual body at headers: {"type":"image/svg+xml","status":200} 8ms
+   × rejected response cancels its actual body at headers: {"type":"image/png","size":"6000000","status":200} 2ms
+   × rejected response cancels its actual body at headers: {"type":"image/png","status":403} 2ms
+stderr | src/features/settings/settings.test.tsx > saved empty currency opens editable preferences with only source currency fallback
+ZodError: [
+  {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 1,
+    "inclusive": true,
+    "path": [
+      "currency"
+    ],
+    "message": "Required"
+  }
+]
+    at preferencesDefaults (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/schemas.ts:132:28)
+    at PreferencesSection (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/organization-sections.tsx:139:20)
+    at Object.react_stack_bottom_frame (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+    at updateFunctionComponent (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:10569:19)
+    at beginWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:12205:18)
+    at runWithFiberInDEV (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:1048:13)
+    at performUnitOfWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19176:22)
+    at workLoopSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19004:41)
+    at renderRootSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:18985:11) {
+  [stack]: [Getter/Setter],
+  [_zod]: {
+    def: [
+      {
+        origin: 'string',
+        code: 'too_small',
+        minimum: 1,
+        inclusive: true,
+        path: [ 'currency', [length]: 1 ],
+        message: 'Required'
+      },
+      [length]: 1
+    ],
+    constr: <ref *1> [Function: ZodError] {
+      [length]: 1,
+      [name]: 'ZodError',
+      [prototype]: { [constructor]: [Circular *1] },
+      [init]: <ref *2> [Function: init] {
+        [length]: 2,
+        [name]: 'init',
+        [prototype]: { [constructor]: [Circular *2] }
+      },
+      [Symbol(Symbol.hasInstance)]: [Function: value] { [length]: 1, [name]: 'value' }
+    },
+    traits: Set(2) { 'ZodError', '$ZodError' },
+    message: '[\n' +
+      '  {\n' +
+      '    "origin": "string",\n' +
+      '    "code": "too_small",\n' +
+      '    "minimum": 1,\n' +
+      '    "inclusive": true,\n' +
+      '    "path": [\n' +
+      '      "currency"\n' +
+      '    ],\n' +
+      '    "message": "Required"\n' +
+      '  }\n' +
+      ']'
+  },
+  name: 'ZodError',
+  [issues]: [
+    {
+      origin: 'string',
+      code: 'too_small',
+      minimum: 1,
+      inclusive: true,
+      path: [ 'currency', [length]: 1 ],
+      message: 'Required'
+    },
+    [length]: 1
+  ],
+  message: [Getter/Setter],
+  [toString]: [Getter/Setter],
+  [format]: [Getter/Setter],
+  [flatten]: [Getter/Setter],
+  [addIssue]: [Getter/Setter],
+  [addIssues]: [Getter/Setter],
+  [isEmpty]: [Getter]
+}
+
+The above error occurred in the <PreferencesSection> component.
+
+React will try to recreate this component tree from scratch using the error boundary you provided, RenderErrorBoundary.
+
+React Router caught the following error during render ZodError: [
+  {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 1,
+    "inclusive": true,
+    "path": [
+      "currency"
+    ],
+    "message": "Required"
+  }
+]
+    at preferencesDefaults (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/schemas.ts:132:28)
+    at PreferencesSection (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/organization-sections.tsx:139:20)
+    at Object.react_stack_bottom_frame (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+    at updateFunctionComponent (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:10569:19)
+    at beginWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:12205:18)
+    at runWithFiberInDEV (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:1048:13)
+    at performUnitOfWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19176:22)
+    at workLoopSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19004:41)
+    at renderRootSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:18985:11)
+
+stderr | src/features/settings/settings.test.tsx > malformed persisted hours remain editable and validate inline before saving repairs without losing metadata
+ZodError: [
+  {
+    "code": "custom",
+    "path": [
+      "standard_hours_per_day"
+    ],
+    "message": "Enter a finite number"
+  }
+]
+    at preferencesDefaults (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/schemas.ts:132:28)
+    at PreferencesSection (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/organization-sections.tsx:139:20)
+    at Object.react_stack_bottom_frame (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+    at updateFunctionComponent (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:10569:19)
+    at beginWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:12205:18)
+    at runWithFiberInDEV (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:1048:13)
+    at performUnitOfWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19176:22)
+    at workLoopSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19004:41)
+    at renderRootSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:18985:11) {
+  [stack]: [Getter/Setter],
+  [_zod]: {
+    def: [
+      {
+        code: 'custom',
+        path: [ 'standard_hours_per_day', [length]: 1 ],
+        message: 'Enter a finite number'
+      },
+      [length]: 1
+    ],
+    constr: <ref *1> [Function: ZodError] {
+      [length]: 1,
+      [name]: 'ZodError',
+      [prototype]: { [constructor]: [Circular *1] },
+      [init]: <ref *2> [Function: init] {
+        [length]: 2,
+        [name]: 'init',
+        [prototype]: { [constructor]: [Circular *2] }
+      },
+      [Symbol(Symbol.hasInstance)]: [Function: value] { [length]: 1, [name]: 'value' }
+    },
+    traits: Set(2) { 'ZodError', '$ZodError' },
+    message: '[\n' +
+      '  {\n' +
+      '    "code": "custom",\n' +
+      '    "path": [\n' +
+      '      "standard_hours_per_day"\n' +
+      '    ],\n' +
+      '    "message": "Enter a finite number"\n' +
+      '  }\n' +
+      ']'
+  },
+  name: 'ZodError',
+  [issues]: [
+    {
+      code: 'custom',
+      path: [ 'standard_hours_per_day', [length]: 1 ],
+      message: 'Enter a finite number'
+    },
+    [length]: 1
+  ],
+  message: [Getter/Setter],
+  [toString]: [Getter/Setter],
+  [format]: [Getter/Setter],
+  [flatten]: [Getter/Setter],
+  [addIssue]: [Getter/Setter],
+  [addIssues]: [Getter/Setter],
+  [isEmpty]: [Getter]
+}
+
+The above error occurred in the <PreferencesSection> component.
+
+React will try to recreate this component tree from scratch using the error boundary you provided, RenderErrorBoundary.
+
+React Router caught the following error during render ZodError: [
+  {
+    "code": "custom",
+    "path": [
+      "standard_hours_per_day"
+    ],
+    "message": "Enter a finite number"
+  }
+]
+    at preferencesDefaults (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/schemas.ts:132:28)
+    at PreferencesSection (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/settings/organization-sections.tsx:139:20)
+    at Object.react_stack_bottom_frame (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:28571:20)
+    at renderWithHooks (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:8030:22)
+    at updateFunctionComponent (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:10569:19)
+    at beginWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:12205:18)
+    at runWithFiberInDEV (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:1048:13)
+    at performUnitOfWork (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19176:22)
+    at workLoopSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:19004:41)
+    at renderRootSync (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/cjs/react-dom-client.development.js:18985:11)
+
+ ❯ src/features/settings/settings.test.tsx (7 tests | 2 failed) 11801ms
+   × saved empty currency opens editable preferences with only source currency fallback 5013ms
+   × malformed persisted hours remain editable and validate inline before saving repairs without losing metadata 5029ms
+ ❯ src/app/core-modules.test.tsx (6 tests | 6 failed) 30422ms
+   × disabled owning module blocks direct /org/21/clients before any feature mount even with shadow-mode successful endpoints 5120ms
+   × disabled owning module blocks direct /org/21/clients/4 before any feature mount even with shadow-mode successful endpoints 5039ms
+   × disabled owning module blocks direct /org/21/projects before any feature mount even with shadow-mode successful endpoints 5030ms
+   × disabled owning module blocks direct /org/21/projects/5 before any feature mount even with shadow-mode successful endpoints 5048ms
+   × disable clients and revisit list/detail blocks workflows without deleting records 5089ms
+   × disable projects and revisit list/detail blocks workflows without deleting records 5087ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 11 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/api/branding-assets.test.ts > rejected response cancels its actual body at headers: {"type":"image/svg+xml","status":200}
+ FAIL  src/api/branding-assets.test.ts > rejected response cancels its actual body at headers: {"type":"image/png","size":"6000000","status":200}
+ FAIL  src/api/branding-assets.test.ts > rejected response cancels its actual body at headers: {"type":"image/png","status":403}
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/api/branding-assets.test.ts:96:141
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/11]⎯
+
+ FAIL  src/app/core-modules.test.tsx > disabled owning module blocks direct /org/21/clients before any feature mount even with shadow-mode successful endpoints
+TestingLibraryElementError: Unable to find role="heading" and name "Page unavailable"
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Team & Accounts"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/team"[39m
+            [33mtitle[39m=[32m"Team & Accounts"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-users"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 3.128a4 4 0 0 1 0 7.744"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M22 21v-2a4 4 0 0 0-3-3.87"[39m
+              [36m/>[39m
+              [36m<circle[39m
+                [33mcx[39m=[32m"9"[39m
+                [33mcy[39m=[32m"7"[39m
+                [33mr[39m=[32m"4"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mTeam & Accounts[0m
+            [36m</span>[39m
+          [36m</a>[39m
+        [36m</nav>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-account"[39m
+        [36m>[39m
+          [36m<p>[39m
+            [0mA User[0m
+          [36m</p>[39m
+          [36m<p[39m
+            [33mclass[39m=[32m"text-secondary"[39m
+          [36m>[39m
+            [0mowner[0m
+          [36m</p>[39m
+          [36m<a[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/organizations"[39m
+          [36m>[39m
+            [0mAll organizations[0m
+          [36m</a>[39m
+        [36m</div>[39m
+      [36m</aside>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-main"[39m
+      [36m>[39m
+        [36m<header[39m
+          [33mclass[39m=[32m"app-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"mobile-menu"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-expanded[39m=[32m"false"[39m
+                [33maria-haspopup[39m=[32m"dialog"[39m
+                [33maria-label[39m=[32m"Open navigation"[39m
+                [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+                [33mdata-state[39m=[32m"closed"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"button-label"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mclass[39m=[32m"lucide lucide-menu"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"24"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-linecap[39m=[32m"round"[39m
+                    [33mstroke-linejoin[39m=[32m"round"[39m
+                    [33mstroke-width[39m=[32m"2"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"24"[39m
+                    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                  [36m>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 5h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 12h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 19h16"[39m
+                    [36m/>[39m
+                  [36m</svg>[39m
+                [36m</span>[39m
+              [36m</button>[39m
+            [36m</div>[39m
+            [36m<div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"form-field"[39m
+              [36m>[39m
+                [36m<label[39m
+                  [33mclass[39m=[32m"field-label"[39m
+                  [33mfor[39m=[32m"_r_4_"[39m
+                [36m>[39m
+                  [0mOrganization[0m
+                [36m</label>[39m
+                [36m<select[39m
+                  [33mclass[39m=[32m"input"[39m
+                  [33mid[39m=[32m"_r_4_"[39m
+                [36m>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"21"[39m
+                  [36m>[39m
+                    [0mAlpha[0m
+                  [36m</option>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"22"[39m
+                  [36m>[39m
+                    [0mBeta[0m
+                  [36m</option>[39m
+                [36m</select>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-ghost control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mSign out[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<label[39m
+              [33mfor[39m=[32m"theme-preference"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"sr-only"[39m
+              [36m>[39m
+                [0mTheme[0m
+              [36m</span>[39m
+              [36m<select[39m
+                [33maria-label[39m=[32m"Theme"[39m
+                [33mclass[39m=[32m"input"[39m
+                [33mid[39m=[32m"theme-preference"[39m
+              [36m>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"system"[39m
+                [36m>[39m
+                  [0mSystem theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"light"[39m
+                [36m>[39m
+                  [0mLight theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"dark"[39m
+                [36m>[39m
+                  [0mDark theme[0m
+                [36m</option>[39m
+              [36m</select>[39m
+            [36m</label>[39m
+          [36m</div>[39m
+        [36m</header>[39m
+        [36m<main[39m
+          [33mid[39m=[32m"main-content"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page page-list"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-header"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-heading"[39m
+              [36m>[39m
+                [36m<h1>[39m
+                  [0mClients[0m
+                [36m</h1>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-actions"[39m
+              [36m>[39m
+                [36m<button[39m
+                  [33mclass[39m=[32m"button button-primary control-md"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"button-label"[39m
+                  [36m>[39m
+                    [0mAdd client[0m
+                  [36m</span>[39m
+                [36m</button>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-content"[39m
+            [36m>[39m
+              [36m<section[39m
+                [33maria-label[39m=[32m"Clients"[39m
+                [33mclass[39m=[32m"data-table"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"filter-bar"[39m
+                [36m>[39m
+                  [36m<label[39m
+                    [33mclass[39m=[32m"search-bar"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mSearch Clients[0m
+                    [36m</span>[39m
+                    [36m<input[39m
+                      [33mclass[39m=[32m"input"[39m
+                      [33mplaceholder[39m=[32m"Search…"[39m
+                      [33mtype[39m=[32m"search"[39m
+                      [33mvalue[39m=[32m""[39m
+                    [36m/>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33mclass[39m=[32m"button button-ghost control-md"[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mReset filters[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"table-scroll"[39m
+                [36m>[39m
+                  [36m<table>[39m
+                    [36m<caption[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mClients[0m
+                    [36m</caption>[39m
+                    [36m<thead>[39m
+                      [36m<tr>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Client"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mClient[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Contact"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mContact[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Email"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mEmail[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Phone"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mPhone[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Status"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mStatus[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [0mActions[0m
+                        [36m</th>[39m
+                      [36m</tr>[39m
+                    [36m</thead>[39m
+                    [36m<tbody>[39m
+                      [36m<tr>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<a[39m
+                            [33mdata-discover[39m=[32m"true"[39m
+                            [33mhref[39m=[32m"/org/21/clients/4"[39m
+                          [36m>[39m
+                            [0mShort Client[0m
+                          [36m</a>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0mContact[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0mclient@example.test[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0m123[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"status-badge tone-success"[39m
+                          [36m>[39m
+                            [36m<svg[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                              [33mclass[39m=[32m"lucide lucide-circle-check lucide-check-circle-2"[39m
+                              [33mfill[39m=[32m"none"[39m
+                              [33mheight[39m=[32m"24"[39m
+                              [33mstroke[39m=[32m"currentColor"[39m
+                              [33mstroke-linecap[39m=[32m"round"[39m
+                              [33mstroke-linejoin[39m=[32m"round"[39m
+                              [33mstroke-width[39m=[32m"2"[39m
+                              [33mviewBox[39m=[32m"0 0 24 24"[39m
+                              [33mwidth[39m=[32m"24"[39m
+                              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                            [36m>[39m
+                              [36m<circle[39m
+                                [33mcx[39m=[32m"12"[39m
+                                [33mcy[39m=[32m"12"[39m
+                                [33mr[39m=[32m"10"[39m
+                              [36m/>[39m
+                              [36m<path[39m
+                                [33md[39m=[32m"m16 9-5.5 5.5L8 12"[39m
+                              [36m/>[39m
+                            [36m</svg>[39m
+                            [0mActive[0m
+                          [36m</span>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<div[39m
+                            [33mclass[39m=[32m"page-actions"[39m
+                          [36m>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mEdit client[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                            [36m<a[39m
+                              [33mdata-discover[39m=[32m"true"[39m
+                              [33mhref[39m=[32m"/org/21/invoices/new?clientId=4"[39m
+                            [36m>[39m
+                              [0mNew invoice[0m
+                            [36m</a>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mDelete client[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                          [36m</div>[39m
+                        [36m</td>[39m
+                      [36m</tr>[39m
+                    [36m</tbody>[39m
+                  [36m</table>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"pagination"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33maria-live[39m=[32m"polite"[39m
+                  [36m>[39m
+                    [0m1[0m
+                    [0m–[0m
+                    [0m1[0m
+                    [0m of [0m
+                    [0m1[0m
+                  [36m</span>[39m
+                  [36m<label>[39m
+                    [0mRows per page[0m
+                    [36m<select[39m
+                      [33mclass[39m=[32m"input"[39m
+                    [36m>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"10"[39m
+                      [36m>[39m
+                        [0m10[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"20"[39m
+                      [36m>[39m
+                        [0m20[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"50"[39m
+                      [36m>[39m
+                        [0m50[0m
+                      [36m</option>[39m
+                    [36m</select>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Previous page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mPrevious[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Next page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mNext[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+              [36m</section>[39m
+              [0m [0m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</main>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Team & Accounts"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/team"[39m
+            [33mtitle[39m=[32m"Team & Accounts"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-users"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 3.128a4 4 0 0 1 0 7.744"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M22 21v-2a4 4 0 0 0-3-3.87"[39m
+              [36m/>[39m
+              [36m<circle[39m
+                [33mcx[39m=[32m"9"[39m
+                [33mcy[39m=[32m"7"[39m
+                [33mr[39m=[32m"4"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mTeam & Accounts[0m
+            [36m</span>[39m
+          [36m</a>[39m
+        [36m</nav>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-account"[39m
+        [36m>[39m
+          [36m<p>[39m
+            [0mA User[0m
+          [36m</p>[39m
+          [36m<p[39m
+            [33mclass[39m=[32m"text-secondary"[39m
+          [36m>[39m
+            [0mowner[0m
+          [36m</p>[39m
+          [36m<a[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/organizations"[39m
+          [36m>[39m
+            [0mAll organizations[0m
+          [36m</a>[39m
+        [36m</div>[39m
+      [36m</aside>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-main"[39m
+      [36m>[39m
+        [36m<header[39m
+          [33mclass[39m=[32m"app-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"mobile-menu"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-expanded[39m=[32m"false"[39m
+                [33maria-haspopup[39m=[32m"dialog"[39m
+                [33maria-label[39m=[32m"Open navigation"[39m
+                [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+                [33mdata-state[39m=[32m"closed"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"button-label"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mclass[39m=[32m"lucide lucide-menu"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"24"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-linecap[39m=[32m"round"[39m
+                    [33mstroke-linejoin[39m=[32m"round"[39m
+                    [33mstroke-width[39m=[32m"2"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"24"[39m
+                    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                  [36m>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 5h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 12h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 19h16"[39m
+                    [36m/>[39m
+                  [36m</svg>[39m
+                [36m</span>[39m
+              [36m</button>[39m
+            [36m</div>[39m
+            [36m<div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"form-field"[39m
+              [36m>[39m
+                [36m<label[39m
+                  [33mclass[39m=[32m"field-label"[39m
+                  [33mfor[39m=[32m"_r_4_"[39m
+                [36m>[39m
+                  [0mOrganization[0m
+                [36m</label>[39m
+                [36m<select[39m
+                  [33mclass[39m=[32m"input"[39m
+                  [33mid[39m=[32m"_r_4_"[39m
+                [36m>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"21"[39m
+                  [36m>[39m
+                    [0mAlpha[0m
+                  [36m</option>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"22"[39m
+                  [36m>[39m
+                    [0mBeta[0m
+                  [36m</option>[39m
+                [36m</select>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-ghost control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mSign out[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<label[39m
+              [33mfor[39m=[32m"theme-preference"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"sr-only"[39m
+              [36m>[39m
+                [0mTheme[0m
+              [36m</span>[39m
+              [36m<select[39m
+                [33maria-label[39m=[32m"Theme"[39m
+                [33mclass[39m=[32m"input"[39m
+                [33mid[39m=[32m"theme-preference"[39m
+              [36m>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"system"[39m
+                [36m>[39m
+                  [0mSystem theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"light"[39m
+                [36m>[39m
+                  [0mLight theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"dark"[39m
+                [36m>[39m
+                  [0mDark theme[0m
+                [36m</option>[39m
+              [36m</select>[39m
+            [36m</label>[39m
+          [36m</div>[39m
+        [36m</header>[39m
+        [36m<main[39m
+          [33mid[39m=[32m"main-content"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page page-list"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-header"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-heading"[39m
+              [36m>[39m
+                [36m<h1>[39m
+                  [0mClients[0m
+                [36m</h1>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-actions"[39m
+              [36m>[39m
+                [36m<button[39m
+                  [33mclass[39m=[32m"button button-primary control-md"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"button-label"[39m
+                  [36m>[39m
+                    [0mAdd client[0m
+                  [36m</span>[39m
+                [36m</button>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-content"[39m
+            [36m>[39m
+              [36m<section[39m
+                [33maria-label[39m=[32m"Clients"[39m
+                [33mclass[39m=[32m"data-table"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"filter-bar"[39m
+                [36m>[39m
+                  [36m<label[39m
+                    [33mclass[39m=[32m"search-bar"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mSearch Clients[0m
+                    [36m</span>[39m
+                    [36m<input[39m
+                      [33mclass[39m=[32m"input"[39m
+                      [33mplaceholder[39m=[32m"Search…"[39m
+                      [33mtype[39m=[32m"search"[39m
+                      [33mvalue[39m=[32m""[39m
+                    [36m/>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33mclass[39m=[32m"button button-ghost control-md"[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mReset filters[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"table-scroll"[39m
+                [36m>[39m
+                  [36m<table>[39m
+                    [36m<caption[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mClients[0m
+                    [36m</caption>[39m
+                    [36m<thead>[39m
+                      [36m<tr>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Client"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mClient[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Contact"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mContact[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Email"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mEmail[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Phone"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mPhone[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Status"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mStatus[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [0mActions[0m
+                        [36m</th>[39m
+                      [36m</tr>[39m
+                    [36m</thead>[39m
+                    [36m<tbody>[39m
+                      [36m<tr>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<a[39m
+                            [33mdata-discover[39m=[32m"true"[39m
+                            [33mhref[39m=[32m"/org/21/clients/4"[39m
+                          [36m>[39m
+                            [0mShort Client[0m
+                          [36m</a>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0mContact[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0mclient@example.test[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0m123[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"status-badge tone-success"[39m
+                          [36m>[39m
+                            [36m<svg[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                              [33mclass[39m=[32m"lucide lucide-circle-check lucide-check-circle-2"[39m
+                              [33mfill[39m=[32m"none"[39m
+                              [33mheight[39m=[32m"24"[39m
+                              [33mstroke[39m=[32m"currentColor"[39m
+                              [33mstroke-linecap[39m=[32m"round"[39m
+                              [33mstroke-linejoin[39m=[32m"round"[39m
+                              [33mstroke-width[39m=[32m"2"[39m
+                              [33mviewBox[39m=[32m"0 0 24 24"[39m
+                              [33mwidth[39m=[32m"24"[39m
+                              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                            [36m>[39m
+                              [36m<circle[39m
+                                [33mcx[39m=[32m"12"[39m
+                                [33mcy[39m=[32m"12"[39m
+                                [33mr[39m=[32m"10"[39m
+                              [36m/>[39m
+                              [36m<path[39m
+                                [33md[39m=[32m"m16 9-5.5 5.5L8 12"[39m
+                              [36m/>[39m
+                            [36m</svg>[39m
+                            [0mActive[0m
+                          [36m</span>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<div[39m
+                            [33mclass[39m=[32m"page-actions"[39m
+                          [36m>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mEdit client[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                            [36m<a[39m
+                              [33mdata-discover[39m=[32m"true"[39m
+                              [33mhref[39m=[32m"/org/21/invoices/new?clientId=4"[39m
+                            [36m>[39m
+                              [0mNew invoice[0m
+                            [36m</a>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mDelete client[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                          [36m</div>[39m
+                        [36m</td>[39m
+                      [36m</tr>[39m
+                    [36m</tbody>[39m
+                  [36m</table>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"pagination"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33maria-live[39m=[32m"polite"[39m
+                  [36m>[39m
+                    [0m1[0m
+                    [0m–[0m
+                    [0m1[0m
+                    [0m of [0m
+                    [0m1[0m
+                  [36m</span>[39m
+                  [36m<label>[39m
+                    [0mRows per page[0m
+                    [36m<select[39m
+                      [33mclass[39m=[32m"input"[39m
+                    [36m>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"10"[39m
+                      [36m>[39m
+                        [0m10[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"20"[39m
+                      [36m>[39m
+                        [0m20[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"50"[39m
+                      [36m>[39m
+                        [0m50[0m
+                      [36m</option>[39m
+                    [36m</select>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Previous page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mPrevious[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Next page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mNext[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+              [36m</section>[39m
+              [0m [0m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</main>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/app/core-modules.test.tsx:10:15
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/11]⎯
+
+ FAIL  src/app/core-modules.test.tsx > disabled owning module blocks direct /org/21/clients/4 before any feature mount even with shadow-mode successful endpoints
+ FAIL  src/app/core-modules.test.tsx > disabled owning module blocks direct /org/21/projects/5 before any feature mount even with shadow-mode successful endpoints
+TestingLibraryElementError: Unable to find role="heading" and name "Page unavailable"
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Team & Accounts"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/team"[39m
+            [33mtitle[39m=[32m"Team & Accounts"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-users"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 3.128a4 4 0 0 1 0 7.744"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M22 21v-2a4 4 0 0 0-3-3.87"[39m
+              [36m/>[39m
+              [36m<circle[39m
+                [33mcx[39m=[32m"9"[39m
+                [33mcy[39m=[32m"7"[39m
+                [33mr[39m=[32m"4"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mTeam & Accounts[0m
+            [36m</span>[39m
+          [36m</a>[39m
+        [36m</nav>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-account"[39m
+        [36m>[39m
+          [36m<p>[39m
+            [0mA User[0m
+          [36m</p>[39m
+          [36m<p[39m
+            [33mclass[39m=[32m"text-secondary"[39m
+          [36m>[39m
+            [0mowner[0m
+          [36m</p>[39m
+          [36m<a[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/organizations"[39m
+          [36m>[39m
+            [0mAll organizations[0m
+          [36m</a>[39m
+        [36m</div>[39m
+      [36m</aside>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-main"[39m
+      [36m>[39m
+        [36m<header[39m
+          [33mclass[39m=[32m"app-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"mobile-menu"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-expanded[39m=[32m"false"[39m
+                [33maria-haspopup[39m=[32m"dialog"[39m
+                [33maria-label[39m=[32m"Open navigation"[39m
+                [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+                [33mdata-state[39m=[32m"closed"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"button-label"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mclass[39m=[32m"lucide lucide-menu"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"24"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-linecap[39m=[32m"round"[39m
+                    [33mstroke-linejoin[39m=[32m"round"[39m
+                    [33mstroke-width[39m=[32m"2"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"24"[39m
+                    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                  [36m>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 5h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 12h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 19h16"[39m
+                    [36m/>[39m
+                  ...
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Team & Accounts"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/team"[39m
+            [33mtitle[39m=[32m"Team & Accounts"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-users"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 3.128a4 4 0 0 1 0 7.744"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M22 21v-2a4 4 0 0 0-3-3.87"[39m
+              [36m/>[39m
+              [36m<circle[39m
+                [33mcx[39m=[32m"9"[39m
+                [33mcy[39m=[32m"7"[39m
+                [33mr[39m=[32m"4"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mTeam & Accounts[0m
+            [36m</span>[39m
+          [36m</a>[39m
+        [36m</nav>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-account"[39m
+        [36m>[39m
+          [36m<p>[39m
+            [0mA User[0m
+          [36m</p>[39m
+          [36m<p[39m
+            [33mclass[39m=[32m"text-secondary"[39m
+          [36m>[39m
+            [0mowner[0m
+          [36m</p>[39m
+          [36m<a[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/organizations"[39m
+          [36m>[39m
+            [0mAll organizations[0m
+          [36m</a>[39m
+        [36m</div>[39m
+      [36m</aside>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-main"[39m
+      [36m>[39m
+        [36m<header[39m
+          [33mclass[39m=[32m"app-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"mobile-menu"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-expanded[39m=[32m"false"[39m
+                [33maria-haspopup[39m=[32m"dialog"[39m
+                [33maria-label[39m=[32m"Open navigation"[39m
+                [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+                [33mdata-state[39m=[32m"closed"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"button-label"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mclass[39m=[32m"lucide lucide-menu"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"24"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-linecap[39m=[32m"round"[39m
+                    [33mstroke-linejoin[39m=[32m"round"[39m
+                    [33mstroke-width[39m=[32m"2"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"24"[39m
+                    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                  [36m>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 5h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 12h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 19h16"[39m
+                    [36m/>[39m
+                  ...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/app/core-modules.test.tsx:10:15
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/11]⎯
+
+ FAIL  src/app/core-modules.test.tsx > disabled owning module blocks direct /org/21/projects before any feature mount even with shadow-mode successful endpoints
+TestingLibraryElementError: Unable to find role="heading" and name "Page unavailable"
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Team & Accounts"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/team"[39m
+            [33mtitle[39m=[32m"Team & Accounts"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-users"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 3.128a4 4 0 0 1 0 7.744"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M22 21v-2a4 4 0 0 0-3-3.87"[39m
+              [36m/>[39m
+              [36m<circle[39m
+                [33mcx[39m=[32m"9"[39m
+                [33mcy[39m=[32m"7"[39m
+                [33mr[39m=[32m"4"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mTeam & Accounts[0m
+            [36m</span>[39m
+          [36m</a>[39m
+        [36m</nav>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-account"[39m
+        [36m>[39m
+          [36m<p>[39m
+            [0mA User[0m
+          [36m</p>[39m
+          [36m<p[39m
+            [33mclass[39m=[32m"text-secondary"[39m
+          [36m>[39m
+            [0mowner[0m
+          [36m</p>[39m
+          [36m<a[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/organizations"[39m
+          [36m>[39m
+            [0mAll organizations[0m
+          [36m</a>[39m
+        [36m</div>[39m
+      [36m</aside>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-main"[39m
+      [36m>[39m
+        [36m<header[39m
+          [33mclass[39m=[32m"app-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"mobile-menu"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-expanded[39m=[32m"false"[39m
+                [33maria-haspopup[39m=[32m"dialog"[39m
+                [33maria-label[39m=[32m"Open navigation"[39m
+                [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+                [33mdata-state[39m=[32m"closed"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"button-label"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mclass[39m=[32m"lucide lucide-menu"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"24"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-linecap[39m=[32m"round"[39m
+                    [33mstroke-linejoin[39m=[32m"round"[39m
+                    [33mstroke-width[39m=[32m"2"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"24"[39m
+                    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                  [36m>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 5h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 12h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 19h16"[39m
+                    [36m/>[39m
+                  [36m</svg>[39m
+                [36m</span>[39m
+              [36m</button>[39m
+            [36m</div>[39m
+            [36m<div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"form-field"[39m
+              [36m>[39m
+                [36m<label[39m
+                  [33mclass[39m=[32m"field-label"[39m
+                  [33mfor[39m=[32m"_r_e_"[39m
+                [36m>[39m
+                  [0mOrganization[0m
+                [36m</label>[39m
+                [36m<select[39m
+                  [33mclass[39m=[32m"input"[39m
+                  [33mid[39m=[32m"_r_e_"[39m
+                [36m>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"21"[39m
+                  [36m>[39m
+                    [0mAlpha[0m
+                  [36m</option>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"22"[39m
+                  [36m>[39m
+                    [0mBeta[0m
+                  [36m</option>[39m
+                [36m</select>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-ghost control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mSign out[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<label[39m
+              [33mfor[39m=[32m"theme-preference"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"sr-only"[39m
+              [36m>[39m
+                [0mTheme[0m
+              [36m</span>[39m
+              [36m<select[39m
+                [33maria-label[39m=[32m"Theme"[39m
+                [33mclass[39m=[32m"input"[39m
+                [33mid[39m=[32m"theme-preference"[39m
+              [36m>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"system"[39m
+                [36m>[39m
+                  [0mSystem theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"light"[39m
+                [36m>[39m
+                  [0mLight theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"dark"[39m
+                [36m>[39m
+                  [0mDark theme[0m
+                [36m</option>[39m
+              [36m</select>[39m
+            [36m</label>[39m
+          [36m</div>[39m
+        [36m</header>[39m
+        [36m<main[39m
+          [33mid[39m=[32m"main-content"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page page-list"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-header"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-heading"[39m
+              [36m>[39m
+                [36m<h1>[39m
+                  [0mProjects[0m
+                [36m</h1>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-actions"[39m
+              [36m>[39m
+                [36m<button[39m
+                  [33mclass[39m=[32m"button button-primary control-md"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"button-label"[39m
+                  [36m>[39m
+                    [0mCreate project[0m
+                  [36m</span>[39m
+                [36m</button>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-content"[39m
+            [36m>[39m
+              [36m<section[39m
+                [33maria-label[39m=[32m"Projects"[39m
+                [33mclass[39m=[32m"data-table"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"filter-bar"[39m
+                [36m>[39m
+                  [36m<label[39m
+                    [33mclass[39m=[32m"search-bar"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mSearch Projects[0m
+                    [36m</span>[39m
+                    [36m<input[39m
+                      [33mclass[39m=[32m"input"[39m
+                      [33mplaceholder[39m=[32m"Search…"[39m
+                      [33mtype[39m=[32m"search"[39m
+                      [33mvalue[39m=[32m""[39m
+                    [36m/>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33mclass[39m=[32m"button button-ghost control-md"[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mReset filters[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"table-scroll"[39m
+                [36m>[39m
+                  [36m<table>[39m
+                    [36m<caption[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mProjects[0m
+                    [36m</caption>[39m
+                    [36m<thead>[39m
+                      [36m<tr>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Project"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mProject[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Scope"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mScope[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Start date"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mStart date[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Status"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mStatus[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-right"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Contract value"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mContract value[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [0mActions[0m
+                        [36m</th>[39m
+                      [36m</tr>[39m
+                    [36m</thead>[39m
+                    [36m<tbody>[39m
+                      [36m<tr>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<a[39m
+                            [33mdata-discover[39m=[32m"true"[39m
+                            [33mhref[39m=[32m"/org/21/projects/5"[39m
+                          [36m>[39m
+                            [0mSite[0m
+                          [36m</a>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0mScope[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0m2026-10-10[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"status-badge tone-info"[39m
+                          [36m>[39m
+                            [36m<svg[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                              [33mclass[39m=[32m"lucide lucide-info"[39m
+                              [33mfill[39m=[32m"none"[39m
+                              [33mheight[39m=[32m"24"[39m
+                              [33mstroke[39m=[32m"currentColor"[39m
+                              [33mstroke-linecap[39m=[32m"round"[39m
+                              [33mstroke-linejoin[39m=[32m"round"[39m
+                              [33mstroke-width[39m=[32m"2"[39m
+                              [33mviewBox[39m=[32m"0 0 24 24"[39m
+                              [33mwidth[39m=[32m"24"[39m
+                              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                            [36m>[39m
+                              [36m<circle[39m
+                                [33mcx[39m=[32m"12"[39m
+                                [33mcy[39m=[32m"12"[39m
+                                [33mr[39m=[32m"10"[39m
+                              [36m/>[39m
+                              [36m<path[39m
+                                [33md[39m=[32m"M12 16v-4"[39m
+                              [36m/>[39m
+                              [36m<path[39m
+                                [33md[39m=[32m"M12 8h.01"[39m
+                              [36m/>[39m
+                            [36m</svg>[39m
+                            [0mActive[0m
+                          [36m</span>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-right"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"money-text "[39m
+                          [36m>[39m
+                            [0mKWD 100.000[0m
+                          [36m</span>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<div[39m
+                            [33mclass[39m=[32m"page-actions"[39m
+                          [36m>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mEdit project[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mDelete project[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                          [36m</div>[39m
+                        [36m</td>[39m
+                      [36m</tr>[39m
+                    [36m</tbody>[39m
+                  [36m</table>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"pagination"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33maria-live[39m=[32m"polite"[39m
+                  [36m>[39m
+                    [0m1[0m
+                    [0m–[0m
+                    [0m1[0m
+                    [0m of [0m
+                    [0m1[0m
+                  [36m</span>[39m
+                  [36m<label>[39m
+                    [0mRows per page[0m
+                    [36m<select[39m
+                      [33mclass[39m=[32m"input"[39m
+                    [36m>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"10"[39m
+                      [36m>[39m
+                        [0m10[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"20"[39m
+                      [36m>[39m
+                        [0m20[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"50"[39m
+                      [36m>[39m
+                        [0m50[0m
+                      [36m</option>[39m
+                    [36m</select>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Previous page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mPrevious[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Next page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mNext[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+              [36m</section>[39m
+              [0m [0m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</main>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Team & Accounts"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/team"[39m
+            [33mtitle[39m=[32m"Team & Accounts"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-users"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 3.128a4 4 0 0 1 0 7.744"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M22 21v-2a4 4 0 0 0-3-3.87"[39m
+              [36m/>[39m
+              [36m<circle[39m
+                [33mcx[39m=[32m"9"[39m
+                [33mcy[39m=[32m"7"[39m
+                [33mr[39m=[32m"4"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mTeam & Accounts[0m
+            [36m</span>[39m
+          [36m</a>[39m
+        [36m</nav>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-account"[39m
+        [36m>[39m
+          [36m<p>[39m
+            [0mA User[0m
+          [36m</p>[39m
+          [36m<p[39m
+            [33mclass[39m=[32m"text-secondary"[39m
+          [36m>[39m
+            [0mowner[0m
+          [36m</p>[39m
+          [36m<a[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/organizations"[39m
+          [36m>[39m
+            [0mAll organizations[0m
+          [36m</a>[39m
+        [36m</div>[39m
+      [36m</aside>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"shell-main"[39m
+      [36m>[39m
+        [36m<header[39m
+          [33mclass[39m=[32m"app-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"mobile-menu"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-expanded[39m=[32m"false"[39m
+                [33maria-haspopup[39m=[32m"dialog"[39m
+                [33maria-label[39m=[32m"Open navigation"[39m
+                [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+                [33mdata-state[39m=[32m"closed"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"button-label"[39m
+                [36m>[39m
+                  [36m<svg[39m
+                    [33maria-hidden[39m=[32m"true"[39m
+                    [33mclass[39m=[32m"lucide lucide-menu"[39m
+                    [33mfill[39m=[32m"none"[39m
+                    [33mheight[39m=[32m"24"[39m
+                    [33mstroke[39m=[32m"currentColor"[39m
+                    [33mstroke-linecap[39m=[32m"round"[39m
+                    [33mstroke-linejoin[39m=[32m"round"[39m
+                    [33mstroke-width[39m=[32m"2"[39m
+                    [33mviewBox[39m=[32m"0 0 24 24"[39m
+                    [33mwidth[39m=[32m"24"[39m
+                    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                  [36m>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 5h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 12h16"[39m
+                    [36m/>[39m
+                    [36m<path[39m
+                      [33md[39m=[32m"M4 19h16"[39m
+                    [36m/>[39m
+                  [36m</svg>[39m
+                [36m</span>[39m
+              [36m</button>[39m
+            [36m</div>[39m
+            [36m<div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"form-field"[39m
+              [36m>[39m
+                [36m<label[39m
+                  [33mclass[39m=[32m"field-label"[39m
+                  [33mfor[39m=[32m"_r_e_"[39m
+                [36m>[39m
+                  [0mOrganization[0m
+                [36m</label>[39m
+                [36m<select[39m
+                  [33mclass[39m=[32m"input"[39m
+                  [33mid[39m=[32m"_r_e_"[39m
+                [36m>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"21"[39m
+                  [36m>[39m
+                    [0mAlpha[0m
+                  [36m</option>[39m
+                  [36m<option[39m
+                    [33mvalue[39m=[32m"22"[39m
+                  [36m>[39m
+                    [0mBeta[0m
+                  [36m</option>[39m
+                [36m</select>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"header-actions"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-ghost control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mSign out[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<label[39m
+              [33mfor[39m=[32m"theme-preference"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"sr-only"[39m
+              [36m>[39m
+                [0mTheme[0m
+              [36m</span>[39m
+              [36m<select[39m
+                [33maria-label[39m=[32m"Theme"[39m
+                [33mclass[39m=[32m"input"[39m
+                [33mid[39m=[32m"theme-preference"[39m
+              [36m>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"system"[39m
+                [36m>[39m
+                  [0mSystem theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"light"[39m
+                [36m>[39m
+                  [0mLight theme[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"dark"[39m
+                [36m>[39m
+                  [0mDark theme[0m
+                [36m</option>[39m
+              [36m</select>[39m
+            [36m</label>[39m
+          [36m</div>[39m
+        [36m</header>[39m
+        [36m<main[39m
+          [33mid[39m=[32m"main-content"[39m
+          [33mtabindex[39m=[32m"-1"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page page-list"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-header"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-heading"[39m
+              [36m>[39m
+                [36m<h1>[39m
+                  [0mProjects[0m
+                [36m</h1>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"page-actions"[39m
+              [36m>[39m
+                [36m<button[39m
+                  [33mclass[39m=[32m"button button-primary control-md"[39m
+                  [33mtype[39m=[32m"button"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"button-label"[39m
+                  [36m>[39m
+                    [0mCreate project[0m
+                  [36m</span>[39m
+                [36m</button>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"page-content"[39m
+            [36m>[39m
+              [36m<section[39m
+                [33maria-label[39m=[32m"Projects"[39m
+                [33mclass[39m=[32m"data-table"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"filter-bar"[39m
+                [36m>[39m
+                  [36m<label[39m
+                    [33mclass[39m=[32m"search-bar"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mSearch Projects[0m
+                    [36m</span>[39m
+                    [36m<input[39m
+                      [33mclass[39m=[32m"input"[39m
+                      [33mplaceholder[39m=[32m"Search…"[39m
+                      [33mtype[39m=[32m"search"[39m
+                      [33mvalue[39m=[32m""[39m
+                    [36m/>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33mclass[39m=[32m"button button-ghost control-md"[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mReset filters[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"table-scroll"[39m
+                [36m>[39m
+                  [36m<table>[39m
+                    [36m<caption[39m
+                      [33mclass[39m=[32m"sr-only"[39m
+                    [36m>[39m
+                      [0mProjects[0m
+                    [36m</caption>[39m
+                    [36m<thead>[39m
+                      [36m<tr>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Project"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mProject[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Scope"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mScope[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Start date"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mStart date[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Status"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mStatus[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33maria-sort[39m=[32m"none"[39m
+                          [33mclass[39m=[32m"align-right"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [36m<button[39m
+                            [33maria-label[39m=[32m"Sort by Contract value"[39m
+                            [33mclass[39m=[32m"sort-button"[39m
+                          [36m>[39m
+                            [0mContract value[0m
+                            [36m<span[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                            [36m>[39m
+                              [0m ↕[0m
+                            [36m</span>[39m
+                          [36m</button>[39m
+                        [36m</th>[39m
+                        [36m<th[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                          [33mscope[39m=[32m"col"[39m
+                        [36m>[39m
+                          [0mActions[0m
+                        [36m</th>[39m
+                      [36m</tr>[39m
+                    [36m</thead>[39m
+                    [36m<tbody>[39m
+                      [36m<tr>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<a[39m
+                            [33mdata-discover[39m=[32m"true"[39m
+                            [33mhref[39m=[32m"/org/21/projects/5"[39m
+                          [36m>[39m
+                            [0mSite[0m
+                          [36m</a>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0mScope[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [0m2026-10-10[0m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"status-badge tone-info"[39m
+                          [36m>[39m
+                            [36m<svg[39m
+                              [33maria-hidden[39m=[32m"true"[39m
+                              [33mclass[39m=[32m"lucide lucide-info"[39m
+                              [33mfill[39m=[32m"none"[39m
+                              [33mheight[39m=[32m"24"[39m
+                              [33mstroke[39m=[32m"currentColor"[39m
+                              [33mstroke-linecap[39m=[32m"round"[39m
+                              [33mstroke-linejoin[39m=[32m"round"[39m
+                              [33mstroke-width[39m=[32m"2"[39m
+                              [33mviewBox[39m=[32m"0 0 24 24"[39m
+                              [33mwidth[39m=[32m"24"[39m
+                              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+                            [36m>[39m
+                              [36m<circle[39m
+                                [33mcx[39m=[32m"12"[39m
+                                [33mcy[39m=[32m"12"[39m
+                                [33mr[39m=[32m"10"[39m
+                              [36m/>[39m
+                              [36m<path[39m
+                                [33md[39m=[32m"M12 16v-4"[39m
+                              [36m/>[39m
+                              [36m<path[39m
+                                [33md[39m=[32m"M12 8h.01"[39m
+                              [36m/>[39m
+                            [36m</svg>[39m
+                            [0mActive[0m
+                          [36m</span>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-right"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"money-text "[39m
+                          [36m>[39m
+                            [0mKWD 100.000[0m
+                          [36m</span>[39m
+                        [36m</td>[39m
+                        [36m<td[39m
+                          [33mclass[39m=[32m"align-left"[39m
+                        [36m>[39m
+                          [36m<div[39m
+                            [33mclass[39m=[32m"page-actions"[39m
+                          [36m>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mEdit project[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                            [36m<button[39m
+                              [33mclass[39m=[32m"button button-ghost control-md"[39m
+                              [33mtype[39m=[32m"button"[39m
+                            [36m>[39m
+                              [36m<span[39m
+                                [33mclass[39m=[32m"button-label"[39m
+                              [36m>[39m
+                                [0mDelete project[0m
+                              [36m</span>[39m
+                            [36m</button>[39m
+                          [36m</div>[39m
+                        [36m</td>[39m
+                      [36m</tr>[39m
+                    [36m</tbody>[39m
+                  [36m</table>[39m
+                [36m</div>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"pagination"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33maria-live[39m=[32m"polite"[39m
+                  [36m>[39m
+                    [0m1[0m
+                    [0m–[0m
+                    [0m1[0m
+                    [0m of [0m
+                    [0m1[0m
+                  [36m</span>[39m
+                  [36m<label>[39m
+                    [0mRows per page[0m
+                    [36m<select[39m
+                      [33mclass[39m=[32m"input"[39m
+                    [36m>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"10"[39m
+                      [36m>[39m
+                        [0m10[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"20"[39m
+                      [36m>[39m
+                        [0m20[0m
+                      [36m</option>[39m
+                      [36m<option[39m
+                        [33mvalue[39m=[32m"50"[39m
+                      [36m>[39m
+                        [0m50[0m
+                      [36m</option>[39m
+                    [36m</select>[39m
+                  [36m</label>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Previous page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mPrevious[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                  [36m<button[39m
+                    [33maria-label[39m=[32m"Next page"[39m
+                    [33mclass[39m=[32m"button button-secondary control-md"[39m
+                    [33mdisabled[39m=[32m""[39m
+                    [33mtype[39m=[32m"button"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"button-label"[39m
+                    [36m>[39m
+                      [0mNext[0m
+                    [36m</span>[39m
+                  [36m</button>[39m
+                [36m</div>[39m
+              [36m</section>[39m
+              [0m [0m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</main>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/app/core-modules.test.tsx:10:15
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/11]⎯
+
+ FAIL  src/app/core-modules.test.tsx > disable clients and revisit list/detail blocks workflows without deleting records
+TestingLibraryElementError: Found multiple elements with the text of: Clients
+
+Here are the matching elements:
+
+Ignored nodes: comments, script, style
+[36m<input[39m
+  [33mchecked[39m=[32m""[39m
+  [33mclass[39m=[32m"input"[39m
+  [33mid[39m=[32m"_r_r_"[39m
+  [33mtype[39m=[32m"checkbox"[39m
+[36m/>[39m
+
+Ignored nodes: comments, script, style
+[36m<a[39m
+  [33maria-label[39m=[32m"Clients"[39m
+  [33mclass[39m=[32m"nav-link"[39m
+  [33mdata-discover[39m=[32m"true"[39m
+  [33mhref[39m=[32m"/org/21/clients"[39m
+  [33mtitle[39m=[32m"Clients"[39m
+[36m>[39m
+  [36m<svg[39m
+    [33maria-hidden[39m=[32m"true"[39m
+    [33mclass[39m=[32m"lucide lucide-building-complex lucide-building-2"[39m
+    [33mfill[39m=[32m"none"[39m
+    [33mheight[39m=[32m"24"[39m
+    [33mstroke[39m=[32m"currentColor"[39m
+    [33mstroke-linecap[39m=[32m"round"[39m
+    [33mstroke-linejoin[39m=[32m"round"[39m
+    [33mstroke-width[39m=[32m"2"[39m
+    [33mviewBox[39m=[32m"0 0 24 24"[39m
+    [33mwidth[39m=[32m"24"[39m
+    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+  [36m>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M10 12h4"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M10 8h4"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M14 21v-3a2 2 0 0 0-4 0v3"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"[39m
+    [36m/>[39m
+  [36m</svg>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"nav-label"[39m
+  [36m>[39m
+    [0mClients[0m
+  [36m</span>[39m
+[36m</a>[39m
+
+(If this is intentional, then use the `*AllBy*` variant of the query (like `queryAllByText`, `getAllByText`, or `findAllByText`)).
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Projects"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/projects"[39m
+            [33mtitle[39m=[32m"Projects"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-folder-kanban"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M8 10v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 10v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 10v6"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mProjects[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Clients"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/clients"[39m
+            [33mtitle[39m=[32m"Clients"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-building-complex lucide-building-2"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 12h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 8h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M14 21v-3a2 2 0 0 0-4 0v3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mClients[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Timesheets"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/timesheets"[39m
+            [33mtitle[39m=[32m"Timesheets"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-clock"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+       ...
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Projects"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/projects"[39m
+            [33mtitle[39m=[32m"Projects"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-folder-kanban"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M8 10v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 10v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 10v6"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mProjects[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Clients"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/clients"[39m
+            [33mtitle[39m=[32m"Clients"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-building-complex lucide-building-2"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 12h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 8h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M14 21v-3a2 2 0 0 0-4 0v3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mClients[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Timesheets"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/timesheets"[39m
+            [33mtitle[39m=[32m"Timesheets"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-clock"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+       ...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/app/core-modules.test.tsx:15:184
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/11]⎯
+
+ FAIL  src/app/core-modules.test.tsx > disable projects and revisit list/detail blocks workflows without deleting records
+TestingLibraryElementError: Found multiple elements with the text of: Projects
+
+Here are the matching elements:
+
+Ignored nodes: comments, script, style
+[36m<input[39m
+  [33mchecked[39m=[32m""[39m
+  [33mclass[39m=[32m"input"[39m
+  [33mid[39m=[32m"_r_1b_"[39m
+  [33mtype[39m=[32m"checkbox"[39m
+[36m/>[39m
+
+Ignored nodes: comments, script, style
+[36m<a[39m
+  [33maria-label[39m=[32m"Projects"[39m
+  [33mclass[39m=[32m"nav-link"[39m
+  [33mdata-discover[39m=[32m"true"[39m
+  [33mhref[39m=[32m"/org/21/projects"[39m
+  [33mtitle[39m=[32m"Projects"[39m
+[36m>[39m
+  [36m<svg[39m
+    [33maria-hidden[39m=[32m"true"[39m
+    [33mclass[39m=[32m"lucide lucide-folder-kanban"[39m
+    [33mfill[39m=[32m"none"[39m
+    [33mheight[39m=[32m"24"[39m
+    [33mstroke[39m=[32m"currentColor"[39m
+    [33mstroke-linecap[39m=[32m"round"[39m
+    [33mstroke-linejoin[39m=[32m"round"[39m
+    [33mstroke-width[39m=[32m"2"[39m
+    [33mviewBox[39m=[32m"0 0 24 24"[39m
+    [33mwidth[39m=[32m"24"[39m
+    [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+  [36m>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M8 10v4"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M12 10v2"[39m
+    [36m/>[39m
+    [36m<path[39m
+      [33md[39m=[32m"M16 10v6"[39m
+    [36m/>[39m
+  [36m</svg>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"nav-label"[39m
+  [36m>[39m
+    [0mProjects[0m
+  [36m</span>[39m
+[36m</a>[39m
+
+(If this is intentional, then use the `*AllBy*` variant of the query (like `queryAllByText`, `getAllByText`, or `findAllByText`)).
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Projects"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/projects"[39m
+            [33mtitle[39m=[32m"Projects"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-folder-kanban"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M8 10v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 10v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 10v6"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mProjects[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Clients"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/clients"[39m
+            [33mtitle[39m=[32m"Clients"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-building-complex lucide-building-2"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 12h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 8h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M14 21v-3a2 2 0 0 0-4 0v3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mClients[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Timesheets"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/timesheets"[39m
+            [33mtitle[39m=[32m"Timesheets"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-clock"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+       ...
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Projects"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/projects"[39m
+            [33mtitle[39m=[32m"Projects"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-folder-kanban"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M8 10v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 10v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 10v6"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mProjects[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Clients"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/clients"[39m
+            [33mtitle[39m=[32m"Clients"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-building-complex lucide-building-2"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 12h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 8h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M14 21v-3a2 2 0 0 0-4 0v3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mClients[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Invoices"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/invoices"[39m
+            [33mtitle[39m=[32m"Invoices"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-receipt"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17V7"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mInvoices[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Timesheets"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/timesheets"[39m
+            [33mtitle[39m=[32m"Timesheets"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-clock"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+       ...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/app/core-modules.test.tsx:15:184
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/11]⎯
+
+ FAIL  src/features/settings/settings.test.tsx > saved empty currency opens editable preferences with only source currency fallback
+TestingLibraryElementError: Unable to find a label with the text of: Currency symbol or code
+
+Ignored nodes: comments, script, style
+[36m<body[39m
+  [33mstyle[39m=[32m""[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<main>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"page"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page-heading"[39m
+          [36m>[39m
+            [36m<h1>[39m
+              [0mUnable to open page[0m
+            [36m</h1>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-content"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"state-panel"[39m
+            [33mrole[39m=[32m"alert"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-triangle-alert lucide-alert-triangle"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 9v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17h.01"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<h2>[39m
+              [0mSomething went wrong[0m
+            [36m</h2>[39m
+            [36m<p>[39m
+              [0mPlease try again.[0m
+            [36m</p>[39m
+            [36m<a[39m
+              [33mdata-discover[39m=[32m"true"[39m
+              [33mhref[39m=[32m"/"[39m
+            [36m>[39m
+              [0mReturn to workspace[0m
+            [36m</a>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</main>[39m
+  [36m</div>[39m
+[36m</body>[39m
+
+Ignored nodes: comments, script, style
+[36m<body[39m
+  [33mstyle[39m=[32m""[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<main>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"page"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page-heading"[39m
+          [36m>[39m
+            [36m<h1>[39m
+              [0mUnable to open page[0m
+            [36m</h1>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-content"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"state-panel"[39m
+            [33mrole[39m=[32m"alert"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-triangle-alert lucide-alert-triangle"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 9v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17h.01"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<h2>[39m
+              [0mSomething went wrong[0m
+            [36m</h2>[39m
+            [36m<p>[39m
+              [0mPlease try again.[0m
+            [36m</p>[39m
+            [36m<a[39m
+              [33mdata-discover[39m=[32m"true"[39m
+              [33mhref[39m=[32m"/"[39m
+            [36m>[39m
+              [0mReturn to workspace[0m
+            [36m</a>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</main>[39m
+  [36m</div>[39m
+[36m</body>[39m
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/features/settings/settings.test.tsx:158:221
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/11]⎯
+
+ FAIL  src/features/settings/settings.test.tsx > malformed persisted hours remain editable and validate inline before saving repairs without losing metadata
+TestingLibraryElementError: Unable to find a label with the text of: Standard hours per day
+
+Ignored nodes: comments, script, style
+[36m<body[39m
+  [33mstyle[39m=[32m""[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<main>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"page"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page-heading"[39m
+          [36m>[39m
+            [36m<h1>[39m
+              [0mUnable to open page[0m
+            [36m</h1>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-content"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"state-panel"[39m
+            [33mrole[39m=[32m"alert"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-triangle-alert lucide-alert-triangle"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 9v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17h.01"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<h2>[39m
+              [0mSomething went wrong[0m
+            [36m</h2>[39m
+            [36m<p>[39m
+              [0mPlease try again.[0m
+            [36m</p>[39m
+            [36m<a[39m
+              [33mdata-discover[39m=[32m"true"[39m
+              [33mhref[39m=[32m"/"[39m
+            [36m>[39m
+              [0mReturn to workspace[0m
+            [36m</a>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</main>[39m
+  [36m</div>[39m
+[36m</body>[39m
+
+Ignored nodes: comments, script, style
+[36m<body[39m
+  [33mstyle[39m=[32m""[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<main>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"page"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-header"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page-heading"[39m
+          [36m>[39m
+            [36m<h1>[39m
+              [0mUnable to open page[0m
+            [36m</h1>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-content"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"state-panel"[39m
+            [33mrole[39m=[32m"alert"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-triangle-alert lucide-alert-triangle"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 9v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 17h.01"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<h2>[39m
+              [0mSomething went wrong[0m
+            [36m</h2>[39m
+            [36m<p>[39m
+              [0mPlease try again.[0m
+            [36m</p>[39m
+            [36m<a[39m
+              [33mdata-discover[39m=[32m"true"[39m
+              [33mhref[39m=[32m"/"[39m
+            [36m>[39m
+              [0mReturn to workspace[0m
+            [36m</a>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</main>[39m
+  [36m</div>[39m
+[36m</body>[39m
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/features/settings/settings.test.tsx:162:374
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/11]⎯
+
+
+ Test Files  3 failed (3)
+      Tests  11 failed | 7 passed (18)
+   Start at  20:02:12
+   Duration  32.20s (tests 92%, environment 3%, import 2%, setup 1%, transform 1%)
+
+[ELIFECYCLE] Test failed. See above for more details.

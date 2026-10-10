@@ -9,7 +9,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 1: toolchain and shared foundations (independent review approved after two fix rounds)
 - [x] Task 2: transport/auth/organization shell/team (local implementation and independent review approved; live checks pending)
 - [x] Task 3: money/drafts/import/PDF contracts (local engine implementation and independent review approved; template/live/vector Arabic checks pending)
-- [ ] Task 4: settings/clients/project core
+- [x] Task 4: settings/clients/project core (local implementation and independent review approved; financial integrations/live checks pending)
 - [ ] Task 5: documents/payment workflows
 - [ ] Task 6: contract and linked financial workflows
 - [ ] Task 7: workforce/compensation/PII/files
@@ -25,7 +25,7 @@ No live Google sign-in, Turso Cloud, OCI storage, equivalent authenticated perfo
 
 ## Execution decisions
 
-Separate approved branch/directory provides migration isolation; a second worktree was not created. The approved written spec/roadmap is expanded into executable tasks without a new scope or repeated approval question. Superpowers task implementers and independent task reviews are used; ledger is `.superpowers/sdd/2026-10-10-solohq-react-migration/progress.md`.
+Migration started in the approved separate branch/directory; recovery moved it into the attached managed worktree after the shared checkout changed. The approved written spec/roadmap is expanded into executable tasks without a new scope or repeated approval question. Superpowers task implementers and independent task reviews are used; ledger is `.superpowers/sdd/2026-10-10-solohq-react-migration/progress.md`.
 
 Flutter JS release build passed (compiler reported 102.1s); artifact/gzip sizes and checksums captured in baseline-results.json. Existing dependency wasm dry-run warnings recorded.
 
@@ -39,6 +39,12 @@ Engine milestone: `1522604` after `bd46fda`. Original full frontend suite 237/23
 
 ## Recovery and active checkout
 
-The shared checkout moved to `main` and temporary agents/runtime files disappeared during continuation. Reviewed migration commits remain intact. A native managed worktree is now attached at `/home/bhargav/.codex/worktrees/solohq-react-migration/rook` on `codex/solohq-react-migration`; the shared main checkout is preserved. Task 4 resumes its partial checkpoint `f8b6da4` rather than repeating Tasks 1–3. No Task 4 completion or review approval is claimed.
+The shared checkout moved to `main` and temporary agents/runtime files disappeared during continuation. Reviewed migration commits remain intact. A native managed worktree is now attached at `/home/bhargav/.codex/worktrees/solohq-react-migration/rook` on `codex/solohq-react-migration`; the shared main checkout is preserved. Task 4 resumes its partial checkpoint `f8b6da4` rather than repeating Tasks 1–3. Task 4 subsequently completed its recovered implementation and passed independent review at `c0f17c4`.
 
 Exact frontend dependencies were restored with the frozen lockfile and pnpm supply-chain check (805 entries). The reviewed money fixture suite passes 147/147 in the recovered runtime. Restored Chromium is 156.0.8078.4 (Playwright build 1248), with an unsupported-host fallback advisory. Historical Flutter browser evidence used Chrome 151 and is not directly comparable; final performance checks require fresh matched samples. Backend/Flutter baseline results above remain historical evidence, not a fresh run in the recovered environment.
+
+## Settings/client/project-core milestone
+
+Task 4 `c0f17c4` after `54a6b9b`: full implementation suite299/299, final pre-review amendment4/4; reviewed fix covering40/40 and rebuilt browser4/4, following initial rebuilt browser8/8. Strict build, zero-warning lint and Storybook passed. Independent review verified owning-module boundaries before feature mounting, editable invalid preferences, shared calendar/UTC date display, metadata preservation, secret lifecycle and rejected asset-stream cancellation. Representative embedded-Inter statement PDF/PNGs and named logs are durable in implementation-evidence/artifacts/. Client statement presentation groups stored currencies without conversion or a mixed grand total. Signed OCI capability URLs remain the inherited storage boundary; live CORS/expiry/tenant-storage isolation and actual provider checks are pending. Initial JS543.74kB/gzip170.73 and renderer/font size debt await matched performance measurement. No performance improvement or full replacement acceptance is claimed.
+
+Task 5 quote/invoice/payment authoring is next; Task 6 linked billing/profitability remains pending.

@@ -1,0 +1,13 @@
+$ vitest run src/app/core-modules.test.tsx src/features/settings/settings.test.tsx src/features/settings/payloads.test.ts src/features/settings/settings-actions.test.tsx src/features/clients/clients.test.tsx src/features/projects/projects.test.tsx src/features/projects/projects-actions.test.tsx src/api/branding-assets.test.ts src/design-system/date-text.test.tsx
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  9 passed (9)
+      Tests  40 passed (40)
+   Start at  20:17:05
+   Duration  8.50s (tests 53%, environment 25%, import 11%, setup 6%, transform 4%)
+
+    Isolate  9 workers spawned · ~927ms startup each (spawn + environment, per file)
+             at least ~1.16s faster with isolate: false — reuses workers across files instead of one per file
+
