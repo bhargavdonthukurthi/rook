@@ -271,6 +271,47 @@ it("clamps restored client pagination and reports the corrected controlled state
   expect(screen.getByRole("status")).toHaveTextContent("1");
 });
 it.each([
+  ["loading", 1],
+  ["error", 1],
+  ["loading", 99],
+  ["error", 99],
+] as const)(
+  "preserves saved client page %s/%s until data settles",
+  (phase, savedPage) => {
+    const changes: DataTableState[] = [];
+    const state: DataTableState = {
+      sorting: [],
+      globalFilter: "",
+      pagination: { pageIndex: savedPage, pageSize: 2 },
+    };
+    const props = {
+      mode: "client" as const,
+      columns,
+      getRowId: (row: RecordRow) => row.id,
+      label: "Records",
+      state,
+      onStateChange: (next: DataTableState) => changes.push(next),
+    };
+    const view = render(
+      <DataTable
+        {...props}
+        data={[]}
+        loading={phase === "loading"}
+        error={phase === "error" ? "Request failed" : undefined}
+      />,
+    );
+    expect(changes).toHaveLength(0);
+    view.rerender(<DataTable {...props} data={rows} />);
+    expect(screen.getByText("Beta")).toBeVisible();
+    expect(screen.getByText("3–3 of 3")).toBeVisible();
+    if (savedPage === 1) expect(changes).toHaveLength(0);
+    else {
+      expect(changes).toHaveLength(1);
+      expect(changes[0]?.pagination).toEqual({ pageIndex: 1, pageSize: 2 });
+    }
+  },
+);
+it.each([
   ["invoice", "toString"],
   ["invoice", "constructor"],
   ["toString", "paid"],

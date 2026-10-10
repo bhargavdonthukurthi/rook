@@ -132,17 +132,17 @@ export function DataTable<T>({
       ? mode.rowCount
       : table.getFilteredRowModel().rows.length;
   // Normalize only complete client arrays. A server page remains owned by its API workflow.
+  const canNormalize = mode.mode === "client" && !loading && !error;
   const requestedPageIndex = state.pagination.pageIndex;
-  const pageIndex =
-    mode.mode === "client"
-      ? Math.max(
-          0,
-          Math.min(
-            requestedPageIndex,
-            Math.max(0, Math.ceil(total / state.pagination.pageSize) - 1),
-          ),
-        )
-      : requestedPageIndex;
+  const pageIndex = canNormalize
+    ? Math.max(
+        0,
+        Math.min(
+          requestedPageIndex,
+          Math.max(0, Math.ceil(total / state.pagination.pageSize) - 1),
+        ),
+      )
+    : requestedPageIndex;
   const pagination = { ...state.pagination, pageIndex };
   // Render the valid page immediately; synchronize the public controlled/local state after commit.
   table.setOptions((options) => ({
@@ -150,10 +150,10 @@ export function DataTable<T>({
     state: { ...options.state, pagination },
   }));
   useEffect(() => {
-    if (mode.mode === "client" && requestedPageIndex !== pageIndex) {
+    if (canNormalize && requestedPageIndex !== pageIndex) {
       table.setPageIndex(pageIndex);
     }
-  }, [table, mode.mode, requestedPageIndex, pageIndex]);
+  }, [table, canNormalize, requestedPageIndex, pageIndex]);
   const start = total === 0 ? 0 : pageIndex * state.pagination.pageSize + 1;
   const end = Math.min(
     total,
