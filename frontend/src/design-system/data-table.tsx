@@ -1,0 +1,327 @@
+import { useState, type ReactNode } from "react";
+import {
+  flexRender,
+  getCoreRowModel,
+  getSortedRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  useReactTable,
+  type ColumnDef,
+  type RowData,
+  type SortingState,
+  type PaginationState,
+  type VisibilityState,
+  type Updater,
+} from "@tanstack/react-table";
+import { Button, SearchBar, FilterBar, Select } from "./controls";
+import { EmptyState, ErrorState, LoadingState } from "./display";
+declare module "@tanstack/react-table" {
+  interface ColumnMeta<TData extends RowData, TValue> {
+    align?: "left" | "right" | "center";
+    mobileLabel?: string;
+    _rowType?: TData;
+    _valueType?: TValue;
+  }
+}
+export type DataTableState = {
+  sorting: SortingState;
+  globalFilter: string;
+  pagination: PaginationState;
+  columnVisibility?: VisibilityState;
+};
+type SharedProps<T> = {
+  data: T[];
+  columns: ColumnDef<T>[];
+  getRowId: (row: T) => string;
+  label: string;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
+  emptyAction?: ReactNode;
+  filters?: ReactNode;
+  onResetFilters?: () => void;
+  showColumnVisibility?: boolean;
+};
+export type DataTableProps<T> = SharedProps<T> &
+  (
+    | {
+        mode: "client";
+        pageSize?: number;
+        state?: DataTableState;
+        onStateChange?: (state: DataTableState) => void;
+      }
+    | {
+        mode: "server";
+        rowCount: number;
+        state: DataTableState;
+        onStateChange: (state: DataTableState) => void;
+      }
+  );
+const resolve = <T,>(update: Updater<T>, value: T) =>
+  typeof update === "function" ? (update as (old: T) => T)(value) : update;
+export function DataTable<T>({
+  data,
+  columns,
+  getRowId,
+  label,
+  loading,
+  error,
+  onRetry,
+  emptyAction,
+  filters,
+  onResetFilters,
+  showColumnVisibility = false,
+  ...mode
+}: DataTableProps<T>) {
+  const [localState, setLocalState] = useState<DataTableState>({
+    sorting: [],
+    globalFilter: "",
+    pagination: {
+      pageIndex: 0,
+      pageSize:
+        mode.mode === "client"
+          ? (mode.pageSize ?? 20)
+          : mode.state.pagination.pageSize,
+    },
+    columnVisibility: {},
+  });
+  const state = mode.state ?? localState;
+  function change(next: DataTableState) {
+    setLocalState(next);
+    mode.onStateChange?.(next);
+  }
+  function filter(value: string) {
+    change({
+      ...state,
+      globalFilter: value,
+      pagination: { ...state.pagination, pageIndex: 0 },
+    });
+  }
+  const table = useReactTable({
+    data,
+    columns,
+    getRowId,
+    state,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: mode.mode === "client" ? getSortedRowModel() : undefined,
+    getFilteredRowModel:
+      mode.mode === "client" ? getFilteredRowModel() : undefined,
+    getPaginationRowModel:
+      mode.mode === "client" ? getPaginationRowModel() : undefined,
+    manualPagination: mode.mode === "server",
+    manualSorting: mode.mode === "server",
+    manualFiltering: mode.mode === "server",
+    rowCount: mode.mode === "server" ? mode.rowCount : undefined,
+    autoResetPageIndex: false,
+    onSortingChange: (update) =>
+      change({
+        ...state,
+        sorting: resolve(update, state.sorting),
+        pagination: { ...state.pagination, pageIndex: 0 },
+      }),
+    onPaginationChange: (update) =>
+      change({ ...state, pagination: resolve(update, state.pagination) }),
+    onColumnVisibilityChange: (update) =>
+      change({
+        ...state,
+        columnVisibility: resolve(update, state.columnVisibility ?? {}),
+      }),
+  });
+  const total =
+    mode.mode === "server"
+      ? mode.rowCount
+      : table.getFilteredRowModel().rows.length;
+  const start =
+    total === 0
+      ? 0
+      : state.pagination.pageIndex * state.pagination.pageSize + 1;
+  const end = Math.min(
+    total,
+    state.pagination.pageIndex * state.pagination.pageSize + data.length,
+    state.pagination.pageIndex * state.pagination.pageSize +
+      state.pagination.pageSize,
+  );
+  return (
+    <section className="data-table" aria-label={label}>
+      <FilterBar
+        onReset={() => {
+          onResetFilters?.();
+          filter("");
+        }}
+        disabled={loading}
+      >
+        <SearchBar
+          label={`Search ${label}`}
+          value={state.globalFilter}
+          onValueChange={filter}
+          disabled={loading}
+        />
+        {filters}
+      </FilterBar>
+      {showColumnVisibility && (
+        <details className="column-visibility">
+          <summary>Columns</summary>
+          {table
+            .getAllLeafColumns()
+            .filter((column) => column.getCanHide())
+            .map((column) => (
+              <label key={column.id}>
+                <input
+                  type="checkbox"
+                  checked={column.getIsVisible()}
+                  onChange={column.getToggleVisibilityHandler()}
+                />
+                {typeof column.columnDef.header === "string"
+                  ? column.columnDef.header
+                  : column.id}
+              </label>
+            ))}
+        </details>
+      )}
+      {loading ? (
+        <LoadingState
+          label={`Loading ${label}`}
+          rows={state.pagination.pageSize}
+        />
+      ) : error ? (
+        <ErrorState
+          title={`Could not load ${label}`}
+          description={error}
+          onRetry={onRetry}
+        />
+      ) : (
+        <>
+          <div className="table-scroll">
+            <table>
+              <caption className="sr-only">{label}</caption>
+              <thead>
+                {table.getHeaderGroups().map((group) => (
+                  <tr key={group.id}>
+                    {group.headers.map((header) => (
+                      <th
+                        key={header.id}
+                        scope="col"
+                        className={`align-${header.column.columnDef.meta?.align ?? "left"}`}
+                        aria-sort={
+                          header.column.getCanSort()
+                            ? header.column.getIsSorted() === "asc"
+                              ? "ascending"
+                              : header.column.getIsSorted() === "desc"
+                                ? "descending"
+                                : "none"
+                            : undefined
+                        }
+                      >
+                        {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                          <button
+                            className="sort-button"
+                            onClick={header.column.getToggleSortingHandler()}
+                            aria-label={`Sort by ${typeof header.column.columnDef.header === "string" ? header.column.columnDef.header : header.column.id}`}
+                          >
+                            {flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                            <span aria-hidden="true">
+                              {header.column.getIsSorted() === "asc"
+                                ? " ↑"
+                                : header.column.getIsSorted() === "desc"
+                                  ? " ↓"
+                                  : " ↕"}
+                            </span>
+                          </button>
+                        ) : (
+                          flexRender(
+                            header.column.columnDef.header,
+                            header.getContext(),
+                          )
+                        )}
+                      </th>
+                    ))}
+                  </tr>
+                ))}
+              </thead>
+              <tbody>
+                {table.getRowModel().rows.map((row) => (
+                  <tr key={row.id}>
+                    {row.getVisibleCells().map((cell) => (
+                      <td
+                        key={cell.id}
+                        className={`align-${cell.column.columnDef.meta?.align ?? "left"}`}
+                        data-label={cell.column.columnDef.meta?.mobileLabel}
+                      >
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {total === 0 && (
+            <EmptyState
+              title={
+                state.globalFilter ? "No matching results" : `No ${label} yet`
+              }
+              description={
+                state.globalFilter
+                  ? "Try changing or clearing your filters."
+                  : "Records will appear here when they are available."
+              }
+              filtered={!!state.globalFilter}
+              action={emptyAction}
+            />
+          )}
+        </>
+      )}
+      <div className="pagination">
+        <span aria-live="polite">
+          {start}–{end} of {total}
+        </span>
+        <label>
+          Rows per page
+          <Select
+            value={state.pagination.pageSize}
+            onChange={(event) =>
+              change({
+                ...state,
+                pagination: {
+                  pageIndex: 0,
+                  pageSize: Number(event.target.value),
+                },
+              })
+            }
+            disabled={loading}
+          >
+            {[...new Set([state.pagination.pageSize, 10, 20, 50])]
+              .sort((a, b) => a - b)
+              .map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+          </Select>
+        </label>
+        <Button
+          variant="secondary"
+          onClick={() => table.previousPage()}
+          disabled={loading || !table.getCanPreviousPage()}
+          aria-label="Previous page"
+        >
+          Previous
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={() => table.nextPage()}
+          disabled={loading || !table.getCanNextPage()}
+          aria-label="Next page"
+        >
+          Next
+        </Button>
+      </div>
+    </section>
+  );
+}

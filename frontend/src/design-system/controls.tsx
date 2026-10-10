@@ -1,0 +1,240 @@
+import {
+  Children,
+  cloneElement,
+  useId,
+  type ReactElement,
+  type ReactNode,
+  type ComponentProps,
+} from "react";
+import { cva, type VariantProps } from "class-variance-authority";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import * as Label from "@radix-ui/react-label";
+import {
+  Controller,
+  type Control,
+  type FieldValues,
+  type FieldPath,
+} from "react-hook-form";
+import { LoaderCircle } from "lucide-react";
+import { cn } from "./utils";
+
+// Shared shadcn-style variant wrapper; native button keeps explicit submit semantics.
+const buttonVariants = cva("button", {
+  variants: {
+    variant: {
+      primary: "button-primary",
+      secondary: "button-secondary",
+      ghost: "button-ghost",
+      destructive: "button-destructive",
+    },
+    size: { sm: "control-sm", md: "control-md", lg: "control-lg" },
+  },
+  defaultVariants: { variant: "primary", size: "md" },
+});
+export type ButtonProps = ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & { pending?: boolean };
+export function Button({
+  className,
+  variant,
+  size,
+  pending = false,
+  disabled,
+  children,
+  type = "button",
+  ...props
+}: ButtonProps) {
+  return (
+    <button
+      {...props}
+      type={type}
+      className={cn(buttonVariants({ variant, size }), className)}
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
+    >
+      <span className="button-label">{children}</span>
+      {pending && <LoaderCircle className="pending-icon" aria-hidden="true" />}
+    </button>
+  );
+}
+export type IconButtonProps = Omit<ButtonProps, "children" | "aria-label"> & {
+  label: string;
+  children: ReactNode;
+};
+export function IconButton({ label, children, ...props }: IconButtonProps) {
+  return (
+    <Tooltip.Provider delayDuration={200}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>
+          <Button
+            {...props}
+            className={cn("icon-button", props.className)}
+            aria-label={label}
+          >
+            {children}
+          </Button>
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content className="tooltip" sideOffset={4}>
+            {label}
+            <Tooltip.Arrow />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  );
+}
+export function Input({ className, ...props }: ComponentProps<"input">) {
+  return <input {...props} className={cn("input", className)} />;
+}
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  return <textarea {...props} className={cn("input textarea", className)} />;
+}
+export function Select({ className, ...props }: ComponentProps<"select">) {
+  return <select {...props} className={cn("input", className)} />;
+}
+export type FormFieldProps = {
+  id?: string;
+  label: string;
+  hint?: string;
+  error?: string;
+  required?: boolean;
+  children: ReactElement<ComponentProps<"input">>;
+};
+export function FormField({
+  id: explicitId,
+  label,
+  hint,
+  error,
+  required,
+  children,
+}: FormFieldProps) {
+  const generatedId = useId();
+  const id = explicitId ?? generatedId;
+  const describedBy =
+    [
+      hint && `${id}-hint`,
+      error && `${id}-error`,
+      children.props["aria-describedby"],
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  return (
+    <div className="form-field">
+      <Label.Root htmlFor={id} className="field-label">
+        {label}
+        {required && <span aria-hidden="true"> *</span>}
+      </Label.Root>
+      {cloneElement(Children.only(children), {
+        id,
+        required,
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": describedBy,
+      })}
+      {hint && (
+        <p id={`${id}-hint`} className="field-hint">
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={`${id}-error`} className="field-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+export type RHFFieldProps<T extends FieldValues> = {
+  control: Control<T>;
+  name: FieldPath<T>;
+  label: string;
+  hint?: string;
+  required?: boolean;
+  inputProps?: Omit<
+    ComponentProps<"input">,
+    "value" | "name" | "onChange" | "onBlur"
+  >;
+};
+export function RHFField<T extends FieldValues>({
+  control,
+  name,
+  label,
+  hint,
+  required,
+  inputProps,
+}: RHFFieldProps<T>) {
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormField
+          label={label}
+          hint={hint}
+          required={required}
+          error={fieldState.error?.message}
+        >
+          <Input {...inputProps} {...field} value={field.value ?? ""} />
+        </FormField>
+      )}
+    />
+  );
+}
+export type DateFieldProps = Omit<
+  ComponentProps<"input">,
+  "type" | "value" | "onChange"
+> & { value: string; onValueChange: (value: string) => void };
+export function DateField({ value, onValueChange, ...props }: DateFieldProps) {
+  return (
+    <Input
+      {...props}
+      type="date"
+      value={value}
+      onChange={(event) => onValueChange(event.target.value)}
+    />
+  );
+}
+export type SearchBarProps = {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  disabled?: boolean;
+};
+export function SearchBar({
+  label,
+  value,
+  onValueChange,
+  disabled,
+}: SearchBarProps) {
+  return (
+    <label className="search-bar">
+      <span className="sr-only">{label}</span>
+      <Input
+        type="search"
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        disabled={disabled}
+        placeholder="Search…"
+      />
+    </label>
+  );
+}
+export function FilterBar({
+  children,
+  onReset,
+  disabled,
+}: {
+  children?: ReactNode;
+  onReset?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="filter-bar">
+      {children}
+      {onReset && (
+        <Button variant="ghost" onClick={onReset} disabled={disabled}>
+          Reset filters
+        </Button>
+      )}
+    </div>
+  );
+}

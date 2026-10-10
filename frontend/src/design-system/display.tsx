@@ -1,0 +1,244 @@
+import {
+  CircleCheck,
+  CircleHelp,
+  Clock,
+  TriangleAlert,
+  Info,
+  Inbox,
+  type LucideIcon,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "./controls";
+export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
+export type StatusDefinition = { label: string; tone: Tone; icon: LucideIcon };
+const status = (
+  label: string,
+  tone: Tone,
+  icon: LucideIcon,
+): StatusDefinition => ({ label, tone, icon });
+export const statusRegistry: Readonly<
+  Record<string, Readonly<Record<string, StatusDefinition>>>
+> = {
+  invoice: {
+    draft: status("Draft", "neutral", Clock),
+    open: status("Open", "info", Info),
+    pending_approval: status("Pending approval", "warning", Clock),
+    approved: status("Issued", "info", Info),
+    overdue: status("Overdue", "danger", TriangleAlert),
+    partially_paid: status("Partially paid", "warning", Clock),
+    paid_retention: status("Retention held", "warning", Clock),
+    paid: status("Paid", "success", CircleCheck),
+    void: status("Void", "neutral", CircleHelp),
+    rejected: status("Rejected", "danger", TriangleAlert),
+  },
+  quote: {
+    draft: status("Draft", "neutral", Clock),
+    open: status("Open", "info", Info),
+    approved: status("Approved", "success", CircleCheck),
+    rejected: status("Rejected", "danger", TriangleAlert),
+  },
+  payroll: {
+    DRAFT: status("Draft", "neutral", Clock),
+    CALCULATED: status("Calculated", "info", Info),
+    APPROVED: status("Approved", "info", Info),
+    PAID: status("Paid", "success", CircleCheck),
+    CANCELLED: status("Cancelled", "neutral", CircleHelp),
+  },
+  timesheet: {
+    DRAFT: status("Draft", "neutral", Clock),
+    SUBMITTED: status("Submitted", "warning", Clock),
+    APPROVED: status("Approved", "success", CircleCheck),
+    RETURNED: status("Returned", "warning", Clock),
+    LOCKED: status("Locked", "neutral", Clock),
+    REJECTED: status("Rejected", "danger", TriangleAlert),
+  },
+  reimbursement: {
+    DRAFT: status("Draft", "neutral", Clock),
+    SUBMITTED: status("Submitted", "warning", Clock),
+    APPROVED: status("Approved", "info", Info),
+    PAID: status("Paid", "success", CircleCheck),
+    REJECTED: status("Rejected", "danger", TriangleAlert),
+  },
+  advance: {
+    REQUESTED: status("Requested", "warning", Clock),
+    APPROVED: status("Approved", "info", Info),
+    DISBURSED: status("Disbursed", "info", Info),
+    REPAID: status("Repaid", "success", CircleCheck),
+    CANCELLED: status("Cancelled", "neutral", CircleHelp),
+  },
+  loan: {
+    REQUESTED: status("Requested", "warning", Clock),
+    APPROVED: status("Approved", "info", Info),
+    ACTIVE: status("Active", "info", Info),
+    PAID_OFF: status("Paid off", "success", CircleCheck),
+    DEFAULTED: status("Defaulted", "danger", TriangleAlert),
+    CANCELLED: status("Cancelled", "neutral", CircleHelp),
+  },
+  employee: {
+    ACTIVE: status("Active", "success", CircleCheck),
+    TERMINATED: status("Terminated", "neutral", CircleHelp),
+  },
+  contract: {
+    DRAFT: status("Draft", "neutral", Clock),
+    ACTIVE: status("Active", "info", Info),
+    COMPLETED: status("Completed", "success", CircleCheck),
+    TERMINATED: status("Terminated", "neutral", CircleHelp),
+    SUSPENDED: status("Suspended", "warning", Clock),
+  },
+};
+export function StatusBadge({
+  domain,
+  value,
+}: {
+  domain: string;
+  value: string;
+}) {
+  const definition =
+    statusRegistry[domain]?.[value] ??
+    status(`Unknown (${value})`, "neutral", CircleHelp);
+  const Icon = definition.icon;
+  return (
+    <span className={`status-badge tone-${definition.tone}`}>
+      <Icon aria-hidden="true" />
+      {definition.label}
+    </span>
+  );
+}
+export type MoneyTextProps = {
+  minor: number;
+  currency: string;
+  locale?: string;
+  className?: string;
+};
+export function MoneyText({
+  minor,
+  currency,
+  locale,
+  className,
+}: MoneyTextProps) {
+  if (!Number.isSafeInteger(minor))
+    throw new RangeError("Money minor units must be a safe integer");
+  const formatter = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency,
+  });
+  const exponent = formatter.resolvedOptions().maximumFractionDigits ?? 2;
+  const scale = 10n ** BigInt(exponent);
+  const absolute = BigInt(minor < 0 ? -minor : minor);
+  const whole = absolute / scale;
+  const signedWhole = minor < 0 ? (whole === 0n ? -0 : -whole) : whole;
+  const fraction = new Intl.NumberFormat(locale, {
+    useGrouping: false,
+    minimumIntegerDigits: Math.max(1, exponent),
+    maximumFractionDigits: 0,
+  }).format(absolute % scale);
+  const formatted = formatter
+    .formatToParts(signedWhole)
+    .map((part) => (part.type === "fraction" ? fraction : part.value))
+    .join("");
+  return <span className={`money-text ${className ?? ""}`}>{formatted}</span>;
+}
+export function LoadingState({
+  label = "Loading",
+  rows = 5,
+}: {
+  label?: string;
+  rows?: number;
+}) {
+  return (
+    <div role="status" aria-busy="true" className="loading-state">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <div className="skeleton" key={i} aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+export function EmptyState({
+  title,
+  description,
+  action,
+  filtered = false,
+}: {
+  title: string;
+  description: string;
+  action?: ReactNode;
+  filtered?: boolean;
+}) {
+  return (
+    <div className="state-panel">
+      <Inbox aria-hidden="true" />
+      <h2>{title}</h2>
+      <p>{description}</p>
+      {filtered && <span className="sr-only">No matching results</span>}
+      {action}
+    </div>
+  );
+}
+export function ErrorState({
+  title = "Something went wrong",
+  description = "Please try again.",
+  onRetry,
+  action,
+}: {
+  title?: string;
+  description?: string;
+  onRetry?: () => void;
+  action?: ReactNode;
+}) {
+  return (
+    <div role="alert" className="state-panel">
+      <TriangleAlert aria-hidden="true" />
+      <h2>{title}</h2>
+      <p>{description}</p>
+      {onRetry && (
+        <Button variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+      {action}
+    </div>
+  );
+}
+export function StatCard({
+  label,
+  value,
+  scope,
+  pending = false,
+}: {
+  label: string;
+  value?: ReactNode;
+  scope: string;
+  pending?: boolean;
+}) {
+  return (
+    <section className="stat-card" aria-label={label}>
+      <p>{label}</p>
+      {pending ? (
+        <LoadingState label={`Loading ${label}`} rows={1} />
+      ) : (
+        <div className="stat-value">{value}</div>
+      )}
+      <p className="text-muted">{scope}</p>
+    </section>
+  );
+}
+export function DetailPanel({
+  title,
+  children,
+  actions,
+}: {
+  title: string;
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <section className="detail-panel">
+      <div className="panel-header">
+        <h2>{title}</h2>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}
