@@ -20,6 +20,25 @@ const status = (
 export const statusRegistry: Readonly<
   Record<string, Readonly<Record<string, StatusDefinition>>>
 > = {
+  client: {
+    Active: status("Active", "success", CircleCheck),
+    Inactive: status("Inactive", "neutral", CircleHelp),
+  },
+  project: {
+    Active: status("Active", "info", Info),
+    Completed: status("Completed", "success", CircleCheck),
+    Paused: status("Paused", "warning", Clock),
+  },
+  milestone: {
+    Pending: status("Pending", "warning", Clock),
+    Approved: status("Approved", "success", CircleCheck),
+    Invoiced: status("Invoiced", "info", Info),
+  },
+  notification: {
+    pending: status("Pending", "warning", Clock),
+    approved: status("Approved", "success", CircleCheck),
+    dismissed: status("Dismissed", "neutral", CircleHelp),
+  },
   invoice: {
     draft: status("Draft", "neutral", Clock),
     open: status("Open", "info", Info),

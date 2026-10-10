@@ -240,9 +240,110 @@ export function FilterBar({
 }
 
 /** Native select consumer: settings templates, client/project status and tenant entity choices. */
-export function RHFSelect<T extends FieldValues>({control,name,label,options,disabled,hint,required}:{control:Control<T>;name:FieldPath<T>;label:string;options:readonly {value:string;label:string}[];disabled?:boolean;hint?:string;required?:boolean}){
- return <Controller control={control} name={name} render={({field,fieldState})=><FormField label={label} hint={hint} required={required} error={fieldState.error?.message}><Select {...field} value={field.value??''} disabled={disabled}>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</Select></FormField>}/>;
+export function RHFSelect<T extends FieldValues>({
+  control,
+  name,
+  label,
+  options,
+  disabled,
+  hint,
+  required,
+}: {
+  control: Control<T>;
+  name: FieldPath<T>;
+  label: string;
+  options: readonly { value: string; label: string }[];
+  disabled?: boolean;
+  hint?: string;
+  required?: boolean;
+}) {
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormField
+          label={label}
+          hint={hint}
+          required={required}
+          error={fieldState.error?.message}
+        >
+          <Select {...field} value={field.value ?? ""} disabled={disabled}>
+            {options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      )}
+    />
+  );
 }
-export function RHFCheckbox<T extends FieldValues>({control,name,label,disabled,hint}:{control:Control<T>;name:FieldPath<T>;label:string;disabled?:boolean;hint?:string}){
- return <Controller control={control} name={name} render={({field,fieldState})=><FormField label={label} hint={hint} error={fieldState.error?.message}><Input type="checkbox" name={field.name} ref={field.ref} onBlur={field.onBlur} checked={!!field.value} onChange={e=>field.onChange(e.target.checked)} disabled={disabled}/></FormField>}/>;
+export function RHFCheckbox<T extends FieldValues>({
+  control,
+  name,
+  label,
+  disabled,
+  hint,
+}: {
+  control: Control<T>;
+  name: FieldPath<T>;
+  label: string;
+  disabled?: boolean;
+  hint?: string;
+}) {
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormField label={label} hint={hint} error={fieldState.error?.message}>
+          <Input
+            type="checkbox"
+            name={field.name}
+            ref={field.ref}
+            onBlur={field.onBlur}
+            checked={!!field.value}
+            onChange={(e) => field.onChange(e.target.checked)}
+            disabled={disabled}
+          />
+        </FormField>
+      )}
+    />
+  );
+}
+
+/** Multiline business text: profile addresses, client notes and stored bank details. */
+export function RHFTextarea<T extends FieldValues>({
+  control,
+  name,
+  label,
+  hint,
+  required,
+  inputProps,
+}: {
+  control: Control<T>;
+  name: FieldPath<T>;
+  label: string;
+  hint?: string;
+  required?: boolean;
+  inputProps?: ComponentProps<"textarea">;
+}) {
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormField
+          label={label}
+          hint={hint}
+          required={required}
+          error={fieldState.error?.message}
+        >
+          <Textarea {...inputProps} {...field} value={field.value ?? ""} />
+        </FormField>
+      )}
+    />
+  );
 }

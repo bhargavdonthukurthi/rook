@@ -9,6 +9,7 @@ export default tseslint.config(
       "node_modules/**",
       "dist/**",
       "dist-identity/**",
+      "dist-core/**",
       "dist-engines/**",
       "storybook-static/**",
       "playwright-report/**",

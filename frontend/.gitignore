@@ -12,3 +12,5 @@ dist-identity/
 !.env.example
 
 dist-engines
+
+dist-core/

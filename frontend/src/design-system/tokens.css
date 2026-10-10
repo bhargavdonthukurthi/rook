@@ -881,3 +881,15 @@ fieldset.field-stack {
   background: var(--warning-bg);
   border-color: var(--warning-border);
 }
+
+/* Shared document/asset previews; consumer: client statements and settings branding. */
+.document-preview {
+  width: 100%;
+  min-height: 60vh;
+  border: 1px solid var(--border);
+}
+.branding-preview {
+  max-width: 100%;
+  max-height: 20rem;
+  object-fit: contain;
+}

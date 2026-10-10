@@ -313,7 +313,7 @@ test("module nav retains Flutter timesheets/projects and payroll/employees alias
   expect(screen.getByRole("link", { name: "Timesheets" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Payroll" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Invoices" })).toBeNull();
-  await user.click(screen.getByRole("link", { name: "Projects" }));
+  await user.click(screen.getByRole("link", { name: "Payroll" }));
   expect(
     await screen.findByText("This feature is pending React migration."),
   ).toBeVisible();

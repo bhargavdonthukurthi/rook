@@ -128,6 +128,34 @@ export function createAppRoutes(): RouteObject[] {
                       .default,
                   }),
                 },
+                ...[
+                  ["settings/:section", "../features/settings/settings-page"],
+                  ["settings", "../features/settings/settings-page"],
+                  ["clients", "../features/clients/clients-page"],
+                  ["clients/:clientId", "../features/clients/client-page"],
+                  ["projects", "../features/projects/projects-page"],
+                  ["projects/:projectId", "../features/projects/project-page"],
+                ].map(([path]) => ({
+                  path,
+                  lazy: async () => ({
+                    Component: path!.startsWith("settings")
+                      ? (await import("../features/settings/settings-page"))
+                          .default
+                      : path === "clients"
+                        ? (await import("../features/clients/clients-page"))
+                            .default
+                        : path === "clients/:clientId"
+                          ? (await import("../features/clients/client-page"))
+                              .default
+                          : path === "projects"
+                            ? (
+                                await import("../features/projects/projects-page")
+                              ).default
+                            : (
+                                await import("../features/projects/project-page")
+                              ).default,
+                  }),
+                })),
                 { path: "*", element: <PendingFeature /> },
               ],
             },
