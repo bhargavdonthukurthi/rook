@@ -8,6 +8,7 @@
   --color-muted: var(--text-muted);
   --color-border: var(--border);
   --color-brand: var(--brand);
+  --color-link: var(--link);
   --color-on-brand: var(--on-brand);
   --color-danger: var(--danger-fg);
 }
@@ -23,6 +24,7 @@
   --border: #cbd5e1;
   --border-strong: #64748b;
   --brand: #12467f;
+  --link: #12467f;
   --brand-hover: #0e3866;
   --brand-subtle: #e8eff7;
   --on-brand: #ffffff;
@@ -99,6 +101,7 @@
   --text-muted: #94a3b8;
   --border: #475569;
   --border-strong: #94a3b8;
+  --link: #93c5fd;
   --focus-ring: #93c5fd;
   --success-fg: #86efac;
   --success-bg: #143025;
@@ -163,7 +166,7 @@ h3 {
   font-weight: 600;
 }
 a {
-  color: var(--brand);
+  color: var(--link);
 }
 svg {
   width: 16px;
@@ -225,7 +228,7 @@ svg {
   opacity: 0.55;
 }
 .button[aria-busy="true"] .button-label {
-  visibility: hidden;
+  opacity: 0;
 }
 .pending-icon {
   position: absolute;

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  Button,
+  StatusBadge,
   ConfirmDialog,
   Dialog,
   FormField,
@@ -218,4 +220,62 @@ it("preserves the last minor unit at the safe integer boundary and negative subu
   );
   expect(screen.getByText("$90,071,992,547,409.91")).toBeVisible();
   expect(screen.getByText("-$0.01")).toBeVisible();
+});
+
+it("keeps a pending button named while busy and disabled", () => {
+  render(<Button pending>Save draft</Button>);
+  const button = screen.getByRole("button", { name: "Save draft" });
+  expect(button).toHaveAttribute("aria-busy", "true");
+  expect(button).toBeDisabled();
+});
+it("clamps a client page when the complete dataset shrinks", async () => {
+  const user = userEvent.setup();
+  const props = {
+    mode: "client" as const,
+    columns,
+    getRowId: (row: RecordRow) => row.id,
+    pageSize: 2,
+    label: "Records",
+  };
+  const view = render(<DataTable {...props} data={rows} />);
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  view.rerender(<DataTable {...props} data={rows.slice(0, 1)} />);
+  expect(screen.getByText("Zeta")).toBeVisible();
+  expect(screen.getByText("1–1 of 1")).toBeVisible();
+});
+it("clamps restored client pagination and reports the corrected controlled state", () => {
+  function Example() {
+    const [state, setState] = useState<DataTableState>({
+      sorting: [],
+      globalFilter: "",
+      pagination: { pageIndex: 99, pageSize: 2 },
+    });
+    return (
+      <>
+        <DataTable
+          mode="client"
+          columns={columns}
+          data={rows}
+          getRowId={(row) => row.id}
+          label="Records"
+          state={state}
+          onStateChange={setState}
+        />
+        <output>{state.pagination.pageIndex}</output>
+      </>
+    );
+  }
+  render(<Example />);
+  expect(screen.getByText("Beta")).toBeVisible();
+  expect(screen.getByText("3–3 of 3")).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("1");
+});
+it.each([
+  ["invoice", "toString"],
+  ["invoice", "constructor"],
+  ["toString", "paid"],
+  ["constructor", "paid"],
+])("shows an unknown status for prototype keys %s/%s", (domain, value) => {
+  render(<StatusBadge domain={domain} value={value} />);
+  expect(screen.getByText(`Unknown (${value})`)).toBeVisible();
 });

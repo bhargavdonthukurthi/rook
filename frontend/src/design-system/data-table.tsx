@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -131,15 +131,34 @@ export function DataTable<T>({
     mode.mode === "server"
       ? mode.rowCount
       : table.getFilteredRowModel().rows.length;
-  const start =
-    total === 0
-      ? 0
-      : state.pagination.pageIndex * state.pagination.pageSize + 1;
+  // Normalize only complete client arrays. A server page remains owned by its API workflow.
+  const requestedPageIndex = state.pagination.pageIndex;
+  const pageIndex =
+    mode.mode === "client"
+      ? Math.max(
+          0,
+          Math.min(
+            requestedPageIndex,
+            Math.max(0, Math.ceil(total / state.pagination.pageSize) - 1),
+          ),
+        )
+      : requestedPageIndex;
+  const pagination = { ...state.pagination, pageIndex };
+  // Render the valid page immediately; synchronize the public controlled/local state after commit.
+  table.setOptions((options) => ({
+    ...options,
+    state: { ...options.state, pagination },
+  }));
+  useEffect(() => {
+    if (mode.mode === "client" && requestedPageIndex !== pageIndex) {
+      table.setPageIndex(pageIndex);
+    }
+  }, [table, mode.mode, requestedPageIndex, pageIndex]);
+  const start = total === 0 ? 0 : pageIndex * state.pagination.pageSize + 1;
   const end = Math.min(
     total,
-    state.pagination.pageIndex * state.pagination.pageSize + data.length,
-    state.pagination.pageIndex * state.pagination.pageSize +
-      state.pagination.pageSize,
+    pageIndex * state.pagination.pageSize + data.length,
+    pageIndex * state.pagination.pageSize + state.pagination.pageSize,
   );
   return (
     <section className="data-table" aria-label={label}>

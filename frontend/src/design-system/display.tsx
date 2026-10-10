@@ -93,9 +93,13 @@ export function StatusBadge({
   domain: string;
   value: string;
 }) {
+  const namespace = Object.hasOwn(statusRegistry, domain)
+    ? statusRegistry[domain]
+    : undefined;
   const definition =
-    statusRegistry[domain]?.[value] ??
-    status(`Unknown (${value})`, "neutral", CircleHelp);
+    (namespace && Object.hasOwn(namespace, value)
+      ? namespace[value]
+      : undefined) ?? status(`Unknown (${value})`, "neutral", CircleHelp);
   const Icon = definition.icon;
   return (
     <span className={`status-badge tone-${definition.tone}`}>
