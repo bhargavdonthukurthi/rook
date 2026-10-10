@@ -44,9 +44,8 @@ services:
       - "8080:80"
       - "8443:443"
     volumes:
-      - ./web_build_staging:/usr/share/nginx/html:ro
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./cloudflare-real-ip.conf:/etc/nginx/conf.d/cloudflare-real-ip.conf:ro
-      - ./certs:/etc/nginx/certs:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
+      - ./cloudflare-real-ip.conf:/etc/nginx/conf.d/cloudflare-real-ip.conf:ro,z
+      - ./certs:/etc/nginx/certs:ro,z
     depends_on:
       - api

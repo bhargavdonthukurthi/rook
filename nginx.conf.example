@@ -4,7 +4,8 @@
 #   sudo ln -s /etc/nginx/sites-available/rook /etc/nginx/sites-enabled/
 #
 # To obtain free Let's Encrypt TLS certificates:
-#   sudo apt install certbot python3-certbot-nginx
+#   Oracle Linux: sudo dnf install -y epel-release certbot python3-certbot-nginx
+#   Ubuntu:       sudo apt install certbot python3-certbot-nginx
 #   sudo certbot --nginx -d nikithtechservice.com -d www.nikithtechservice.com
 
 # HTTP Server - Redirect to HTTPS
