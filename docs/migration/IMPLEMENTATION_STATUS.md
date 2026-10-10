@@ -6,7 +6,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 
 ## Current work
 
-- [ ] Task 1: toolchain and shared foundations (implementer active)
+- [x] Task 1: toolchain and shared foundations (independent review approved after two fix rounds)
 - [ ] Task 2: transport/auth/organization shell/team
 - [ ] Task 3: money/drafts/import/PDF contracts
 - [ ] Task 4: settings/clients/project core
@@ -30,3 +30,5 @@ Separate approved branch/directory provides migration isolation; a second worktr
 Flutter JS release build passed (compiler reported 102.1s); artifact/gzip sizes and checksums captured in baseline-results.json. Existing dependency wasm dry-run warnings recorded.
 
 Anonymous Flutter login benchmark: 10 cold + 10 warm local Chromium navigations captured in evidence/flutter-login-baseline.json with a visually inspected screenshot and reproduction script. This is unthrottled local HTTP, no authenticated dataset or interaction; INP/API latency/full-process memory are unmeasured. No React comparison yet.
+
+Shared foundation evidence: commit d23c55b, following initial 32b3249 and fixes c3dcf45. Full suite 29 tests passed before the final isolated logic fix; final focused foundation suite 22/22 passed (four added lifecycle regressions). Full production browser matrix 16/16 and subsequent six focused accessibility checks passed. Strict build and zero-warning lint passed after the final change. Storybook build passed with documented sandbox-settings/chunk advisories; jsx-a11y declares an older peer range although actual rules are tested under ESLint 10. No migrated business-module acceptance claim.
