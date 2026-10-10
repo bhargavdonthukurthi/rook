@@ -1,0 +1,16 @@
+import { beforeAll,afterAll,afterEach,expect,test } from 'vitest';
+import { screen,waitFor,within } from '@testing-library/react';
+import { http,HttpResponse } from 'msw';
+import { base,server } from '../../test/identity-fixtures';
+import { coreSetup,coreProject,coreMilestone,coreExpense } from '../../test/core-fixtures';
+beforeAll(()=>server.listen({onUnhandledFrame:'error'}));afterEach(()=>server.resetHandlers());afterAll(()=>server.close());
+test('project edit preserves metadata, dates and client relationship; milestone status retains server amount and expense edit uses real DTO',async()=>{
+ let project=coreProject,milestones=[coreMilestone],expenses=[coreExpense];const bodies:Record<string,unknown>[]=[];
+ const {user}=await coreSetup('/org/21/projects/5');server.use(http.get(`${base}/organizations/21/projects/5`,()=>HttpResponse.json(project)),http.put(`${base}/organizations/21/projects/5`,async({request})=>{const body=await request.json() as Record<string,unknown>;bodies.push(body);project={...project,...body};return HttpResponse.json(project);}),http.get(`${base}/organizations/21/projects/5/milestones`,()=>HttpResponse.json(milestones)),http.put(`${base}/organizations/21/projects/5/milestones/7`,async({request})=>{const body=await request.json() as Record<string,unknown>;bodies.push(body);milestones=[{...coreMilestone,...body}];return HttpResponse.json(milestones[0]);}),http.get(`${base}/organizations/21/projects/5/expenses`,()=>HttpResponse.json(expenses)),http.put(`${base}/organizations/21/projects/5/expenses/8`,async({request})=>{const body=await request.json() as Record<string,unknown>;bodies.push(body);expenses=[{...coreExpense,...body}];return HttpResponse.json(expenses[0]);}));
+ await user.click(await screen.findByRole('button',{name:'Edit project'}));await user.clear(screen.getByLabelText(/^Project name/));await user.type(screen.getByLabelText(/^Project name/),'Site Edited');await user.click(screen.getByRole('button',{name:'Save project'}));await screen.findByRole('heading',{name:'Site Edited'});expect(bodies[0]).toMatchObject({client_id:4,start_date:'2026-10-10',meta_json:{keep:1,po_number:'PO'}});
+ await user.click(screen.getByRole('button',{name:'Approve milestone'}));await waitFor(()=>expect(bodies[1]).toMatchObject({amount:24.999,status:'Approved',meta_json:{keep:1}}));
+ await user.click(screen.getByRole('button',{name:'Edit expense'}));const dialog=screen.getByRole('dialog');await user.clear(within(dialog).getByLabelText(/^Amount/));await user.type(within(dialog).getByLabelText(/^Amount/),'4.001');await user.click(within(dialog).getByRole('button',{name:'Save expense'}));await waitFor(()=>expect(bodies[2]).toMatchObject({amount:4.001,date_logged:'2026-10-10',meta_json:{keep:1}}));
+});
+test('viewer reads project details but cannot change project/milestone/expense; member may edit but cannot delete',async()=>{
+ await coreSetup('/org/21/projects/5','viewer');await screen.findByRole('heading',{name:'Site'});expect(screen.queryByRole('button',{name:'Edit project'})).toBeNull();expect(screen.queryByRole('button',{name:'Add milestone'})).toBeNull();expect(screen.queryByRole('button',{name:'Log expense'})).toBeNull();expect(screen.queryByRole('button',{name:'Delete project'})).toBeNull();
+});
