@@ -1,3 +1,4 @@
+import { DateText } from "../src/design-system";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useForm } from "react-hook-form";
 import {
@@ -68,3 +69,14 @@ function Fields({
 export const Editable: Story = { render: () => <Fields /> };
 export const Disabled: Story = { render: () => <Fields disabled /> };
 export const Validation: Story = { render: () => <Fields invalid /> };
+
+export const DatePresentation: Story = {
+  render: () => (
+    <div className="field-stack">
+      <DateText value="2026-10-10" />
+      <DateText value="2026-10-10 00:30:00" kind="timestamp" />
+      <DateText value={null} missing="Never used" />
+      <DateText value="2026-02-30" />
+    </div>
+  ),
+};

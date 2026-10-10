@@ -99,6 +99,7 @@ export async function coreSetup(
   path: string,
   role: Role = "owner",
   modules = ["clients", "projects", "invoices", "quotes"],
+  organization: Record<string, unknown> = coreOrg,
 ) {
   server.use(
     http.get(`${base}/auth/me`, () =>
@@ -111,7 +112,7 @@ export async function coreSetup(
       }),
     ),
     http.get(`${base}/organizations/:id`, ({ params }) =>
-      HttpResponse.json({ ...coreOrg, id: Number(params.id) }),
+      HttpResponse.json({ ...organization, id: Number(params.id) }),
     ),
     http.get(`${base}/organizations/:id/modules`, () =>
       HttpResponse.json(modules),

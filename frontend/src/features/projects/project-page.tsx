@@ -1,3 +1,4 @@
+import { DateText } from "../../design-system";
 import { useState, useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -166,7 +167,11 @@ export default function ProjectPage() {
     () => [
       { accessorKey: "type", header: "Category" },
       { accessorKey: "description", header: "Description" },
-      { accessorKey: "date_logged", header: "Date" },
+      {
+        accessorKey: "date_logged",
+        header: "Date",
+        cell: ({ row }) => <DateText value={row.original.date_logged} />,
+      },
       {
         accessorKey: "amount",
         header: "Amount",
@@ -277,8 +282,8 @@ export default function ProjectPage() {
           {String(p.meta_json.po_number ?? "—")}
         </p>
         <p>
-          Start: {p.start_date.slice(0, 10)} · Target:{" "}
-          {p.end_date?.slice(0, 10) ?? "Not set"}
+          Start: <DateText value={p.start_date} /> · Target:{" "}
+          <DateText value={p.end_date} />
         </p>
         {p.client_id && (
           <Link to={`/org/${context.orgId}/clients/${p.client_id}`}>

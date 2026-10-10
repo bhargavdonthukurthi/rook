@@ -7,3 +7,5 @@ export * from "./table-url";
 export * from "./inline-alert";
 
 export * from "./bank-details";
+
+export * from "./date-text";

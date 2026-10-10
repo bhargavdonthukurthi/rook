@@ -90,3 +90,64 @@ test("late old-context assets cannot complete; reject redirect/unsafe URL/oversi
       assets.readBrandingAsset({ context, url, current: () => true }),
     ).rejects.toThrow();
 });
+
+test.each([
+  { type: "image/svg+xml", status: 200 },
+  { type: "image/png", size: "6000000", status: 200 },
+  { type: "image/png", status: 403 },
+])(
+  "rejected response cancels its actual body at headers: %j",
+  async ({ type, size, status }) => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(png);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, {
+        status,
+        headers: {
+          "Content-Type": type,
+          ...(size ? { "Content-Length": size } : {}),
+        },
+      }),
+    );
+    await expect(
+      assets.readBrandingAsset({
+        context,
+        url: "https://storage.test/rejected",
+        current: () => true,
+      }),
+    ).rejects.toThrow();
+    expect(cancelled).toBe(true);
+  },
+);
+
+test("late context rejection cancels the fetched body before reading", async () => {
+  let active = true,
+    cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(png);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    active = false;
+    return new Response(body, { headers: { "Content-Type": "image/png" } });
+  });
+  await expect(
+    assets.readBrandingAsset({
+      context,
+      url: "https://storage.test/late",
+      current: () => active,
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(cancelled).toBe(true);
+});

@@ -1,3 +1,4 @@
+import { DateText } from "../../design-system";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -159,7 +160,13 @@ export function SecuritySection() {
     { accessorKey: "entity_type", header: "Entity" },
     { accessorKey: "entity_id", header: "Entity ID" },
     { accessorKey: "ip_address", header: "IP address" },
-    { accessorKey: "created_at", header: "Date" },
+    {
+      accessorKey: "created_at",
+      header: "Date",
+      cell: ({ row }) => (
+        <DateText value={row.original.created_at} kind="timestamp" />
+      ),
+    },
   ];
   return (
     <FormSection title="Security & Access">

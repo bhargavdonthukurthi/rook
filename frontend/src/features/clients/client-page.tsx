@@ -1,3 +1,4 @@
+import { DateText } from "../../design-system";
 import { loadDocumentFonts } from "../../api/document-fonts";
 import { useState, useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -97,7 +98,11 @@ export default function ClientPage() {
         </Link>
       ),
     },
-    { accessorKey: "issue_date", header: "Date" },
+    {
+      accessorKey: "issue_date",
+      header: "Date",
+      cell: ({ row }) => <DateText value={row.original.issue_date} />,
+    },
     { accessorKey: "project", header: "Project" },
     {
       accessorKey: "status",

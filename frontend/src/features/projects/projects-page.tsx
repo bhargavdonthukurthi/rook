@@ -1,3 +1,4 @@
+import { DateText } from "../../design-system";
 import { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -40,7 +41,11 @@ export default function ProjectsPage() {
         ),
       },
       { accessorKey: "tagline", header: "Scope" },
-      { accessorKey: "start_date", header: "Start date" },
+      {
+        accessorKey: "start_date",
+        header: "Start date",
+        cell: ({ row }) => <DateText value={row.original.start_date} />,
+      },
       {
         accessorKey: "status",
         header: "Status",

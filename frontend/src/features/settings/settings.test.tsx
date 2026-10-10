@@ -153,3 +153,53 @@ test("preferences bank values are masked until revealed; server field errors att
     ),
   );
 });
+
+test("saved empty currency opens editable preferences with only source currency fallback", async () => {
+  await coreSetup("/org/21/settings/general", "owner", undefined, {
+    ...coreOrg,
+    currency: "",
+  });
+  expect(await screen.findByLabelText("Currency symbol or code")).toHaveValue(
+    "₹",
+  );
+  expect(screen.getByLabelText("Next quote number")).toHaveValue("18");
+  expect(screen.getByLabelText("Standard hours per day")).toHaveValue("7");
+});
+test("malformed persisted hours remain editable and validate inline before saving repairs without losing metadata", async () => {
+  const { user } = await coreSetup(
+    "/org/21/settings/general",
+    "owner",
+    undefined,
+    {
+      ...coreOrg,
+      meta_json: { ...coreOrg.meta_json, standard_hours_per_day: "broken" },
+    },
+  );
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.put(`${base}/organizations/21`, async ({ request }) => {
+      saved = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ ...coreOrg, ...saved });
+    }),
+  );
+  const hours = await screen.findByLabelText("Standard hours per day");
+  expect(hours).toHaveValue("broken");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  expect(await screen.findByText("Enter a finite number")).toBeVisible();
+  expect(saved).toBeUndefined();
+  await user.clear(hours);
+  await user.type(hours, "8");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(saved).toMatchObject({
+      currency: "KWD",
+      logo_url: "logo-kept",
+      next_quote_number: 18,
+      meta_json: {
+        unknown: { keep: 1 },
+        standard_hours_per_day: 8,
+        standard_hours_per_week: 40,
+      },
+    }),
+  );
+});

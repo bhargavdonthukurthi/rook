@@ -1,3 +1,4 @@
+import { DateText } from "../../design-system";
 import { mapFormError } from "../../auth/form-errors";
 import { useState, useMemo } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -161,12 +162,24 @@ export function ApiKeysSection() {
       {
         accessorKey: "expires_at",
         header: "Expires",
-        cell: ({ row }) => row.original.expires_at ?? "Never",
+        cell: ({ row }) => (
+          <DateText
+            value={row.original.expires_at}
+            kind="timestamp"
+            missing="Never"
+          />
+        ),
       },
       {
         accessorKey: "last_used_at",
         header: "Last used",
-        cell: ({ row }) => row.original.last_used_at ?? "Never",
+        cell: ({ row }) => (
+          <DateText
+            value={row.original.last_used_at}
+            kind="timestamp"
+            missing="Never used"
+          />
+        ),
       },
       {
         id: "actions",

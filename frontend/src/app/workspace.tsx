@@ -156,6 +156,11 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     </ThemeProvider>
   );
 }
+/** Soft-toggle visibility is enforced before an owning feature mounts, including shadow-mode APIs. */
+export function ModuleBoundary({ module }: { module: string }) {
+  const { modules } = useWorkspace();
+  return moduleVisible(module, modules) ? <Outlet /> : <PendingFeature />;
+}
 export function PendingFeature() {
   const location = useLocation();
   const { modules } = useWorkspace();

@@ -30,8 +30,9 @@ export async function readBrandingAsset({
     parsed.hash
   )
     throw new ApiError(422, "Stored asset URL is invalid.");
+  let response: Response | undefined;
   try {
-    const response = await fetch(parsed, {
+    response = await fetch(parsed, {
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
@@ -82,6 +83,14 @@ export async function readBrandingAsset({
     assertCurrent();
     return new Blob(chunks, { type });
   } catch (e) {
+    // fetch resolves at headers: dispose even when no reader was acquired (status/type/size/stale).
+    if (response?.body && !response.body.locked) {
+      try {
+        await response.body.cancel();
+      } catch {
+        /* Preserve the original safe error. */
+      }
+    }
     if (isAbort(e) || signal?.aborted || !current(context))
       throw staleRequest();
     if (e instanceof ApiError) throw e;

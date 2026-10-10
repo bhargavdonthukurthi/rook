@@ -129,19 +129,22 @@ export function profileDefaults(org: Organization): ProfileForm {
 }
 export function preferencesDefaults(org: Organization): PreferencesForm {
   const body = organizationPayload(org);
-  return preferencesSchema.parse({
-    ...body,
-    ...Object.fromEntries(
-      Object.keys(numbers).map((k) => [
-        k,
-        String(body[k as keyof OrganizationPayload]),
-      ]),
-    ),
+  // Persisted values are editable inputs. RHF/Zod validates submission, never render initialization.
+  return {
+    currency: body.currency || "₹",
+    bank_details: body.bank_details ?? "",
+    quote_number_prefix: body.quote_number_prefix ?? "",
+    invoice_number_prefix: body.invoice_number_prefix ?? "",
+    default_payment_terms: body.default_payment_terms ?? "",
+    next_quote_number: String(body.next_quote_number),
+    next_invoice_number: String(body.next_invoice_number),
+    default_due_days: String(body.default_due_days),
+    fiscal_year_start_month: String(body.fiscal_year_start_month),
     standard_hours_per_day: String(org.meta_json.standard_hours_per_day ?? 8),
     standard_hours_per_week: String(
       org.meta_json.standard_hours_per_week ?? 40,
     ),
-  });
+  };
 }
 export function preferencesPatch(
   v: PreferencesForm,
