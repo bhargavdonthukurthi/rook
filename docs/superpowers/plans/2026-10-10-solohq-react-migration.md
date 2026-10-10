@@ -102,7 +102,7 @@ Tenant-switch late responses; rotation across tabs; decimal/JSON integer precisi
 
 **Files:** payroll/letter/stamper features, lazy document tooling.
 - [ ] Read source exceptions/overrides/approval/pay/cancel and all LetterType templates/stamp placement transforms.
-- [ ] Write/run failing tests for payroll states/no duplicate payout, all template conditional fields/PII, stamp selected-page/all-page transforms.
+- [ ] Write/run failing tests for payroll states/no duplicate payout, all template conditional fields/PII, stamp selected-page placement and unchanged nonselected-page transforms.
 - [ ] Implement all real endpoint and local-document actions with shared pages; preserve keyboard alternatives and source file quality contracts.
 - [ ] Verify PDFs via extraction/render; suite/build/lint; record live/provider limitations; commit/report.
 
