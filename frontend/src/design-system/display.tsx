@@ -1,3 +1,4 @@
+import { formatMoney } from "../domain/money";
 import {
   CircleCheck,
   CircleHelp,
@@ -120,27 +121,11 @@ export function MoneyText({
   locale,
   className,
 }: MoneyTextProps) {
-  if (!Number.isSafeInteger(minor))
-    throw new RangeError("Money minor units must be a safe integer");
-  const formatter = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency,
-  });
-  const exponent = formatter.resolvedOptions().maximumFractionDigits ?? 2;
-  const scale = 10n ** BigInt(exponent);
-  const absolute = BigInt(minor < 0 ? -minor : minor);
-  const whole = absolute / scale;
-  const signedWhole = minor < 0 ? (whole === 0n ? -0 : -whole) : whole;
-  const fraction = new Intl.NumberFormat(locale, {
-    useGrouping: false,
-    minimumIntegerDigits: Math.max(1, exponent),
-    maximumFractionDigits: 0,
-  }).format(absolute % scale);
-  const formatted = formatter
-    .formatToParts(signedWhole)
-    .map((part) => (part.type === "fraction" ? fraction : part.value))
-    .join("");
-  return <span className={`money-text ${className ?? ""}`}>{formatted}</span>;
+  return (
+    <span className={`money-text ${className ?? ""}`}>
+      {formatMoney(minor, currency, locale)}
+    </span>
+  );
 }
 export function LoadingState({
   label = "Loading",
