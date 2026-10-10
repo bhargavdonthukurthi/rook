@@ -10,8 +10,8 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 2: transport/auth/organization shell/team (local implementation and independent review approved; live checks pending)
 - [x] Task 3: money/drafts/import/PDF contracts (local engine implementation and independent review approved; template/live/vector Arabic checks pending)
 - [x] Task 4: settings/clients/project core (local implementation and independent review approved; financial integrations/live checks pending)
-- [ ] Task 5: documents/payment workflows
-- [ ] Task 6: contract and linked financial workflows
+- [x] Task 5: documents/payment workflows (local implementation and independent review approved; linked/live checks pending)
+- [ ] Task 6: contract and linked financial workflows (next implementation task)
 - [ ] Task 7: workforce/compensation/PII/files
 - [ ] Task 8: weekly timesheets/employee finance
 - [ ] Task 9: payroll/letters/stamper
@@ -47,4 +47,10 @@ Exact frontend dependencies were restored with the frozen lockfile and pnpm supp
 
 Task 4 `c0f17c4` after `54a6b9b`: full implementation suite299/299, final pre-review amendment4/4; reviewed fix covering40/40 and rebuilt browser4/4, following initial rebuilt browser8/8. Strict build, zero-warning lint and Storybook passed. Independent review verified owning-module boundaries before feature mounting, editable invalid preferences, shared calendar/UTC date display, metadata preservation, secret lifecycle and rejected asset-stream cancellation. Representative embedded-Inter statement PDF/PNGs and named logs are durable in implementation-evidence/artifacts/. Client statement presentation groups stored currencies without conversion or a mixed grand total. Signed OCI capability URLs remain the inherited storage boundary; live CORS/expiry/tenant-storage isolation and actual provider checks are pending. Initial JS543.74kB/gzip170.73 and renderer/font size debt await matched performance measurement. No performance improvement or full replacement acceptance is claimed.
 
-Task 5 quote/invoice/payment authoring is next; Task 6 linked billing/profitability remains pending.
+## Document-authoring review milestone
+
+Task 5 implementation `3ca7c6d` adds quote/invoice lists, full document forms, table authoring/import, drafts, lifecycle/PDF partial-failure recovery and payments. Independent review found record-navigation state/PDF lifecycle and Arabic name/reference detection gaps. Fix `0e9361b` resolved both plus row-height alignment and viewer save guards; scoped re-review approved spec compliance and quality. Near-completion full frontend tests passed 351/351 across 35 files; subsequent covering runs passed 39/39, then 25/25 and 17/17 for final duplication/search changes. Final strict build and zero-warning lint passed; Storybook passed. The rebuilt desktop-light/mobile-dark owner/member browser matrix passed 4/4 with keyboard/accessibility checks, real import and generated PDF bytes. Fixtures do not certify live FastAPI/OCI behavior.
+
+The source member-submit sequence calls a manage-only status endpoint. React selects the existing authorized pre-issue document-save contract directly, preserves pending status and does not generate a member PDF; backend authorization is unchanged. Financial totals retain server minor values and transaction currencies. Successful save/status steps survive PDF failure, and explicit retry runs only the unfinished step. Generated Arabic remains visually rendered raster text and non-searchable. Independent review is approved locally. Representative live assets/templates, provider/tenant isolation and matched performance acceptance remain pending.
+
+The reviewed fix passed 45 covering tests, two final affected navigation tests, four targeted native-browser Arabic export cases, strict build and zero-warning lint. Exact reports/logs/PDF artifacts are durable in implementation-evidence. Task 6 linked billing/profitability is next.

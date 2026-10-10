@@ -1,0 +1,10 @@
+$ vitest run src/features/documents/pdf-rendering.test.ts src/features/documents/pdf.test.ts src/document-engine/renderer.test.ts
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  3 passed (3)
+      Tests  21 passed (21)
+   Start at  01:19:52
+   Duration  4.83s (tests 68%, environment 12%, setup 8%, import 7%, transform 4%)
+
