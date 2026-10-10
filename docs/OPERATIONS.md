@@ -42,17 +42,24 @@ Companion to `ARCHITECTURE.md` §10.6 and §11. Everything here is something the
 
 ## 3. Secrets and rotation
 
-Secrets live only in the server env file and the GitHub secrets listed in the workflows; nothing sensitive is committed (`backend/.env*` is ignored).
+Secrets live in GitHub repository secrets and on the server container env file (`backend/.env`); nothing sensitive is committed (`backend/.env*` is ignored in Git).
+
+**Automated CI/CD Secrets Injection:**
+The deployment workflows (`deploy.yml` and `deploy-staging.yml`) use `scripts/generate_env.py` during deployment to construct the target `.env` file automatically:
+- Individual secrets configured in GitHub Actions (`JWT_SECRET`, `ENVIRONMENT`, `CORS_ORIGINS`, `FIREBASE_PROJECT_ID`, `OCI_PAR_URL`, `AXIOM_TOKEN`, `AXIOM_DATASET`, `AXIOM_EDGE_URL`, `TURSO_URL`, `TURSO_AUTH_TOKEN`) are injected directly.
+- If `BACKEND_ENV` is provided, discrete secrets override any corresponding key in `BACKEND_ENV`, while preserving un-overridden credentials.
+- Frontend secrets (`API_BASE_URL`, `OCI_PAR_URL`) are injected into the Flutter web release build via `--dart-define=ROOK_API_URL` and `--dart-define=ROOK_OCI_PAR_URL`.
 
 | Secret | Rotate when | Effect | Procedure |
 | :--- | :--- | :--- | :--- |
-| `JWT_SECRET` | suspected leak; yearly | **every signed-in user is signed out** | Generate 32+ random bytes, update `backend/.env` (and the `BACKEND_ENV` GitHub secret), `docker compose up -d --build api worker`. Warn users first. |
-| `TURSO_AUTH_TOKEN` | suspected leak; when staff leave | none if done in this order | `turso db tokens create <db>` -> put the new token in `backend/.env` -> restart api and worker -> `turso db tokens invalidate <db>` (this revokes all older tokens, so do it last). |
-| `OCI_PAR_URL` | expiry date; suspected leak | uploads/downloads fail until updated | Create a new pre-authenticated request on the bucket, update the env file, restart, then delete the old PAR. |
+| `JWT_SECRET` | suspected leak; yearly | **every signed-in user is signed out** | Generate 32+ random bytes, update GitHub repository secret `JWT_SECRET` (or `backend/.env`), trigger deploy or `docker compose up -d --build api worker`. Warn users first. |
+| `TURSO_AUTH_TOKEN` | suspected leak; when staff leave | none if done in this order | `turso db tokens create <db>` -> update `TURSO_AUTH_TOKEN` secret / `backend/.env` -> redeploy api and worker -> `turso db tokens invalidate <db>` (revokes older tokens, so do it last). |
+| `OCI_PAR_URL` | expiry date; suspected leak | uploads/downloads fail until updated | Create a new pre-authenticated request on the bucket, update `OCI_PAR_URL` secret, redeploy. |
 | `PII_ENCRYPTION_KEY` | yearly; suspected leak | none | Set `PII_ENCRYPTION_KEY=<new>,<old>` (new first), restart, run `python scripts/encrypt_employee_pii.py --yes` (re-seals everything with the new key), confirm the dry run reports `rotated=0`, then drop `<old>`. |
 | `BACKUP_ENCRYPTION_KEY` | yearly; suspected leak | old backups need the old key | Keep the old key until the last backup made with it has aged out (30 days), then discard it. There is no multi-key restore: pass `--key <old>` to the restore script for older files. |
 | Agent API keys (`rk_live_...`) | per agent; suspected leak | that agent stops working | Revoke in the app (or `DELETE .../api-keys/{id}`) and create a new one. Deleting an organization revokes its keys. |
-| Firebase project / Google sign-in | rarely | | Follow Firebase's own process; `FIREBASE_PROJECT_ID` is not secret. |
+| Firebase project / Google sign-in | rarely | | Update `FIREBASE_PROJECT_ID` secret; `FIREBASE_PROJECT_ID` is not secret. |
+| Axiom Logging (`AXIOM_*`) | suspected leak | logs stop shipping | Update `AXIOM_TOKEN`, `AXIOM_DATASET`, `AXIOM_EDGE_URL` secrets in GitHub, redeploy. |
 
 After any rotation, check `GET /health` and sign in once.
 

@@ -32,7 +32,8 @@ jobs:
       - name: Build Flutter Web
         run: |
           flutter build web --release \
-            --dart-define=ROOK_API_URL=${{ secrets.STAGING_API_BASE_URL }}
+            --dart-define=ROOK_API_URL="${{ secrets.STAGING_API_BASE_URL || secrets.API_BASE_URL }}" \
+            --dart-define=ROOK_OCI_PAR_URL="${{ secrets.STAGING_OCI_PAR_URL || secrets.OCI_PAR_URL }}"
       - uses: actions/upload-artifact@v4
         with:
           name: flutter-web-build-staging
@@ -55,17 +56,31 @@ jobs:
         run: |
           mkdir -p ~/.ssh
           ssh-keyscan -p ${{ secrets.SSH_PORT || 22 }} -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+      - name: Generate staging environment configuration
+        env:
+          BACKEND_ENV: ${{ secrets.STAGING_BACKEND_ENV || secrets.BACKEND_ENV }}
+          ENVIRONMENT: staging
+          JWT_SECRET: ${{ secrets.STAGING_JWT_SECRET || secrets.JWT_SECRET }}
+          CORS_ORIGINS: ${{ secrets.STAGING_CORS_ORIGINS || secrets.CORS_ORIGINS }}
+          FIREBASE_PROJECT_ID: ${{ secrets.STAGING_FIREBASE_PROJECT_ID || secrets.FIREBASE_PROJECT_ID }}
+          OCI_PAR_URL: ${{ secrets.STAGING_OCI_PAR_URL || secrets.OCI_PAR_URL }}
+          AXIOM_TOKEN: ${{ secrets.STAGING_AXIOM_TOKEN || secrets.AXIOM_TOKEN }}
+          AXIOM_DATASET: ${{ secrets.STAGING_AXIOM_DATASET || secrets.AXIOM_DATASET }}
+          AXIOM_EDGE_URL: ${{ secrets.STAGING_AXIOM_EDGE_URL || secrets.AXIOM_EDGE_URL }}
+          TURSO_URL: ${{ secrets.STAGING_TURSO_URL || secrets.TURSO_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.STAGING_TURSO_AUTH_TOKEN || secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python3 scripts/generate_env.py --output backend/.env.staging.generated
       - name: Deploy to the staging compose project
         env:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
-          STAGING_BACKEND_ENV: ${{ secrets.STAGING_BACKEND_ENV }}
         run: |
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build_staging ~/rook/certs"
-          tar -czf - --exclude='.env' --exclude='.env.staging' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
+          tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
           tar -czf - -C build/web . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/web_build_staging"
           scp -P $SSH_PORT docker-compose.staging.yml nginx.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
-          B64_ENV=$(echo "$STAGING_BACKEND_ENV" | base64 -w 0)
+          B64_ENV=$(base64 -w 0 < backend/.env.staging.generated)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging"
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml up -d --build"

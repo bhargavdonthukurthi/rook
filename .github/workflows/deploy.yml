@@ -32,7 +32,8 @@ jobs:
       - name: Build Flutter Web
         run: |
           flutter build web --release \
-            --dart-define=ROOK_API_URL=${{ secrets.API_BASE_URL }}
+            --dart-define=ROOK_API_URL="${{ secrets.API_BASE_URL }}" \
+            --dart-define=ROOK_OCI_PAR_URL="${{ secrets.OCI_PAR_URL }}"
 
       - name: Upload Web Build Artifact
         uses: actions/upload-artifact@v4
@@ -83,18 +84,33 @@ jobs:
           mkdir -p ~/.ssh
           ssh-keyscan -p ${{ secrets.SSH_PORT || 22 }} -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
 
+      - name: Generate production environment configuration
+        env:
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+          ENVIRONMENT: ${{ secrets.ENVIRONMENT }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          OCI_PAR_URL: ${{ secrets.OCI_PAR_URL }}
+          AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+          AXIOM_DATASET: ${{ secrets.AXIOM_DATASET }}
+          AXIOM_EDGE_URL: ${{ secrets.AXIOM_EDGE_URL }}
+          TURSO_URL: ${{ secrets.TURSO_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python3 scripts/generate_env.py --output backend/.env.production
+
       - name: Deploy to Oracle VM via Docker Compose
         env:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
-          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
         run: |
           # Create target app directories on VM
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build ~/rook/certs ~/rook/scripts"
 
           # Transfer backend source code using tar over SSH
-          tar -czf - --exclude='.env' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
+          tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
 
           # Transfer Flutter Web build artifact using tar over SSH
           tar -czf - -C build/web . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/web_build"
@@ -105,8 +121,8 @@ jobs:
           # Transfer root docker-compose.yml, nginx.conf and the Cloudflare real-IP include using scp
           scp -P $SSH_PORT docker-compose.yml nginx.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
 
-          # Safely write multiline backend environment secrets
-          B64_ENV=$(echo "$BACKEND_ENV" | base64 -w 0)
+          # Safely write the generated production environment configuration
+          B64_ENV=$(base64 -w 0 < backend/.env.production)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env"
 
           # Ensure SSL certs exist on VM (generate self-signed certs if missing)
