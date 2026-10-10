@@ -20,6 +20,7 @@ export function preflightWorkbook(bytes: Uint8Array): void {
       maxColumn = 0,
       cellType = "",
       inCell = false,
+      rowIndex = 0,
       formula = false,
       cache = false,
       value = "",
@@ -29,9 +30,39 @@ export function preflightWorkbook(bytes: Uint8Array): void {
     parser?.on("doctype", () => {
       throw new ImportError("Workbook XML document types are unsupported");
     });
+    const index = (raw: unknown, limit: number, label: string): number => {
+      const value = String(raw ?? "");
+      const number = Number(value);
+      if (
+        !/^\d+$/.test(value) ||
+        !Number.isSafeInteger(number) ||
+        number < 1 ||
+        number > limit
+      )
+        throw new ImportError(
+          `Invalid spreadsheet ${label}. Import up to 10,000 rows and 100 columns.`,
+        );
+      return number;
+    };
     parser?.on("opentag", (tag) => {
       const name = tag.name.split(":").at(-1);
-      if (name === "c") {
+      if (name === "row") {
+        if (rowIndex) throw new ImportError("Invalid nested spreadsheet row.");
+        rowIndex = index(tag.attributes.r, importLimits.rows, "row index");
+        maxRow = Math.max(maxRow, rowIndex);
+        checkSize(maxRow, maxColumn);
+      } else if (name === "col") {
+        const min = index(
+            tag.attributes.min,
+            importLimits.columns,
+            "column range",
+          ),
+          max = index(tag.attributes.max, importLimits.columns, "column range");
+        if (min > max)
+          throw new ImportError("Invalid spreadsheet column range.");
+        maxColumn = Math.max(maxColumn, max);
+        checkSize(maxRow, maxColumn);
+      } else if (name === "c") {
         inCell = true;
         cellType = String(tag.attributes.t ?? "");
         formula = false;
@@ -42,6 +73,10 @@ export function preflightWorkbook(bytes: Uint8Array): void {
         maxRow = Math.max(maxRow, r + 1);
         maxColumn = Math.max(maxColumn, c + 1);
         checkSize(maxRow, maxColumn);
+        if (r + 1 !== rowIndex)
+          throw new ImportError(
+            "Spreadsheet cell address does not match its containing row.",
+          );
         if (cellType === "e")
           throw new ImportError(
             "A cell contains an Excel error. Correct it before importing.",
@@ -63,6 +98,7 @@ export function preflightWorkbook(bytes: Uint8Array): void {
     });
     parser?.on("closetag", (tag) => {
       const name = tag.name.split(":").at(-1);
+      if (name === "row") rowIndex = 0;
       if (name === "v") inValue = false;
       if (name === "c") {
         if (formula && (!cache || (!value && cellType !== "str")))

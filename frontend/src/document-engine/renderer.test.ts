@@ -253,3 +253,145 @@ it("centers quantity/rate columns while right-aligning amount and left-aligning 
   const m = /<word xMin="([^"]+)"[^>]*xMax="([^"]+)"[^>]*>2<\/word>/.exec(xml)!;
   expect((Number(m[1]) + Number(m[2])) / 2).toBeCloseTo(324.404, 1);
 });
+
+it("rejects boxed money label/amount overlap within the padded box", async () => {
+  await expect(
+    renderPdf({
+      orgId: 1,
+      title: "INVOICE",
+      reference: "",
+      branding: { orgId: 1, name: "Tenant" },
+      blocks: [
+        {
+          type: "money",
+          label: "Retention withholding payable on completion",
+          minor: Number.MAX_SAFE_INTEGER,
+          currency: "USD",
+          boxed: true,
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: "invalid-layout" });
+});
+it("fits money using drawn bold widths and keeps a padded gap in actual PDF output", async () => {
+  const metrics = await PDFDocument.create();
+  const regular = await metrics.embedFont("Helvetica"),
+    bold = await metrics.embedFont("Helvetica-Bold");
+  const label = "Retention withholding payable on completion",
+    amount = "$90,071,992,547,409.91";
+  const regularWidth =
+    regular.widthOfTextAtSize(label, 10) +
+    regular.widthOfTextAtSize(amount, 10);
+  const boldWidth =
+    bold.widthOfTextAtSize(label, 10) + bold.widthOfTextAtSize(amount, 10);
+  expect(boldWidth).toBeGreaterThan(regularWidth);
+  await expect(
+    renderPdf({
+      orgId: 1,
+      title: "",
+      reference: "",
+      branding: { orgId: 1, name: "" },
+      page: { width: 60 + (regularWidth + boldWidth) / 2 + 8 },
+      blocks: [
+        {
+          type: "money",
+          label,
+          minor: Number.MAX_SAFE_INTEGER,
+          currency: "USD",
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: "invalid-layout" });
+  const { xml } = await inspect(
+    await renderPdf({
+      orgId: 1,
+      title: "",
+      reference: "",
+      branding: { orgId: 1, name: "" },
+      blocks: [
+        {
+          type: "money",
+          label: "Total",
+          minor: Number.MAX_SAFE_INTEGER,
+          currency: "USD",
+          boxed: true,
+        },
+      ],
+    }),
+  );
+  const bounds = (word: string) => {
+    const line = xml
+      .split("\n")
+      .find((line) => line.endsWith(`>${word}</word>`))!;
+    return {
+      left: Number(/xMin="([^"]+)"/.exec(line)?.[1]),
+      right: Number(/xMax="([^"]+)"/.exec(line)?.[1]),
+    };
+  };
+  const left = bounds("Total"),
+    right = bounds(amount);
+  expect(left.left).toBeCloseTo(595.28 - 30 - 280 + 6, 2);
+  expect(right.right).toBeCloseTo(595.28 - 30 - 6, 2);
+  expect(right.left - left.right).toBeGreaterThanOrEqual(8);
+});
+
+const badBytes = new Uint8Array([1, 2, 3]);
+const invalidAssetBase: PdfDocumentSpec = {
+  orgId: 1,
+  title: "INVOICE",
+  reference: "",
+  branding: { orgId: 1, name: "Tenant" },
+  blocks: [],
+};
+const invalidAssets: { name: string; spec: PdfDocumentSpec; code: string }[] = [
+  {
+    name: "regular font",
+    spec: { ...invalidAssetBase, fonts: { regular: badBytes } },
+    code: "unsupported-text",
+  },
+  {
+    name: "bold font",
+    spec: {
+      ...invalidAssetBase,
+      fonts: { regular: fonts.regular, bold: badBytes },
+    },
+    code: "unsupported-text",
+  },
+  ...(["png", "jpeg"] as const).map((format) => ({
+    name: `${format} logo`,
+    spec: {
+      ...invalidAssetBase,
+      branding: {
+        ...invalidAssetBase.branding,
+        logo: { format, bytes: badBytes },
+      },
+    },
+    code: "invalid-branding",
+  })),
+  {
+    name: "PDF letterhead",
+    spec: {
+      ...invalidAssetBase,
+      branding: {
+        ...invalidAssetBase.branding,
+        letterhead: { format: "pdf", bytes: badBytes, pageIndex: 0 },
+      },
+    },
+    code: "invalid-branding",
+  },
+];
+it.each(invalidAssets)(
+  "normalizes malformed $name into a recoverable engine error",
+  async ({ spec, code }) => {
+    await expect(renderPdf(spec)).rejects.toMatchObject({
+      name: "DocumentEngineError",
+      code,
+    });
+  },
+);
+it("normalizes malformed merge source into a recoverable engine error", async () => {
+  await expect(mergePdfs([badBytes])).rejects.toMatchObject({
+    name: "DocumentEngineError",
+    code: "invalid-layout",
+  });
+});

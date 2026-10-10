@@ -71,6 +71,18 @@ function finite(value: number, label: string, min: number, max: number) {
     throw new DocumentEngineError("invalid-layout", `Invalid ${label}.`);
   return value;
 }
+async function decodeAsset<T>(
+  code: DocumentEngineError["code"],
+  message: string,
+  decode: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await decode();
+  } catch (error) {
+    if (error instanceof DocumentEngineError) throw error;
+    throw new DocumentEngineError(code, message);
+  }
+}
 export async function renderPdfBytes(
   spec: PdfDocumentSpec,
 ): Promise<Uint8Array> {
@@ -90,10 +102,18 @@ export async function renderPdfBytes(
   doc.registerFontkit(fontkit);
   // Full embedding is required for the supplied variable Inter.ttf; subsetting loses outlines despite valid extraction.
   const font = spec.fonts
-    ? await doc.embedFont(spec.fonts.regular, { subset: false })
+    ? await decodeAsset(
+        "unsupported-text",
+        "The document font could not be read. Supply a valid font.",
+        () => doc.embedFont(spec.fonts!.regular, { subset: false }),
+      )
     : await doc.embedFont(StandardFonts.Helvetica);
   const bold = spec.fonts?.bold
-    ? await doc.embedFont(spec.fonts.bold, { subset: false })
+    ? await decodeAsset(
+        "unsupported-text",
+        "The bold document font could not be read. Supply a valid font.",
+        () => doc.embedFont(spec.fonts!.bold!, { subset: false }),
+      )
     : spec.fonts
       ? font
       : await doc.embedFont(StandardFonts.HelveticaBold);
@@ -155,28 +175,40 @@ export async function renderPdfBytes(
       height / 2,
     ),
     available = width - 2 * margin;
-  const image = async (value: PdfImage): Promise<PDFImage> =>
-    value.format === "png"
-      ? doc.embedPng(value.bytes)
-      : doc.embedJpg(value.bytes);
+  const image = async (
+    value: PdfImage,
+    code: DocumentEngineError["code"] = "invalid-branding",
+  ): Promise<PDFImage> =>
+    decodeAsset(
+      code,
+      "The document image could not be read. Supply a valid PNG or JPEG.",
+      () =>
+        value.format === "png"
+          ? doc.embedPng(value.bytes)
+          : doc.embedJpg(value.bytes),
+    );
   const logo = spec.branding.logo ? await image(spec.branding.logo) : null;
   let background: PDFImage | PDFEmbeddedPage | null = null;
   if (spec.branding.letterhead) {
     const asset = spec.branding.letterhead;
     if (asset.format === "pdf") {
-      const source = await PDFDocument.load(asset.bytes);
-      if (
-        !Number.isInteger(asset.pageIndex) ||
-        asset.pageIndex < 0 ||
-        asset.pageIndex >= source.getPageCount()
-      )
-        throw new DocumentEngineError(
-          "invalid-branding",
-          "Letterhead page is unavailable.",
-        );
-      background = (
-        await doc.embedPages([source.getPage(asset.pageIndex)])
-      )[0]!;
+      background = await decodeAsset(
+        "invalid-branding",
+        "The PDF letterhead could not be read. Supply a valid PDF.",
+        async () => {
+          const source = await PDFDocument.load(asset.bytes);
+          if (
+            !Number.isInteger(asset.pageIndex) ||
+            asset.pageIndex < 0 ||
+            asset.pageIndex >= source.getPageCount()
+          )
+            throw new DocumentEngineError(
+              "invalid-branding",
+              "Letterhead page is unavailable.",
+            );
+          return (await doc.embedPages([source.getPage(asset.pageIndex)]))[0]!;
+        },
+      );
     } else background = await image(asset);
   }
   const pages: PDFPage[] = [];
@@ -502,38 +534,44 @@ export async function renderPdfBytes(
         block.currency,
         "en-US",
       ).replaceAll("\u00a0", " ");
+      const label = text(block.label),
+        rendered = text(value),
+        rowWidth = block.boxed ? Math.min(280, available) : available,
+        padding = block.boxed ? 6 : 0,
+        gap = 8,
+        labelWidth = measure(label, 10, true),
+        amountWidth = measure(rendered, 10, true),
+        rowX = width - margin - rowWidth;
+      if (labelWidth + gap + amountWidth > rowWidth - 2 * padding)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "Money summary does not fit its available width. Shorten the label or use a wider unboxed summary.",
+        );
       ensure(30);
       if (block.boxed)
         page.drawRectangle({
-          x: width - margin - Math.min(280, available),
+          x: rowX,
           y: y - 24,
-          width: Math.min(280, available),
+          width: rowWidth,
           height: 24,
           borderWidth: 1,
           borderColor: color,
         });
-      const label = text(block.label),
-        rendered = text(value);
-      if (measure(label + " " + rendered, 10) > available)
-        throw new DocumentEngineError(
-          "invalid-layout",
-          "Money summary does not fit the printable width.",
-        );
+      draw(label, rowX + padding, y - 16, 10, "bold");
       draw(
-        label,
-        block.boxed ? width - margin - Math.min(280, available) + 6 : margin,
+        rendered,
+        rowX + rowWidth - padding - amountWidth,
         y - 16,
         10,
         "bold",
       );
-      draw(rendered, width - margin - measure(rendered, 10), y - 16, 10, "bold");
       y -= 32;
     }
   }
   const overlays = await Promise.all(
     (spec.overlays ?? []).map(async (overlay) => ({
       ...overlay,
-      embedded: await image(overlay.image),
+      embedded: await image(overlay.image, "invalid-layout"),
     })),
   );
   for (let index = 0; index < pages.length; index++) {
@@ -590,7 +628,7 @@ export async function renderPdfBytes(
     );
     for (const value of [raster.width, raster.height, raster.baselineFromTop])
       finite(value, "shaped text dimensions", 0, 2000);
-    draw.page.drawImage(await image(raster.image), {
+    draw.page.drawImage(await image(raster.image, "unsupported-text"), {
       x: draw.x + raster.offsetX,
       y: draw.y - (raster.height - raster.baselineFromTop),
       width: raster.width,
@@ -604,9 +642,18 @@ export async function mergePdfBytes(
 ): Promise<Uint8Array> {
   const target = await PDFDocument.create();
   for (const bytes of sources) {
-    const source = await PDFDocument.load(bytes);
-    for (const page of await target.copyPages(source, source.getPageIndices()))
-      target.addPage(page);
+    await decodeAsset(
+      "invalid-layout",
+      "A source PDF could not be read. Supply a valid PDF.",
+      async () => {
+        const source = await PDFDocument.load(bytes);
+        for (const page of await target.copyPages(
+          source,
+          source.getPageIndices(),
+        ))
+          target.addPage(page);
+      },
+    );
   }
   if (!target.getPageCount())
     throw new DocumentEngineError(
