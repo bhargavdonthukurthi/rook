@@ -2,7 +2,7 @@
 
 Prepared 10 October 2026 (Asia/Kolkata). Source commit: `860ee25b1cdf1eee5a3b53caf42b30c3f3f41b84`.
 
-**Approval gate: audit and proposal only. No React application, dependencies, backend changes, database changes, deployment changes, or migration branch have been created. Flutter remains intact.**
+**Implementation approved by the user on 10 October 2026. Work is proceeding on `codex/solohq-react-migration` in a separate `frontend/` directory. Flutter remains intact. Backend/schema changes and production cutover are not approved. The audit below records its original static-review baseline; see IMPLEMENTATION_STATUS.md for fresh execution evidence.**
 
 The application title is SoloHQ; repository, API configuration and deployment names still use Rook. Preserve these infrastructure identifiers until a separate rename is approved.
 
@@ -21,6 +21,6 @@ Audit coverage: 76 Dart files, 38 screen/section/helper files, 177 HTTP route de
 
 Method: static inspection of entry points, screen registries, workflow actions, services, models, validators, money/PDF/spreadsheet engines, backend dependencies/domain/schema/storage modules, architecture documentation, tests and CI/deployment configuration. Generated evidence indexes expand the review to every Dart file and route declaration. They do not prove runtime reachability or behavioral completeness. Historical documentation is context; current code is the implementation evidence.
 
-Runtime audit remains open: no running browser app, live identity provider, staging tenant, OCI storage or Turso Cloud was exercised. System Python has no pytest. The installed Flutter launcher cannot write to its SDK cache. No package installation or SDK mutation was attempted. No performance baseline, passing test result, accessibility certification, tenant-isolation certification or production-readiness claim is made.
+At proposal delivery, runtime validation was unavailable: system Python had no pytest and the Flutter launcher lacked SDK cache write access. Since approval, isolated test dependencies and SDK access enabled baseline tests, a release build and anonymous local browser measurements. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) and [baseline-results.json](baseline-results.json) for observed results and remaining live-environment gates. No production-readiness or tenant-isolation certification is made.
 
-Recommended decision: approve incremental implementation in a separate `frontend/` directory on a `codex/solohq-react-migration` branch, with Flutter retained. Approving frontend implementation does **not** approve schema changes, authentication contract changes, production cutover or retirement of Flutter. Those are later evidence-based decisions.
+Approved decision: incremental implementation in a separate `frontend/` directory on a `codex/solohq-react-migration` branch, with Flutter retained. Approving frontend implementation does **not** approve schema changes, authentication contract changes, production cutover or retirement of Flutter. Those are later evidence-based decisions.

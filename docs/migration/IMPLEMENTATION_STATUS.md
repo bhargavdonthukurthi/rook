@@ -1,0 +1,32 @@
+# SoloHQ migration execution status
+
+Implementation approved 10 October 2026. Branch: `codex/solohq-react-migration`. Audit/spec/plan commit: `5811620`.
+
+No backend/schema changes, production deployment, cutover or Flutter retirement authorized. Flutter is retained.
+
+## Current work
+
+- [ ] Task 1: toolchain and shared foundations (implementer active)
+- [ ] Task 2: transport/auth/organization shell/team
+- [ ] Task 3: money/drafts/import/PDF contracts
+- [ ] Task 4: settings/clients/project core
+- [ ] Task 5: documents/payment workflows
+- [ ] Task 6: contract and linked financial workflows
+- [ ] Task 7: workforce/compensation/PII/files
+- [ ] Task 8: weekly timesheets/employee finance
+- [ ] Task 9: payroll/letters/stamper
+- [ ] Task 10: dashboard/browser checks/benchmarks/rollout gates
+
+## Runtime evidence
+
+Bundled Node v24.19.0 located. Isolated `/tmp/rook-migration-tests` Python environment installed from existing backend requirements. Flutter 3.47.6 / Dart 3.13.5 available after granting SDK cache access. Fresh baseline: Flutter tests passed 270/270; analyzer exited successfully with 0 errors/warnings and 2 informational suggestions. Backend pytest passed 1,987 tests with 5 skipped integration cases. Test output includes existing PDF font notices; they are recorded rather than called pristine. Development/test OpenAPI snapshot generated from current routes without lifespan/external service requests.
+
+No live Google sign-in, Turso Cloud, OCI storage, equivalent authenticated performance comparison or production-browser acceptance evidence yet. A complete source migration is distinct from verified controlled-replacement readiness.
+
+## Execution decisions
+
+Separate approved branch/directory provides migration isolation; a second worktree was not created. The approved written spec/roadmap is expanded into executable tasks without a new scope or repeated approval question. Superpowers task implementers and independent task reviews are used; ledger is `.superpowers/sdd/2026-10-10-solohq-react-migration/progress.md`.
+
+Flutter JS release build passed (compiler reported 102.1s); artifact/gzip sizes and checksums captured in baseline-results.json. Existing dependency wasm dry-run warnings recorded.
+
+Anonymous Flutter login benchmark: 10 cold + 10 warm local Chromium navigations captured in evidence/flutter-login-baseline.json with a visually inspected screenshot and reproduction script. This is unthrottled local HTTP, no authenticated dataset or interaction; INP/API latency/full-process memory are unmeasured. No React comparison yet.
