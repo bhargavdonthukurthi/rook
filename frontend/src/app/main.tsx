@@ -9,9 +9,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Settings } from "lucide-react";
 import { ThemeProvider } from "../design-system";
 import { AppShell, DashboardPage } from "../layouts";
+import { AuthProvider, browserPersistence } from "../auth/provider";
+import { SessionStore } from "../auth/session";
+import { apiBase } from "../api/client";
+import { createAppRoutes } from "./router";
 import "../design-system/tokens.css";
 const queryClient = new QueryClient({
-  defaultOptions: { mutations: { retry: false } },
+  defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 });
 function App() {
   return (
@@ -23,29 +27,50 @@ function App() {
     >
       <DashboardPage
         title="SoloHQ setup"
-        description="The React workspace foundation is ready for API and authentication integration."
+        description="Configure the public API address to enable the React workspace."
       >
         <section className="setup-note" aria-labelledby="connection-title">
           <h2 id="connection-title">No business data connected</h2>
           <p className="text-secondary">
-            Sign-in and organization selection will be available after the
-            session integration is implemented. No business records are loaded
-            in this foundation.
+            Set VITE_API_BASE_URL to your backend address and rebuild to enable
+            sign-in and organization selection. No business records are loaded
+            before the API is configured.
           </p>
         </section>
       </DashboardPage>
     </AppShell>
   );
 }
-const router = createBrowserRouter([{ path: "*", element: <App /> }]);
+const configuredBase = import.meta.env.VITE_API_BASE_URL as string | undefined;
+let store: SessionStore | undefined;
+if (configuredBase) {
+  try {
+    store = new SessionStore({
+      baseUrl: apiBase(configuredBase),
+      queryClient,
+      ...browserPersistence(),
+    });
+  } catch {
+    /* Invalid public configuration keeps the safe setup route available. */
+  }
+}
+const router = createBrowserRouter(
+  store ? createAppRoutes() : [{ path: "*", element: <App /> }],
+);
 const root = document.getElementById("root");
 if (!root) throw new Error("Root element is missing");
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <RouterProvider router={router} />
-      </ThemeProvider>
+      {store ? (
+        <AuthProvider store={store}>
+          <RouterProvider router={router} />
+        </AuthProvider>
+      ) : (
+        <ThemeProvider>
+          <RouterProvider router={router} />
+        </ThemeProvider>
+      )}
     </QueryClientProvider>
   </StrictMode>,
 );

@@ -4,3 +4,4 @@ export * from "./display";
 export * from "./data-table";
 export * from "./theme";
 export * from "./table-url";
+export * from "./inline-alert";

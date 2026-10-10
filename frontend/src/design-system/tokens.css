@@ -761,3 +761,123 @@ th {
   background: var(--background);
   color: var(--text-primary);
 }
+/* Identity consumers use shared page gutters, panels, controls and token spacing. */
+.field-stack {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+fieldset.field-stack {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.workspace-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-8);
+}
+.workspace-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-list li > div {
+  min-width: 0;
+}
+.sidebar-account {
+  margin-top: auto;
+  padding: var(--space-16);
+  overflow-wrap: anywhere;
+}
+.module-checkbox.input {
+  width: var(--touch-target);
+  min-height: var(--touch-target);
+  height: var(--touch-target);
+  accent-color: var(--brand);
+}
+.selectable-secret {
+  user-select: all;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.storage-note {
+  padding: var(--space-12) var(--gutter);
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+}
+.app-header .form-field {
+  gap: var(--space-2);
+}
+.app-header .form-field .field-label {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.app-header .form-field .input {
+  height: var(--control-sm);
+}
+@media (max-width: 599px) {
+  .app-header {
+    height: auto;
+    min-height: var(--header-height);
+    flex-wrap: wrap;
+    padding-block: var(--space-8);
+  }
+  .app-header > .header-actions {
+    min-width: 0;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+  }
+  .app-header .form-field {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-header .form-field .input {
+    min-height: var(--touch-target);
+    max-width: 100%;
+  }
+  .workspace-list li {
+    flex-wrap: wrap;
+  }
+}
+.inline-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid;
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.inline-alert > svg {
+  flex-shrink: 0;
+}
+.inline-alert-error {
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+.inline-alert-success {
+  color: var(--success-fg);
+  background: var(--success-bg);
+  border-color: var(--success-border);
+}
+.inline-alert-info {
+  color: var(--info-fg);
+  background: var(--info-bg);
+  border-color: var(--info-border);
+}
+.inline-alert-warning {
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+}

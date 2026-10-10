@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Settings } from "lucide-react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
+  InlineAlert,
   Button,
   IconButton,
   Input,
@@ -281,5 +282,28 @@ export const Detail: Story = {
         </DetailPanel>
       </DetailPage>
     </AppShell>
+  ),
+};
+
+export const MutationFeedback: Story = {
+  render: () => (
+    <div className="page field-stack">
+      <h1>Mutation feedback</h1>
+      <InlineAlert tone="success">Team updated.</InlineAlert>
+      <InlineAlert
+        tone="error"
+        title="Unable to reset password"
+        action={<Button variant="secondary">Try again</Button>}
+      >
+        This account belongs to other organizations. Ask the user to reset their
+        own password.
+      </InlineAlert>
+      <InlineAlert tone="warning">
+        Browser storage could not save this session.
+      </InlineAlert>
+      <InlineAlert tone="info">
+        A restored organization is available in your workspace list.
+      </InlineAlert>
+    </div>
   ),
 };

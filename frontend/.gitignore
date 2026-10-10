@@ -6,3 +6,7 @@ test-results/
 coverage/
 *.tsbuildinfo
 .env.local
+dist-identity/
+.env
+.env.*
+!.env.example
