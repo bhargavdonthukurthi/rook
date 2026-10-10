@@ -1,10 +1,11 @@
 import type { PdfFonts } from "../document-engine/types";
 /** Fixed public theme font; never forwards tenant credentials or accepts arbitrary URLs. */
-export async function loadDocumentFonts(
+async function readFixedFont(
+  name: "Inter.ttf" | "NotoNaskhArabic-Regular.ttf",
   signal?: AbortSignal,
-): Promise<PdfFonts> {
+): Promise<Uint8Array> {
   const origin = globalThis.location?.origin ?? "http://localhost";
-  const response = await fetch(new URL("/fonts/documents/Inter.ttf", origin), {
+  const response = await fetch(new URL(`/fonts/documents/${name}`, origin), {
     signal,
     credentials: "omit",
     redirect: "error",
@@ -37,5 +38,16 @@ export async function loadDocumentFonts(
     regular.set(part, offset);
     offset += part.length;
   }
-  return { regular };
+  return regular;
+}
+
+export async function loadDocumentFonts(
+  signal?: AbortSignal,
+): Promise<PdfFonts> {
+  return { regular: await readFixedFont("Inter.ttf", signal) };
+}
+export function loadArabicDocumentFont(
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  return readFixedFont("NotoNaskhArabic-Regular.ttf", signal);
 }

@@ -893,3 +893,48 @@ fieldset.field-stack {
   max-height: 20rem;
   object-fit: contain;
 }
+
+/* Specialized authoring grid: user dimensions map to document layout units, independent of entity-table chrome. */
+.document-grid-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.document-grid {
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 100%;
+}
+.document-grid th,
+.document-grid td {
+  border: 1px solid var(--border);
+  padding: var(--space-2);
+  position: relative;
+  vertical-align: top;
+}
+.document-grid th .input {
+  min-width: 0;
+}
+.document-grid td .input {
+  border: 0;
+  background: transparent;
+  min-width: 0;
+}
+.document-resize {
+  display: block;
+  touch-action: none;
+}
+.document-resize-column {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 8px;
+  cursor: col-resize;
+}
+.document-resize-row {
+  height: 8px;
+  width: 100%;
+  cursor: row-resize;
+}
+.document-resize:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}

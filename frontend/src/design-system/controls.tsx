@@ -149,6 +149,7 @@ export type RHFFieldProps<T extends FieldValues> = {
   label: string;
   hint?: string;
   required?: boolean;
+  onValueChange?: (value: string) => void;
   inputProps?: Omit<
     ComponentProps<"input">,
     "value" | "name" | "onChange" | "onBlur"
@@ -161,6 +162,7 @@ export function RHFField<T extends FieldValues>({
   hint,
   required,
   inputProps,
+  onValueChange,
 }: RHFFieldProps<T>) {
   return (
     <Controller
@@ -173,7 +175,15 @@ export function RHFField<T extends FieldValues>({
           required={required}
           error={fieldState.error?.message}
         >
-          <Input {...inputProps} {...field} value={field.value ?? ""} />
+          <Input
+            {...inputProps}
+            {...field}
+            value={field.value ?? ""}
+            onChange={(event) => {
+              field.onChange(event);
+              onValueChange?.(event.target.value);
+            }}
+          />
         </FormField>
       )}
     />
@@ -248,6 +258,7 @@ export function RHFSelect<T extends FieldValues>({
   disabled,
   hint,
   required,
+  onValueChange,
 }: {
   control: Control<T>;
   name: FieldPath<T>;
@@ -256,6 +267,7 @@ export function RHFSelect<T extends FieldValues>({
   disabled?: boolean;
   hint?: string;
   required?: boolean;
+  onValueChange?: (value: string) => void;
 }) {
   return (
     <Controller
@@ -268,7 +280,15 @@ export function RHFSelect<T extends FieldValues>({
           required={required}
           error={fieldState.error?.message}
         >
-          <Select {...field} value={field.value ?? ""} disabled={disabled}>
+          <Select
+            {...field}
+            value={field.value ?? ""}
+            disabled={disabled}
+            onChange={(event) => {
+              field.onChange(event);
+              onValueChange?.(event.target.value);
+            }}
+          >
             {options.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}

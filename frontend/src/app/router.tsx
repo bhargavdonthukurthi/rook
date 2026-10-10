@@ -185,6 +185,58 @@ export function createAppRoutes(): RouteObject[] {
                     },
                   ],
                 },
+                ...["quotes", "invoices"].map((module) => ({
+                  path: module,
+                  element: <ModuleBoundary module={module} />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/documents/documents-page")
+                        ).default,
+                      }),
+                    },
+                    {
+                      path: "new",
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/documents/document-form-page")
+                        ).default,
+                      }),
+                    },
+                    {
+                      path: ":documentId",
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/documents/document-page")
+                        ).default,
+                      }),
+                    },
+                    {
+                      path: ":documentId/edit",
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/documents/document-form-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                })),
+                {
+                  path: "payments",
+                  element: <ModuleBoundary module="payments" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/documents/payments-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
                 { path: "*", element: <PendingFeature /> },
               ],
             },

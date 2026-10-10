@@ -52,6 +52,7 @@ export const statusRegistry: Readonly<
     rejected: status("Rejected", "danger", TriangleAlert),
   },
   quote: {
+    pending_approval: status("Pending approval", "warning", Clock),
     draft: status("Draft", "neutral", Clock),
     open: status("Open", "info", Info),
     approved: status("Approved", "success", CircleCheck),

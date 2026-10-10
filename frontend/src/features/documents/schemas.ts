@@ -1,0 +1,139 @@
+import { z } from "zod";
+import { dateOnlySchema } from "../../domain/dates";
+import { normalizeCurrency } from "../../domain/money";
+import { documentDraft, type DocumentDraft } from "../../domain/document";
+const calendar = z
+  .string()
+  .refine((v) => dateOnlySchema.safeParse(v).success, "Enter a valid date");
+const decimal = z
+  .string()
+  .refine(
+    (v) => v.trim() !== "" && Number.isFinite(Number(v)),
+    "Enter a finite number",
+  );
+const positive = decimal.refine(
+  (v) => Number(v) >= 0,
+  "Must be zero or greater",
+);
+const percent = positive.refine((v) => Number(v) <= 100, "Must not exceed 100");
+export const documentFormSchema = z.object({
+  reference: z.string(),
+  clientId: z.string(),
+  projectId: z.string(),
+  clientDisplayName: z.string(),
+  clientName: z.string().trim().min(1, "Client name is required"),
+  clientEmail: z.string(),
+  clientAddress: z.string(),
+  project: z.string(),
+  issueDate: calendar,
+  dueDate: z.union([calendar, z.literal("")]),
+  currencyCode: z
+    .string()
+    .refine((v) => !!normalizeCurrency(v), "Choose a supported currency"),
+  notes: z.string(),
+  subject: z.string(),
+  salutation: z.string(),
+  paymentTerms: z.string(),
+  bankDetails: z.string(),
+  pdfLayout: z.string(),
+  tableLabel: z.string(),
+  taxPercent: positive,
+  retentionPercent: percent,
+  retentionReleaseDate: z.union([calendar, z.literal("")]),
+  discountValue: decimal,
+  discountIsPercent: z.boolean(),
+  shippingCharges: decimal,
+  adjustment: decimal,
+  roundOff: decimal,
+  showSubtotal: z.boolean(),
+  isCustomTable: z.boolean(),
+  items: z.array(
+    z.object({
+      description: z.string(),
+      quantity: decimal,
+      unitPrice: decimal,
+      type: z.enum(["standard", "flatFee", "descriptionOnly"]),
+    }),
+  ),
+  customFields: z.array(z.object({ label: z.string(), value: z.string() })),
+});
+export type DocumentForm = z.infer<typeof documentFormSchema>;
+export function formDefaults(d: DocumentDraft): DocumentForm {
+  return {
+    ...d,
+    clientDisplayName:
+      typeof d.metaJson.client_display_name === "string"
+        ? d.metaJson.client_display_name
+        : "",
+    clientId: d.clientId?.toString() ?? "",
+    projectId: d.projectId?.toString() ?? "",
+    dueDate: d.dueDate ?? "",
+    retentionReleaseDate: d.retentionReleaseDate ?? "",
+    tableLabel:
+      typeof d.metaJson.table_label === "string" ? d.metaJson.table_label : "",
+    taxPercent: String(d.taxPercent),
+    retentionPercent: String(d.retentionPercent),
+    discountValue: String(d.discountValue),
+    shippingCharges: String(d.shippingCharges),
+    adjustment: String(d.adjustment),
+    roundOff: String(d.roundOff),
+    items: (d.items.length
+      ? d.items
+      : [
+          {
+            description: "",
+            quantity: 1,
+            unitPrice: 0,
+            type: "standard" as const,
+          },
+        ]
+    ).map((i) => ({
+      ...i,
+      quantity: String(i.quantity),
+      unitPrice: String(i.unitPrice),
+    })),
+    customFields: Array.isArray(d.metaJson.custom_fields)
+      ? d.metaJson.custom_fields.filter(
+          (v): v is { label: string; value: string } =>
+            !!v &&
+            typeof v === "object" &&
+            typeof v.label === "string" &&
+            typeof v.value === "string",
+        )
+      : [],
+  };
+}
+export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
+  return documentDraft({
+    ...base,
+    ...v,
+    clientId: v.clientId ? Number(v.clientId) : null,
+    projectId: v.projectId ? Number(v.projectId) : null,
+    currencyCode: normalizeCurrency(v.currencyCode),
+    dueDate: v.dueDate || null,
+    retentionReleaseDate: v.retentionReleaseDate || null,
+    ...Object.fromEntries(
+      (
+        [
+          "taxPercent",
+          "retentionPercent",
+          "discountValue",
+          "shippingCharges",
+          "adjustment",
+          "roundOff",
+        ] as const
+      ).map((k) => [k, Number(v[k])]),
+    ),
+    items: v.items.map((i) => ({
+      ...i,
+      quantity: Number(i.quantity),
+      unitPrice: Number(i.unitPrice),
+    })),
+    metaJson: {
+      ...base.metaJson,
+      table_label: v.tableLabel,
+      client_display_name: v.clientDisplayName,
+      custom_fields: v.customFields,
+    },
+  });
+}

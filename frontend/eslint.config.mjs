@@ -42,6 +42,21 @@ export default tseslint.config(
     },
   },
   {
+    // These named wide-table regions need keyboard scrolling, including when all form controls are locked.
+    // Axe mobile regression covers them; retain enforcement for every other noninteractive role.
+    files: [
+      "src/features/documents/table-editor.tsx",
+      "src/features/documents/table-view.tsx",
+      "src/features/documents/table-import-dialog.tsx",
+    ],
+    rules: {
+      "jsx-a11y/no-noninteractive-tabindex": [
+        "error",
+        { roles: ["tabpanel", "region"] },
+      ],
+    },
+  },
+  {
     files: ["**/*.mjs"],
     languageOptions: { globals: { console: "readonly" } },
   },
