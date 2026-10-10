@@ -3092,8 +3092,40 @@ async def resolve_timesheet_rates(
     )
     cost_rate_minor = rate_res["rate_minor"]
     cost_ot_rate_minor = rate_res["overtime_rate_minor"]
-    pay_type = rate_res.get("pay_type") or "hourly"
+    pay_type = (rate_res.get("pay_type") or "hourly").lower()
     threshold = float(rate_res.get("standard_hours_per_day") or 8.0)
+
+    if cost_rate_minor > 0:
+        raw_cost_rate = cost_rate_minor
+        if pay_type in ("monthly_salary", "monthly_with_lop"):
+            std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+            monthly_hours = (std_hours_week * 52.0 / 12.0) if std_hours_week > 0 else 173.33
+            cost_rate_minor = max(1, int(round(cost_rate_minor / monthly_hours)))
+            if cost_ot_rate_minor >= raw_cost_rate * 0.5:
+                cost_ot_rate_minor = max(1, int(round(cost_ot_rate_minor / monthly_hours)))
+            elif cost_ot_rate_minor <= 0:
+                cost_ot_rate_minor = int(round(cost_rate_minor * 1.5))
+            cost_ot_rate_minor = max(cost_ot_rate_minor, cost_rate_minor)
+        elif pay_type == "annual_salary":
+            std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+            annual_hours = (std_hours_week * 52.0) if std_hours_week > 0 else 2080.0
+            cost_rate_minor = max(1, int(round(cost_rate_minor / annual_hours)))
+            if cost_ot_rate_minor >= raw_cost_rate * 0.5:
+                cost_ot_rate_minor = max(1, int(round(cost_ot_rate_minor / annual_hours)))
+            elif cost_ot_rate_minor <= 0:
+                cost_ot_rate_minor = int(round(cost_rate_minor * 1.5))
+            cost_ot_rate_minor = max(cost_ot_rate_minor, cost_rate_minor)
+        elif pay_type in ("daily", "shift"):
+            std_hours_day = float(rate_res.get("standard_hours_per_day") or 8.0)
+            std_hours_day = std_hours_day if std_hours_day > 0 else 8.0
+            cost_rate_minor = max(1, int(round(cost_rate_minor / std_hours_day)))
+            if cost_ot_rate_minor >= raw_cost_rate * 0.5:
+                cost_ot_rate_minor = max(1, int(round(cost_ot_rate_minor / std_hours_day)))
+            elif cost_ot_rate_minor <= 0:
+                cost_ot_rate_minor = int(round(cost_rate_minor * 1.5))
+            cost_ot_rate_minor = max(cost_ot_rate_minor, cost_rate_minor)
+        elif pay_type == "hourly":
+            pass
 
     if regular_hours is not None and overtime_hours is not None:
         reg = max(0.0, float(regular_hours))
@@ -3163,12 +3195,48 @@ async def save_timesheet(
 
     if existing and existing["status"] in ("SUBMITTED", "APPROVED", "LOCKED") and not is_admin:
         cost_rate_m = existing["cost_rate_minor"]
-        pay_type = existing["cost_pay_type"]
+        pay_type = (existing.get("cost_pay_type") or "hourly").lower()
         cost_ot_m = existing["cost_overtime_rate_minor"]
         bill_rate_m = payload.billing_rate_minor if payload.billing_rate_minor is not None else existing["billing_rate_minor"]
         bill_ot_m = payload.billing_overtime_rate_minor if payload.billing_overtime_rate_minor is not None else existing["billing_overtime_rate_minor"]
         reg = payload.regular_hours if payload.regular_hours is not None else max(0.0, min(8.0, tot_hours))
         ot = payload.overtime_hours if payload.overtime_hours is not None else max(0.0, tot_hours - reg)
+
+        if pay_type != "hourly" and cost_rate_m > 0:
+            rate_res = await resolve_worker_rate(
+                db, org_id, existing["employee_id"], existing["work_date"],
+                project_id=existing.get("project_id"), location=existing.get("location") or "",
+            )
+            if cost_rate_m == rate_res["rate_minor"] and rate_res["rate_minor"] > 0:
+                raw_rate = cost_rate_m
+                if pay_type in ("monthly_salary", "monthly_with_lop"):
+                    std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+                    monthly_hours = (std_hours_week * 52.0 / 12.0) if std_hours_week > 0 else 173.33
+                    cost_rate_m = max(1, int(round(cost_rate_m / monthly_hours)))
+                    if cost_ot_m >= raw_rate * 0.5:
+                        cost_ot_m = max(1, int(round(cost_ot_m / monthly_hours)))
+                    elif cost_ot_m <= 0:
+                        cost_ot_m = int(round(cost_rate_m * 1.5))
+                    cost_ot_m = max(cost_ot_m, cost_rate_m)
+                elif pay_type == "annual_salary":
+                    std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+                    annual_hours = (std_hours_week * 52.0) if std_hours_week > 0 else 2080.0
+                    cost_rate_m = max(1, int(round(cost_rate_m / annual_hours)))
+                    if cost_ot_m >= raw_rate * 0.5:
+                        cost_ot_m = max(1, int(round(cost_ot_m / annual_hours)))
+                    elif cost_ot_m <= 0:
+                        cost_ot_m = int(round(cost_rate_m * 1.5))
+                    cost_ot_m = max(cost_ot_m, cost_rate_m)
+                elif pay_type in ("daily", "shift"):
+                    std_hours_day = float(rate_res.get("standard_hours_per_day") or 8.0)
+                    std_hours_day = std_hours_day if std_hours_day > 0 else 8.0
+                    cost_rate_m = max(1, int(round(cost_rate_m / std_hours_day)))
+                    if cost_ot_m >= raw_rate * 0.5:
+                        cost_ot_m = max(1, int(round(cost_ot_m / std_hours_day)))
+                    elif cost_ot_m <= 0:
+                        cost_ot_m = int(round(cost_rate_m * 1.5))
+                    cost_ot_m = max(cost_ot_m, cost_rate_m)
+
         cost_amount_m = round(reg * cost_rate_m + ot * cost_ot_m)
         bill_amount_m = round(reg * bill_rate_m + ot * bill_ot_m) if payload.is_billable else 0
     else:
