@@ -46,7 +46,13 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 15
     refresh_token_days: int = 30
-    cors_origins: str = "http://localhost:3000,http://localhost:8080"
+    cors_origins: str = (
+        "https://nikithtechservice.com,"
+        "https://www.nikithtechservice.com,"
+        "https://rook-web.pages.dev,"
+        "http://localhost:3000,"
+        "http://localhost:8080"
+    )
     firebase_project_id: str = ""
     max_attachment_bytes: int = 5 * 1024 * 1024
     axiom_token: str = ""
