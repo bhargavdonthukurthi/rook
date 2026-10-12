@@ -11,7 +11,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 3: money/drafts/import/PDF contracts (local engine implementation and independent review approved; template/live/vector Arabic checks pending)
 - [x] Task 4: settings/clients/project core (local implementation and independent review approved; financial integrations/live checks pending)
 - [x] Task 5: documents/payment workflows (local implementation and independent review approved; linked/live checks pending)
-- [ ] Task 6: contract and linked financial workflows (next implementation task)
+- [x] Task 6: contract and linked financial workflows (independent local review approved at 9f08fd94; live checks pending)
 - [ ] Task 7: workforce/compensation/PII/files
 - [ ] Task 8: weekly timesheets/employee finance
 - [ ] Task 9: payroll/letters/stamper
@@ -45,7 +45,7 @@ Exact frontend dependencies were restored with the frozen lockfile and pnpm supp
 
 ## Settings/client/project-core milestone
 
-Task 4 `c0f17c4` after `54a6b9b`: full implementation suite299/299, final pre-review amendment4/4; reviewed fix covering40/40 and rebuilt browser4/4, following initial rebuilt browser8/8. Strict build, zero-warning lint and Storybook passed. Independent review verified owning-module boundaries before feature mounting, editable invalid preferences, shared calendar/UTC date display, metadata preservation, secret lifecycle and rejected asset-stream cancellation. Representative embedded-Inter statement PDF/PNGs and named logs are durable in implementation-evidence/artifacts/. Client statement presentation groups stored currencies without conversion or a mixed grand total. Signed OCI capability URLs remain the inherited storage boundary; live CORS/expiry/tenant-storage isolation and actual provider checks are pending. Initial JS543.74kB/gzip170.73 and renderer/font size debt await matched performance measurement. No performance improvement or full replacement acceptance is claimed.
+Task 4 `c0f17c4` after `54a6b9b`: full implementation suite299/299, final pre-review amendment4/4; reviewed fix covering40/40 and rebuilt browser4/4, following initial rebuilt browser8/8. Strict build, zero-warning lint and Storybook passed. Independent review verified owning-module boundaries before feature mounting, editable invalid preferences, shared calendar/UTC date display, metadata preservation, secret lifecycle and rejected asset-stream cancellation. Representative embedded-Inter statement PDF/PNGs and named logs are durable in implementation-evidence/artifacts/. Client statement presentation groups stored currencies without conversion or a mixed grand total. Signed OCI capability URLs remain the inherited storage boundary; live CORS/expiry/tenant-storage isolation and actual provider checks are pending. Unconfigured setup entry JS543.74kB/gzip170.73 and renderer/font size debt await matched performance measurement; this setup-only entry excludes configured business routes. No performance improvement or full replacement acceptance is claimed.
 
 ## Document-authoring review milestone
 
@@ -53,4 +53,12 @@ Task 5 implementation `3ca7c6d` adds quote/invoice lists, full document forms, t
 
 The source member-submit sequence calls a manage-only status endpoint. React selects the existing authorized pre-issue document-save contract directly, preserves pending status and does not generate a member PDF; backend authorization is unchanged. Financial totals retain server minor values and transaction currencies. Successful save/status steps survive PDF failure, and explicit retry runs only the unfinished step. Generated Arabic remains visually rendered raster text and non-searchable. Independent review is approved locally. Representative live assets/templates, provider/tenant isolation and matched performance acceptance remain pending.
 
-The reviewed fix passed 45 covering tests, two final affected navigation tests, four targeted native-browser Arabic export cases, strict build and zero-warning lint. Exact reports/logs/PDF artifacts are durable in implementation-evidence. Task 6 linked billing/profitability is next.
+The reviewed fix passed 45 covering tests, two final affected navigation tests, four targeted native-browser Arabic export cases, strict build and zero-warning lint. Exact reports/logs/PDF artifacts are durable in implementation-evidence. Task 6 linked billing/profitability is implemented at `9d298608` and undergoing independent review. Near-completion tests passed 380/380; final covering tests passed 52/52, native built browser checks 6/6, strict build and lint passed. Local fixtures do not certify live financial/permission/storage acceptance.
+
+Task 6 build attribution: configured Task5 entry692.80kB/gzip215.00 versus configured Task6 entry694.01/gzip215.29 (+1.21/+0.29kB). The unconfigured setup entry remains identical in size/hash. Final benchmarks must use the configured app and matching Flutter/browser/network/dataset conditions; static bundle sizes are not measured speed improvements.
+
+## Contract-billing review milestone
+
+Task 6 implementation `9d298608` and reviewed fix `9f08fd94` cover contracts/SOV/change orders, unbilled claims, job/portfolio profitability and quote/project/milestone/retention workflows. Independent review closed saved-identity loss during source refetch and missing fresh-route eligibility predicates. Saved partial-recovery receipts remain available, completed receipts survive slow navigation, and direct ineligible sources cannot initialize new drafts. Final covering tests54/54, configured build/lint and native desktop/mobile2/2 passed; prior six-case built matrix and full380 are historical pre-fix evidence. Linked actions pass the390px viewport assertion. Exact reports,25logs/context and12representative artifacts are durable in implementation-evidence/artifacts/task6.
+
+Backend calculations/roles/contracts are retained; inherited mixed-currency profitability and quote-to-project interpretation are explicit limitations. Live financial/version/concurrency/transport reconciliation, storage/provider/tenant security and matched performance acceptance remain pending. No cutover or Flutter retirement is recommended.
