@@ -79,7 +79,14 @@ app = FastAPI(title="Rook API", version="1.0.0", openapi_url="/api/v1/openapi.js
               generate_unique_id_function=lambda route: route.name)
 app.router.route_class = IdempotentRoute   # must be set before any route is declared
 
-origins = get_settings().cors_origin_list
+DEFAULT_ALLOWED_ORIGINS = {
+    "https://nikithtechservice.com",
+    "https://www.nikithtechservice.com",
+    "https://rook-web.pages.dev",
+}
+
+configured_origins = set(get_settings().cors_origin_list)
+origins = list(configured_origins | DEFAULT_ALLOWED_ORIGINS)
 if not origins or "*" in get_settings().cors_origins or get_settings().environment == "development":
     origins = ["*"]
 
@@ -87,7 +94,7 @@ app.add_middleware(AxiomLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"^https://.*\.pages\.dev$",
+    allow_origin_regex=r"^https?://([a-zA-Z0-9-]+\.)*(nikithtechservice\.com|pages\.dev)(:\d+)?$",
     allow_credentials=True if "*" not in origins else False,
     allow_methods=["*"],
     allow_headers=["*"],
