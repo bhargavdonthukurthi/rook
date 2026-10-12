@@ -259,3 +259,111 @@ test("roles, disabled modules and cross-currency reports remain honest", async (
   });
   expect((await state(request)).conversions).toBe(0);
 });
+
+test("review1 source503 recovery retains invoice identity and fresh stale routes enforce eligibility", async ({
+  page,
+  request,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await login(page, request, "owner", { linkFails: false });
+  let unavailable = false;
+  await page.route("**/api/v1/organizations/21/documents/9", async (route) => {
+    if (route.request().method() === "GET" && unavailable)
+      await route.fulfill({
+        status: 503,
+        json: { detail: "Source read unavailable" },
+      });
+    else await route.continue();
+  });
+  await page.route("**/api/v1/organizations/21/documents", async (route) => {
+    if (route.request().method() === "POST") {
+      const response = await route.fetch();
+      unavailable = true;
+      await route.fulfill({ response });
+    } else await route.continue();
+  });
+  await page.goto("/org/21/invoices/linked/quote/9");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText(/Latest saved invoice: INV10/)).toBeVisible();
+  await expect(
+    page.getByText(/Background source refresh failed/),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.screenshot({
+    path: `${artifacts}/fix1-source503-${info.project.name}.png`,
+    fullPage: true,
+  });
+  unavailable = false;
+  await page
+    .getByRole("button", { name: "Retry source refresh", exact: true })
+    .click();
+  await expect(page.getByText(/Background source refresh failed/)).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(
+    page.getByText("Document saved.", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Finish & link invoice", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "INV10", exact: true }),
+  ).toBeVisible();
+  expect(
+    (await state(request)).documents.filter((r: { id: number }) => r.id === 10),
+  ).toHaveLength(1);
+  const counts = await (
+    await request.get("http://127.0.0.1:4183/testing/counts")
+  ).json();
+  expect(counts.writes).toBe(2);
+  await page.goto("/org/21/projects/5");
+  await expect(
+    page.getByRole("link", { name: "Invoice milestone", exact: true }),
+  ).toBeVisible();
+  const persisted = await state(request);
+  await page.route(
+    "**/api/v1/organizations/21/projects/5/milestones",
+    (route) =>
+      route.fulfill({
+        json: persisted.milestones.map((r: object) => ({
+          ...r,
+          status: "Invoiced",
+          invoice_id: 10,
+        })),
+      }),
+  );
+  await page
+    .getByRole("link", { name: "Invoice milestone", exact: true })
+    .click();
+  await expect(page.getByText(/Milestone is not Approved/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Open existing invoice", exact: true }),
+  ).toHaveAttribute("href", "/org/21/invoices/10");
+  await page.route("**/api/v1/organizations/21/documents/7", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), retention_status: "released" },
+    });
+  });
+  await page.goto("/org/21/invoices/linked/retention/7");
+  await expect(
+    page.getByText(/Retention is not eligible for release/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toHaveCount(0);
+  expect((await state(request)).milestoneWrites).toHaveLength(0);
+  const finalCounts = await (
+    await request.get("http://127.0.0.1:4183/testing/counts")
+  ).json();
+  expect(finalCounts.writes).toBe(2);
+  expect(errors).toEqual([]);
+});

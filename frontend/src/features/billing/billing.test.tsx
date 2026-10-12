@@ -397,9 +397,15 @@ test("milestone normal editor links latest saved ID without a dedicated create c
       HttpResponse.json(saved),
     ),
   );
-  const { user } = await coreSetup(
-    "/org/21/invoices/linked/milestone/7?projectId=5",
+  const { user, router } = await coreSetup("/org/21/quotes/9");
+  server.use(
+    http.get(`${base}/organizations/21/projects/5/milestones`, () =>
+      HttpResponse.json([{ ...coreMilestone, status: "Approved" }]),
+    ),
   );
+  await act(async () => {
+    await router.navigate("/org/21/invoices/linked/milestone/7?projectId=5");
+  });
   await user.click(await screen.findByRole("button", { name: "Save draft" }));
   await screen.findByText("Document saved.");
   await user.click(
@@ -425,6 +431,7 @@ test("retention normal editor commits claim first then retries only original-doc
     retention_amount_minor: 1000,
     retention_amount: 1,
     retention_release_date: "2025-10-10",
+    retention_status: "held",
   };
   let creates = 0,
     updates = 0;
@@ -456,6 +463,7 @@ test("retention normal editor commits claim first then retries only original-doc
         retention_status: "released",
         expected_updated_at: "v1",
       });
+      if (updates === 1) original.retention_status = "released";
       return updates === 1
         ? HttpResponse.json({ detail: "Original locked" }, { status: 409 })
         : HttpResponse.json({ ...original, retention_status: "released" });
@@ -555,4 +563,269 @@ test("unbilled timesheets preserve backend contract-currency interpretation and 
       /reliable combined preview is unavailable/,
     ),
   ).not.toBeInTheDocument();
+});
+
+// Review1: background source reads must not erase the committed target.
+test("saved linked invoice survives source503 retry and a second save updates the same ID", async () => {
+  handlers();
+  let reads = 0,
+    creates = 0,
+    updates = 0,
+    links = 0,
+    fail = false;
+  let invoice: Record<string, unknown> = {};
+  server.use(
+    http.get(`${base}/organizations/21/documents/9`, () => {
+      reads++;
+      return fail
+        ? HttpResponse.json({ detail: "Source unavailable" }, { status: 503 })
+        : HttpResponse.json(quote);
+    }),
+    http.post(`${base}/organizations/21/documents`, async ({ request }) => {
+      creates++;
+      const body = (await request.json()) as Record<string, unknown>;
+      invoice = {
+        ...quote,
+        ...body,
+        id: 35,
+        kind: "invoice",
+        reference: "INV35",
+        items_json: JSON.stringify(body.items ?? []),
+        updated_at: "v2",
+      };
+      fail = true;
+      return HttpResponse.json(invoice);
+    }),
+    http.put(`${base}/organizations/21/documents/35`, async ({ request }) => {
+      updates++;
+      invoice = {
+        ...invoice,
+        ...((await request.json()) as Record<string, unknown>),
+        updated_at: "v3",
+      };
+      return HttpResponse.json(invoice);
+    }),
+    http.get(`${base}/organizations/21/documents/35`, () =>
+      HttpResponse.json(invoice),
+    ),
+    http.patch(`${base}/organizations/21/documents/9/status`, () => {
+      links++;
+      if (links === 1) {
+        fail = true;
+        return HttpResponse.json(
+          { detail: "Link unavailable" },
+          { status: 503 },
+        );
+      }
+      return HttpResponse.json(quote);
+    }),
+  );
+  const { user } = await coreSetup("/org/21/invoices/linked/quote/9");
+  await user.click(await screen.findByRole("button", { name: "Save draft" }));
+  await screen.findByText(/Latest saved invoice: INV35/);
+  await screen.findByText(/Background source refresh failed/);
+  expect(reads).toBeGreaterThan(1);
+  expect(screen.getByRole("button", { name: "Save draft" })).toBeVisible();
+  fail = false;
+  await user.click(
+    screen.getByRole("button", { name: "Retry source refresh" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByText(/Background source refresh failed/),
+    ).not.toBeInTheDocument(),
+  );
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(updates).toBe(1));
+  await screen.findByText("Document saved.");
+  await user.click(
+    screen.getByRole("button", { name: "Finish & link invoice" }),
+  );
+  await screen.findByText(/Invoice INV35 is saved/);
+  await screen.findByText(/Background source refresh failed/);
+  fail = false;
+  await user.click(
+    screen.getByRole("button", { name: "Retry source refresh" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByText(/Background source refresh failed/),
+    ).not.toBeInTheDocument(),
+  );
+  expect(screen.getByText(/Invoice INV35 is saved/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Retry link only" }));
+  await screen.findByRole("heading", { name: "INV35" });
+  expect(creates).toBe(1);
+  expect(links).toBe(2);
+});
+test.each(["Pending", "Invoiced", "Billed"])(
+  "fresh linked milestone route blocks %s source",
+  async (status) => {
+    handlers();
+    const { router } = await coreSetup("/org/21/quotes/9");
+    server.use(
+      http.get(`${base}/organizations/21/projects/5/milestones`, () =>
+        HttpResponse.json([
+          {
+            ...coreMilestone,
+            status,
+            invoice_id: status === "Pending" ? null : 32,
+          },
+        ]),
+      ),
+    );
+    await act(async () => {
+      await router.navigate("/org/21/invoices/linked/milestone/7?projectId=5");
+    });
+    await screen.findByText(/Milestone is not Approved/);
+    expect(
+      screen.queryByRole("button", { name: "Save draft" }),
+    ).not.toBeInTheDocument();
+    if (status !== "Pending")
+      expect(
+        screen.getByRole("link", { name: "Open existing invoice" }),
+      ).toHaveAttribute("href", "/org/21/invoices/32");
+  },
+);
+
+test.each([
+  [
+    "released",
+    {
+      status: "paid",
+      retention_status: "released",
+      retention_percent: 10,
+      retention_release_date: "2025-01-01",
+    },
+  ],
+  [
+    "immature",
+    {
+      status: "paid_retention",
+      retention_status: "held",
+      retention_percent: 10,
+      retention_release_date: "2099-01-01",
+    },
+  ],
+  [
+    "unpaid",
+    {
+      status: "sent",
+      retention_status: "held",
+      retention_percent: 10,
+      retention_release_date: "2025-01-01",
+    },
+  ],
+  [
+    "zero percent",
+    {
+      status: "paid",
+      retention_status: "held",
+      retention_percent: 0,
+      retention_release_date: "2025-01-01",
+    },
+  ],
+])("fresh retention route blocks %s source", async (_name, fields) => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/documents/8`, () =>
+      HttpResponse.json({
+        ...quote,
+        id: 8,
+        kind: "invoice",
+        reference: "INV8",
+        ...fields,
+      }),
+    ),
+  );
+  await coreSetup("/org/21/invoices/linked/retention/8");
+  await screen.findByText(/Retention is not eligible for release/);
+  expect(
+    screen.queryByRole("button", { name: "Save draft" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Open source invoice" }),
+  ).toHaveAttribute("href", "/org/21/invoices/8");
+});
+test("fresh milestone entry waits for refetch instead of using previously Approved cache", async () => {
+  handlers();
+  const { user, router } = await coreSetup("/org/21/quotes/9");
+  server.use(
+    http.get(`${base}/organizations/21/projects/5/milestones`, () =>
+      HttpResponse.json([{ ...coreMilestone, status: "Approved" }]),
+    ),
+  );
+  await act(async () => {
+    await router.navigate("/org/21/projects/5");
+  });
+  await screen.findByRole("link", { name: "Invoice milestone" });
+  server.use(
+    http.get(`${base}/organizations/21/projects/5/milestones`, () =>
+      HttpResponse.json([
+        { ...coreMilestone, status: "Invoiced", invoice_id: 32 },
+      ]),
+    ),
+  );
+  await user.click(screen.getByRole("link", { name: "Invoice milestone" }));
+  await screen.findByText(/Milestone is not Approved/);
+  expect(
+    screen.queryByRole("button", { name: "Save draft" }),
+  ).not.toBeInTheDocument();
+});
+
+test("completed source link keeps the target receipt while refresh delays navigation", async () => {
+  handlers();
+  let linked = false,
+    creates = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let invoice: Record<string, unknown> = {};
+  server.use(
+    http.get(`${base}/organizations/21/documents/9`, async () => {
+      if (linked) await gate;
+      return HttpResponse.json(quote);
+    }),
+    http.post(`${base}/organizations/21/documents`, async ({ request }) => {
+      creates++;
+      const body = (await request.json()) as Record<string, unknown>;
+      invoice = {
+        ...quote,
+        ...body,
+        id: 36,
+        kind: "invoice",
+        reference: "INV36",
+        updated_at: "v2",
+      };
+      return HttpResponse.json(invoice);
+    }),
+    http.patch(`${base}/organizations/21/documents/9/status`, () => {
+      linked = true;
+      return HttpResponse.json(quote);
+    }),
+    http.get(`${base}/organizations/21/documents/36`, () =>
+      HttpResponse.json(invoice),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/invoices/linked/quote/9");
+  await user.click(await screen.findByRole("button", { name: "Save draft" }));
+  await screen.findByText("Document saved.");
+  await user.click(
+    screen.getByRole("button", { name: "Finish & link invoice" }),
+  );
+  try {
+    await waitFor(() => expect(linked).toBe(true));
+    await screen.findByText(/Source link is complete/);
+    expect(
+      screen.queryByRole("button", { name: "Save draft" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open saved invoice" }),
+    ).toHaveAttribute("href", "/org/21/invoices/36");
+  } finally {
+    await act(async () => release());
+  }
+  await screen.findByRole("heading", { name: "INV36" });
+  expect(creates).toBe(1);
 });

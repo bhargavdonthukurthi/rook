@@ -20,19 +20,12 @@ import {
   effectiveCurrency,
   type DocumentRow,
 } from "../documents/model";
-import { quoteInvoiceDraft } from "./model";
+import { quoteInvoiceDraft, retentionEligible } from "./model";
 export function DocumentBillingActions({ row }: { row: DocumentRow }) {
   const { modules, role, context, organization } = useWorkspace();
   const [now] = useState(() => Date.now());
   if (row.kind === "invoice") {
-    const matured =
-      row.retention_release_date &&
-      new Date(row.retention_release_date).getTime() < now;
-    return role !== "viewer" &&
-      row.retention_percent > 0 &&
-      ["paid", "paid_retention"].includes(row.status) &&
-      row.retention_status === "held" &&
-      matured ? (
+    return role !== "viewer" && retentionEligible(row, now) ? (
       <Link to={`/org/${context.orgId}/invoices/linked/retention/${row.id}`}>
         Claim retention release
       </Link>

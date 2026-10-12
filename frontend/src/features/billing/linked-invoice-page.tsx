@@ -12,6 +12,7 @@ import {
   ErrorState,
   LoadingState,
   InlineAlert,
+  StatusBadge,
 } from "../../design-system";
 import { DetailPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
@@ -30,6 +31,8 @@ import {
   invoiceEditorDraft,
   milestoneInvoiceDraft,
   retentionDraft,
+  milestoneEligible,
+  retentionEligible,
   LinkedInvoiceWorkflow,
 } from "./model";
 export default function LinkedInvoicePage() {
@@ -104,85 +107,154 @@ function LinkedSource({
           ...(modules.includes("clients") ? [clients] : []),
         ]
       : [source, taxes];
-  if (relevant.some((q) => q.isPending))
+  // Freeze initialization for this keyed source lifetime. A refresh cannot replace
+  // the live editor/controller or re-run entry predicates against a committed claim.
+  const [initialized, initialize] = useState<{
+    initial: DocumentDraft;
+    taxes: Parameters<typeof DocumentEditor>[0]["taxes"];
+    link: (saved: DocumentRow) => Promise<unknown>;
+  } | null>(null);
+  const [enteredAt] = useState(() => Date.now());
+  const failed = relevant.find((q) => q.isError);
+  if (!initialized) {
+    // Cached data is not an eligibility check for a fresh/stale URL entry.
+    if (relevant.some((q) => q.isPending || q.isFetching))
+      return (
+        <DetailPage title="Opening billing editor">
+          <LoadingState />
+        </DetailPage>
+      );
+    if (failed)
+      return (
+        <ErrorState
+          description={safeMessage(failed.error)}
+          onRetry={() => relevant.forEach((q) => void q.refetch())}
+        />
+      );
+    let initial: DocumentDraft;
+    let link: (saved: DocumentRow) => Promise<unknown>;
+    if (workflow === "milestone") {
+      const m = milestones.data?.find((m) => m.id === id),
+        p = project.data;
+      if (!m || !p) return <ErrorState description="Milestone unavailable." />;
+      if (!milestoneEligible(m))
+        return (
+          <DetailPage title="Milestone billing unavailable">
+            <InlineAlert tone="info">
+              Milestone is not Approved. Its current status is {m.status}.
+            </InlineAlert>
+            <StatusBadge domain="milestone" value={m.status} />
+            {m.invoice_id && (
+              <Link to={`/org/${context.orgId}/invoices/${m.invoice_id}`}>
+                Open existing invoice
+              </Link>
+            )}
+            <Link to={`/org/${context.orgId}/projects/${p.id}`}>
+              Open source project
+            </Link>
+          </DetailPage>
+        );
+      initial = milestoneInvoiceDraft(
+        organization,
+        p,
+        m,
+        clients.data?.find((c) => c.id === p.client_id),
+      );
+      link = (saved) =>
+        projectsApi.saveMilestone(
+          store.api,
+          context,
+          p.id,
+          {
+            title: m.title,
+            billing_percentage: m.billing_percentage,
+            amount: m.amount,
+            status: "Invoiced",
+            invoice_id: saved.id,
+            meta_json: m.meta_json,
+          },
+          m.id,
+        );
+    } else {
+      const row = source.data;
+      if (!row || row.kind !== (workflow === "quote" ? "quote" : "invoice"))
+        return (
+          <ErrorState description="Source kind does not match this workflow." />
+        );
+      if (workflow === "quote") {
+        initial = quoteInvoiceDraft(row, organization.currency, reference);
+        link = () =>
+          documentsApi.status(store.api, context, row.id, "approved");
+      } else {
+        if (!retentionEligible(row, enteredAt))
+          return (
+            <DetailPage title="Retention billing unavailable">
+              <InlineAlert tone="info">
+                Retention is not eligible for release. The source must be paid,
+                have positive retention, be held and have matured.
+              </InlineAlert>
+              <StatusBadge domain="invoice" value={row.status} />
+              <StatusBadge domain="retention" value={row.retention_status} />
+              <Link to={`/org/${context.orgId}/invoices/${row.id}`}>
+                Open source invoice
+              </Link>
+            </DetailPage>
+          );
+        initial = retentionDraft(row, organization.currency);
+        link = async () => {
+          const original = await documentsApi.get(store.api, context, row.id);
+          return documentsApi.save(
+            store.api,
+            context,
+            documentPayload(
+              {
+                ...toDraft(original, organization.currency),
+                retentionStatus: "released",
+              },
+              original.updated_at || original.created_at,
+            ),
+            original.id,
+          );
+        };
+      }
+    }
+
+    initialize({
+      initial: invoiceEditorDraft(initial),
+      taxes: taxes.data ?? [],
+      link,
+    });
     return (
       <DetailPage title="Opening billing editor">
         <LoadingState />
       </DetailPage>
     );
-  const failed = relevant.find((q) => q.isError);
-  if (failed)
-    return (
-      <ErrorState
-        description={safeMessage(failed.error)}
-        onRetry={() => relevant.forEach((q) => void q.refetch())}
-      />
-    );
-  let initial: DocumentDraft;
-  let link: (saved: DocumentRow) => Promise<unknown>;
-  if (workflow === "milestone") {
-    const m = milestones.data?.find((m) => m.id === id),
-      p = project.data;
-    if (!m || !p) return <ErrorState description="Milestone unavailable." />;
-    initial = milestoneInvoiceDraft(
-      organization,
-      p,
-      m,
-      clients.data?.find((c) => c.id === p.client_id),
-    );
-    link = (saved) =>
-      projectsApi.saveMilestone(
-        store.api,
-        context,
-        p.id,
-        {
-          title: m.title,
-          billing_percentage: m.billing_percentage,
-          amount: m.amount,
-          status: "Invoiced",
-          invoice_id: saved.id,
-          meta_json: m.meta_json,
-        },
-        m.id,
-      );
-  } else {
-    const row = source.data;
-    if (!row || row.kind !== (workflow === "quote" ? "quote" : "invoice"))
-      return (
-        <ErrorState description="Source kind does not match this workflow." />
-      );
-    if (workflow === "quote") {
-      initial = quoteInvoiceDraft(row, organization.currency, reference);
-      link = () => documentsApi.status(store.api, context, row.id, "approved");
-    } else {
-      initial = retentionDraft(row, organization.currency);
-      link = async () => {
-        const original = await documentsApi.get(store.api, context, row.id);
-        return documentsApi.save(
-          store.api,
-          context,
-          documentPayload(
-            {
-              ...toDraft(original, organization.currency),
-              retentionStatus: "released",
-            },
-            original.updated_at || original.created_at,
-          ),
-          original.id,
-        );
-      };
-    }
   }
   return (
-    <LinkedEditor
-      initial={invoiceEditorDraft(initial)}
-      taxes={taxes.data ?? []}
-      link={link}
-      workflow={workflow}
-      sourceKey={`${workflow}:${id}`}
-    />
+    <>
+      {failed && (
+        <InlineAlert tone="warning">
+          Background source refresh failed: {safeMessage(failed.error)} The
+          initialized invoice and saved receipt are retained.
+          <Button
+            pending={relevant.some((q) => q.isFetching)}
+            onClick={() => relevant.forEach((q) => void q.refetch())}
+          >
+            Retry source refresh
+          </Button>
+        </InlineAlert>
+      )}
+      <LinkedEditor
+        initial={initialized.initial}
+        taxes={initialized.taxes}
+        link={initialized.link}
+        workflow={workflow}
+        sourceKey={`${workflow}:${id}`}
+      />
+    </>
   );
 }
+
 function LinkedEditor({
   initial,
   taxes,
@@ -213,11 +285,9 @@ function LinkedEditor({
   const [state, setState] = useState(controller.state);
   const [, setRevision] = useState(0);
   const adopt = useCallback(
-    (row: DocumentRow, ready: boolean) => {
-      if (ready) {
-        controller.adopt(row);
-        setRevision((n) => n + 1);
-      }
+    (row: DocumentRow) => {
+      controller.adopt(row);
+      setRevision((n) => n + 1);
     },
     [controller],
   );
@@ -236,6 +306,19 @@ function LinkedEditor({
     )
       void navigate(`/org/${context.orgId}/invoices/${controller.saved.id}`);
   };
+  if (state === "complete")
+    return (
+      <DetailPage title="Invoice linked">
+        <InlineAlert tone="info">
+          Invoice {controller.saved?.reference} is saved (#
+          {controller.saved?.id}). Source link is complete. Opening the saved
+          invoice.
+        </InlineAlert>
+        <Link to={`/org/${context.orgId}/invoices/${controller.saved?.id}`}>
+          Open saved invoice
+        </Link>
+      </DetailPage>
+    );
   if (state === "link-failed" || state === "pending")
     return (
       <DetailPage title="Complete invoice linkage">
@@ -266,6 +349,13 @@ function LinkedEditor({
         invoice to the source. A saved invoice remains committed if linkage
         fails.
       </InlineAlert>
+      {controller.saved && (
+        <InlineAlert tone="info">
+          Latest saved invoice: {controller.saved.reference} (#
+          {controller.saved.id}). Further saves update this invoice; Finish
+          links this identity.
+        </InlineAlert>
+      )}
       <DocumentEditor
         initial={invoiceEditorDraft(initial)}
         draftSourceKey={sourceKey}

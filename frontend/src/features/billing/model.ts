@@ -292,6 +292,30 @@ export function milestoneInvoiceDraft(
     currencyCode: org.currency,
   });
 }
+/** Source action predicates apply to fresh route entry, never to committed recovery. */
+export function milestoneEligible(row: { status: string }) {
+  return row.status === "Approved";
+}
+export function retentionEligible(
+  row: Pick<
+    DocumentRow,
+    | "status"
+    | "retention_percent"
+    | "retention_status"
+    | "retention_release_date"
+  >,
+  now: number,
+) {
+  return (
+    row.retention_percent > 0 &&
+    ["paid", "paid_retention"].includes(row.status) &&
+    row.retention_status === "held" &&
+    Boolean(
+      row.retention_release_date &&
+      new Date(row.retention_release_date).getTime() < now,
+    )
+  );
+}
 export function retentionDraft(
   row: DocumentRow,
   orgCurrency: string,

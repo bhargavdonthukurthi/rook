@@ -238,7 +238,32 @@ it("normal generated editors supply source due date +15 while dedicated conversi
   expect(raw.dueDate).toBeNull();
   expect(invoiceEditorDraft(raw).dueDate).toBe("2026-10-25");
   expect(raw.dueDate).toBeNull();
-  expect(invoiceEditorDraft({ ...raw, dueDate: dateOnly("2026-11-01") }).dueDate).toBe(
-    "2026-11-01",
-  );
+  expect(
+    invoiceEditorDraft({ ...raw, dueDate: dateOnly("2026-11-01") }).dueDate,
+  ).toBe("2026-11-01");
+});
+
+it("retention eligibility keeps the source paid held positive matured predicates", async () => {
+  const { retentionEligible } = await import("./model");
+  const original = {
+    ...row,
+    kind: "invoice" as const,
+    status: "paid",
+    retention_percent: 10,
+    retention_status: "held",
+    retention_release_date: "2026-10-09",
+  };
+  const now = new Date("2026-10-10T00:00:00Z").getTime();
+  expect(retentionEligible(original, now)).toBe(true);
+  expect(
+    retentionEligible({ ...original, status: "paid_retention" }, now),
+  ).toBe(true);
+  for (const change of [
+    { status: "sent" },
+    { retention_status: "released" },
+    { retention_percent: 0 },
+    { retention_release_date: "2026-10-10" },
+    { retention_release_date: null },
+  ])
+    expect(retentionEligible({ ...original, ...change }, now)).toBe(false);
 });

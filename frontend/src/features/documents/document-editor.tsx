@@ -217,8 +217,9 @@ export function DocumentEditor({
             "Saved to the server. The older local draft could not be removed.",
           );
         setRecovery({ status: "missing" });
-        await invalidate(context);
+        // Publish committed identity before unrelated refresh work can fail.
         if (active()) onSaved?.(row, result.step === "complete");
+        await invalidate(context);
       }
       if (!active()) return;
       if (result.step === "save") mapDocumentError(result.error, form.setError);
@@ -306,6 +307,82 @@ export function DocumentEditor({
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [form, pending, unfinished, pre, save, role]);
+  const saveActions = (
+    <>
+      {finishAction && (
+        <Button
+          disabled={!saved || dirty || unfinished || pending}
+          pending={finishAction.pending}
+          onClick={finishAction.onFinish}
+        >
+          {finishAction.label}
+        </Button>
+      )}
+      <Button
+        variant="secondary"
+        pending={pending}
+        onClick={() => void previewPdf()}
+      >
+        Preview PDF
+      </Button>
+      {saved && role !== "viewer" && !finishAction && (
+        <Button
+          variant="secondary"
+          disabled={pending}
+          onClick={() => {
+            try {
+              const copy = duplicateDocument(composed(form.getValues()));
+              if (!workflow.startNewDraft()) return;
+              setBase(copy);
+              setSaved(null);
+              setVersion(null);
+              setTables([
+                copy.customTable ?? defaultTable(),
+                ...(copy.additionalTables ?? []),
+              ]);
+              form.reset(formDefaults(initial));
+              for (const [key, value] of Object.entries(formDefaults(copy)))
+                form.setValue(key as keyof DocumentForm, value, {
+                  shouldDirty: true,
+                });
+              setFailure(null);
+              setRecovery({ status: "missing" });
+              setNotice(
+                "New draft copied. Save to create its own document record.",
+              );
+              if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+              urlRef.current = null;
+              setPreview(null);
+            } catch (error) {
+              setFailure({ step: "save", error });
+            }
+          }}
+        >
+          Duplicate as new draft
+        </Button>
+      )}
+      {role !== "viewer" && (
+        <>
+          <Button type="submit" pending={pending} disabled={unfinished}>
+            {pre ? "Save draft" : "Save changes"}
+          </Button>
+          {pre && (
+            <Button
+              pending={pending}
+              disabled={unfinished}
+              onClick={form.handleSubmit(() => setConfirm(true))}
+            >
+              {canManage(role)
+                ? base.kind === "invoice"
+                  ? "Save & issue"
+                  : "Approve quote"
+                : "Submit for approval"}
+            </Button>
+          )}
+        </>
+      )}
+    </>
+  );
   return (
     <FormPage
       title={`${saved ? "Edit" : "New"} ${base.kind}`}
@@ -348,80 +425,11 @@ export function DocumentEditor({
         </>
       }
       saveActions={
-        <>
-          {finishAction && (
-            <Button
-              disabled={!saved || dirty || unfinished || pending}
-              pending={finishAction.pending}
-              onClick={finishAction.onFinish}
-            >
-              {finishAction.label}
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            pending={pending}
-            onClick={() => void previewPdf()}
-          >
-            Preview PDF
-          </Button>
-          {saved && role !== "viewer" && !finishAction && (
-            <Button
-              variant="secondary"
-              disabled={pending}
-              onClick={() => {
-                try {
-                  const copy = duplicateDocument(composed(form.getValues()));
-                  if (!workflow.startNewDraft()) return;
-                  setBase(copy);
-                  setSaved(null);
-                  setVersion(null);
-                  setTables([
-                    copy.customTable ?? defaultTable(),
-                    ...(copy.additionalTables ?? []),
-                  ]);
-                  form.reset(formDefaults(initial));
-                  for (const [key, value] of Object.entries(formDefaults(copy)))
-                    form.setValue(key as keyof DocumentForm, value, {
-                      shouldDirty: true,
-                    });
-                  setFailure(null);
-                  setRecovery({ status: "missing" });
-                  setNotice(
-                    "New draft copied. Save to create its own document record.",
-                  );
-                  if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-                  urlRef.current = null;
-                  setPreview(null);
-                } catch (error) {
-                  setFailure({ step: "save", error });
-                }
-              }}
-            >
-              Duplicate as new draft
-            </Button>
-          )}
-          {role !== "viewer" && (
-            <>
-              <Button type="submit" pending={pending} disabled={unfinished}>
-                {pre ? "Save draft" : "Save changes"}
-              </Button>
-              {pre && (
-                <Button
-                  pending={pending}
-                  disabled={unfinished}
-                  onClick={form.handleSubmit(() => setConfirm(true))}
-                >
-                  {canManage(role)
-                    ? base.kind === "invoice"
-                      ? "Save & issue"
-                      : "Approve quote"
-                    : "Submit for approval"}
-                </Button>
-              )}
-            </>
-          )}
-        </>
+        finishAction ? (
+          <div className="page-actions">{saveActions}</div>
+        ) : (
+          saveActions
+        )
       }
     >
       <div>
