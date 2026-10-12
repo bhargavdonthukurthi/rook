@@ -189,6 +189,38 @@ export function createAppRoutes(): RouteObject[] {
                   path: module,
                   element: <ModuleBoundary module={module} />,
                   children: [
+                    ...(module === "invoices"
+                      ? [
+                          ...["quote", "milestone"].map((workflow) => ({
+                            path: `linked/${workflow}/:sourceId`,
+                            element: (
+                              <ModuleBoundary
+                                module={
+                                  workflow === "quote" ? "quotes" : "projects"
+                                }
+                              />
+                            ),
+                            children: [
+                              {
+                                index: true,
+                                lazy: async () => ({
+                                  Component: (
+                                    await import("../features/billing/linked-invoice-page")
+                                  ).default,
+                                }),
+                              },
+                            ],
+                          })),
+                          {
+                            path: "linked/retention/:sourceId",
+                            lazy: async () => ({
+                              Component: (
+                                await import("../features/billing/linked-invoice-page")
+                              ).default,
+                            }),
+                          },
+                        ]
+                      : []),
                     {
                       index: true,
                       lazy: async () => ({

@@ -1,3 +1,5 @@
+import { ContractsPanel } from "../billing/contracts-panel";
+import { ProjectFinancials } from "../billing/project-financials";
 import { DateText } from "../../design-system";
 import { useState, useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -36,7 +38,7 @@ export default function ProjectPage() {
   const { projectId } = useParams();
   const id = Number(projectId);
   const { store } = useAuth();
-  const { context, role, organization } = useWorkspace();
+  const { context, role, organization, modules } = useWorkspace();
   const action = useResourceAction();
   const navigate = useNavigate();
   const { pending, run } = action;
@@ -143,6 +145,22 @@ export default function ProjectPage() {
                 Approve milestone
               </Button>
             )}
+            {editable &&
+              modules.includes("invoices") &&
+              row.original.status === "Approved" && (
+                <Link
+                  to={`/org/${context.orgId}/invoices/linked/milestone/${row.original.id}?projectId=${id}`}
+                >
+                  Invoice milestone
+                </Link>
+              )}
+            {row.original.invoice_id && modules.includes("invoices") && (
+              <Link
+                to={`/org/${context.orgId}/invoices/${row.original.invoice_id}`}
+              >
+                Open milestone invoice
+              </Link>
+            )}
             {canManage(role) && (
               <Button
                 variant="ghost"
@@ -161,7 +179,18 @@ export default function ProjectPage() {
         ),
       },
     ],
-    [editable, pending, run, currency, role, store, context, id, project.data],
+    [
+      editable,
+      pending,
+      run,
+      currency,
+      role,
+      store,
+      context,
+      id,
+      project.data,
+      modules,
+    ],
   );
   const expenseColumns = useMemo<ColumnDef<Expense>[]>(
     () => [
@@ -321,10 +350,8 @@ export default function ProjectPage() {
           onRetry={() => void expenses.refetch()}
         />
       </FormSection>
-      <InlineAlert tone="info">
-        Linked documents, retention claims, contracts and profitability are
-        pending the financial workflow migration.
-      </InlineAlert>
+      <ContractsPanel projectId={id} />
+      <ProjectFinancials projectId={id} />
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {edit && <ProjectDialog current={p} close={() => setEdit(false)} />}{" "}
       {milestone && (

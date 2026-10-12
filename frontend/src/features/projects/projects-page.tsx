@@ -1,3 +1,4 @@
+import { PortfolioProfitability } from "../billing/project-financials";
 import { DateText } from "../../design-system";
 import { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
@@ -117,6 +118,7 @@ export default function ProjectsPage() {
         onRetry={() => void query.refetch()}
       />
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+      <PortfolioProfitability />
       {editing && (
         <ProjectDialog
           current={editing === "new" ? undefined : editing}

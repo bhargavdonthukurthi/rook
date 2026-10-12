@@ -1,3 +1,4 @@
+import { DocumentBillingActions } from "../billing/document-actions";
 import { DocumentTableView } from "./table-view";
 import { documentPdfSpec } from "./pdf";
 import { extraFields } from "./model";
@@ -108,6 +109,7 @@ function DocumentDetail({
       title={row.reference}
       actions={
         <>
+          <DocumentBillingActions row={row} />
           {role !== "viewer" && (
             <>
               <Link to={`${base}/${id}/edit`}>Edit {kind}</Link>

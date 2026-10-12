@@ -63,6 +63,12 @@ export function useInvalidateDocuments() {
         "project",
         "milestones",
         "expenses",
+        "contracts",
+        "contract-items",
+        "change-orders",
+        "unbilled",
+        "profitability",
+        "portfolio",
       ].map((resource) =>
         cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
       ),

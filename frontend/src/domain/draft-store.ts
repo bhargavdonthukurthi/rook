@@ -11,12 +11,17 @@ export type DraftScope = Readonly<{
   orgId: number;
   kind: "invoice" | "quote";
   documentId: number | null;
+  workflowSource?: string;
 }>;
 const scopeSchema = z.object({
   userId: z.number().int().positive().safe(),
   orgId: z.number().int().positive().safe(),
   kind: z.enum(["invoice", "quote"]),
   documentId: z.number().int().positive().safe().nullable(),
+  workflowSource: z
+    .string()
+    .regex(/^(quote|milestone|retention):[1-9][0-9]*$/)
+    .optional(),
 });
 const envelopeSchema = z.object({
   version: z.literal(1),
@@ -27,7 +32,7 @@ const envelopeSchema = z.object({
 });
 export function draftKey(scope: DraftScope): string {
   const s = scopeSchema.parse(scope);
-  return `solohq.draft.v1:${s.userId}:${s.orgId}:${s.kind}:${s.documentId ?? "new"}`;
+  return `solohq.draft.v1:${s.userId}:${s.orgId}:${s.kind}:${s.documentId ?? "new"}${s.workflowSource ? `:source:${s.workflowSource}` : ""}`;
 }
 export type DraftEntry = Readonly<{
   savedAt: string;

@@ -1,0 +1,364 @@
+import { z } from "zod";
+import { idSchema, type Organization } from "../../api/contracts";
+import {
+  metadataSchema,
+  rowText,
+  rowNumber,
+  type Project,
+  type Client,
+} from "../../api/resource-schemas";
+import type {
+  ContractItemPayload,
+  GenerateContractInvoicePayload,
+} from "../../api/generated";
+import {
+  safeMinor,
+  sumMinor,
+  toMinor,
+  exponentForCurrency,
+  fromMinor,
+} from "../../domain/money";
+import { dateOnly } from "../../domain/dates";
+import { documentDraft, type DocumentDraft } from "../../domain/document";
+import {
+  toDraft,
+  savedMinor,
+  effectiveCurrency,
+  calendarToday,
+  addDays,
+  type DocumentRow,
+} from "../documents/model";
+const minor = z.number().int().safe();
+export const contractSchema = z.object({
+  id: idSchema,
+  org_id: idSchema,
+  project_id: idSchema,
+  client_id: idSchema.nullish(),
+  contract_number: z.string(),
+  title: z.string(),
+  contract_type: z.string().default("CLIENT"),
+  billing_model: z.string().default("PROGRESS_SOV"),
+  currency: z.string(),
+  original_value_minor: minor,
+  revised_value_minor: minor,
+  approved_change_orders_minor: minor.default(0),
+  retention_percent: rowNumber,
+  status: z.string().default("ACTIVE"),
+  start_date: z.string(),
+  end_date: z.string().nullish(),
+  payment_terms: rowText,
+  billing_frequency: z.string().default("MONTHLY"),
+  notes: rowText,
+  meta_json: metadataSchema,
+  billed_minor: minor.optional(),
+  remaining_minor: minor.optional(),
+});
+export type Contract = z.infer<typeof contractSchema>;
+export const itemSchema = z.object({
+  id: idSchema,
+  org_id: idSchema,
+  contract_id: idSchema,
+  item_number: rowText,
+  description: z.string(),
+  item_type: z.string().default("SOV"),
+  unit_of_measure: z.string().default("UNITS"),
+  quantity: rowNumber,
+  unit_rate_minor: minor,
+  total_amount_minor: minor,
+  billed_amount_minor: minor,
+  progress_percent: rowNumber,
+  retention_applicable: z.boolean().default(true),
+  status: z.string().default("PENDING"),
+  sort_order: z.number().int().safe().default(0),
+  available_billable_minor: minor.optional(),
+});
+export type ContractItem = z.infer<typeof itemSchema>;
+export const changeOrderSchema = z.object({
+  id: idSchema,
+  org_id: idSchema,
+  contract_id: idSchema,
+  change_order_number: z.string(),
+  title: z.string(),
+  description: rowText,
+  amount_minor: minor,
+  time_extension_days: z.number().int().safe().default(0),
+  status: z.string(),
+  requested_date: z.string().nullish(),
+  effective_date: z.string().nullish(),
+  approved_date: z.string().nullish(),
+  meta_json: metadataSchema,
+});
+export type ChangeOrder = z.infer<typeof changeOrderSchema>;
+export const unbilledSchema = z.object({
+  contract: contractSchema,
+  unbilled_timesheets: z.array(
+    z.object({
+      id: idSchema,
+      employee_name: rowText,
+      work_date: rowText,
+      description: rowText,
+      notes: rowText,
+      total_hours: rowNumber,
+      billing_rate_minor: minor.optional(),
+      billable_amount_minor: minor,
+      currency: rowText,
+    }),
+  ),
+  unbilled_milestones: z.array(
+    z.object({
+      id: idSchema,
+      title: z.string(),
+      amount_minor: minor,
+      status: z.string(),
+      billing_percentage: rowNumber,
+    }),
+  ),
+  unbilled_sov_items: z.array(itemSchema),
+});
+export type Unbilled = z.infer<typeof unbilledSchema>;
+export function contractTotals(contracts: readonly Contract[]) {
+  const groups = new Map<
+    string,
+    { currency: string; original: number; revised: number; changes: number }
+  >();
+  for (const c of contracts) {
+    const g = groups.get(c.currency) ?? {
+      currency: c.currency,
+      original: 0,
+      revised: 0,
+      changes: 0,
+    };
+    g.original = sumMinor([g.original, c.original_value_minor]);
+    g.revised = sumMinor([g.revised, c.revised_value_minor]);
+    g.changes = sumMinor([g.changes, c.approved_change_orders_minor]);
+    groups.set(c.currency, g);
+  }
+  return [...groups.values()];
+}
+export type ItemForm = {
+  description: string;
+  item_number: string;
+  quantity: string;
+  rate: string;
+  progress: string;
+  unit_of_measure: string;
+};
+export function itemPayload(
+  v: ItemForm,
+  currency: string,
+  current?: ContractItem,
+): ContractItemPayload {
+  const quantity = Number(v.quantity),
+    progress = Number(v.progress),
+    rate = toMinor(Number(v.rate), exponentForCurrency(currency));
+  if (
+    !v.description.trim() ||
+    !Number.isFinite(quantity) ||
+    quantity < 0 ||
+    !Number.isFinite(progress) ||
+    progress < 0 ||
+    progress > 100 ||
+    rate < 0
+  )
+    throw Error(
+      "Enter valid description, quantity, rate and progress (0–100).",
+    );
+  return {
+    item_number: v.item_number.trim(),
+    description: v.description.trim(),
+    quantity,
+    unit_rate_minor: rate,
+    total_amount_minor: safeMinor(Math.round(quantity * rate)),
+    progress_percent: progress,
+    item_type:
+      (current?.item_type as ContractItemPayload["item_type"]) ?? "SOV",
+    unit_of_measure: v.unit_of_measure,
+    retention_applicable: current?.retention_applicable ?? true,
+    sort_order: current?.sort_order ?? 0,
+    status:
+      progress >= 100 ? "COMPLETED" : progress > 0 ? "IN_PROGRESS" : "PENDING",
+  };
+}
+export type ClaimSelection = {
+  timesheets: number[];
+  milestones: number[];
+  items: number[];
+  progress: Record<string, number>;
+  retention: boolean;
+};
+export function claimPayload(
+  id: number,
+  v: ClaimSelection,
+): GenerateContractInvoicePayload {
+  return {
+    contract_id: id,
+    timesheet_ids: v.timesheets,
+    milestone_ids: v.milestones,
+    contract_item_ids: v.items,
+    item_progress_percentages: Object.fromEntries(
+      v.items.map((id) => {
+        const progress = v.progress[id] ?? 0;
+        if (!Number.isFinite(progress) || progress < 0 || progress > 100)
+          throw Error("Progress must be between 0 and 100.");
+        return [String(id), progress];
+      }),
+    ),
+    apply_retention: v.retention,
+  };
+}
+export function changeOrderTransitions(status: string): string[] {
+  return (
+    (
+      {
+        DRAFT: ["SUBMITTED", "APPROVED", "CANCELLED"],
+        SUBMITTED: ["APPROVED", "REJECTED", "CANCELLED"],
+        REJECTED: ["DRAFT", "CANCELLED"],
+        APPROVED: ["CANCELLED"],
+        CANCELLED: [],
+      } as Record<string, string[]>
+    )[status] ?? []
+  );
+}
+export function quoteInvoiceDraft(
+  row: DocumentRow,
+  orgCurrency: string,
+  reference: string,
+  today = calendarToday(),
+): DocumentDraft {
+  const d = structuredClone(toDraft(row, orgCurrency));
+  return {
+    ...d,
+    id: null,
+    kind: "invoice",
+    reference,
+    status: "draft",
+    issueDate: dateOnly(today),
+    dueDate: null,
+    storageKey: null,
+  };
+}
+// Flutter Invoice.toInvoice applies this only on entry to the normal editor.
+// Keep raw dedicated conversion payloads independent of editor defaults.
+export function invoiceEditorDraft(draft: DocumentDraft): DocumentDraft {
+  return {
+    ...structuredClone(draft),
+    dueDate: draft.dueDate ?? dateOnly(addDays(draft.issueDate, 15)),
+  };
+}
+export function milestoneInvoiceDraft(
+  org: Pick<Organization, "id" | "currency">,
+  project: Pick<Project, "id" | "client_id" | "name">,
+  milestone: {
+    id: number;
+    title: string;
+    amount: number;
+    amount_minor?: number | null;
+    billing_percentage: number;
+  },
+  client?: Client,
+  today = calendarToday(),
+): DocumentDraft {
+  const amount = fromMinor(
+    savedMinor(milestone.amount_minor, milestone.amount, org.currency),
+    exponentForCurrency(org.currency),
+  );
+  return documentDraft({
+    orgId: org.id,
+    clientId: project.client_id ?? null,
+    projectId: project.id,
+    kind: "invoice",
+    reference: "",
+    clientName: client?.name ?? "",
+    clientEmail: client?.email ?? "",
+    clientAddress: client?.address ?? "",
+    metaJson: client
+      ? { client_display_name: client.meta_json.display_name ?? client.name }
+      : {},
+    project: project.name,
+    notes: `Billing for milestone: ${milestone.title}`,
+    items: [
+      {
+        description: `${milestone.title} (${milestone.billing_percentage.toFixed(1)}% of total contract value)`,
+        quantity: 1,
+        unitPrice: amount,
+      },
+    ],
+    retentionPercent: 10,
+    retentionAmount: amount * 0.1,
+    retentionReleaseDate: addDays(today, 365),
+    retentionStatus: "held",
+    status: "draft",
+    issueDate: today,
+    currencyCode: org.currency,
+  });
+}
+export function retentionDraft(
+  row: DocumentRow,
+  orgCurrency: string,
+  today = calendarToday(),
+): DocumentDraft {
+  const currency = effectiveCurrency(row, orgCurrency),
+    amount = fromMinor(
+      savedMinor(row.retention_amount_minor, row.retention_amount, currency),
+      exponentForCurrency(currency),
+    );
+  return documentDraft({
+    orgId: row.org_id,
+    clientId: row.client_id ?? null,
+    projectId: row.project_id ?? null,
+    kind: "invoice",
+    reference: `RET-${row.reference}`,
+    clientName: row.recipient,
+    clientEmail: row.client_email,
+    clientAddress: row.client_address,
+    metaJson: structuredClone(row.meta_json),
+    project: row.project,
+    notes: `Claim for release of retention money withheld under Invoice #${row.reference}`,
+    items: [
+      {
+        description: `Release of Retention Money for Invoice #${row.reference}`,
+        quantity: 1,
+        unitPrice: amount,
+      },
+    ],
+    retentionPercent: 0,
+    retentionAmount: 0,
+    status: "draft",
+    issueDate: today,
+    currencyCode: currency,
+  });
+}
+/** Normal editor can save repeatedly; explicit Finish links the latest committed identity. No creation occurs here. */
+export class LinkedInvoiceWorkflow {
+  saved: DocumentRow | null = null;
+  state: "idle" | "pending" | "link-failed" | "complete" = "idle";
+  error: unknown = null;
+  constructor(
+    private link: (row: DocumentRow) => Promise<unknown>,
+    private current: () => boolean,
+  ) {}
+  adopt(row: DocumentRow) {
+    if (this.current() && this.state !== "pending" && this.state !== "complete")
+      this.saved = row;
+  }
+  async finish() {
+    if (
+      !this.saved ||
+      !this.current() ||
+      this.state === "pending" ||
+      this.state === "complete"
+    )
+      return;
+    this.state = "pending";
+    this.error = null;
+    try {
+      await this.link(this.saved);
+      if (this.current()) this.state = "complete";
+    } catch (error) {
+      if (this.current()) {
+        this.error = error;
+        this.state = "link-failed";
+      }
+    }
+  }
+}

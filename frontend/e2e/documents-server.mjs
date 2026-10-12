@@ -13,7 +13,7 @@ const tokens = {
   token_type: "bearer",
   expires_in: 900,
 };
-let role = "owner",
+export let role = "owner",
   next = 10,
   pdfAttempts = 0,
   writes = 0,
@@ -45,7 +45,7 @@ const org = (id) => ({
   logo_url: id === 21 ? "https://assets.fixture/logo.gif" : "",
   meta_json: { default_retention_percent: 5 },
 });
-const records = new Map([
+export const records = new Map([
   [
     8,
     {
@@ -96,7 +96,7 @@ const records = new Map([
 let payments = [];
 const originals = structuredClone(records);
 const denied = () => HttpResponse.json({ detail: "Denied" }, { status: 403 });
-const handlers = [
+export const handlers = [
   http.get(`${origin}/health`, () => HttpResponse.json({ ok: true })),
   http.get(`${origin}/testing/counts`, () =>
     HttpResponse.json({
@@ -114,7 +114,8 @@ const handlers = [
     writes = 0;
     statuses = 0;
     payments = [];
-    role = (await request.json()).email === "member" ? "member" : "owner";
+    const email = (await request.json()).email;
+    role = ["member", "viewer"].includes(email) ? email : "owner";
     return HttpResponse.json({ ...identity(), tokens });
   }),
   http.get(`${base}/auth/me`, () => HttpResponse.json(identity())),
@@ -270,7 +271,7 @@ const handlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 ];
-function save(p, orgId, id) {
+export function save(p, orgId, id) {
   writes++;
   const previous = records.get(id);
   if (previous && p.expected_updated_at !== previous.updated_at)

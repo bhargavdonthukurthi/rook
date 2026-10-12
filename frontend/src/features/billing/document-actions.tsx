@@ -1,0 +1,272 @@
+import { useState, useRef, useEffect } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  Button,
+  Dialog,
+  FormField,
+  Input,
+  InlineAlert,
+  ConfirmDialog,
+} from "../../design-system";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
+import { canManage } from "../../auth/permissions";
+import { billingApi } from "../../api/billing";
+import { documentsApi } from "../../api/documents";
+import { safeMessage } from "../../api/errors";
+import { useInvalidateDocuments } from "../documents/hooks";
+import {
+  documentPayload,
+  effectiveCurrency,
+  type DocumentRow,
+} from "../documents/model";
+import { quoteInvoiceDraft } from "./model";
+export function DocumentBillingActions({ row }: { row: DocumentRow }) {
+  const { modules, role, context, organization } = useWorkspace();
+  const [now] = useState(() => Date.now());
+  if (row.kind === "invoice") {
+    const matured =
+      row.retention_release_date &&
+      new Date(row.retention_release_date).getTime() < now;
+    return role !== "viewer" &&
+      row.retention_percent > 0 &&
+      ["paid", "paid_retention"].includes(row.status) &&
+      row.retention_status === "held" &&
+      matured ? (
+      <Link to={`/org/${context.orgId}/invoices/linked/retention/${row.id}`}>
+        Claim retention release
+      </Link>
+    ) : null;
+  }
+  return (
+    <QuoteActions
+      key={JSON.stringify([context, row.id])}
+      row={row}
+      invoiceEnabled={modules.includes("invoices") && role !== "viewer"}
+      projectEnabled={modules.includes("projects") && role !== "viewer"}
+      orgCurrency={organization.currency}
+    />
+  );
+}
+function QuoteActions({
+  row,
+  invoiceEnabled,
+  projectEnabled,
+  orgCurrency,
+}: {
+  row: DocumentRow;
+  invoiceEnabled: boolean;
+  projectEnabled: boolean;
+  orgCurrency: string;
+}) {
+  const { store } = useAuth();
+  const { context, role } = useWorkspace();
+  const navigate = useNavigate();
+  const invalidate = useInvalidateDocuments();
+  const [open, setOpen] = useState(false),
+    [project, setProject] = useState(false),
+    [reference, setReference] = useState(""),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState(""),
+    [uncertain, setUncertain] = useState(false),
+    [saved, setSaved] = useState<DocumentRow | null>(null);
+  const busy = useRef(false),
+    alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const active = () => alive.current && store.isCurrent(context);
+  const approveSaved = async (invoice: DocumentRow) => {
+    await documentsApi.status(store.api, context, row.id, "approved");
+    await invalidate(context);
+    if (active()) void navigate(`/org/${context.orgId}/invoices/${invoice.id}`);
+  };
+  async function convert() {
+    if (busy.current || uncertain || saved || !canManage(role)) return;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    let created: DocumentRow | null = null;
+    try {
+      const result = await billingApi.convertQuote(
+        store.api,
+        context,
+        row.id,
+        documentPayload(quoteInvoiceDraft(row, orgCurrency, reference)),
+      );
+      if (!active()) return;
+      created = result.invoice;
+      setSaved(created);
+      await invalidate(context);
+      await approveSaved(created);
+    } catch (e) {
+      if (active()) {
+        setError(safeMessage(e));
+        if (!created) setUncertain(true);
+      }
+    } finally {
+      busy.current = false;
+      if (active()) setPending(false);
+    }
+  }
+  return (
+    <>
+      {invoiceEnabled && (
+        <Button
+          onClick={() => {
+            setOpen(true);
+            setError("");
+          }}
+        >
+          Convert to invoice
+        </Button>
+      )}
+      {projectEnabled && (
+        <Button onClick={() => setProject(true)}>
+          Create project from quote
+        </Button>
+      )}
+      {open && (
+        <Dialog
+          open
+          title="Convert quote to invoice"
+          description="Create a new invoice deliberately. Repeated conversions create separate records."
+          onOpenChange={(value) => {
+            if (!value && !pending) setOpen(false);
+          }}
+        >
+          {saved ? (
+            <>
+              <InlineAlert tone="warning">
+                Invoice {saved.reference} is saved (#{saved.id}); the explicit
+                quote status update did not finish. Retry only the status step.
+              </InlineAlert>
+              <Button
+                pending={pending}
+                onClick={() => {
+                  if (busy.current) return;
+                  busy.current = true;
+                  setPending(true);
+                  void approveSaved(saved)
+                    .catch((e) => {
+                      if (active()) setError(safeMessage(e));
+                    })
+                    .finally(() => {
+                      busy.current = false;
+                      if (active()) setPending(false);
+                    });
+                }}
+              >
+                Retry quote status only
+              </Button>
+              <Link to={`/org/${context.orgId}/invoices/${saved.id}`}>
+                Open saved invoice
+              </Link>
+            </>
+          ) : (
+            <>
+              <FormField
+                label="Invoice reference"
+                hint="Leave blank for server numbering."
+              >
+                <Input
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  disabled={pending}
+                />
+              </FormField>
+              <div className="page-actions">
+                <Button
+                  variant="secondary"
+                  disabled={pending}
+                  onClick={() =>
+                    void navigate(
+                      `/org/${context.orgId}/invoices/linked/quote/${row.id}?${new URLSearchParams({ reference })}`,
+                    )
+                  }
+                >
+                  Review &amp; Edit
+                </Button>
+                {canManage(role) && (
+                  <Button
+                    pending={pending}
+                    disabled={uncertain || row.status === "rejected"}
+                    onClick={() => void convert()}
+                  >
+                    Convert Now
+                  </Button>
+                )}
+              </div>
+              {row.status === "rejected" && (
+                <InlineAlert tone="info">
+                  The dedicated Convert Now endpoint rejects rejected quotes.
+                  Review &amp; Edit uses normal document saving and source
+                  status authorization.
+                </InlineAlert>
+              )}
+              {uncertain && (
+                <InlineAlert tone="warning">
+                  The outcome may be uncertain. Refresh the invoice list and
+                  source quote to reconcile records before another deliberate
+                  conversion.
+                </InlineAlert>
+              )}
+            </>
+          )}
+          {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        </Dialog>
+      )}
+      {project && (
+        <ConfirmDialog
+          open
+          title="Create project from quote"
+          description={`Create a new project using the source quote total (${effectiveCurrency(row, orgCurrency)}), stored under the organization's ${orgCurrency} project currency. The backend performs no FX conversion. Repeating this action creates another project.`}
+          confirmLabel="Create project"
+          destructive={false}
+          onOpenChange={(value) => {
+            if (!value && !pending) setProject(false);
+          }}
+          onConfirm={async () => {
+            if (busy.current || uncertain)
+              throw Error(
+                "Reconcile the previous outcome before creating another project.",
+              );
+            busy.current = true;
+            setPending(true);
+            try {
+              const result = await billingApi.quoteProject(
+                store.api,
+                context,
+                row.id,
+              );
+              await invalidate(context);
+              if (active())
+                void navigate(
+                  `/org/${context.orgId}/projects/${result.project.id}`,
+                );
+            } catch (e) {
+              if (active()) {
+                setUncertain(true);
+                setError(safeMessage(e));
+              }
+              throw e;
+            } finally {
+              busy.current = false;
+              if (active()) setPending(false);
+            }
+          }}
+        />
+      )}
+      {!open && error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {!open && uncertain && (
+        <InlineAlert tone="warning">
+          Refresh and reconcile the source project link before another
+          deliberate conversion.
+        </InlineAlert>
+      )}
+    </>
+  );
+}

@@ -48,11 +48,17 @@ export function DocumentEditor({
   current,
   taxes,
   initialClientId,
+  onSaved,
+  finishAction,
+  draftSourceKey,
 }: {
   initial: DocumentDraft;
   current?: DocumentRow;
   taxes: TaxRate[];
   initialClientId?: number;
+  draftSourceKey?: string;
+  onSaved?: (row: DocumentRow, ready: boolean) => void;
+  finishAction?: { label: string; pending: boolean; onFinish: () => void };
 }) {
   const { context, organization, role } = useWorkspace();
   const { store } = useAuth();
@@ -97,10 +103,11 @@ export function DocumentEditor({
           orgId: context.orgId!,
           kind: initial.kind,
           documentId: saved?.id ?? null,
+          workflowSource: draftSourceKey,
         },
         () => store.isCurrent(context),
       ),
-    [context, store, initial.kind, saved?.id],
+    [context, store, initial.kind, saved?.id, draftSourceKey],
   );
   const [recovery, setRecovery] = useState<DraftRecovery>(() =>
     draftStore.load(version),
@@ -211,6 +218,7 @@ export function DocumentEditor({
           );
         setRecovery({ status: "missing" });
         await invalidate(context);
+        if (active()) onSaved?.(row, result.step === "complete");
       }
       if (!active()) return;
       if (result.step === "save") mapDocumentError(result.error, form.setError);
@@ -232,6 +240,7 @@ export function DocumentEditor({
       invalidate,
       context,
       form,
+      onSaved,
     ],
   );
   const save = useCallback(
@@ -340,6 +349,15 @@ export function DocumentEditor({
       }
       saveActions={
         <>
+          {finishAction && (
+            <Button
+              disabled={!saved || dirty || unfinished || pending}
+              pending={finishAction.pending}
+              onClick={finishAction.onFinish}
+            >
+              {finishAction.label}
+            </Button>
+          )}
           <Button
             variant="secondary"
             pending={pending}
@@ -347,7 +365,7 @@ export function DocumentEditor({
           >
             Preview PDF
           </Button>
-          {saved && role !== "viewer" && (
+          {saved && role !== "viewer" && !finishAction && (
             <Button
               variant="secondary"
               disabled={pending}

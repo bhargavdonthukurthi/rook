@@ -28,6 +28,36 @@ export const identity = {
   ],
 };
 export const server = setupServer(
+  http.get(`${base}/organizations/:id/contracts`, () => HttpResponse.json([])),
+  http.get(
+    `${base}/organizations/:id/projects/:projectId/profitability`,
+    ({ params }) =>
+      HttpResponse.json({
+        project_id: Number(params.projectId),
+        currency: "KWD",
+        revenue_minor: 0,
+        cost_minor: 0,
+        profit_minor: 0,
+      }),
+  ),
+  http.get(`${base}/organizations/:id/projects/profitability-summary`, () =>
+    HttpResponse.json({
+      currency: "KWD",
+      total_projects: 0,
+      active_projects: 0,
+      at_risk_projects_count: 0,
+      over_budget_projects_count: 0,
+      portfolio_contract_value_minor: 0,
+      portfolio_revised_contract_value_minor: 0,
+      portfolio_revenue_minor: 0,
+      portfolio_cost_minor: 0,
+      portfolio_profit_minor: 0,
+      portfolio_cash_collected_minor: 0,
+      portfolio_margin_percent: 0,
+      portfolio_burn_rate_percent: 0,
+      projects: [],
+    }),
+  ),
   http.post(`${base}/auth/login`, () =>
     HttpResponse.json({ ...identity, tokens }),
   ),

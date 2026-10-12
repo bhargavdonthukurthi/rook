@@ -1,0 +1,558 @@
+import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
+import { screen, within, waitFor, act } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { base, server } from "../../test/identity-fixtures";
+import { coreSetup, coreMilestone } from "../../test/core-fixtures";
+const contract = {
+  id: 1,
+  org_id: 21,
+  project_id: 5,
+  contract_number: "CNT-01",
+  title: "Primary",
+  currency: "KWD",
+  original_value_minor: 100000,
+  revised_value_minor: 105000,
+  approved_change_orders_minor: 5000,
+  retention_percent: 10,
+  start_date: "2026-10-10",
+  meta_json: { keep: { x: 1 } },
+};
+const item = {
+  id: 2,
+  org_id: 21,
+  contract_id: 1,
+  item_number: "01.01",
+  description: "Foundation",
+  quantity: 1,
+  unit_rate_minor: 10000,
+  total_amount_minor: 10000,
+  billed_amount_minor: 2000,
+  progress_percent: 50,
+};
+const quote = {
+  id: 9,
+  org_id: 21,
+  client_id: 4,
+  project_id: 5,
+  kind: "quote",
+  reference: "Q9",
+  recipient: "Customer",
+  status: "approved",
+  issue_date: "2026-10-10",
+  currency: "KWD",
+  items_json: '[{"description":"Works","quantity":1,"unitPrice":12}]',
+  meta_json: { keep: 1 },
+  updated_at: "v1",
+};
+function handlers() {
+  server.use(
+    http.get(`${base}/organizations/21/contracts`, () =>
+      HttpResponse.json([contract]),
+    ),
+    http.get(`${base}/organizations/21/contracts/1/items`, () =>
+      HttpResponse.json([item]),
+    ),
+    http.get(`${base}/organizations/21/contracts/1/change-orders`, () =>
+      HttpResponse.json([
+        {
+          id: 3,
+          org_id: 21,
+          contract_id: 1,
+          change_order_number: "CO-01",
+          title: "Variation",
+          amount_minor: 5000,
+          status: "DRAFT",
+          meta_json: { keep: 1 },
+        },
+      ]),
+    ),
+    http.get(`${base}/organizations/21/contracts/1/unbilled-work`, () =>
+      HttpResponse.json({
+        contract,
+        unbilled_timesheets: [],
+        unbilled_milestones: [{ ...coreMilestone }],
+        unbilled_sov_items: [{ ...item, available_billable_minor: 3000 }],
+      }),
+    ),
+    http.get(`${base}/organizations/21/projects/5/profitability`, () =>
+      HttpResponse.json({
+        project_id: 5,
+        currency: "KWD",
+        revenue_minor: 10000,
+        cost_minor: 3000,
+        profit_minor: 7000,
+      }),
+    ),
+    http.get(`${base}/organizations/21/documents/9`, () =>
+      HttpResponse.json(quote),
+    ),
+    http.get(`${base}/organizations/21/documents/9/transitions`, () =>
+      HttpResponse.json({
+        kind: "quote",
+        status: "approved",
+        allowed: [],
+        money_locked: false,
+        can_record_payment: false,
+      }),
+    ),
+    http.get(`${base}/organizations/21/tax-rates`, () => HttpResponse.json([])),
+    http.get(`${base}/organizations/21/documents/:id/transitions`, () =>
+      HttpResponse.json({
+        kind: "invoice",
+        status: "draft",
+        allowed: ["approved"],
+        money_locked: false,
+        can_record_payment: false,
+      }),
+    ),
+  );
+}
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => {
+  server.resetHandlers();
+  localStorage.clear();
+});
+afterAll(() => server.close());
+test("contract SOV editor preserves fields and approved status transaction updates totals", async () => {
+  handlers();
+  let body: Record<string, unknown> | undefined;
+  server.use(
+    http.put(
+      `${base}/organizations/21/contracts/1/items/2`,
+      async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...item, ...body });
+      },
+    ),
+  );
+  const { user } = await coreSetup("/org/21/projects/5");
+  await user.click(
+    await screen.findByRole("button", { name: "Edit SOV item" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const progress = within(dialog).getByLabelText("Progress percent");
+  await user.clear(progress);
+  await user.type(progress, "75");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Save SOV item" }),
+  );
+  await waitFor(() =>
+    expect(body).toMatchObject({
+      progress_percent: 75,
+      total_amount_minor: 10000,
+      status: "IN_PROGRESS",
+    }),
+  );
+  expect(screen.getByRole("heading", { name: "Contracts" })).toBeVisible();
+});
+test("contract claim uses preselected sources and server invoice identity", async () => {
+  handlers();
+  let body: unknown;
+  server.use(
+    http.post(
+      `${base}/organizations/21/contracts/1/generate-invoice`,
+      async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({
+          ...quote,
+          id: 20,
+          kind: "invoice",
+          reference: "INV20",
+        });
+      },
+    ),
+  );
+  server.use(
+    http.get(`${base}/organizations/21/documents/20`, () =>
+      HttpResponse.json({
+        ...quote,
+        id: 20,
+        kind: "invoice",
+        reference: "INV20",
+      }),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/projects/5");
+  await user.click(
+    await screen.findByRole("button", { name: "Bill unbilled work" }),
+  );
+  await within(screen.getByRole("dialog")).findByLabelText("Foundation");
+  await user.click(
+    screen.getByRole("button", { name: "Generate progress invoice" }),
+  );
+  await waitFor(() =>
+    expect(body).toMatchObject({
+      contract_id: 1,
+      milestone_ids: [7],
+      contract_item_ids: [2],
+      item_progress_percentages: { 2: 50 },
+      apply_retention: true,
+    }),
+  );
+  await screen.findByRole("heading", { name: "INV20" });
+});
+test("review editor saves once, keeps identity across edits and retries quote link only", async () => {
+  handlers();
+  let creates = 0,
+    updates = 0,
+    links = 0;
+  let invoice: Record<string, unknown> = {};
+  server.use(
+    http.post(`${base}/organizations/21/documents`, async ({ request }) => {
+      creates++;
+      const body = (await request.json()) as Record<string, unknown>;
+      invoice = {
+        ...quote,
+        ...body,
+        items_json: JSON.stringify(body.items ?? []),
+        id: 30,
+        kind: "invoice",
+        reference: "INV30",
+        updated_at: "v2",
+      };
+      return HttpResponse.json(invoice);
+    }),
+    http.put(`${base}/organizations/21/documents/30`, async ({ request }) => {
+      updates++;
+      invoice = {
+        ...invoice,
+        ...((await request.json()) as Record<string, unknown>),
+        updated_at: "v3",
+      };
+      return HttpResponse.json(invoice);
+    }),
+    http.get(`${base}/organizations/21/documents/30`, () =>
+      HttpResponse.json(invoice),
+    ),
+    http.patch(`${base}/organizations/21/documents/9/status`, () => {
+      links++;
+      return links === 1
+        ? HttpResponse.json({ detail: "Denied link" }, { status: 403 })
+        : HttpResponse.json({ ...quote, status: "approved" });
+    }),
+  );
+  const { user } = await coreSetup("/org/21/quotes/9");
+  await user.click(
+    await screen.findByRole("button", { name: "Convert to invoice" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Review & Edit" }));
+  await user.click(await screen.findByRole("button", { name: "Save draft" }));
+  await screen.findByText("Document saved.");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(updates).toBe(1));
+  await user.click(
+    screen.getByRole("button", { name: "Finish & link invoice" }),
+  );
+  await screen.findByText(/Invoice INV30 is saved/);
+  await user.click(screen.getByRole("button", { name: "Retry link only" }));
+  await screen.findByRole("heading", { name: "INV30" });
+  expect(creates).toBe(1);
+  expect(updates).toBe(1);
+  expect(links).toBe(2);
+});
+test("viewer and disabled modules expose no financial mutations", async () => {
+  handlers();
+  await coreSetup("/org/21/projects/5", "viewer", ["projects"]);
+  await screen.findByRole("heading", { name: "Contracts" });
+  expect(screen.queryByRole("button", { name: "Add contract" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Bill unbilled work" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Invoice milestone" }),
+  ).toBeNull();
+});
+
+test("linked source identity clears invoice and draft when switching quote IDs", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/documents/10`, () =>
+      HttpResponse.json({
+        ...quote,
+        id: 10,
+        reference: "Q10",
+        recipient: "Second customer",
+      }),
+    ),
+  );
+  const { user, router } = await coreSetup("/org/21/invoices/linked/quote/9");
+  await screen.findByLabelText(/^Client name/);
+  await user.clear(screen.getByLabelText(/^Client name/));
+  await user.type(screen.getByLabelText(/^Client name/), "Source A unsaved");
+  await waitFor(() =>
+    expect(
+      Object.keys(localStorage).some((k) => k.includes("solohq.draft")),
+    ).toBe(true),
+  );
+  await act(async () => {
+    await router.navigate("/org/21/invoices/linked/quote/10");
+  });
+  await user.click(await screen.findByRole("button", { name: "Leave page" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText(/^Client name/)).toHaveValue(
+      "Second customer",
+    ),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Restore local draft" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Finish & link invoice" }),
+  ).toBeDisabled();
+});
+test("dedicated conversion preserves committed invoice when follow-up status fails and retries only status", async () => {
+  handlers();
+  let creates = 0,
+    links = 0;
+  const invoice = { ...quote, id: 31, kind: "invoice", reference: "INV31" };
+  server.use(
+    http.post(
+      `${base}/organizations/21/quotes/9/convert-to-invoice`,
+      async ({ request }) => {
+        creates++;
+        expect(await request.json()).toMatchObject({
+          kind: "invoice",
+          currency: "KWD",
+          meta_json: { keep: 1 },
+        });
+        return HttpResponse.json({ invoice, quote });
+      },
+    ),
+    http.patch(`${base}/organizations/21/documents/9/status`, () => {
+      links++;
+      return links === 1
+        ? HttpResponse.json({ detail: "Status failed" }, { status: 503 })
+        : HttpResponse.json(quote);
+    }),
+    http.get(`${base}/organizations/21/documents/31`, () =>
+      HttpResponse.json(invoice),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/quotes/9");
+  await user.click(
+    await screen.findByRole("button", { name: "Convert to invoice" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Convert Now" }));
+  await screen.findByText(/Invoice INV31 is saved/);
+  await user.click(
+    screen.getByRole("button", { name: "Retry quote status only" }),
+  );
+  await screen.findByRole("heading", { name: "INV31" });
+  expect(creates).toBe(1);
+  expect(links).toBe(2);
+});
+test("member can review but cannot call manage-only dedicated conversion", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/quotes/9", "member");
+  await user.click(
+    await screen.findByRole("button", { name: "Convert to invoice" }),
+  );
+  expect(screen.getByRole("button", { name: "Review & Edit" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Convert Now" })).toBeNull();
+});
+test("mixed contract profitability does not format inherited mixed minors as organization money", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/contracts`, () =>
+      HttpResponse.json([{ ...contract, currency: "JPY" }]),
+    ),
+  );
+  await coreSetup("/org/21/projects/5");
+  await screen.findByText(
+    /Financial aggregates and derived health metrics are unavailable/,
+  );
+  expect(screen.queryByText("Gross profit:")).toBeNull();
+  expect(screen.getByText(/Original \(JPY\)/)).toBeVisible();
+});
+test("milestone normal editor links latest saved ID without a dedicated create call", async () => {
+  handlers();
+  let saved: Record<string, unknown> = {};
+  let links: unknown;
+  server.use(
+    http.post(`${base}/organizations/21/documents`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      saved = {
+        ...quote,
+        ...body,
+        id: 32,
+        kind: "invoice",
+        reference: "INV32",
+        updated_at: "v2",
+      };
+      expect(body).toMatchObject({ project_id: 5, retention_percent: 10 });
+      return HttpResponse.json(saved);
+    }),
+    http.put(
+      `${base}/organizations/21/projects/5/milestones/7`,
+      async ({ request }) => {
+        links = await request.json();
+        return HttpResponse.json({
+          ...coreMilestone,
+          status: "Invoiced",
+          invoice_id: 32,
+        });
+      },
+    ),
+    http.get(`${base}/organizations/21/documents/32`, () =>
+      HttpResponse.json(saved),
+    ),
+  );
+  const { user } = await coreSetup(
+    "/org/21/invoices/linked/milestone/7?projectId=5",
+  );
+  await user.click(await screen.findByRole("button", { name: "Save draft" }));
+  await screen.findByText("Document saved.");
+  await user.click(
+    screen.getByRole("button", { name: "Finish & link invoice" }),
+  );
+  await screen.findByRole("heading", { name: "INV32" });
+  expect(links).toMatchObject({
+    invoice_id: 32,
+    status: "Invoiced",
+    amount: 24.999,
+    meta_json: { keep: 1 },
+  });
+});
+test("retention normal editor commits claim first then retries only original-document release update", async () => {
+  handlers();
+  const original = {
+    ...quote,
+    id: 8,
+    kind: "invoice",
+    status: "paid_retention",
+    reference: "INV8",
+    retention_percent: 10,
+    retention_amount_minor: 1000,
+    retention_amount: 1,
+    retention_release_date: "2025-10-10",
+  };
+  let creates = 0,
+    updates = 0;
+  let saved: Record<string, unknown> = {};
+  server.use(
+    http.get(`${base}/organizations/21/documents/8`, () =>
+      HttpResponse.json(original),
+    ),
+    http.post(`${base}/organizations/21/documents`, async ({ request }) => {
+      creates++;
+      const body = (await request.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({
+        reference: "RET-INV8",
+        retention_percent: 0,
+        meta_json: { keep: 1 },
+      });
+      saved = {
+        ...original,
+        ...body,
+        id: 33,
+        kind: "invoice",
+        updated_at: "v2",
+      };
+      return HttpResponse.json(saved);
+    }),
+    http.put(`${base}/organizations/21/documents/8`, async ({ request }) => {
+      updates++;
+      expect(await request.json()).toMatchObject({
+        retention_status: "released",
+        expected_updated_at: "v1",
+      });
+      return updates === 1
+        ? HttpResponse.json({ detail: "Original locked" }, { status: 409 })
+        : HttpResponse.json({ ...original, retention_status: "released" });
+    }),
+    http.get(`${base}/organizations/21/documents/33`, () =>
+      HttpResponse.json(saved),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/invoices/linked/retention/8");
+  await user.click(await screen.findByRole("button", { name: "Save draft" }));
+  await screen.findByText("Document saved.");
+  await user.click(
+    screen.getByRole("button", { name: "Finish & link invoice" }),
+  );
+  await screen.findByText(/Invoice RET-INV8 is saved/);
+  await user.click(screen.getByRole("button", { name: "Retry link only" }));
+  await screen.findByRole("heading", { name: "RET-INV8" });
+  expect(creates).toBe(1);
+  expect(updates).toBe(2);
+});
+test("late progress invoice response cannot navigate away from a different record route", async () => {
+  handlers();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  let started = false;
+  server.use(
+    http.post(
+      `${base}/organizations/21/contracts/1/generate-invoice`,
+      async () => {
+        started = true;
+        await gate;
+        return HttpResponse.json({
+          ...quote,
+          id: 34,
+          kind: "invoice",
+          reference: "INV34",
+        });
+      },
+    ),
+  );
+  const { user, router } = await coreSetup("/org/21/projects/5");
+  await user.click(
+    await screen.findByRole("button", { name: "Bill unbilled work" }),
+  );
+  await within(screen.getByRole("dialog")).findByLabelText("Foundation");
+  await user.click(
+    screen.getByRole("button", { name: "Generate progress invoice" }),
+  );
+  await waitFor(() => expect(started).toBe(true));
+  await act(async () => {
+    await router.navigate("/org/21/quotes/9");
+  });
+  await screen.findByRole("heading", { name: "Q9" });
+  await act(async () => {
+    release();
+  });
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/quotes/9"),
+  );
+});
+test("unbilled timesheets preserve backend contract-currency interpretation and source hours", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/contracts/1/unbilled-work`, () =>
+      HttpResponse.json({
+        contract,
+        unbilled_timesheets: [
+          {
+            id: 4,
+            employee_name: "Worker",
+            work_date: "2026-10-10",
+            total_hours: 2,
+            billing_rate_minor: 2000,
+            billable_amount_minor: 4000,
+            notes: "Labor",
+          },
+        ],
+        unbilled_milestones: [],
+        unbilled_sov_items: [],
+      }),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/projects/5");
+  await user.click(
+    await screen.findByRole("button", { name: "Bill unbilled work" }),
+  );
+  await within(screen.getByRole("dialog")).findByText(/2 hours/);
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      /Backend claim interprets these source minors in KWD/,
+    ),
+  ).toBeVisible();
+  expect(
+    within(screen.getByRole("dialog")).queryByText(
+      /reliable combined preview is unavailable/,
+    ),
+  ).not.toBeInTheDocument();
+});
