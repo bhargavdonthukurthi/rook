@@ -20,3 +20,7 @@
 ## 2024-10-08 - N+1 Sequential Async Execution in Summary Functions
 **Learning:** Found N+1 sequential async execution happening inside `portfolio_profitability_summary` where `await project_profitability(db, org_id, int(p["id"]))` was called iteratively in a `for` loop, causing a sequential network roundtrip per project.
 **Action:** Always fetch derived/calculated data across an array concurrently using `asyncio.gather(*(func(args) for x in list))` to execute async I/O concurrently and map results using `zip()`.
+
+## 2024-10-14 - Optimize Bulk Database Operations Using IN Clause
+**Learning:** Found N+1 sequential SQL query patterns happening in `timesheets` bulk operations (submit, approve, reject, lock) where `verify_child` was called sequentially for each ID inside a loop.
+**Action:** When performing bulk updates, fetch all required entities using a single `db.query` with an `IN` clause, load them into an in-memory dictionary grouped by ID, and process the dictionary inside loops to avoid sequential roundtrips.

@@ -3338,10 +3338,23 @@ async def save_timesheet(
 
 
 async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
+
+    # ⚡ Bolt Optimization: Replaced sequential `await verify_child` N+1 queries with a single bulk fetch using an IN clause.
+    # Impact: Reduces database network roundtrips from O(N) to O(1) for batch submissions.
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id, *timesheet_ids])
+
+    if len(rows) != len(set(timesheet_ids)):
+        raise HTTPException(status_code=404, detail="Resource not found")
+
+    timesheets_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id[tid]
         if row["status"] in ("DRAFT", "REJECTED"):
             uow.add(
                 '''UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')),
@@ -3356,10 +3369,23 @@ async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
+
+    # ⚡ Bolt Optimization: Replaced sequential `await verify_child` N+1 queries with a single bulk fetch using an IN clause.
+    # Impact: Reduces database network roundtrips from O(N) to O(1) for batch approvals.
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id, *timesheet_ids])
+
+    if len(rows) != len(set(timesheet_ids)):
+        raise HTTPException(status_code=404, detail="Resource not found")
+
+    timesheets_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id[tid]
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')),
@@ -3376,10 +3402,23 @@ async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int,
 async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int], reason: str) -> int:
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Rejection reason is required")
+    if not timesheet_ids:
+        return 0
+
+    # ⚡ Bolt Optimization: Replaced sequential `await verify_child` N+1 queries with a single bulk fetch using an IN clause.
+    # Impact: Reduces database network roundtrips from O(N) to O(1) for batch rejections.
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id, *timesheet_ids])
+
+    if len(rows) != len(set(timesheet_ids)):
+        raise HTTPException(status_code=404, detail="Resource not found")
+
+    timesheets_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id[tid]
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'REJECTED', rejection_reason = ?,
@@ -3394,10 +3433,23 @@ async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def lock_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
+
+    # ⚡ Bolt Optimization: Replaced sequential `await verify_child` N+1 queries with a single bulk fetch using an IN clause.
+    # Impact: Reduces database network roundtrips from O(N) to O(1) for batch locking.
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id, *timesheet_ids])
+
+    if len(rows) != len(set(timesheet_ids)):
+        raise HTTPException(status_code=404, detail="Resource not found")
+
+    timesheets_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id[tid]
         if row["status"] == "APPROVED":
             uow.add(
                 '''UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
