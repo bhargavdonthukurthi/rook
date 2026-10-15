@@ -1,0 +1,323 @@
+import {
+  test,
+  expect,
+  type Page,
+  type APIRequestContext,
+} from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { mkdir, writeFile } from "node:fs/promises";
+const artifacts =
+  "../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task7";
+async function login(
+  page: Page,
+  request: APIRequestContext,
+  role = "owner",
+  settings: Record<string, unknown> = {},
+) {
+  await request.post("http://127.0.0.1:4184/testing/reset", { data: settings });
+  await page.goto("/login");
+  await page.getByLabel("Email or username").fill(role);
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
+  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
+  await page.goto("/org/21/employees/7");
+  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: "Ada Worker", exact: true }),
+  ).toBeVisible();
+}
+const state = async (request: APIRequestContext) =>
+  (await request.get("http://127.0.0.1:4184/testing/state")).json();
+test("member hidden edit, assignments and quick create keep exact payload and saved receipt", async ({
+  page,
+  request,
+}, info) => {
+  await login(page, request, "member", { failList: true });
+  await page
+    .getByRole("button", { name: "Edit employee", exact: true })
+    .click();
+  await page.getByLabel("Phone", { exact: true }).fill("555");
+  await page
+    .getByRole("button", { name: "Save employee", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const edit = (await state(request)).writes[0].body;
+  expect(edit.phone).toBe("555");
+  for (const field of [
+    "salary",
+    "national_id",
+    "passport_number",
+    "date_of_birth",
+  ])
+    expect(edit).not.toHaveProperty(field);
+  expect(edit.meta_json).toMatchObject({
+    unknown: { keep: 1 },
+    bank_name: "Bank",
+  });
+  await page
+    .getByRole("button", { name: "Employment & history", exact: true })
+    .click();
+  await expect(
+    page.getByRole("table", { name: "Assignment history" }),
+  ).toContainText("Engineer");
+  await page
+    .getByRole("link", { name: "Employees", exact: true })
+    .last()
+    .click();
+  await page.getByRole("button", { name: "Add employee", exact: true }).click();
+  await page.getByLabel(/^Full name/).fill("New worker");
+  await page.getByRole("button", { name: "Add staff", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "New worker", exact: true }),
+  ).toBeVisible();
+  const creates = (await state(request)).writes.filter(
+    (w: { method: string; path: string }) =>
+      w.method === "POST" && w.path.endsWith("/employees"),
+  );
+  expect(creates).toHaveLength(1);
+  expect(creates[0].body).not.toHaveProperty("salary");
+  await mkdir(artifacts, { recursive: true });
+  await page.screenshot({
+    path: `${artifacts}/profile-${info.project.name}.png`,
+    fullPage: true,
+  });
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+test("owner audited reveal, compensation preservation, lifecycle and authenticated files", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(60000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await login(page, request);
+  await page
+    .getByRole("button", { name: "Reveal personal details", exact: true })
+    .click();
+  await expect(page.getByText("BROWSER-SECRET", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(() => JSON.stringify({ ...localStorage })),
+  ).not.toContain("BROWSER-SECRET");
+  await page
+    .getByRole("button", { name: "Hide personal details", exact: true })
+    .click();
+  await expect(page.getByText("BROWSER-SECRET", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Compensation", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Edit revision", exact: true })
+    .click();
+  await page.getByLabel("Revision notes", { exact: true }).fill("Appraisal");
+  await page
+    .getByRole("button", { name: "Save revision", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const payload = (await state(request)).writes[0].body;
+  expect(payload).toMatchObject({
+    rate_minor: 12501,
+    overtime_rate_minor: 999,
+    pay_group_id: 4,
+    effective_from: "2026-01-01",
+    effective_to: "2026-12-31",
+    meta_json: { unknown: 9, lop_divisor: "26" },
+    components: [
+      {
+        name: "Travel",
+        component_type: "BENEFIT",
+        amount_minor: 1234,
+        percentage: 7,
+        frequency: "ONE_TIME",
+        is_taxable: false,
+        meta_json: { keep: 2 },
+      },
+    ],
+  });
+  await page.getByRole("button", { name: "Add revision", exact: true }).click();
+  await page.getByLabel("Effective from", { exact: true }).fill("2026-01-01");
+  await expect(
+    page.getByText(
+      "Saving will replace the existing revision with the same start date.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Terminate", exact: true }).click();
+  await page.getByLabel(/^Leaving date/).fill("2026-10-15");
+  await page
+    .getByLabel("Termination reason", { exact: true })
+    .fill("Contract end");
+  await page
+    .getByRole("button", { name: "Confirm termination", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Restore", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Confirm restore", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Terminate", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Documents & compliance", exact: true })
+    .click();
+  await page.getByLabel("Upload employee file").setInputFiles({
+    name: "proof.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 fixture"),
+  });
+  await expect(page.getByText(/proof.pdf uploaded/)).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Employee documents" }),
+  ).toContainText("proof.pdf");
+  await page
+    .getByRole("button", { name: "Download proof.pdf", exact: true })
+    .last()
+    .click();
+  await expect(page.getByRole("dialog", { name: "File ready" })).toBeVisible();
+  const blobUrl = await page
+    .getByRole("link", { name: "Save proof.pdf", exact: true })
+    .getAttribute("href");
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save proof.pdf", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("proof.pdf");
+  await page.getByRole("button", { name: "Close file", exact: true }).click();
+  expect(
+    await page.evaluate(async (href) => {
+      try {
+        await fetch(href!);
+        return false;
+      } catch {
+        return true;
+      }
+    }, blobUrl),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Add document", exact: true }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Passport metadata");
+  await page.getByLabel("Document number", { exact: true }).fill("AA1234");
+  await page.getByLabel("Expiry date", { exact: true }).fill("2027-10-15");
+  await page
+    .getByRole("button", { name: "Register document", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("table", { name: "Employee documents" }),
+  ).toContainText("•••• 1234");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await mkdir(artifacts, { recursive: true });
+  await page.screenshot({
+    path: `${artifacts}/files-${info.project.name}.png`,
+    fullPage: true,
+  });
+  await writeFile(
+    `${artifacts}/requests-${info.project.name}.json`,
+    JSON.stringify(await state(request), null, 2),
+  );
+  expect(errors).toEqual([]);
+});
+test("viewer controls and absent employee module suppress privileged workflows", async ({
+  page,
+  request,
+}) => {
+  await login(page, request, "viewer");
+  for (const name of [
+    "Edit employee",
+    "Reveal personal details",
+    "Compensation",
+    "Terminate",
+  ])
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+      0,
+    );
+  await page
+    .getByRole("button", { name: "Documents & compliance", exact: true })
+    .click();
+  await expect(page.getByLabel("Upload employee file")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Add document", exact: true }),
+  ).toHaveCount(0);
+  await request.post("http://127.0.0.1:4184/testing/reset", {
+    data: { noModule: true },
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Page unavailable", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Ada Worker", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    (await state(request)).requests.filter((r: { path: string }) =>
+      r.path.includes("/employees"),
+    ),
+  ).toHaveLength(0);
+});
+for (const [zone, instant, expected] of [
+  ["Asia/Kolkata", "2026-10-14T19:00:00Z", "2026-10-15"],
+  ["America/Los_Angeles", "2026-10-15T02:00:00Z", "2026-10-14"],
+] as const) {
+  test.describe(zone, () => {
+    test.use({ timezoneId: zone });
+    test("local calendar defaults match quick/full add, termination, revision and as-of date", async ({
+      page,
+      request,
+    }) => {
+      await page.clock.install({ time: new Date(instant) });
+      await login(page, request);
+      await page
+        .getByRole("button", { name: "Terminate", exact: true })
+        .click();
+      await expect(page.getByLabel(/^Leaving date/)).toHaveValue(expected);
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("button", { name: "Compensation", exact: true })
+        .click();
+      await expect(page.getByLabel("Agreement as of")).toHaveValue(expected);
+      await page
+        .getByRole("button", { name: "Add revision", exact: true })
+        .click();
+      await expect(
+        page.getByLabel("Effective from", { exact: true }),
+      ).toHaveValue(expected);
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click();
+      await page
+        .getByRole("link", { name: "Employees", exact: true })
+        .last()
+        .click();
+      await page
+        .getByRole("button", { name: "Add employee", exact: true })
+        .click();
+      await expect(
+        page.getByLabel("Joining date", { exact: true }),
+      ).toHaveValue(expected);
+      await page
+        .getByRole("button", { name: "Open detailed form", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Employment", exact: true })
+        .click();
+      await expect(
+        page.getByLabel("Joining date", { exact: true }),
+      ).toHaveValue(expected);
+    });
+  });
+}

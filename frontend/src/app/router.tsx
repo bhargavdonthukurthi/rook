@@ -269,6 +269,28 @@ export function createAppRoutes(): RouteObject[] {
                     },
                   ],
                 },
+                {
+                  path: "employees",
+                  element: <ModuleBoundary module="employees" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/employees/employees-page")
+                        ).default,
+                      }),
+                    },
+                    {
+                      path: ":employeeId",
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/employees/employee-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
                 { path: "*", element: <PendingFeature /> },
               ],
             },

@@ -24,3 +24,16 @@ export const dateOnlySchema = z
     }
   }, "Enter a valid YYYY-MM-DD date")
   .transform((value) => dateOnly(value));
+
+/** UI defaults use the caller's local calendar; persisted date-only values are never converted. */
+export function localCalendarDate(clock: Date, timeZone?: string): DateOnly {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(clock);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)!.value;
+  return dateOnly(`${part("year")}-${part("month")}-${part("day")}`);
+}
