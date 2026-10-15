@@ -1,0 +1,69 @@
+
+Running 6 tests using 1 worker
+
+  ✓  1 [workforce-desktop] › e2e/workforce.spec.ts:30:1 › member hidden edit, assignments and quick create keep exact payload and saved receipt (4.3s)
+  ✓  2 [workforce-desktop] › e2e/workforce.spec.ts:90:1 › owner audited reveal, compensation preservation, lifecycle and authenticated files (5.7s)
+  ✘  3 [workforce-desktop] › e2e/workforce.spec.ts:221:1 › viewer controls and absent employee module suppress privileged workflows (6.2s)
+  ✓  4 [workforce-mobile-dark] › e2e/workforce.spec.ts:30:1 › member hidden edit, assignments and quick create keep exact payload and saved receipt (4.2s)
+  ✓  5 [workforce-mobile-dark] › e2e/workforce.spec.ts:90:1 › owner audited reveal, compensation preservation, lifecycle and authenticated files (5.3s)
+  ✘  6 [workforce-mobile-dark] › e2e/workforce.spec.ts:221:1 › viewer controls and absent employee module suppress privileged workflows (6.3s)
+
+
+  1) [workforce-desktop] › e2e/workforce.spec.ts:221:1 › viewer controls and absent employee module suppress privileged workflows 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('button', { name: 'Edit employee', exact: true })
+    Expected: 0
+    Received: 1
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" getByRole('button', { name: 'Edit employee', exact: true }) with timeout 5000ms
+      - waiting for getByRole('button', { name: 'Edit employee', exact: true })
+        14 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      230 |     "Terminate",
+      231 |   ])
+    > 232 |     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+          |                                                                   ^
+      233 |       0,
+      234 |     );
+      235 |   await page
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:232:67
+
+    Error Context: ../scratch/artifacts/task7/browser-output/workforce-viewer-controls--56f2a-ppress-privileged-workflows-workforce-desktop/error-context.md
+
+  2) [workforce-mobile-dark] › e2e/workforce.spec.ts:221:1 › viewer controls and absent employee module suppress privileged workflows 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('button', { name: 'Edit employee', exact: true })
+    Expected: 0
+    Received: 1
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" getByRole('button', { name: 'Edit employee', exact: true }) with timeout 5000ms
+      - waiting for getByRole('button', { name: 'Edit employee', exact: true })
+        14 × locator resolved to 1 element
+           - unexpected value "1"
+
+
+      230 |     "Terminate",
+      231 |   ])
+    > 232 |     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+          |                                                                   ^
+      233 |       0,
+      234 |     );
+      235 |   await page
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:232:67
+
+    Error Context: ../scratch/artifacts/task7/browser-output/workforce-viewer-controls--56f2a-ppress-privileged-workflows-workforce-mobile-dark/error-context.md
+
+  2 failed
+    [workforce-desktop] › e2e/workforce.spec.ts:221:1 › viewer controls and absent employee module suppress privileged workflows 
+    [workforce-mobile-dark] › e2e/workforce.spec.ts:221:1 › viewer controls and absent employee module suppress privileged workflows 
+  4 passed (38.8s)

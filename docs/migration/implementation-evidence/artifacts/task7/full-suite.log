@@ -1,0 +1,141 @@
+$ vitest run
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/app/identity-flows.test.tsx (11 tests | 1 failed) 31143ms
+   × self demotion refreshes authoritative role and removes management controls when another owner remains 2857ms
+ ❯ src/features/employees/workforce.test.tsx (18 tests | 1 failed) 53498ms
+   × upload retains a saved receipt when document reconciliation fails and offers refresh without reupload 9980ms
+ ❯ src/features/billing/billing.test.tsx (22 tests | 3 failed) 66930ms
+   × contract SOV editor preserves fields and approved status transaction updates totals 6408ms
+   × contract claim uses preselected sources and server invoice identity 10446ms
+   × review editor saves once, keeps identity across edits and retries quote link only 14464ms
+ ❯ src/features/documents/documents.test.tsx (18 tests | 1 failed) 71086ms
+   × invoice detail payments round to currency minor units; refresh server balance and removal without optimistic updates 13289ms
+ ❯ src/features/projects/projects.test.tsx (4 tests | 1 failed) 15388ms
+   × project edit preserves metadata, dates and client relationship; milestone status retains server amount and expense edit uses real DTO 10263ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/app/identity-flows.test.tsx > self demotion refreshes authoritative role and removes management controls when another owner remains
+TestingLibraryElementError: Unable to find role="row" and name `/A User/`
+
+Ignored nodes: comments, script, style
+...
+
+Ignored nodes: comments, script, style
+...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/app/identity-flows.test.tsx:422:28
+    420|     ),
+    421|   );
+    422|   const row = await screen.findByRole("row", { name: /A User/ });
+       |                            ^
+    423|   await user.click(within(row).getByRole("button", { name: "Change rol…
+    424|   await user.selectOptions(
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/7]⎯
+
+ FAIL  src/features/billing/billing.test.tsx > contract SOV editor preserves fields and approved status transaction updates totals
+TestingLibraryElementError: Unable to find role="button" and name "Edit SOV item"
+
+Ignored nodes: comments, script, style
+...
+
+Ignored nodes: comments, script, style
+...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/features/billing/billing.test.tsx:130:18
+    128|   const { user } = await coreSetup("/org/21/projects/5");
+    129|   await user.click(
+    130|     await screen.findByRole("button", { name: "Edit SOV item" }),
+       |                  ^
+    131|   );
+    132|   const dialog = screen.getByRole("dialog");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/7]⎯
+
+ FAIL  src/features/billing/billing.test.tsx > contract claim uses preselected sources and server invoice identity
+Error: Test timed out in 10000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/billing/billing.test.tsx:148:1
+    146|   expect(screen.getByRole("heading", { name: "Contracts" })).toBeVisib…
+    147| });
+    148| test("contract claim uses preselected sources and server invoice ident…
+       | ^
+    149|   handlers();
+    150|   let body: unknown;
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/7]⎯
+
+ FAIL  src/features/billing/billing.test.tsx > review editor saves once, keeps identity across edits and retries quote link only
+Error: Test timed out in 10000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/billing/billing.test.tsx:194:1
+    192|   await screen.findByRole("heading", { name: "INV20" });
+    193| });
+    194| test("review editor saves once, keeps identity across edits and retrie…
+       | ^
+    195|   handlers();
+    196|   let creates = 0,
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/7]⎯
+
+ FAIL  src/features/documents/documents.test.tsx > invoice detail payments round to currency minor units; refresh server balance and removal without optimistic updates
+Error: Test timed out in 10000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/documents/documents.test.tsx:175:1
+    173|   expect(reads).toBe(0);
+    174| });
+    175| test("invoice detail payments round to currency minor units; refresh s…
+       | ^
+    176|   let invoice = { ...doc, status: "approved" },
+    177|     payments: object[] = [],
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/7]⎯
+
+ FAIL  src/features/employees/workforce.test.tsx > upload retains a saved receipt when document reconciliation fails and offers refresh without reupload
+TestingLibraryElementError: Unable to find role="button" and name "Documents & compliance"
+
+Ignored nodes: comments, script, style
+...
+
+Ignored nodes: comments, script, style
+...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/features/employees/workforce.test.tsx:317:18
+    315|   ]);
+    316|   await user.click(
+    317|     await screen.findByRole("button", { name: "Documents & compliance"…
+       |                  ^
+    318|   );
+    319|   await user.upload(
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/7]⎯
+
+ FAIL  src/features/projects/projects.test.tsx > project edit preserves metadata, dates and client relationship; milestone status retains server amount and expense edit uses real DTO
+Error: Test timed out in 10000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/projects/projects.test.tsx:14:1
+     12| afterEach(() => server.resetHandlers());
+     13| afterAll(() => server.close());
+     14| test("project edit preserves metadata, dates and client relationship; …
+       | ^
+     15|   let project = coreProject,
+     16|     milestones = [coreMilestone],
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/7]⎯
+
+
+ Test Files  5 failed | 37 passed (42)
+      Tests  7 failed | 419 passed (426)
+   Start at  12:39:13
+   Duration  152.33s (tests 57%, import 23%, environment 13%, setup 4%, transform 4%)
+
+    Isolate  42 workers spawned · ~2.22s startup each (spawn + environment, per file)
+             at least ~21.05s faster with isolate: false — reuses workers across files instead of one per file
+
+[ELIFECYCLE] Test failed. See above for more details.

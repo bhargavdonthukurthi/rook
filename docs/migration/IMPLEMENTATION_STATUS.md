@@ -12,7 +12,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 4: settings/clients/project core (local implementation and independent review approved; financial integrations/live checks pending)
 - [x] Task 5: documents/payment workflows (local implementation and independent review approved; linked/live checks pending)
 - [x] Task 6: contract and linked financial workflows (independent local review approved at 9f08fd94; live checks pending)
-- [ ] Task 7: workforce/compensation/PII/files
+- [x] Task 7: workforce/compensation/PII/files (independent local review approved at f6e1d457; live gates pending)
 - [ ] Task 8: weekly timesheets/employee finance
 - [ ] Task 9: payroll/letters/stamper
 - [ ] Task 10: dashboard/browser checks/benchmarks/rollout gates
@@ -62,3 +62,11 @@ Task 6 build attribution: configured Task5 entry692.80kB/gzip215.00 versus confi
 Task 6 implementation `9d298608` and reviewed fix `9f08fd94` cover contracts/SOV/change orders, unbilled claims, job/portfolio profitability and quote/project/milestone/retention workflows. Independent review closed saved-identity loss during source refetch and missing fresh-route eligibility predicates. Saved partial-recovery receipts remain available, completed receipts survive slow navigation, and direct ineligible sources cannot initialize new drafts. Final covering tests54/54, configured build/lint and native desktop/mobile2/2 passed; prior six-case built matrix and full380 are historical pre-fix evidence. Linked actions pass the390px viewport assertion. Exact reports,25logs/context and12representative artifacts are durable in implementation-evidence/artifacts/task6.
 
 Backend calculations/roles/contracts are retained; inherited mixed-currency profitability and quote-to-project interpretation are explicit limitations. Live financial/version/concurrency/transport reconciliation, storage/provider/tenant security and matched performance acceptance remain pending. No cutover or Flutter retirement is recommended.
+
+## Workforce review milestone
+
+Task 7 implementation `214a7acc` covers the employee directory, essential and full forms, profile/reporting lines, lifecycle, compensation revisions and components, assignment history, authenticated attachments and compliance documents. Local-calendar defaults match Flutter with positive/negative timezone tests. The final pre-review full suite passed 430/430 with one worker and unchanged timeouts, after an earlier concurrent run failed seven cases; both runs remain documented. The built workforce matrix passed 6/6 and the final date amendment passed 4/4.
+
+Independent review found repeated reveal/hide dirty-state loss and late deletion navigation. Fix `f6e1d457` closes both; scoped re-review approved spec compliance and quality. Final covering tests passed 35/35, strict build/lint passed, and four targeted built desktop/mobile cases passed. The full 430-test result is pre-fix evidence. Reports and all 85 exact artifact files, including failed runs and inherited logs, are durable under implementation-evidence/artifacts/task7.
+
+Local tests prove hidden-field omission and source payload compatibility. Deployed encryption-dependent preservation, legacy explicit salary synchronization across currencies, employee-document relationship authorization, compensation revision atomicity and real credentials/OCI/provider permissions remain acceptance gates. No backend changes, live writes or production-readiness claim. Timesheets/employee finance and payroll/letters remain Tasks 8/9.

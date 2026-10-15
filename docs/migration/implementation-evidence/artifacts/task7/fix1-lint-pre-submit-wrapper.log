@@ -1,0 +1,23 @@
+$ eslint . --max-warnings 0
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/employees/lifecycle-dialog.tsx
+  141:37  error  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/employees/lifecycle-dialog.tsx:141:37
+  139 |         title="Termination details"
+  140 |         unsaved={form.formState.isDirty}
+> 141 |         onSubmit={form.handleSubmit(async () => {
+      |                                     ^^^^^^^^^^^^^
+> 142 |           await run();
+      | ^^^^^^^^^^^^^^^^^^^^^^
+> 143 |         })}
+      | ^^^^^^^^^^ Passing a ref to a function may read its value during render
+  144 |         saveActions={
+  145 |           <Button type="submit" pending={action.pending}>
+  146 |             Confirm termination  react-hooks/refs
+
+✖ 1 problem (1 error, 0 warnings)
+
+[ELIFECYCLE] Command failed with exit code 1.

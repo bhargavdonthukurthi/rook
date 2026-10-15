@@ -1,0 +1,296 @@
+{
+  "writes": [
+    {
+      "method": "PUT",
+      "path": "/api/v1/organizations/21/employees/7/compensations/31",
+      "body": {
+        "pay_type": "monthly_with_lop",
+        "rate_minor": 12501,
+        "currency": "KWD",
+        "overtime_rate_minor": 999,
+        "overtime_multiplier": 2,
+        "standard_hours_per_day": 7,
+        "standard_hours_per_week": 35,
+        "pay_group_id": 4,
+        "status": "ACTIVE",
+        "effective_from": "2026-01-01",
+        "effective_to": "2026-12-31",
+        "notes": "Appraisal",
+        "meta_json": {
+          "unknown": 9,
+          "lop_divisor": "26"
+        },
+        "components": [
+          {
+            "name": "Travel",
+            "component_type": "BENEFIT",
+            "amount_minor": 1234,
+            "percentage": 7,
+            "frequency": "ONE_TIME",
+            "is_taxable": false,
+            "meta_json": {
+              "keep": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/terminate",
+      "body": {
+        "leaving_date": "2026-10-15",
+        "termination_reason": "Contract end",
+        "notes": "",
+        "reassign_reports_to_manager_id": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/restore",
+      "body": {}
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/documents",
+      "body": {
+        "document_type": "PASSPORT",
+        "title": "Passport metadata",
+        "document_number": "AA1234",
+        "issue_date": null,
+        "expiry_date": "2027-10-15",
+        "status": "VERIFIED",
+        "notes": "",
+        "attachment_id": null,
+        "file_url": "",
+        "meta_json": {}
+      }
+    }
+  ],
+  "uploads": 1,
+  "documents": [
+    {
+      "id": 52,
+      "employee_id": 7,
+      "document_type": "ATTACHMENT",
+      "title": "proof.pdf",
+      "attachment_id": 42,
+      "status": "VERIFIED",
+      "temporal_status": "VALID",
+      "meta_json": {}
+    },
+    {
+      "document_type": "PASSPORT",
+      "title": "Passport metadata",
+      "issue_date": null,
+      "expiry_date": "2027-10-15",
+      "status": "VERIFIED",
+      "notes": "",
+      "attachment_id": null,
+      "file_url": "",
+      "meta_json": {},
+      "id": 51,
+      "employee_id": 7,
+      "document_number_masked": "•••• 1234",
+      "temporal_status": "VALID"
+    }
+  ],
+  "attachments": [
+    {
+      "id": 42,
+      "owner_type": "employee",
+      "owner_id": 7,
+      "filename": "proof.pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 16,
+      "created_at": "2026-10-15"
+    }
+  ],
+  "comps": [
+    {
+      "id": 31,
+      "employee_id": 7,
+      "pay_type": "monthly_with_lop",
+      "rate_minor": 12501,
+      "currency": "KWD",
+      "overtime_rate_minor": 999,
+      "overtime_multiplier": 2,
+      "standard_hours_per_day": 7,
+      "standard_hours_per_week": 35,
+      "pay_group_id": 4,
+      "status": "ACTIVE",
+      "effective_from": "2026-01-01",
+      "effective_to": "2026-12-31",
+      "notes": "Appraisal",
+      "meta_json": {
+        "unknown": 9,
+        "lop_divisor": "26"
+      },
+      "components": [
+        {
+          "name": "Travel",
+          "component_type": "BENEFIT",
+          "amount_minor": 1234,
+          "percentage": 7,
+          "frequency": "ONE_TIME",
+          "is_taxable": false,
+          "meta_json": {
+            "keep": 2
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/modules",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/modules",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/pii",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/compensations",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/pay-groups",
+      "role": "owner"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/organizations/21/employees/7/compensations/31",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/compensations",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/pay-groups",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees",
+      "role": "owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/terminate",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/compensations",
+      "role": "owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/restore",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/compensations",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/documents",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/attachments",
+      "role": "owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/attachments",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/documents",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/attachments",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/attachments/42/content",
+      "role": "owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/21/employees/7/documents",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/documents",
+      "role": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/21/employees/7/attachments",
+      "role": "owner"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+$ vitest run src/features/employees --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employees/workforce.test.tsx (21 tests | 1 failed) 10837ms
+   × late committed delete of A invalidates captured resources without navigating away from B 342ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employees/workforce.test.tsx > late committed delete of A invalidates captured resources without navigating away from B
+AssertionError: expected '/org/21/employees' to be '/org/21/employees/8' // Object.is equality
+
+Expected: "/org/21/employees/8"
+Received: "/org/21/employees"
+
+ ❯ src/features/employees/workforce.test.tsx:733:1141
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  1 failed | 34 passed (35)
+   Start at  13:10:45
+   Duration  15.60s (tests 75%, environment 12%, import 6%, setup 4%, transform 3%)
+
+    Isolate  3 workers spawned · ~775ms startup each (spawn + environment, per file)
+             at least ~1.55s faster with isolate: false — reuses workers across files instead of one per file
+
+[ELIFECYCLE] Test failed. See above for more details.
