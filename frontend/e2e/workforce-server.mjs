@@ -58,7 +58,11 @@ let employees,
   writes,
   uploads,
   settings,
-  requests;
+  requests,
+  reveals,
+  releaseDelete,
+  deletePending,
+  deleteCompleted;
 function reset(options = {}) {
   employees = [
     structuredClone(baseEmployee),
@@ -69,6 +73,12 @@ function reset(options = {}) {
       first_name: "Bea",
     },
   ];
+  if (options.aReportsToB)
+    Object.assign(employees[0], { manager_id: 8, manager_name: "Bea Worker" });
+  reveals = 0;
+  releaseDelete = undefined;
+  deletePending = false;
+  deleteCompleted = false;
   comps = [structuredClone(revision)];
   documents = [];
   attachments = [];
@@ -122,8 +132,21 @@ createServer(async (req, res) => {
     reset(data);
     result = { ok: true };
   } else if (p === "/testing/state")
-    result = { writes, uploads, documents, attachments, comps, requests };
-  else if (p.endsWith("/auth/login")) {
+    result = {
+      writes,
+      uploads,
+      documents,
+      attachments,
+      comps,
+      requests,
+      reveals,
+      deletePending,
+      deleteCompleted,
+    };
+  else if (p === "/testing/release-delete") {
+    releaseDelete?.();
+    result = { ok: true };
+  } else if (p.endsWith("/auth/login")) {
     const role = data.email ?? "owner";
     result = { ...identity(role), tokens: tokens(role) };
   } else if (p.endsWith("/auth/me"))
@@ -179,7 +202,8 @@ createServer(async (req, res) => {
       if (!["owner", "admin"].includes(role)) {
         status = 403;
         result = { detail: "Forbidden" };
-      } else
+      } else {
+        reveals++;
         result = {
           ...employees.find((e) => e.id === Number(p.split("/").at(-2))),
           pii_masked: false,
@@ -187,7 +211,16 @@ createServer(async (req, res) => {
           passport_number: "PASSPORT-SECRET",
           date_of_birth: "1980-01-01",
           salary: 12345,
+          ...(settings.repeatPii
+            ? {
+                salary: reveals === 1 ? 12.501 : 44.123,
+                national_id: `FRESH-ID-${reveals}`,
+                passport_number: `FRESH-PASSPORT-${reveals}`,
+                date_of_birth: reveals === 1 ? "1980-01-01" : "1981-02-03",
+              }
+            : {}),
         };
+      }
     } else if (p.endsWith("/assignments"))
       result = [
         {
@@ -312,8 +345,26 @@ createServer(async (req, res) => {
       if (req.method === "PUT") {
         writes.push({ method: req.method, path: p, body: data });
         Object.assign(row, data);
+        if (row.pii_masked)
+          Object.assign(row, {
+            salary: null,
+            national_id: "••1234",
+            passport_number: "••4321",
+            date_of_birth: null,
+          });
       }
-      if (req.method === "DELETE") {
+      if (req.method === "DELETE" && settings.delayDelete) {
+        deletePending = true;
+        await new Promise((resolve) => {
+          releaseDelete = resolve;
+        });
+        employees = employees.filter((e) => e.id !== id);
+        writes.push({ method: req.method, path: p });
+        deletePending = false;
+        deleteCompleted = true;
+        releaseDelete = undefined;
+        status = 204;
+      } else if (req.method === "DELETE") {
         status = 409;
         result = {
           detail: "Cannot delete employee with history; terminate or archive.",

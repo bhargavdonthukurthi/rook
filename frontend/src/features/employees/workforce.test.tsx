@@ -728,3 +728,177 @@ test("in-dialog audited reveal includes untouched revealed salary only in the ex
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   expect(JSON.stringify(storage)).not.toContain("REVEALED-ID");
 });
+test("repeat reveal discards sensitive edits and uses the fresh snapshot while keeping unrelated edits", async () => {
+  handlers();
+  let reveals = 0;
+  let payload: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/pii`, () =>
+      HttpResponse.json({
+        ...row,
+        pii_masked: false,
+        salary: ++reveals === 1 ? 12.501 : 44.123,
+        national_id: `FRESH-ID-${reveals}`,
+        passport_number: `FRESH-PASSPORT-${reveals}`,
+        date_of_birth: reveals === 1 ? "1980-01-01" : "1981-02-03",
+      }),
+    ),
+    http.put(`${base}/organizations/21/employees/7`, async ({ request }) => {
+      payload = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json(row);
+    }),
+  );
+  const { user, queryClient, storage } = await coreSetup(
+    "/org/21/employees/7",
+    "owner",
+    ["employees"],
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Edit employee" }),
+  );
+  await user.type(screen.getByLabelText("Phone"), "777");
+  await user.click(
+    screen.getByRole("button", { name: "Reveal personal details" }),
+  );
+  await screen.findByLabelText("Revealed salary");
+  for (const [label, value] of [
+    ["Revealed salary", "999"],
+    ["Revealed National ID", "DISCARDED-ID"],
+    ["Revealed Passport number", "DISCARDED-PASSPORT"],
+    ["Revealed Date of birth", "2027-01-01"],
+  ]) {
+    await user.clear(screen.getByLabelText(label!));
+    await user.type(screen.getByLabelText(label!), value!);
+  }
+  await user.click(screen.getByRole("button", { name: "Save employee" }));
+  await screen.findByText("Birth date cannot be after joining date.");
+  expect(payload).toBeUndefined();
+  await user.click(
+    screen.getByRole("button", { name: "Hide personal details" }),
+  );
+  expect(
+    screen.queryByText("Birth date cannot be after joining date."),
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Phone")).toHaveValue("777");
+  await user.click(
+    screen.getByRole("button", { name: "Reveal personal details" }),
+  );
+  await screen.findByText("FRESH-ID-2");
+  expect(
+    screen.queryByText("Birth date cannot be after joining date."),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save employee" }));
+  await waitFor(() =>
+    expect(payload).toMatchObject({
+      phone: "777",
+      salary: 44.123,
+      national_id: "FRESH-ID-2",
+      passport_number: "FRESH-PASSPORT-2",
+      date_of_birth: "1981-02-03",
+    }),
+  );
+  expect(reveals).toBe(2);
+  expect(
+    JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.state.data),
+    ),
+  ).not.toContain("FRESH-ID");
+  expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+  expect(JSON.stringify(storage)).not.toContain("FRESH-ID");
+});
+test("hide after sensitive edits saves exact hidden omission while keeping unrelated edits", async () => {
+  handlers();
+  let payload: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/pii`, () =>
+      HttpResponse.json({
+        ...row,
+        pii_masked: false,
+        salary: 12.501,
+        national_id: "REVEALED-ID",
+        passport_number: "REVEALED-PASSPORT",
+        date_of_birth: "1980-01-01",
+      }),
+    ),
+    http.put(`${base}/organizations/21/employees/7`, async ({ request }) => {
+      payload = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json(row);
+    }),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await user.click(
+    await screen.findByRole("button", { name: "Edit employee" }),
+  );
+  await user.type(screen.getByLabelText("Phone"), "888");
+  await user.click(
+    screen.getByRole("button", { name: "Reveal personal details" }),
+  );
+  await screen.findByLabelText("Revealed salary");
+  for (const [label, value] of [
+    ["Revealed salary", "999"],
+    ["Revealed National ID", "DISCARDED-ID"],
+    ["Revealed Passport number", "DISCARDED-PASSPORT"],
+    ["Revealed Date of birth", "1979-01-01"],
+  ]) {
+    await user.clear(screen.getByLabelText(label!));
+    await user.type(screen.getByLabelText(label!), value!);
+  }
+  await user.click(
+    screen.getByRole("button", { name: "Hide personal details" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save employee" }));
+  await waitFor(() => expect(payload?.phone).toBe("888"));
+  for (const key of [
+    "salary",
+    "national_id",
+    "passport_number",
+    "date_of_birth",
+  ])
+    expect(payload).not.toHaveProperty(key);
+});
+test("late committed delete of A invalidates captured resources without navigating away from B", async () => {
+  handlers();
+  let release: (() => void) | undefined;
+  server.use(
+    http.delete(`${base}/organizations/21/employees/7`, async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user, router, queryClient } = await coreSetup(
+    "/org/21/employees/7",
+    "owner",
+    ["employees"],
+  );
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+  await waitFor(() => expect(release).toBeDefined());
+  await act(() => router.navigate("/org/21/employees/8"));
+  await screen.findByRole("heading", { name: "Bea Worker" });
+  let invalidatedB = false;
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "invalidate" &&
+      event.query.queryKey[4] === "employee" &&
+      event.query.queryKey[5] === 8
+    )
+      invalidatedB = true;
+  });
+  await act(async () => release?.());
+  await waitFor(() => expect(invalidatedB).toBe(true));
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  unsubscribe();
+  expect(router.state.location.pathname).toBe("/org/21/employees/8");
+  expect(screen.getByRole("heading", { name: "Bea Worker" })).toBeVisible();
+  expect(
+    screen.queryByRole("alertdialog", { name: "Delete employee" }),
+  ).not.toBeInTheDocument();
+});

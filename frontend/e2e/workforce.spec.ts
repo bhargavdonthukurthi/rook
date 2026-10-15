@@ -321,3 +321,129 @@ for (const [zone, instant, expected] of [
     });
   });
 }
+test("fix round 1 repeated PII reveal resets fresh fields and hide-save omits them", async ({
+  page,
+  request,
+}) => {
+  await login(page, request, "owner", { repeatPii: true });
+  await page
+    .getByRole("button", { name: "Edit employee", exact: true })
+    .click();
+  await page.getByLabel("Phone", { exact: true }).fill("555");
+  await page
+    .getByRole("button", { name: "Reveal personal details", exact: true })
+    .click();
+  await expect(page.getByLabel("Revealed salary", { exact: true })).toHaveValue(
+    "12.501",
+  );
+  for (const [label, value] of [
+    ["Revealed salary", "999"],
+    ["Revealed National ID", "DISCARDED-ID"],
+    ["Revealed Passport number", "DISCARDED-PASSPORT"],
+    ["Revealed Date of birth", "1979-01-01"],
+  ])
+    await page.getByLabel(label!, { exact: true }).fill(value!);
+  await page
+    .getByRole("button", { name: "Hide personal details", exact: true })
+    .click();
+  await expect(page.getByLabel("Phone", { exact: true })).toHaveValue("555");
+  await page
+    .getByRole("button", { name: "Reveal personal details", exact: true })
+    .click();
+  for (const [label, value] of [
+    ["Revealed salary", "44.123"],
+    ["Revealed National ID", "FRESH-ID-2"],
+    ["Revealed Passport number", "FRESH-PASSPORT-2"],
+    ["Revealed Date of birth", "1981-02-03"],
+  ])
+    await expect(page.getByLabel(label!, { exact: true })).toHaveValue(value!);
+  await page
+    .getByRole("button", { name: "Save employee", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await state(request)).writes[0].body).toMatchObject({
+    phone: "555",
+    salary: 44.123,
+    national_id: "FRESH-ID-2",
+    passport_number: "FRESH-PASSPORT-2",
+    date_of_birth: "1981-02-03",
+  });
+  await page
+    .getByRole("button", { name: "Edit employee", exact: true })
+    .click();
+  await page.getByLabel("Phone", { exact: true }).fill("777");
+  await page
+    .getByRole("button", { name: "Reveal personal details", exact: true })
+    .click();
+  await expect(page.getByLabel("Revealed salary", { exact: true })).toHaveValue(
+    "44.123",
+  );
+  for (const [label, value] of [
+    ["Revealed salary", "999"],
+    ["Revealed National ID", "DISCARDED-ID"],
+    ["Revealed Passport number", "DISCARDED-PASSPORT"],
+    ["Revealed Date of birth", "1979-01-01"],
+  ])
+    await page.getByLabel(label!, { exact: true }).fill(value!);
+  await page
+    .getByRole("button", { name: "Hide personal details", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Save employee", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const hidden = (await state(request)).writes[1].body;
+  expect(hidden.phone).toBe("777");
+  for (const key of [
+    "salary",
+    "national_id",
+    "passport_number",
+    "date_of_birth",
+  ])
+    expect(hidden).not.toHaveProperty(key);
+  expect(
+    await page.evaluate(() => JSON.stringify({ ...localStorage })),
+  ).not.toContain("FRESH-ID");
+});
+test("fix round 1 late committed delete leaves the replacement employee route current", async ({
+  page,
+  request,
+}) => {
+  await login(page, request, "owner", { delayDelete: true, aReportsToB: true });
+  await page.goto("/org/21/employees/8");
+  await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
+  await expect(page).toHaveURL(/\/employees\/7$/);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const deletedResponse = page.waitForResponse(
+    (r) =>
+      r.request().method() === "DELETE" && r.url().endsWith("/employees/7"),
+  );
+  await page
+    .getByRole("button", { name: "Confirm delete", exact: true })
+    .click();
+  await expect
+    .poll(async () => (await state(request)).deletePending)
+    .toBe(true);
+  const backRead = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().endsWith("/employees/8"),
+  );
+  await page.goBack();
+  await backRead;
+  await expect(
+    page.getByRole("heading", { name: "Bea Worker", exact: true }),
+  ).toBeVisible();
+  const refreshedB = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().endsWith("/employees/8"),
+  );
+  await request.post("http://127.0.0.1:4184/testing/release-delete");
+  expect((await deletedResponse).status()).toBe(204);
+  await refreshedB;
+  await expect
+    .poll(async () => (await state(request)).deleteCompleted)
+    .toBe(true);
+  await expect(page).toHaveURL(/\/employees\/8$/);
+  await expect(
+    page.getByRole("heading", { name: "Bea Worker", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});

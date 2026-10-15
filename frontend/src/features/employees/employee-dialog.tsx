@@ -1,5 +1,5 @@
 import { localCalendarDate } from "../../domain/dates";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -33,6 +33,12 @@ import {
   type QuickForm,
 } from "./model";
 import { useEmployees, usePii, workforceResources } from "./hooks";
+const sensitiveFields = [
+  "salary",
+  "national_id",
+  "passport_number",
+  "date_of_birth",
+] as const;
 const options = (values: readonly string[]) =>
   values.map((value) => ({ value, label: value.replaceAll("_", " ") }));
 export function EmployeeDialog({
@@ -65,20 +71,19 @@ export function EmployeeDialog({
   async function reveal() {
     await pii.reveal();
   }
-  // The revealed fields are read from owner-local state on explicit reveal, never server caches or drafts.
+  // Each audited snapshot establishes a fresh local baseline after its fields mount.
+  // Resetting individual fields preserves unrelated edits and clears sensitive validation state.
+  useEffect(() => {
+    if (!pii.revealed || piiHidden(pii.revealed)) return;
+    const fresh = employeeDefaults(pii.revealed, organization.currency);
+    for (const key of sensitiveFields)
+      form.resetField(key, { defaultValue: fresh[key] });
+  }, [pii.revealed, form, organization.currency]);
   const hide = () => {
+    const masked = employeeDefaults(current, organization.currency);
+    for (const key of sensitiveFields)
+      form.resetField(key, { defaultValue: masked[key] });
     pii.hide();
-    for (const key of [
-      "salary",
-      "national_id",
-      "passport_number",
-      "date_of_birth",
-    ] as const)
-      form.setValue(
-        key,
-        employeeDefaults(current, organization.currency)[key],
-        { shouldDirty: false },
-      );
   };
   const field = (
     name:

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -40,6 +41,14 @@ export function LifecycleDialog({
   const { store } = useAuth();
   const { context } = useWorkspace();
   const action = useResourceAction();
+  const lifetime = useRef({ active: true });
+  useEffect(() => {
+    const owner = { active: true };
+    lifetime.current = owner;
+    return () => {
+      owner.active = false;
+    };
+  }, [employee.id, kind, context]);
   const managers = useEmployees(kind === "terminate");
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
@@ -50,8 +59,9 @@ export function LifecycleDialog({
       manager: "",
     },
   });
-  const run = async () =>
-    action.run(async () => {
+  const run = async () => {
+    const owner = lifetime.current;
+    return action.run(async () => {
       const v = form.getValues();
       const saved =
         kind === "delete"
@@ -72,12 +82,18 @@ export function LifecycleDialog({
                   }
                 : undefined,
             );
-      if (store.isCurrent(context)) {
+      // The write still resolves for captured-context invalidation after this record unmounts.
+      if (
+        owner.active &&
+        lifetime.current === owner &&
+        store.isCurrent(context)
+      ) {
         form.reset(v);
         onSaved?.(saved || undefined);
         close();
       }
     }, workforceResources);
+  };
   if (kind !== "terminate")
     return (
       <>
@@ -97,7 +113,8 @@ export function LifecycleDialog({
               throw Error("The action could not be completed.");
           }}
           onOpenChange={(open) => {
-            if (!open) close();
+            if (!open && lifetime.current.active && store.isCurrent(context))
+              close();
           }}
         />
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
@@ -109,15 +126,23 @@ export function LifecycleDialog({
       title="Terminate employment"
       description={`Close employment for ${employee.name} while preserving history.`}
       onOpenChange={(open) => {
-        if (!open && !action.pending) close();
+        if (
+          !open &&
+          !action.pending &&
+          lifetime.current.active &&
+          store.isCurrent(context)
+        )
+          close();
       }}
     >
       <FormPage
         title="Termination details"
         unsaved={form.formState.isDirty}
-        onSubmit={form.handleSubmit(async () => {
-          await run();
-        })}
+        onSubmit={(event) => {
+          void form.handleSubmit(async () => {
+            await run();
+          })(event);
+        }}
         saveActions={
           <Button type="submit" pending={action.pending}>
             Confirm termination
