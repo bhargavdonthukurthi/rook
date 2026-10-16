@@ -26,12 +26,25 @@ const empty: Snapshot = {
 class Recovery {
   private state = empty;
   private listeners = new Set<() => void>();
+  private delegate?: Recovery;
   constructor(
     private active: () => boolean,
+    private reconnect: () => Recovery,
+    private registered: () => boolean,
     private prune: () => void,
   ) {}
-  snapshot = () => this.state;
-  subscribe = (listener: () => void) => {
+  snapshot = (): Snapshot => this.delegate?.snapshot() ?? this.state;
+  private connected(): Recovery {
+    const owner = this.reconnect();
+    this.delegate = owner === this ? undefined : owner;
+    return owner;
+  }
+  subscribe = (listener: () => void): (() => void) => {
+    // StrictMode can reconnect the same mounted hook after its cleanup pruned a clean owner.
+    if (this.active()) {
+      const owner = this.connected();
+      if (owner !== this) return owner.subscribe(listener);
+    }
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -49,8 +62,10 @@ class Recovery {
   clear() {
     this.publish(empty);
   }
-  begin() {
+  begin(): void {
     if (!this.active()) return;
+    const owner = this.connected();
+    if (owner !== this) return owner.begin();
     this.publish({
       version: this.state.version + 1,
       pending: true,
@@ -58,8 +73,10 @@ class Recovery {
       receipts: [],
     });
   }
-  settled(receipts: readonly RecoveryReceipt[] = []) {
+  settled(receipts: readonly RecoveryReceipt[] = []): void {
     if (!this.active()) return;
+    const owner = this.connected();
+    if (owner !== this) return owner.settled(receipts);
     this.publish({
       ...this.state,
       pending: false,
@@ -73,7 +90,14 @@ class Recovery {
     });
   }
   accept(version: number) {
-    if (this.active() && !this.state.pending && this.state.version === version)
+    // A GET token belongs to this exact owner, never a replacement with a coincident version.
+    if (
+      this.active() &&
+      this.registered() &&
+      !this.delegate &&
+      !this.state.pending &&
+      this.state.version === version
+    )
       this.publish({ ...this.state, required: false, receipts: [] });
   }
 }
@@ -135,13 +159,21 @@ export function writeRecovery(
   let record = records.get(scopedKey);
   if (!record) {
     const registry = records;
-    record = new Recovery(
+    const created: Recovery = new Recovery(
       () => store.isCurrent(context),
       () => {
-        if (registry.get(scopedKey) === record) registry.delete(scopedKey);
+        const current = registry.get(scopedKey);
+        if (current) return current;
+        registry.set(scopedKey, created);
+        return created;
+      },
+      () => registry.get(scopedKey) === created,
+      () => {
+        if (registry.get(scopedKey) === created) registry.delete(scopedKey);
       },
     );
-    records.set(scopedKey, record);
+    record = created;
+    records.set(scopedKey, created);
   }
   return record;
 }
