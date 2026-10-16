@@ -1,3 +1,4 @@
+import { useWriteRecovery, financeRecoveryKey } from "./recovery";
 import { useState } from "react";
 import {
   Button,
@@ -68,6 +69,18 @@ function FinancialHub({
     claims = useFinanceRows("reimbursements", employeeId),
     summary = useFinanceSummary(employeeId),
     ledger = useEmployeeLedger(employeeId);
+  const advanceRecovery = useWriteRecovery(
+    financeRecoveryKey(employeeId, "advances"),
+  );
+  const loanRecovery = useWriteRecovery(
+    financeRecoveryKey(employeeId, "loans"),
+  );
+  const claimRecovery = useWriteRecovery(
+    financeRecoveryKey(employeeId, "reimbursements"),
+  );
+  const needsReview = [advanceRecovery, loanRecovery, claimRecovery].some(
+    (r) => r.state.required,
+  );
   const [tab, setTab] = useState<"overview" | FinanceKind>("overview"),
     [direction, setDirection] = useState(""),
     [status, setStatus] = useState(""),
@@ -146,6 +159,13 @@ function FinancialHub({
   };
   return (
     <DetailPanel title="Employee financials">
+      {needsReview && (
+        <InlineAlert tone="error">
+          A financial write requires persisted review. Refresh financials
+          successfully before repeating a closed action or creating another
+          request.
+        </InlineAlert>
+      )}
       <div
         className="page-actions"
         role="group"

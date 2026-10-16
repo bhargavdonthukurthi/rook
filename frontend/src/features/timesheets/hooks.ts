@@ -3,13 +3,39 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { timesheetsApi, type TimesheetFilters } from "../../api/timesheets";
+import {
+  findWriteRecovery,
+  weekRecoveryKey,
+} from "../employee-finance/recovery";
+import { weekDates } from "./model";
 export function useTimesheets(filters: TimesheetFilters, enabled = true) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "timesheets", "list", JSON.stringify(filters)),
-    queryFn: ({ signal }) =>
-      timesheetsApi.list(store.api, context, filters, signal),
+    queryFn: async ({ signal }) => {
+      const recovery =
+        filters.employee_id &&
+        filters.start_date &&
+        !filters.project_id &&
+        !filters.status &&
+        filters.end_date === weekDates(filters.start_date)[6]
+          ? findWriteRecovery(
+              store,
+              context,
+              weekRecoveryKey(filters.employee_id, filters.start_date),
+            )
+          : undefined;
+      const version = recovery?.snapshot().version;
+      const rows = await timesheetsApi.list(
+        store.api,
+        context,
+        filters,
+        signal,
+      );
+      if (version !== undefined) recovery?.accept(version);
+      return rows;
+    },
     enabled,
     retry: false,
   });

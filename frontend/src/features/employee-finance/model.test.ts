@@ -201,3 +201,31 @@ test("unavailable currency never fabricates USD in financial helpers", () => {
     "Financial currency is unavailable",
   );
 });
+
+test("metadata-only advance installments survive an unrelated purpose edit from an actual DTO", () => {
+  const row = advanceSchema.parse({
+    id: 41,
+    employee_id: 7,
+    amount_minor: 12345,
+    currency: "KWD",
+    status: "REQUESTED",
+    recovery_method: "INSTALLMENTS",
+    meta_json: {
+      installments_count: 6,
+      purpose: "Tools",
+      keep: { unknown: true },
+    },
+  });
+  expect("installments_count" in row).toBe(false);
+  const form = financeDefaults("advances", "KWD", row);
+  expect(form.installments_count).toBe("6");
+  form.purpose = "Updated tools";
+  expect(financePayload("advances", 7, form, row)).toMatchObject({
+    installments_count: 6,
+    meta_json: {
+      installments_count: 6,
+      purpose: "Updated tools",
+      keep: { unknown: true },
+    },
+  });
+});

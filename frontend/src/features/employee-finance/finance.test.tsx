@@ -439,3 +439,191 @@ test("unknown employee and organization currency remains explicit instead of sil
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /^Overview$/ }));
 });
+
+test("lost response after a partial loan repayment stays gated after route change and reopen until persisted review", async () => {
+  setup();
+  loans = [{ ...loan, balance_minor: 10000 }];
+  let failReads = false;
+  server.use(
+    http.post(
+      `${base}/organizations/:org/loans/:id/repay`,
+      async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        writes.push({ path: new URL(request.url).pathname, body });
+        loans = [
+          { ...loans[0], balance_minor: 10000 - Number(body.amount_minor) },
+        ];
+        failReads = true;
+        return HttpResponse.json(
+          { detail: "Lost after commit" },
+          { status: 503 },
+        );
+      },
+    ),
+    http.get(`${base}/organizations/:org/loans`, () =>
+      failReads
+        ? HttpResponse.json({}, { status: 503 })
+        : HttpResponse.json(loans),
+    ),
+    http.get(`${base}/organizations/:org/loans/:id`, () =>
+      failReads
+        ? HttpResponse.json({}, { status: 503 })
+        : HttpResponse.json(loans[0]),
+    ),
+  );
+  const { user, router } = await open();
+  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("button", { name: "Repay LN-2" }));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm repay",
+    }),
+  );
+  await within(screen.getByRole("dialog")).findByText(
+    /did not return a confirmed result/,
+  );
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  await act(() => router.navigate("/org/21/team"));
+  await act(() => router.navigate("/org/21/employees/7"));
+  await user.click(
+    await screen.findByRole("button", { name: "Financial hub" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Loans" }));
+  await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm repay",
+    }),
+  ).toBeDisabled();
+  expect(writes).toHaveLength(1);
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  failReads = false;
+  await user.click(screen.getByRole("button", { name: "Refresh financials" }));
+  await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
+  await within(screen.getByRole("dialog")).findByText(/66.67/);
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm repay",
+    }),
+  ).toBeEnabled();
+  expect(writes).toHaveLength(1);
+});
+
+test("lost response after creating an advance survives close and reopen until the persisted request list is reviewed", async () => {
+  setup();
+  let failReads = false;
+  server.use(
+    http.post(
+      `${base}/organizations/:org/employees/:id/advances`,
+      async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        writes.push({ path: new URL(request.url).pathname, body });
+        advances.push({ ...advance, ...body, id: 9, advance_number: "ADV-9" });
+        failReads = true;
+        return HttpResponse.json(
+          { detail: "Lost after commit" },
+          { status: 503 },
+        );
+      },
+    ),
+    http.get(`${base}/organizations/:org/advances`, () =>
+      failReads
+        ? HttpResponse.json({}, { status: 503 })
+        : HttpResponse.json(advances),
+    ),
+  );
+  const { user } = await open();
+  await user.click(screen.getByRole("button", { name: "Advances" }));
+  await user.click(screen.getByRole("button", { name: "Request advance" }));
+  await user.type(screen.getByLabelText("Amount (KWD)"), "2");
+  await user.type(screen.getByLabelText(/^Purpose/), "Lost tools");
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Save advance",
+    }),
+  );
+  await within(screen.getByRole("dialog")).findByText(
+    /did not return a confirmed result/,
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Close and review records" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Request advance" }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Save advance",
+    }),
+  ).toBeDisabled();
+  expect(writes).toHaveLength(1);
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  failReads = false;
+  await user.click(screen.getByRole("button", { name: "Refresh financials" }));
+  expect(
+    await screen.findByRole("button", { name: "Edit ADV-9" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Request advance" }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Save advance",
+    }),
+  ).toBeEnabled();
+  expect(writes).toHaveLength(1);
+});
+
+test("an older financial GET completing after a lost write cannot clear the newer reconciliation gate", async () => {
+  setup();
+  loans = [{ ...loan, balance_minor: 10000 }];
+  let hold = false;
+  let release!: () => void;
+  server.use(
+    http.get(`${base}/organizations/:org/loans`, async () => {
+      const before = structuredClone(loans);
+      if (hold)
+        await new Promise<void>((r) => {
+          release = r;
+        });
+      return HttpResponse.json(before);
+    }),
+    http.post(
+      `${base}/organizations/:org/loans/:id/repay`,
+      async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        writes.push({ path: new URL(request.url).pathname, body });
+        loans = [{ ...loans[0], balance_minor: 6667 }];
+        return HttpResponse.json({}, { status: 503 });
+      },
+    ),
+  );
+  const { user } = await open();
+  await user.click(screen.getByRole("button", { name: "Loans" }));
+  hold = true;
+  await user.click(screen.getByRole("button", { name: "Refresh financials" }));
+  await waitFor(() => expect(release).toBeTypeOf("function"));
+  await user.click(screen.getByRole("button", { name: "Repay LN-2" }));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm repay",
+    }),
+  );
+  await within(screen.getByRole("dialog")).findByText(
+    /did not return a confirmed result/,
+  );
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  hold = false;
+  await act(async () => release());
+  await user.click(screen.getByRole("button", { name: "Repay LN-2" }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm repay",
+    }),
+  ).toBeDisabled();
+  expect(writes).toHaveLength(1);
+});

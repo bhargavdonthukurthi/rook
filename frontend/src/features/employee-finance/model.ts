@@ -230,9 +230,11 @@ export function financeDefaults(
         ? (row.recovery_method as FinanceForm["recovery_method"])
         : "NEXT_PAYROLL",
     installments_count: String(
-      row && "installments_count" in row
-        ? (row.installments_count ?? row.meta_json.installments_count ?? 1)
-        : 1,
+      (row && "installments_count" in row
+        ? row.installments_count
+        : undefined) ??
+        row?.meta_json.installments_count ??
+        1,
     ),
     purpose: recordText(row, "purpose"),
     notes: row?.notes ?? "",

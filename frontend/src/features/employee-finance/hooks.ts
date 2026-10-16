@@ -6,6 +6,7 @@ import { queryKey } from "../../auth/session";
 import { financeApi } from "../../api/employee-finance";
 import { safeMessage, isAbort } from "../../api/errors";
 import type { FinanceKind, Advance, Loan, Reimbursement } from "./model";
+import { findWriteRecovery, financeRecoveryKey } from "./recovery";
 export const financeResources = [
   "employee-finance",
   "employees",
@@ -27,8 +28,23 @@ export function useFinanceRows<K extends FinanceKind>(kind: K, id: number) {
   const { context } = useWorkspace();
   return useQuery<Rows[K]>({
     queryKey: queryKey(context, "employee-finance", id, kind),
-    queryFn: ({ signal }) =>
-      financeApi.list(store.api, context, kind, id, signal) as Promise<Rows[K]>,
+    queryFn: async ({ signal }) => {
+      const recovery = findWriteRecovery(
+        store,
+        context,
+        financeRecoveryKey(id, kind),
+      );
+      const version = recovery?.snapshot().version;
+      const rows = (await financeApi.list(
+        store.api,
+        context,
+        kind,
+        id,
+        signal,
+      )) as Rows[K];
+      if (version !== undefined) recovery?.accept(version);
+      return rows;
+    },
     retry: false,
   });
 }

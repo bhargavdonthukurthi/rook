@@ -453,3 +453,161 @@ test("built late repayment remains scoped to old employee and cannot close repla
     ),
   ).toHaveLength(1);
 });
+
+test("review recovery: lost partial repayment remains blocked across route close and reopen", async ({
+  page,
+  request,
+}) => {
+  await login(page, request, "owner", {
+    partialLoan: true,
+    lostRepayOnce: true,
+  });
+  await hub(page);
+  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("button", { name: "Repay LN-2", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Confirm repay", exact: true })
+    .click();
+  await expect(
+    page.getByText(/action did not return a confirmed result/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Employees", exact: true })
+    .last()
+    .click();
+  await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Financial hub", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("button", { name: "Repay LN-2", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Confirm repay", exact: true }),
+  ).toBeDisabled();
+  expect(
+    (await state(request)).writes.filter((w: { path: string }) =>
+      w.path.endsWith("/repay"),
+    ),
+  ).toHaveLength(1);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await request.post(`${api}/testing/options`, {
+    data: { failFinanceReads: false },
+  });
+  await page
+    .getByRole("button", { name: "Refresh financials", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Repay LN-2", exact: true }).click();
+  await expect(page.getByText(/Outstanding balance:.*66.67/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Confirm repay", exact: true }),
+  ).toBeEnabled();
+  expect((await state(request)).loans[0].balance_minor).toBe(6667);
+  expect(
+    (await state(request)).writes.filter((w: { path: string }) =>
+      w.path.endsWith("/repay"),
+    ),
+  ).toHaveLength(1);
+});
+
+test("review recovery: lost created request requires fresh persisted list before another create", async ({
+  page,
+  request,
+}) => {
+  await login(page, request, "owner", { lostCreateOnce: true });
+  await hub(page);
+  await page.getByRole("button", { name: "Advances", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Request advance", exact: true })
+    .click();
+  await page.getByLabel("Amount (KWD)").fill("2");
+  await page.getByLabel(/^Purpose/).fill("Lost request");
+  await page.getByRole("button", { name: "Save advance", exact: true }).click();
+  await expect(
+    page.getByText(/save did not return a confirmed result/),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Close and review records", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Request advance", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save advance", exact: true }),
+  ).toBeDisabled();
+  expect((await state(request)).writes).toHaveLength(1);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await request.post(`${api}/testing/options`, {
+    data: { failFinanceReads: false },
+  });
+  await page
+    .getByRole("button", { name: "Refresh financials", exact: true })
+    .click();
+  const persisted = (await state(request)).advances.find(
+    (r: { purpose: string }) => r.purpose === "Lost request",
+  );
+  await expect(
+    page.getByRole("button", {
+      name: `Edit ${persisted.advance_number}`,
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Request advance", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save advance", exact: true }),
+  ).toBeEnabled();
+  expect((await state(request)).writes).toHaveLength(1);
+});
+
+test("review recovery: committed weekly create survives failed refresh and close reopen without second POST", async ({
+  page,
+  request,
+}) => {
+  await login(page, request, "owner", { failRefresh: true });
+  await week(page);
+  await page
+    .getByRole("button", { name: "Log week timesheet", exact: true })
+    .click();
+  await page.getByLabel("Row 1 Tue hours").fill("4");
+  await page
+    .getByRole("button", { name: "Save timesheet", exact: true })
+    .click();
+  await expect(
+    page.getByText(/Reload persisted rows before saving again/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Log week timesheet", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/2026-10-13.*Saved.*#42/)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Save timesheet", exact: true }),
+  ).toHaveCount(0);
+  await request.post(`${api}/testing/options`, {
+    data: { failRefresh: false },
+  });
+  await dialog
+    .getByRole("button", { name: "Reload persisted rows", exact: true })
+    .click();
+  await expect(dialog.getByLabel("Row 1 Tue hours")).toHaveValue("4");
+  await dialog.getByLabel("Row 1 Wed hours").fill("3");
+  await dialog
+    .getByRole("button", { name: "Save timesheet", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await state(request);
+  expect(
+    saved.timesheets.filter(
+      (r: { work_date: string }) => r.work_date === "2026-10-13",
+    ),
+  ).toHaveLength(1);
+  expect(
+    saved.writes.filter(
+      (w: { path: string; body: { work_date: string } }) =>
+        w.path.endsWith("/timesheets") && w.body.work_date === "2026-10-13",
+    ),
+  ).toHaveLength(1);
+});

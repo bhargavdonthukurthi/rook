@@ -39,13 +39,15 @@ let rows: (typeof entry)[],
   writes: Record<string, unknown>[],
   deletes: number[],
   failDay: string,
-  reads: number;
+  reads: number,
+  postDays: string[];
 function setup() {
   rows = [{ ...entry }];
   writes = [];
   deletes = [];
   failDay = "";
   reads = 0;
+  postDays = [];
   server.use(
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
@@ -69,6 +71,7 @@ function setup() {
     http.post(`${base}/organizations/:org/timesheets`, async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       writes.push(body);
+      postDays.push(String(body.work_date));
       if (body.work_date === failDay)
         return HttpResponse.json({ detail: "Denied shift" }, { status: 400 });
       const row = { ...entry, ...body, id: 40 + writes.length } as typeof entry;
@@ -526,3 +529,98 @@ test("a mixed-status project row exposes editing of its unlocked day", async () 
   expect(within(dialog).getByLabelText("Row 1 Mon hours")).toBeDisabled();
   expect(within(dialog).getByLabelText("Row 1 Tue hours")).toBeEnabled();
 });
+
+test.each(["close", "worker", "week", "route"] as const)(
+  "week recovery survives %s after a confirmed create and failed persisted reload",
+  async (change) => {
+    setup();
+    let failReads = true;
+    server.use(
+      http.get(`${base}/organizations/:org/employees`, () =>
+        HttpResponse.json([
+          employee,
+          { ...employee, id: 8, name: "Bea Worker" },
+        ]),
+      ),
+      http.get(`${base}/organizations/:org/timesheets`, () =>
+        writes.length && failReads
+          ? HttpResponse.json({}, { status: 503 })
+          : HttpResponse.json(rows),
+      ),
+    );
+    const { user, router } = await openWeek();
+    await user.click(
+      screen.getByRole("button", { name: "Log week timesheet" }),
+    );
+    await user.type(screen.getByLabelText("Row 1 Tue hours"), "4");
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Save timesheet",
+      }),
+    );
+    await within(screen.getByRole("dialog")).findByText(
+      /Reload persisted rows before saving again/,
+    );
+    if (change === "worker") {
+      await user.selectOptions(screen.getByLabelText("Worker"), "8");
+      expect(
+        within(screen.getByRole("dialog")).queryByText(
+          /2026-10-13.*Saved.*#42/,
+        ),
+      ).not.toBeInTheDocument();
+      await user.selectOptions(screen.getByLabelText("Worker"), "7");
+    } else {
+      await user.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      if (change === "route") {
+        await act(() => router.navigate("/org/21/team"));
+        await act(() => router.navigate("/org/21/timesheets"));
+        await screen.findByRole("heading", { name: "Workforce timesheets" });
+      }
+      if (change === "week") {
+        await user.clear(screen.getByLabelText("Week containing"));
+        await user.type(screen.getByLabelText("Week containing"), "2026-10-19");
+      }
+      await user.clear(screen.getByLabelText("Week containing"));
+      await user.type(screen.getByLabelText("Week containing"), "2026-10-12");
+      await user.click(
+        screen.getByRole("button", { name: "Log week timesheet" }),
+      );
+    }
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(/2026-10-13.*Saved.*#42/),
+    ).toBeVisible();
+    const save = within(dialog).queryByRole("button", {
+      name: "Save timesheet",
+    });
+    if (save) expect(save).toBeDisabled();
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Reload persisted rows",
+      }),
+    );
+    expect(postDays.filter((d) => d === "2026-10-13")).toHaveLength(1);
+    failReads = false;
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Reload persisted rows",
+      }),
+    );
+    expect(await within(dialog).findByLabelText("Row 1 Tue hours")).toHaveValue(
+      "4",
+    );
+    await user.type(within(dialog).getByLabelText("Row 1 Wed hours"), "3");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save timesheet" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(postDays.filter((d) => d === "2026-10-13")).toHaveLength(1);
+    expect(rows.filter((r) => r.work_date === "2026-10-13")).toHaveLength(1);
+  },
+);

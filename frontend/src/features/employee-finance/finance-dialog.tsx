@@ -1,3 +1,4 @@
+import { useWriteRecovery, financeRecoveryKey } from "./recovery";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -62,8 +63,9 @@ export function FinanceDialog({
   const action = useOwnedAction(
     `${employeeId}:${kind}:${current?.id ?? "new"}:edit`,
   );
+  const recovery = useWriteRecovery(financeRecoveryKey(employeeId, kind));
   const [row, setRow] = useState(current),
-    [reconcile, setReconcile] = useState(false);
+    [reconcile, setReconcile] = useState(recovery.state.required);
   const projects = useProjects(
     kind === "reimbursements" && modules.includes("projects"),
   );
@@ -75,13 +77,20 @@ export function FinanceDialog({
     cur = financeCurrency(row, currency),
     noun = labels[kind];
   const reload = async () => {
+    const version = recovery.recovery.snapshot().version;
+    if (recovery.recovery.snapshot().pending) return;
     if (!row) {
       close();
       return;
     }
     try {
       const fresh = await financeApi.get(store.api, context, kind, row.id);
-      if (!action.current()) return;
+      if (
+        !action.current() ||
+        recovery.recovery.snapshot().pending ||
+        recovery.recovery.snapshot().version !== version
+      )
+        return;
       if (fresh.employee_id !== employeeId)
         throw Error("This financial record is unavailable.");
       setRow(fresh);
@@ -136,15 +145,21 @@ export function FinanceDialog({
             return;
           }
           const ok = await action.run(
-            () =>
-              financeApi.save(
-                store.api,
-                context,
-                kind,
-                employeeId,
-                financePayload(kind, employeeId, values, row),
-                row?.id,
-              ),
+            async () => {
+              recovery.recovery.begin();
+              try {
+                return await financeApi.save(
+                  store.api,
+                  context,
+                  kind,
+                  employeeId,
+                  financePayload(kind, employeeId, values, row),
+                  row?.id,
+                );
+              } finally {
+                recovery.recovery.settled();
+              }
+            },
             (saved) => {
               if (saved.employee_id !== employeeId)
                 throw Error("Unexpected financial record.");
@@ -399,7 +414,11 @@ export function FinanceDialog({
             {row
               ? "Reload the persisted record before retrying."
               : "Close and review the financial records before creating another request."}
-            <Button variant="secondary" onClick={() => void reload()}>
+            <Button
+              variant="secondary"
+              disabled={recovery.state.pending}
+              onClick={() => void reload()}
+            >
               {row ? "Reload persisted record" : "Close and review records"}
             </Button>
           </InlineAlert>
@@ -438,8 +457,9 @@ export function FinanceActionDialog({
   const action = useOwnedAction(
       `${employeeId}:${kind}:${initial.id}:${operation}`,
     ),
-    [row, setRow] = useState(initial),
-    [reconcile, setReconcile] = useState(false);
+    [row, setRow] = useState(initial);
+  const recovery = useWriteRecovery(financeRecoveryKey(employeeId, kind));
+  const [reconcile, setReconcile] = useState(recovery.state.required);
   const currency = financeCurrency(row, fallbackCurrency),
     isRepay = operation === "repay",
     isDisburse = operation === "disburse",
@@ -457,9 +477,16 @@ export function FinanceActionDialog({
     },
   });
   const reload = async () => {
+    const version = recovery.recovery.snapshot().version;
+    if (recovery.recovery.snapshot().pending) return;
     try {
       const fresh = await financeApi.get(store.api, context, kind, row.id);
-      if (!action.current()) return;
+      if (
+        !action.current() ||
+        recovery.recovery.snapshot().pending ||
+        recovery.recovery.snapshot().version !== version
+      )
+        return;
       if (fresh.employee_id !== employeeId)
         throw Error("This financial record is unavailable.");
       setRow(fresh);
@@ -534,17 +561,23 @@ export function FinanceActionDialog({
             body = { reason: v.reason.trim() };
           }
           const ok = await action.run<FinanceRecord | void>(
-            () =>
-              operation === "delete"
-                ? financeApi.remove(store.api, context, kind, row.id)
-                : financeApi.action(
-                    store.api,
-                    context,
-                    kind,
-                    row.id,
-                    operation,
-                    body,
-                  ),
+            async () => {
+              recovery.recovery.begin();
+              try {
+                return await (operation === "delete"
+                  ? financeApi.remove(store.api, context, kind, row.id)
+                  : financeApi.action(
+                      store.api,
+                      context,
+                      kind,
+                      row.id,
+                      operation,
+                      body,
+                    ));
+              } finally {
+                recovery.recovery.settled();
+              }
+            },
             () => close(),
           );
           if (!ok && action.current()) setReconcile(true);
@@ -659,7 +692,11 @@ export function FinanceActionDialog({
           <InlineAlert tone="error">
             The action did not return a confirmed result. Reload persisted state
             before attempting another action.
-            <Button variant="secondary" onClick={() => void reload()}>
+            <Button
+              variant="secondary"
+              disabled={recovery.state.pending}
+              onClick={() => void reload()}
+            >
               Reload persisted record
             </Button>
           </InlineAlert>

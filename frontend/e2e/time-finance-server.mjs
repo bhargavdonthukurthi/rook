@@ -102,6 +102,7 @@ function reset(settings = {}) {
       meta_json: { purpose: "Equipment", unknown: 2 },
     },
   ];
+  if (options.partialLoan) loans[0].balance_minor = 10000;
   if (options.legacyLoanCurrency) loans[0].currency = "";
   claims = [
     {
@@ -387,9 +388,13 @@ createServer(async (req, res) => {
       if (!modules.includes("employees")) {
         status = 403;
         result = { detail: "Employees disabled" };
-      } else if (method === "GET")
-        result = id ? current : records.filter((r) => r.employee_id === emp);
-      else if (
+      } else if (method === "GET") {
+        if (options.failFinanceReads) {
+          status = 503;
+          result = { detail: "Persisted records unavailable" };
+        } else
+          result = id ? current : records.filter((r) => r.employee_id === emp);
+      } else if (
         !manage &&
         (kind === "loans" ||
           (id &&
@@ -444,6 +449,12 @@ createServer(async (req, res) => {
               notes: body.notes,
             });
             result = current;
+            if (options.lostRepayOnce) {
+              options.lostRepayOnce = false;
+              options.failFinanceReads = true;
+              status = 503;
+              result = { detail: "Committed repayment response lost" };
+            }
           }
         } else {
           current.status =
@@ -507,6 +518,12 @@ createServer(async (req, res) => {
                   );
           } else result.claim_number = `EXP-${newId}`;
           records.push(result);
+          if (options.lostCreateOnce) {
+            options.lostCreateOnce = false;
+            options.failFinanceReads = true;
+            status = 503;
+            result = { detail: "Committed request response lost" };
+          }
         }
       }
     } else {

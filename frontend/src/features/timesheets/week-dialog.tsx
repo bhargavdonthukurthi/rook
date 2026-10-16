@@ -1,3 +1,8 @@
+import {
+  useWriteRecovery,
+  weekRecoveryKey,
+  type RecoveryReceipt,
+} from "../employee-finance/recovery";
 import { useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -37,7 +42,11 @@ import {
   type WeekRow,
 } from "./model";
 import { executeWeek, type WeekReceipt } from "./workflow";
-export function Receipts({ receipts }: { receipts: WeekReceipt[] }) {
+export function Receipts({
+  receipts,
+}: {
+  receipts: readonly (WeekReceipt | RecoveryReceipt)[];
+}) {
   if (!receipts.length) return null;
   return (
     <div role="status">
@@ -132,6 +141,29 @@ function LoadEditor(props: {
     start_date: props.week,
     end_date: weekDates(props.week)[6],
   });
+  const recovery = useWriteRecovery(
+    weekRecoveryKey(props.employeeId, props.week),
+  );
+  const [ready, setReady] = useState(!recovery.state.required && !query.error);
+  // A fresh successful read admits this editor once; later saves keep it mounted for receipts.
+  if (!ready && !recovery.state.required && query.data && !query.error)
+    setReady(true);
+  if (!ready)
+    return (
+      <>
+        <Receipts receipts={recovery.state.receipts} />
+        <InlineAlert tone="error">
+          Reload persisted rows before saving again. Cached rows cannot
+          reconcile this week.
+        </InlineAlert>
+        <Button
+          disabled={query.isFetching || recovery.state.pending}
+          onClick={() => void query.refetch()}
+        >
+          Reload persisted rows
+        </Button>
+      </>
+    );
   if (query.isPending) return <LoadingState label="Loading worker week" />;
   if (!query.data)
     return (
@@ -173,6 +205,7 @@ function WeekEditor({
   const { store } = useAuth(),
     { context, organization, role } = useWorkspace();
   const action = useOwnedAction(`${employeeId}:${week}`, timesheetResources);
+  const recovery = useWriteRecovery(weekRecoveryKey(employeeId, week));
   const [persisted, setPersisted] = useState(entries),
     [removed, setRemoved] = useState<number[]>([]),
     [receipts, setReceipts] = useState<WeekReceipt[]>([]),
@@ -248,11 +281,13 @@ function WeekEditor({
             v.notes,
           ).filter((op) => op.id === undefined || !restrictedIds.has(op.id));
           setNeedsReload(true);
+          recovery.recovery.begin();
           const result = await executeWeek(ops, (op) =>
             op.kind === "delete"
               ? timesheetsApi.remove(store.api, context, op.id)
               : timesheetsApi.save(store.api, context, op.body, op.id),
           );
+          recovery.recovery.settled(result);
           if (!action.current()) return;
           setReceipts(result);
           const refreshed = await load();
