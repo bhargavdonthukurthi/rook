@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { EmployeeFinancialHub } from "../employee-finance/financial-hub";
+import { Link as TimesheetLink } from "react-router-dom";
 import { FilesPanel } from "./files-panel";
 import { CompensationPanel } from "./compensation-panel";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -265,7 +267,7 @@ function Assignments({ id }: { id: number }) {
   );
 }
 function Profile({ id }: { id: number }) {
-  const { role, context } = useWorkspace();
+  const { role, context, organization } = useWorkspace();
   const query = useEmployee(id);
   const [tab, setTab] = useState("Overview");
   if (query.isPending) return <LoadingState label="Loading employee" />;
@@ -297,6 +299,7 @@ function Profile({ id }: { id: number }) {
             "Employment & history",
             ...(canManage(role) ? ["Compensation"] : []),
             "Documents & compliance",
+            "Financial hub",
           ].map((t) => (
             <Button
               variant={tab === t ? "primary" : "secondary"}
@@ -321,6 +324,15 @@ function Profile({ id }: { id: number }) {
       {tab === "Employment & history" && <Assignments id={id} />}
       {tab === "Compensation" && <CompensationPanel employeeId={id} />}
       {tab === "Documents & compliance" && <FilesPanel employeeId={id} />}
+      {tab === "Financial hub" && (
+        <EmployeeFinancialHub
+          employeeId={id}
+          currency={employeeCurrency(row, organization.currency)}
+        />
+      )}
+      <TimesheetLink to={`/org/${context.orgId}/timesheets?employee_id=${id}`}>
+        View worker timesheets
+      </TimesheetLink>
     </DetailPage>
   );
 }

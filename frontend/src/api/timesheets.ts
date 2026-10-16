@@ -1,0 +1,76 @@
+import { z } from "zod";
+import { ApiClient, type RequestContext } from "./client";
+import { orgPath } from "./organizations";
+import type { TimesheetPayload, TimesheetStatusPayload } from "./generated";
+import {
+  timesheetSchema,
+  timesheetSummarySchema,
+} from "../features/timesheets/model";
+export type TimesheetFilters = {
+  employee_id?: number;
+  project_id?: number;
+  start_date?: string;
+  end_date?: string;
+  status?: string;
+};
+const path = (c: RequestContext, id?: number) =>
+  `${orgPath(c)}/timesheets${id === undefined ? "" : `/${id}`}`;
+export const timesheetsApi = {
+  list: (
+    a: ApiClient,
+    c: RequestContext,
+    filters: TimesheetFilters = {},
+    signal?: AbortSignal,
+  ) =>
+    a.request(path(c), {
+      context: c,
+      query: filters,
+      signal,
+      schema: z.array(timesheetSchema),
+    }),
+  summary: (
+    a: ApiClient,
+    c: RequestContext,
+    filters: Omit<TimesheetFilters, "status"> = {},
+    signal?: AbortSignal,
+  ) =>
+    a.request(`${path(c)}/summary`, {
+      context: c,
+      query: filters,
+      signal,
+      schema: timesheetSummarySchema,
+    }),
+  get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
+    a.request(path(c, id), { context: c, signal, schema: timesheetSchema }),
+  save: (
+    a: ApiClient,
+    c: RequestContext,
+    body: TimesheetPayload,
+    id?: number,
+  ) =>
+    a.request(path(c, id), {
+      context: c,
+      method: id === undefined ? "POST" : "PUT",
+      body,
+      schema: timesheetSchema,
+      refresh: false,
+    }),
+  remove: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(path(c, id), {
+      context: c,
+      method: "DELETE",
+      response: "void",
+      refresh: false,
+    }),
+  status: (a: ApiClient, c: RequestContext, body: TimesheetStatusPayload) =>
+    a.request(`${path(c)}/status`, {
+      context: c,
+      method: "POST",
+      body,
+      schema: z.object({
+        updated: z.number().int().nonnegative(),
+        status: z.string(),
+      }),
+      refresh: false,
+    }),
+};

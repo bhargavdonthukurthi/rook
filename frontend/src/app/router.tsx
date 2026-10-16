@@ -291,6 +291,20 @@ export function createAppRoutes(): RouteObject[] {
                     },
                   ],
                 },
+                {
+                  path: "timesheets",
+                  element: <ModuleBoundary module="timesheets" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/timesheets/timesheets-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
                 { path: "*", element: <PendingFeature /> },
               ],
             },
