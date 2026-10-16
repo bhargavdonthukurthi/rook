@@ -13,8 +13,8 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 5: documents/payment workflows (local implementation and independent review approved; linked/live checks pending)
 - [x] Task 6: contract and linked financial workflows (independent local review approved at 9f08fd94; live checks pending)
 - [x] Task 7: workforce/compensation/PII/files (independent local review approved at f6e1d457; live gates pending)
-- [ ] Task 8: weekly timesheets/employee finance
-- [ ] Task 9: payroll/letters/stamper
+- [x] Task 8: weekly timesheets/employee finance (independent local review approved at 19ec3344 after two fix rounds; live gates pending)
+- [ ] Task 9: payroll/letters/stamper (next)
 - [ ] Task 10: dashboard/browser checks/benchmarks/rollout gates
 
 ## Runtime evidence
@@ -70,3 +70,11 @@ Task 7 implementation `214a7acc` covers the employee directory, essential and fu
 Independent review found repeated reveal/hide dirty-state loss and late deletion navigation. Fix `f6e1d457` closes both; scoped re-review approved spec compliance and quality. Final covering tests passed 35/35, strict build/lint passed, and four targeted built desktop/mobile cases passed. The full 430-test result is pre-fix evidence. Reports and all 85 exact artifact files, including failed runs and inherited logs, are durable under implementation-evidence/artifacts/task7.
 
 Local tests prove hidden-field omission and source payload compatibility. Deployed encryption-dependent preservation, legacy explicit salary synchronization across currencies, employee-document relationship authorization, compensation revision atomicity and real credentials/OCI/provider permissions remain acceptance gates. No backend changes, live writes or production-readiness claim. Timesheets/employee finance and payroll/letters remain Tasks 8/9.
+
+## Timesheet and employee-finance milestone
+
+Task 8 implementation `363a9a1d` covers ordered weekly allocation, project/worker/status filters, partial saves and status actions, plus advances, loans, reimbursements and employee ledger/summary. Review fixes `a54e377b` and `19ec3344` preserve metadata-only installment counts and carry safe recovery receipts across modal/route changes and React subscription replay. Both spec compliance and quality are approved locally. The historical full suite passed477/477 before final amendments; final affected tests passed66/66 after all fixes. Configured build and zero-warning lint passed. Original built matrix10/12, final affected6/6 and first-fix recovery6/6 are separately retained, rather than claimed as one fresh full run. Actual-hook StrictMode RED/GREEN covers the final lifecycle amendment; production native runs do not execute development replay.
+
+Explicit zero regular/overtime fields correct the legacy wire omission and can change persisted split/amounts on an intentional save; exact normal/rest-day/exhausted-quota vectors and acceptance notes are retained. Invalid/negative hour text now errors without deleting work; blank/zero/Remove retain deletion. Unsupported backend finance fields, immutable loan principal editing, mixed-currency aggregates and broader timesheet visibility versus backend entitlement remain explicit boundaries. Same-ID weekly-delete404 receipt recovery is deferred to final integration. Exact reports and raw artifacts are durable under implementation-evidence/artifacts/task8. Overwritten original browser failure contexts and the aborted setup-only build run remain disclosed.
+
+Read-only source drift checkpoint16October: shared main `7c0fa7f` adds auth caching, CORS configuration, dashboard batching and Flutter lazy mounting beyond audited source860ee25b. Migration backend/lib remain identical to that audited source. No merge/rebase/backend changes were made; current deployed-backend compatibility and matched-source performance require final verification. All prior live authentication/tenant/PII/financial/storage/security/performance gates remain open. No cutover or Flutter retirement is recommended.

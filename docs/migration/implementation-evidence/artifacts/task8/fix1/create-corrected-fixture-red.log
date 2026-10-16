@@ -1,0 +1,34 @@
+$ vitest run src/features/employee-finance/finance.test.tsx --maxWorkers=1 -t 'lost response after creating'
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employee-finance/finance.test.tsx (13 tests | 1 failed | 12 skipped) 1404ms
+   × lost response after creating an advance survives close and reopen until the persisted request list is reviewed 1398ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employee-finance/finance.test.tsx > lost response after creating an advance survives close and reopen until the persisted request list is reviewed
+Error: expect(element).toBeDisabled()
+
+Received element is not disabled:
+  <button
+  class="button button-primary control-md"
+  type="submit"
+/>
+ ❯ src/features/employee-finance/finance.test.tsx:503:89
+    501|   await user.click(screen.getByRole('button', {name:'Close and review …
+    502|   await user.click(screen.getByRole('button', {name:'Request advance'}…
+    503|   expect(within(screen.getByRole('dialog')).getByRole('button', {name:…
+       |                                                                                         ^
+    504|   expect(writes).toHaveLength(1);
+    505|   await user.click(within(screen.getByRole('dialog')).getByRole('butto…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 12 skipped (13)
+   Start at  11:14:11
+   Duration  2.93s (tests 50%, environment 24%, import 13%, transform 8%, setup 5%)
+
+[ELIFECYCLE] Test failed. See above for more details.

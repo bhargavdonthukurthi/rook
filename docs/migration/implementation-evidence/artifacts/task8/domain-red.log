@@ -1,0 +1,78 @@
+$ vitest run src/features/timesheets src/features/employee-finance --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/timesheets/model.test.ts (0 test)
+ ❯ src/features/employee-finance/model.test.ts (0 test)
+ ❯ src/features/timesheets/workflow.test.ts (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employee-finance/model.test.ts [ src/features/employee-finance/model.test.ts ]
+Error: Failed to resolve import "./model" from "src/features/employee-finance/model.test.ts". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/employee-finance/model.test.ts:2:175
+  1  |  import { expect, test } from "vitest";
+  2  |  ...s, repaymentAmount, currencySummary, ledgerBalances } from "./model";
+     |                                                                 ^
+  3  |  test("source repeated multiplication floating EMI is informational and zero-rate preview differs from backend floor",...
+  4  |  	expect(loanPreview(100.01, 0, 3)).toEqual({
+ ❯ TransformPluginContext._formatLog node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8766:39
+ ❯ TransformPluginContext.error node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8763:14
+ ❯ normalizeUrl node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26632:18
+ ❯ node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26702:30
+ ❯ TransformPluginContext.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26668:4
+ ❯ EnvironmentPluginContainer.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8545:14
+ ❯ loadAndTransform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:20184:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/features/timesheets/model.test.ts [ src/features/timesheets/model.test.ts ]
+Error: Failed to resolve import "./model" from "src/features/timesheets/model.test.ts". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/timesheets/model.test.ts:2:121
+  1  |  import { expect, test } from "vitest";
+  2  |  ...perations, weeklyStatus, buildRows, timesheetSchema } from "./model";
+     |                                                                 ^
+  3  |  const row = (hours, projectId = 5) => ({
+  4  |  	key: String(projectId),
+ ❯ TransformPluginContext._formatLog node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8766:39
+ ❯ TransformPluginContext.error node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8763:14
+ ❯ normalizeUrl node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26632:18
+ ❯ node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26702:30
+ ❯ TransformPluginContext.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26668:4
+ ❯ EnvironmentPluginContainer.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8545:14
+ ❯ loadAndTransform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:20184:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/features/timesheets/workflow.test.ts [ src/features/timesheets/workflow.test.ts ]
+Error: Failed to resolve import "./workflow" from "src/features/timesheets/workflow.test.ts". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/timesheets/workflow.test.ts:2:28
+  1  |  import { test, expect } from "vitest";
+  2  |  import { executeWeek } from "./workflow";
+     |                               ^
+  3  |  test("concurrent non-atomic save records each success/failure without retries and waits for all receipts", async () => {
+  4  |  	const calls = [];
+ ❯ TransformPluginContext._formatLog node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8766:39
+ ❯ TransformPluginContext.error node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8763:14
+ ❯ normalizeUrl node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26632:18
+ ❯ node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26702:30
+ ❯ TransformPluginContext.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26668:4
+ ❯ EnvironmentPluginContainer.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8545:14
+ ❯ loadAndTransform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:20184:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  3 failed (3)
+      Tests  no tests
+   Start at  22:09:32
+   Duration  3.94s (environment 79%, setup 19%, transform 1%)
+
+Environment  jsdom was created 3 times · 2.51s total, 79% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
+[ELIFECYCLE] Test failed. See above for more details.

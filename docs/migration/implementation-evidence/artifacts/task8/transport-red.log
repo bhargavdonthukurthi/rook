@@ -1,0 +1,27 @@
+$ vitest run src/features/employee-finance/transport.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employee-finance/transport.test.ts (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employee-finance/transport.test.ts [ src/features/employee-finance/transport.test.ts ]
+Error: Cannot find module '../../api/timesheets' imported from /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/employee-finance/transport.test.ts
+ ❯ src/features/employee-finance/transport.test.ts:5:1
+      3| import { http,HttpResponse } from 'msw';
+      4| import { ApiClient,type RequestContext } from '../../api/client';
+      5| import { timesheetsApi } from '../../api/timesheets';
+       | ^
+      6| import { financeApi } from '../../api/employee-finance';
+      7| import { base,server } from '../../test/identity-fixtures';
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  no tests
+   Start at  22:13:41
+   Duration  533ms (setup 81%, transform 17%, worker 2%)
+
+[ELIFECYCLE] Test failed. See above for more details.

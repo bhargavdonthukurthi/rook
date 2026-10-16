@@ -1,0 +1,11 @@
+
+Running 6 tests using 1 worker
+
+  ✓  1 [time-finance-desktop] › e2e/time-finance.spec.ts:59:1 › built weekly allocation, partial receipts, persisted retry, submit approve lock and responsive a11y (3.5s)
+  ✓  2 [time-finance-desktop] › e2e/time-finance.spec.ts:137:1 › built advance and loan workflows retain authoritative precision, metadata, supported dates and notes (3.0s)
+  ✓  3 [time-finance-desktop] › e2e/time-finance.spec.ts:403:1 › built late repayment remains scoped to old employee and cannot close replacement finance form (1.4s)
+  ✓  4 [time-finance-mobile-dark] › e2e/time-finance.spec.ts:59:1 › built weekly allocation, partial receipts, persisted retry, submit approve lock and responsive a11y (3.9s)
+  ✓  5 [time-finance-mobile-dark] › e2e/time-finance.spec.ts:137:1 › built advance and loan workflows retain authoritative precision, metadata, supported dates and notes (3.3s)
+  ✓  6 [time-finance-mobile-dark] › e2e/time-finance.spec.ts:403:1 › built late repayment remains scoped to old employee and cannot close replacement finance form (1.5s)
+
+  6 passed (19.3s)

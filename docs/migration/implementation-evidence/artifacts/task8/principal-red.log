@@ -1,0 +1,83 @@
+$ vitest run src/features/employee-finance/model.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employee-finance/model.test.ts (11 tests | 3 failed) 40ms
+   × loan edit retains exact stored principal minors for JPY even if form state is altered 8ms
+   × loan edit retains exact stored principal minors for KWD even if form state is altered 1ms
+   × Python tie-to-even loan fixture differs from Dart preview display rounding without using frontend persistence math 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employee-finance/model.test.ts > loan edit retains exact stored principal minors for JPY even if form state is altered
+AssertionError: expected { employee_id: 7, …(10) } to match object { principal_minor: 125, …(1) }
+(14 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+    "currency": "JPY",
+-   "principal_minor": 125,
++   "principal_minor": 900,
+  }
+
+ ❯ src/features/employee-finance/model.test.ts:166:49
+    164|  const current=loanSchema.parse({id:2,employee_id:7,principal_minor:pr…
+    165|  const form=financeDefaults('loans',currency,current);form.amount='900…
+    166|  expect(financePayload('loans',7,form,current)).toMatchObject({princip…
+       |                                                 ^
+    167| });
+    168| test('Python tie-to-even loan fixture differs from Dart preview displa…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/features/employee-finance/model.test.ts > loan edit retains exact stored principal minors for KWD even if form state is altered
+AssertionError: expected { employee_id: 7, …(10) } to match object { principal_minor: 125, …(1) }
+(14 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+    "currency": "KWD",
+-   "principal_minor": 125,
++   "principal_minor": 900000,
+  }
+
+ ❯ src/features/employee-finance/model.test.ts:166:49
+    164|  const current=loanSchema.parse({id:2,employee_id:7,principal_minor:pr…
+    165|  const form=financeDefaults('loans',currency,current);form.amount='900…
+    166|  expect(financePayload('loans',7,form,current)).toMatchObject({princip…
+       |                                                 ^
+    167| });
+    168| test('Python tie-to-even loan fixture differs from Dart preview displa…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/features/employee-finance/model.test.ts > Python tie-to-even loan fixture differs from Dart preview display rounding without using frontend persistence math
+AssertionError: expected 0.024999999999999998 to be 0.025 // Object.is equality
+
+- Expected
++ Received
+
+- 0.025
++ 0.024999999999999998
+
+ ❯ src/features/employee-finance/model.test.ts:169:61
+    167| });
+    168| test('Python tie-to-even loan fixture differs from Dart preview displa…
+    169|  const preview=loanPreview(0.01,1800,1);expect(preview.emi).toBe(0.025…
+       |                                                             ^
+    170|  const saved=loanSchema.parse({id:2,employee_id:7,principal_minor:1,mo…
+    171| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 8 passed (11)
+   Start at  22:22:42
+   Duration  1.15s (environment 68%, setup 13%, transform 7%, import 7%, tests 4%)
+
+[ELIFECYCLE] Test failed. See above for more details.
