@@ -3337,11 +3337,31 @@ async def save_timesheet(
     return _shape_timesheet(row, is_admin=is_admin)
 
 
+async def _bulk_verify_timesheets(db: TursoPipelineClient, org_id: int, timesheet_ids: list[int]) -> dict[int, dict[str, Any]]:
+    if not timesheet_ids:
+        return {}
+
+    placeholders = ",".join(["?"] * len(timesheet_ids))
+    query = f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})"
+    params = [org_id] + timesheet_ids
+
+    rows = await db.query(query, params)
+    rows_dict = {int(row["id"]): row for row in rows}
+
+    for tid in timesheet_ids:
+        if tid not in rows_dict:
+            raise HTTPException(status_code=404, detail="Resource not found")
+
+    return rows_dict
+
+
 async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    timesheets = await _bulk_verify_timesheets(db, org_id, timesheet_ids)
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets[tid]
         if row["status"] in ("DRAFT", "REJECTED"):
             uow.add(
                 '''UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')),
@@ -3356,10 +3376,12 @@ async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    timesheets = await _bulk_verify_timesheets(db, org_id, timesheet_ids)
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets[tid]
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')),
@@ -3376,10 +3398,13 @@ async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int,
 async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int], reason: str) -> int:
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Rejection reason is required")
+
+    timesheets = await _bulk_verify_timesheets(db, org_id, timesheet_ids)
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets[tid]
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'REJECTED', rejection_reason = ?,
@@ -3394,10 +3419,12 @@ async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def lock_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    timesheets = await _bulk_verify_timesheets(db, org_id, timesheet_ids)
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets[tid]
         if row["status"] == "APPROVED":
             uow.add(
                 '''UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
