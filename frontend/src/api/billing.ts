@@ -102,6 +102,7 @@ export const billingApi = {
       {
         context,
         method: id === undefined ? "POST" : "PUT",
+        idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
         body,
         schema: contractSchema,
         refresh: false,
@@ -137,6 +138,7 @@ export const billingApi = {
       {
         context,
         method: id === undefined ? "POST" : "PUT",
+        idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
         body,
         schema: itemSchema,
         refresh: false,
@@ -177,6 +179,7 @@ export const billingApi = {
       {
         context,
         method: id === undefined ? "POST" : "PUT",
+        idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
         body,
         schema: changeOrderSchema,
         refresh: false,
@@ -194,6 +197,7 @@ export const billingApi = {
       {
         context,
         method: "POST",
+        idempotencyKey: crypto.randomUUID(),
         body: { status },
         schema: changeOrderSchema,
         refresh: false,
@@ -231,6 +235,7 @@ export const billingApi = {
     api.request(`${contractPath(context, id)}/generate-invoice`, {
       context,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: documentRowSchema,
       refresh: false,
@@ -261,6 +266,7 @@ export const billingApi = {
     api.request(`${orgPath(context)}/quotes/${id}/convert-to-invoice`, {
       context,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: z.object({
         invoice: documentRowSchema,
@@ -272,6 +278,7 @@ export const billingApi = {
     api.request(`${orgPath(context)}/quotes/${id}/create-project`, {
       context,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       schema: z.object({ project: projectSchema, quote: documentRowSchema }),
       refresh: false,
     }),

@@ -1,0 +1,2 @@
+scripts/benchmark-releases.mjs 89ms
+scripts/check-fixture-cors.mjs 10ms

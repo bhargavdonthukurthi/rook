@@ -77,7 +77,7 @@ test("switching organizations from a dirty letter waits for leave confirmation a
       HttpResponse.json([]),
     ),
   );
-  const { user } = await coreSetup("/org/21/letters", "owner", [
+  const { user, router } = await coreSetup("/org/21/letters", "owner", [
     "letters",
     "employees",
   ]);
@@ -98,9 +98,10 @@ test("switching organizations from a dirty letter waits for leave confirmation a
   await user.click(await screen.findByRole("button", { name: "Leave page" }));
   expect(
     await screen.findByRole("heading", {
-      name: "Team & Accounts",
+      name: "Employees",
     }),
   ).toBeVisible();
+  expect(router.state.location.pathname).toBe("/org/22/employees");
   expect(screen.getByLabelText("Organization")).toHaveValue("22");
   expect(screen.queryByDisplayValue("Ada Private Draft")).toBeNull();
 });

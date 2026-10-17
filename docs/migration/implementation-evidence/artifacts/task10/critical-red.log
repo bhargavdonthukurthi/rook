@@ -1,0 +1,46 @@
+$ vitest run src/api/critical-posts.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/api/critical-posts.test.ts (9 tests | 9 failed) 182ms
+   × document create uses one opaque replay key per command, no UI auto-retry after uncertain result 94ms
+   × payment uses one opaque replay key per command, no UI auto-retry after uncertain result 12ms
+   × contract uses one opaque replay key per command, no UI auto-retry after uncertain result 10ms
+   × claim invoice uses one opaque replay key per command, no UI auto-retry after uncertain result 8ms
+   × quote conversion uses one opaque replay key per command, no UI auto-retry after uncertain result 10ms
+   × timesheet create uses one opaque replay key per command, no UI auto-retry after uncertain result 8ms
+   × timesheet approval uses one opaque replay key per command, no UI auto-retry after uncertain result 8ms
+   × finance create uses one opaque replay key per command, no UI auto-retry after uncertain result 13ms
+   × partial repayment uses one opaque replay key per command, no UI auto-retry after uncertain result 8ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/api/critical-posts.test.ts > document create uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > payment uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > contract uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > claim invoice uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > quote conversion uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > timesheet create uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > timesheet approval uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > finance create uses one opaque replay key per command, no UI auto-retry after uncertain result
+ FAIL  src/api/critical-posts.test.ts > partial repayment uses one opaque replay key per command, no UI auto-retry after uncertain result
+AssertionError: expected '' to match /^[0-9a-f-]{36}$/
+
+- Expected:
+/^[0-9a-f-]{36}$/
+
++ Received:
+""
+
+ ❯ src/api/critical-posts.test.ts:26:109
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  9 failed (9)
+   Start at  16:11:59
+   Duration  1.14s (import 28%, setup 26%, transform 26%, tests 20%, worker 1%)
+
+[ELIFECYCLE] Test failed. See above for more details.

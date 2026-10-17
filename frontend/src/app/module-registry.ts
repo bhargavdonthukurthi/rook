@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Receipt,
   Stamp,
+  Settings,
   Users,
   Wallet,
 } from "lucide-react";
@@ -44,12 +45,22 @@ export function navigation(
   enabled: readonly string[],
   pathname: string,
 ): NavigationItem[] {
-  return moduleRegistry
-    .filter((module) => moduleVisible(module.id, enabled))
-    .map((module) => ({
-      label: module.label,
-      icon: module.icon,
-      href: `/org/${orgId}/${module.id}`,
-      current: pathname === `/org/${orgId}/${module.id}`,
-    }));
+  return [
+    ...moduleRegistry
+      .filter((module) => moduleVisible(module.id, enabled))
+      .map((module) => ({
+        label: module.label,
+        icon: module.icon,
+        href: `/org/${orgId}/${module.id}`,
+        current:
+          pathname === `/org/${orgId}/${module.id}` ||
+          pathname.startsWith(`/org/${orgId}/${module.id}/`),
+      })),
+    {
+      label: "Settings",
+      icon: Settings,
+      href: `/org/${orgId}/settings`,
+      current: pathname.startsWith(`/org/${orgId}/settings`),
+    },
+  ];
 }

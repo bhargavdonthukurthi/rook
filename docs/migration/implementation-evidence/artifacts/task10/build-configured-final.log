@@ -1,0 +1,3 @@
+$ tsc --noEmit && vite build --outDir dist-integration
+src/features/dashboard/dashboard-page.tsx(346,18): error TS2367: This comparison appears to be unintentional because the types '"owner" | "admin" | "member"' and '"viewer"' have no overlap.
+[ELIFECYCLE] Command failed with exit code 2.

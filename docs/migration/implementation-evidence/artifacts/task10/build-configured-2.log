@@ -1,0 +1,4 @@
+$ tsc --noEmit && vite build --outDir dist-integration
+src/features/dashboard/dashboard-page.tsx(351,13): error TS1109: Expression expected.
+src/features/dashboard/dashboard-page.tsx(351,14): error TS1381: Unexpected token. Did you mean `{'}'}` or `&rbrace;`?
+[ELIFECYCLE] Command failed with exit code 2.

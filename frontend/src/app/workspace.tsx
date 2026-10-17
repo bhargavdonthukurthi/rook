@@ -103,7 +103,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
                 const id = Number(event.target.value);
                 // Let dirty-form blockers decide before replacing the session owner.
                 // OrganizationBoundary adopts the organization from the accepted URL.
-                void navigate(`/org/${id}/team`);
+                void navigate(`/org/${id}`);
               }}
             >
               {session.organizations.map((org) => (
@@ -162,26 +162,29 @@ export function ModuleBoundary({ module }: { module: string }) {
   const { modules } = useWorkspace();
   return moduleVisible(module, modules) ? <Outlet /> : <PendingFeature />;
 }
+/** Resolve the default only after the captured workspace entitlements have loaded. */
+export function WorkspaceLanding() {
+  const { modules } = useWorkspace();
+  const first = moduleRegistry.find((module) =>
+    moduleVisible(module.id, modules),
+  );
+  return <Navigate replace to={first?.id ?? "team"} />;
+}
 export function PendingFeature() {
   const location = useLocation();
-  const { modules } = useWorkspace();
+  const { modules, context } = useWorkspace();
   const id = location.pathname.split("/")[3] ?? "";
   const module = moduleRegistry.find((module) => module.id === id);
-  if (!module || !moduleVisible(id, modules))
-    return (
-      <DashboardPage title="Page unavailable">
-        <ErrorState description="This page is unavailable in your workspace." />
-      </DashboardPage>
-    );
   return (
-    <DashboardPage
-      title={module.label}
-      description="This feature is pending React migration."
-    >
-      <p>
-        The existing Flutter application continues to provide this workflow. No
-        business records are loaded or changed from this page.
-      </p>
+    <DashboardPage title="Page unavailable">
+      <ErrorState
+        description={
+          !module || !moduleVisible(id, modules)
+            ? "This page is unavailable in your workspace."
+            : "This page could not be found."
+        }
+        action={<Link to={`/org/${context.orgId}`}>Return to workspace</Link>}
+      />
     </DashboardPage>
   );
 }
@@ -190,9 +193,7 @@ export function Landing() {
   return (
     <Navigate
       replace
-      to={
-        session.orgId !== null ? `/org/${session.orgId}/team` : "/organizations"
-      }
+      to={session.orgId !== null ? `/org/${session.orgId}` : "/organizations"}
     />
   );
 }

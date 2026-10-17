@@ -65,7 +65,17 @@ async function setup(path: string, login = true) {
       }),
     ),
     http.get(`${base}/organizations/:id/modules`, () =>
-      HttpResponse.json(["team", "projects", "employees"]),
+      HttpResponse.json(["dashboard", "team", "projects", "employees"]),
+    ),
+    http.get(`${base}/organizations/:id/dashboard`, () =>
+      HttpResponse.json({
+        stats: { employees: 0, quotes: 0, invoices: 0 },
+        total_expenses_minor: 0,
+        by_currency: [],
+        projects_profitability: [],
+        upcoming_retentions: [],
+        recent_documents: [],
+      }),
     ),
     http.get(`${base}/organizations/:id/members`, () =>
       HttpResponse.json([owner, member]),
@@ -156,7 +166,7 @@ test("org restore uses account endpoint, reloads memberships, then activates res
   );
   await waitFor(() => expect(store.getSnapshot().orgId).toBe(23));
   expect(
-    await screen.findByRole("heading", { name: "Team & Accounts" }),
+    await screen.findByRole("heading", { name: "Command Center" }),
   ).toBeVisible();
 });
 test("onboarding posts selected modules and preset details, then revalidates new membership", async () => {
@@ -285,7 +295,7 @@ test("team can add, change role, reset password once, and remove with real API a
   await waitFor(() => expect(screen.queryByText("New Member")).toBeNull());
 });
 test("viewer has no mutation controls; owner cannot demote or remove last owner", async () => {
-  const { user } = await setup("/org/21/team");
+  const { user, router } = await setup("/org/21/team");
   const row = await screen.findByRole("row", { name: /A User/ });
   expect(
     within(row).getByRole("button", { name: "Change role" }),
@@ -294,6 +304,8 @@ test("viewer has no mutation controls; owner cannot demote or remove last owner"
     within(row).getByRole("button", { name: "Remove member" }),
   ).toBeDisabled();
   await user.selectOptions(screen.getByLabelText("Organization"), "22");
+  await screen.findByRole("heading", { name: "Command Center" });
+  await act(() => router.navigate("/org/22/team"));
   await screen.findByRole("heading", { name: "Team & Accounts" });
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Add member" })).toBeNull(),

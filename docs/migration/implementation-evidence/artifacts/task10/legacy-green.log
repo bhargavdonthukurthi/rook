@@ -1,0 +1,14 @@
+$ vitest run src/domain/legacy-draft.test.ts src/features/documents/documents.test.tsx -t 'Flutter|double JSON|foreign identity|missing, blocked' --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  2 passed (2)
+      Tests  9 passed | 18 skipped (27)
+   Start at  16:19:25
+   Duration  9.98s (environment 35%, tests 35%, import 13%, setup 9%, transform 7%)
+
+Environment  jsdom was created 2 times · 3.33s total, 35% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

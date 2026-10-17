@@ -1,0 +1,479 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import type { ColumnDef } from "@tanstack/react-table";
+import { DashboardPage, FormSection } from "../../layouts";
+import {
+  Button,
+  DataTable,
+  DateText,
+  EmptyState,
+  ErrorState,
+  InlineAlert,
+  LoadingState,
+  MoneyText,
+  StatusBadge,
+  StatCard,
+} from "../../design-system";
+import { useWorkspace } from "../../app/workspace-context";
+import { useAuth } from "../../auth/provider";
+import { canManage } from "../../auth/permissions";
+import { queryKey } from "../../auth/session";
+import { dashboardApi, type Dashboard } from "../../api/dashboard";
+import { documentsApi } from "../../api/documents";
+import { safeMessage } from "../../api/errors";
+import {
+  normalizeCurrency,
+  toMinor,
+  exponentForCurrency,
+} from "../../domain/money";
+import { effectiveCurrency, savedMinor } from "../documents/model";
+import { groupedInvoiceMetrics, maturedRetentions } from "./model";
+export default function CommandCenter() {
+  const { context, organization, modules, role } = useWorkspace();
+  const { store } = useAuth();
+  const invoicesEnabled = modules.includes("invoices");
+  const query = useQuery({
+    queryKey: queryKey(context, "dashboard"),
+    queryFn: ({ signal }) => dashboardApi.get(store.api, context, signal),
+    retry: false,
+  });
+  const invoices = useQuery({
+    queryKey: queryKey(context, "documents", "invoice"),
+    queryFn: ({ signal }) =>
+      documentsApi.list(store.api, context, "invoice", signal),
+    enabled: invoicesEnabled,
+    retry: false,
+  });
+  const orgCurrency = normalizeCurrency(organization.currency);
+  const base = `/org/${context.orgId}`;
+  const refresh = () => {
+    void query.refetch();
+    if (invoicesEnabled) void invoices.refetch();
+  };
+  const actions = (
+    <>
+      <Button variant="secondary" onClick={refresh}>
+        Refresh dashboard
+      </Button>
+      {canManage(role) && (
+        <Link to={`${base}/settings/profile`}>Edit Org Details</Link>
+      )}
+    </>
+  );
+  if (query.isPending)
+    return (
+      <DashboardPage
+        title="Command Center"
+        actions={actions}
+        metrics={(invoicesEnabled
+          ? ["Invoiced", "Outstanding", "Retention locked"]
+          : []
+        )
+          .concat(modules.includes("projects") ? ["Project expenses"] : [])
+          .map((label) => (
+            <StatCard
+              key={label}
+              label={label}
+              scope="Loading business totals"
+              pending
+            />
+          ))}
+      >
+        <LoadingState label="Loading business summary" />
+      </DashboardPage>
+    );
+  if (query.isError)
+    return (
+      <DashboardPage title="Command Center" actions={actions}>
+        <ErrorState description={safeMessage(query.error)} onRetry={refresh} />
+      </DashboardPage>
+    );
+  if (!orgCurrency)
+    return (
+      <DashboardPage title="Command Center">
+        <InlineAlert tone="error">
+          Review the saved organization currency before displaying amounts.
+        </InlineAlert>
+      </DashboardPage>
+    );
+  const data = query.data,
+    now = new Date();
+  const recent = data.recent_documents
+    .filter((r) => modules.includes(r.kind === "quote" ? "quotes" : "invoices"))
+    .slice(0, 4);
+  const matured = invoicesEnabled
+    ? maturedRetentions(data.upcoming_retentions, now)
+    : [];
+  type Project = Dashboard["projects_profitability"][number];
+  const projectColumns: ColumnDef<Project>[] = [
+    {
+      accessorKey: "name",
+      header: "Project",
+      cell: ({ row }) => (
+        <Link to={`${base}/projects/${row.original.id}`}>
+          {row.original.name}
+        </Link>
+      ),
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => (
+        <StatusBadge domain="project" value={row.original.status} />
+      ),
+    },
+    ...(
+      [
+        ["contract_value_minor", "Contract value"],
+        ["revenue_minor", "Invoiced revenue"],
+        ["cost_minor", "Logged cost"],
+        ["profit_minor", "Profit"],
+      ] as const
+    ).map(([key, header]) => ({
+      accessorKey: key,
+      header,
+      meta: { align: "right" as const },
+      cell: ({ row }: { row: { original: Project } }) => (
+        <MoneyText currency={row.original.currency} minor={row.original[key]} />
+      ),
+    })),
+    {
+      id: "margin",
+      header: "Margin",
+      meta: { align: "right" },
+      cell: ({ row }) =>
+        `${(row.original.revenue_minor > 0 ? (row.original.profit_minor / row.original.revenue_minor) * 100 : row.original.cost_minor > 0 ? -100 : 0).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`,
+    },
+  ];
+  let groups: ReturnType<typeof groupedInvoiceMetrics> = [],
+    metricError = "";
+  if (invoices.data)
+    try {
+      groups = groupedInvoiceMetrics(invoices.data, orgCurrency, now);
+    } catch (e) {
+      metricError = safeMessage(e);
+    }
+  const readError = invoices.isError || !!metricError;
+  return (
+    <DashboardPage
+      title="Command Center"
+      description="Business Health Summary"
+      actions={actions}
+    >
+      {matured.length > 0 && (
+        <section aria-label="Matured retention">
+          <InlineAlert
+            tone="warning"
+            title={`${matured.length} ${matured.length === 1 ? "retention is" : "retentions are"} ready for review`}
+            action={
+              modules.includes("projects") ? (
+                <Link to={`${base}/projects`}>Review in Projects</Link>
+              ) : undefined
+            }
+          >
+            <div className="page-actions">
+              {matured.map((row) => (
+                <span key={row.id}>
+                  {row.reference}:{" "}
+                  <MoneyText
+                    currency={effectiveCurrency(row, orgCurrency)}
+                    minor={savedMinor(
+                      row.retention_amount_minor,
+                      row.retention_amount,
+                      effectiveCurrency(row, orgCurrency),
+                    )}
+                  />{" "}
+                  · <DateText value={row.retention_release_date} />
+                </span>
+              ))}
+            </div>
+          </InlineAlert>
+        </section>
+      )}
+      {(invoicesEnabled || modules.includes("projects")) && (
+        <section aria-label="Invoiced and outstanding" className="field-stack">
+          <h2>Financial overview</h2>
+          {invoicesEnabled && (
+            <p className="text-secondary">
+              Invoices excluding drafts and voids. Currencies are shown
+              separately.
+            </p>
+          )}
+          <div className="metric-grid">
+            {invoicesEnabled &&
+              data.by_currency.flatMap((g) => [
+                <StatCard
+                  key={`${g.currency}:invoiced`}
+                  label={`Invoiced ${g.currency}`}
+                  scope="Invoice totals"
+                  value={
+                    <MoneyText
+                      currency={g.currency}
+                      minor={g.total_invoiced_minor}
+                    />
+                  }
+                />,
+                <StatCard
+                  key={`${g.currency}:outstanding`}
+                  label={`Outstanding ${g.currency}`}
+                  scope="Balance due"
+                  value={
+                    <MoneyText
+                      currency={g.currency}
+                      minor={g.total_outstanding_minor}
+                    />
+                  }
+                />,
+                <StatCard
+                  key={`${g.currency}:held`}
+                  label={`Retention locked ${g.currency}`}
+                  scope="Settled invoices · held retention"
+                  pending={invoices.isPending}
+                  value={
+                    readError ? (
+                      "Unavailable"
+                    ) : (
+                      <MoneyText
+                        currency={g.currency}
+                        minor={
+                          groups.find((group) => group.currency === g.currency)
+                            ?.held ?? 0
+                        }
+                      />
+                    )
+                  }
+                />,
+              ])}
+            {modules.includes("projects") && (
+              <StatCard
+                label={`Project expenses ${orgCurrency}`}
+                scope="Logged project costs"
+                value={
+                  <MoneyText
+                    currency={orgCurrency}
+                    minor={data.total_expenses_minor}
+                  />
+                }
+              />
+            )}
+          </div>
+          {invoicesEnabled && data.by_currency.length === 0 && (
+            <p>No invoice totals yet.</p>
+          )}
+        </section>
+      )}
+      <div className="detail-grid items-start">
+        <div className="page-content">
+          {invoicesEnabled && (
+            <section aria-label="Monthly billing goal" className="detail-panel">
+              <h2>Monthly billing goal</h2>
+              <p className="text-secondary">
+                Current UTC month, including drafts and excluding voids. The
+                target applies to {orgCurrency} only.
+              </p>
+              {invoices.isPending ? (
+                <LoadingState />
+              ) : invoices.isError ? (
+                <ErrorState
+                  description={safeMessage(invoices.error)}
+                  onRetry={() => void invoices.refetch()}
+                />
+              ) : metricError ? (
+                <InlineAlert tone="error">{metricError}</InlineAlert>
+              ) : (
+                groups.map((g) => (
+                  <div key={g.currency}>
+                    <p>
+                      Month billing:{" "}
+                      <strong>
+                        <MoneyText currency={g.currency} minor={g.month} />
+                      </strong>
+                    </p>
+                    {g.currency === orgCurrency && (
+                      <>
+                        <p>
+                          Target:{" "}
+                          <MoneyText
+                            currency={orgCurrency}
+                            minor={toMinor(
+                              500000,
+                              exponentForCurrency(orgCurrency),
+                            )}
+                          />
+                        </p>
+                        <progress
+                          aria-label={`Monthly billing progress ${orgCurrency}`}
+                          max={500000}
+                          value={Math.max(
+                            0,
+                            Math.min(
+                              500000,
+                              g.month / 10 ** exponentForCurrency(orgCurrency),
+                            ),
+                          )}
+                        />
+                        <p>
+                          {Math.max(
+                            0,
+                            (g.month /
+                              10 ** exponentForCurrency(orgCurrency) /
+                              500000) *
+                              100,
+                          ).toLocaleString(undefined, {
+                            maximumFractionDigits: 1,
+                          })}
+                          % Goal Met
+                        </p>
+                      </>
+                    )}
+                  </div>
+                ))
+              )}
+            </section>
+          )}
+          <FormSection title="Quick actions">
+            <div className="page-actions">
+              {role !== "viewer" &&
+                (
+                  [
+                    ["invoices", "New invoice", "invoices/new"],
+                    ["quotes", "New quote", "quotes/new"],
+                  ] as const
+                ).map(
+                  ([module, label, path]) =>
+                    modules.includes(module) && (
+                      <Link key={module} to={`${base}/${path}`}>
+                        {label}
+                      </Link>
+                    ),
+                )}
+              {(
+                [
+                  ["payments", "Record payment"],
+                  ["clients", "Manage clients"],
+                  ["projects", "Open projects"],
+                  ["employees", "Add employee"],
+                  ["letters", "Generate letter"],
+                  ["doc_stamper", "Stamp & sign"],
+                ] as const
+              ).map(
+                ([module, label]) =>
+                  modules.includes(module) &&
+                  (role !== "viewer" ||
+                    !["employees", "letters", "doc_stamper"].includes(
+                      module,
+                    )) && (
+                    <Link key={module} to={`${base}/${module}`}>
+                      {role === "viewer" && module === "payments"
+                        ? "View payments"
+                        : label}
+                    </Link>
+                  ),
+              )}
+            </div>
+          </FormSection>
+        </div>
+        <div className="page-content">
+          {(modules.includes("quotes") || invoicesEnabled) && (
+            <section aria-label="Recent activity" className="detail-panel">
+              <h2>Recent activity</h2>
+              {recent.length === 0 ? (
+                <EmptyState
+                  title="No recent documents"
+                  description="Create an invoice or quote to see activity here."
+                />
+              ) : (
+                recent.map((row) => (
+                  <div key={row.id} className="page-actions">
+                    <Link
+                      to={`${base}/${row.kind === "quote" ? "quotes" : "invoices"}/${row.id}`}
+                    >
+                      {row.reference || `Draft ${row.kind}`}
+                    </Link>
+                    <DateText value={row.issue_date} />
+                    <MoneyText
+                      currency={effectiveCurrency(row, orgCurrency)}
+                      minor={savedMinor(
+                        row.total_minor,
+                        row.total,
+                        effectiveCurrency(row, orgCurrency),
+                      )}
+                    />
+                    <StatusBadge domain={row.kind} value={row.status} />
+                  </div>
+                ))
+              )}
+              {invoicesEnabled && (
+                <Link to={`${base}/invoices`}>View all invoices</Link>
+              )}
+              {modules.includes("quotes") && (
+                <Link to={`${base}/quotes`}>View all quotes</Link>
+              )}
+            </section>
+          )}
+          <FormSection title="Workspace summary">
+            <h3>{organization.name}</h3>
+            {(
+              [
+                ["tagline", "Tagline"],
+                ["industry", "Industry"],
+                ["website", "Website"],
+                ["tax_id", "Tax ID"],
+                ["email", "Signatory"],
+              ] as const
+            ).map(
+              ([key, label]) =>
+                typeof organization[key] === "string" &&
+                organization[key].trim() && (
+                  <p key={key}>
+                    {label}: {String(organization[key])}
+                  </p>
+                ),
+            )}
+            <p>
+              {organization.business_type} · {orgCurrency}
+            </p>
+            <div className="page-actions">
+              {(
+                [
+                  ["employees", "Employees"],
+                  ["quotes", "Quotes"],
+                  ["invoices", "Invoices"],
+                ] as const
+              ).map(
+                ([key, label]) =>
+                  modules.includes(key) && (
+                    <Link key={key} to={`${base}/${key}`}>
+                      {label}: {data.stats[key]}
+                    </Link>
+                  ),
+              )}
+            </div>
+            <Link to={`${base}/team`}>Team &amp; Accounts</Link>
+          </FormSection>
+        </div>
+      </div>
+      {modules.includes("projects") && (
+        <FormSection
+          title="Project Performance Matrix"
+          description={`Revenue and costs in ${orgCurrency}. Foreign currency invoices excluded.`}
+        >
+          <DataTable
+            mode="client"
+            label="Dashboard projects"
+            data={data.projects_profitability.slice(0, 5)}
+            columns={projectColumns}
+            getRowId={(r) => String(r.id)}
+          />
+          <div className="page-actions">
+            <span>
+              Showing {Math.min(5, data.projects_profitability.length)} of{" "}
+              {data.projects_profitability.length} projects
+            </span>
+            <Link to={`${base}/projects`}>View all projects</Link>
+          </div>
+        </FormSection>
+      )}
+    </DashboardPage>
+  );
+}

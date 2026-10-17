@@ -1,0 +1,5 @@
+identity: status=204 allowed=authorization,content-type replay-header=FAIL
+core: status=204 allowed=authorization,content-type replay-header=FAIL
+documents: status=204 allowed=authorization,content-type replay-header=FAIL
+workforce: status=204 allowed=authorization,content-type replay-header=FAIL
+time-finance: status=204 allowed=authorization,content-type replay-header=FAIL

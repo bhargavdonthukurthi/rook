@@ -72,6 +72,7 @@ export const financeApi = {
       {
         context: c,
         method: id === undefined ? "POST" : "PUT",
+        idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
         body,
         schema: schemas[kind],
         refresh: false,
@@ -88,6 +89,7 @@ export const financeApi = {
     a.request(`${path(c, kind, id)}/${action}`, {
       context: c,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: schemas[kind],
       refresh: false,

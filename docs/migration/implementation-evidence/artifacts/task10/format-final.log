@@ -1,0 +1,2 @@
+scripts/benchmark-releases.mjs 124ms
+src/features/dashboard/dashboard-page.tsx 186ms

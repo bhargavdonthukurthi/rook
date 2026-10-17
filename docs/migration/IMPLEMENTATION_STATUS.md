@@ -15,7 +15,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 7: workforce/compensation/PII/files (independent local review approved at f6e1d457; live gates pending)
 - [x] Task 8: weekly timesheets/employee finance (independent local review approved at 19ec3344 after two fix rounds; live gates pending)
 - [x] Task 9: payroll/letters/stamper (independent local review approved at 066083df after one fix round; live acceptance user-owned)
-- [ ] Task 10: dashboard/browser checks/benchmarks/rollout gates
+- [ ] Task 10: UI integration implemented and locally verified; controller independent task/whole-branch review pending; actual backend acceptance user-owned
 
 ## Runtime evidence
 
@@ -86,3 +86,14 @@ Task 9 implementation `cd8230c2` and reviewed fix `066083df` cover payroll, pays
 Task 10 still covers dashboard completion, full integration, automated visual regression, matched Flutter/React benchmarks and rollback rehearsal. Real authentication/provider/tenant/storage/financial acceptance gates remain open, including the inherited partially-repaid advance summary/manual-repayment mismatch. The React UI preserves server totals and displays the available remaining balance with an explicit limitation. Flutter and the backend/schema remain preserved.
 
 Latest user direction17October: user will perform live testing against the actual test account; agent work focuses on UI integration. No further credentials or live-access confirmation are required for that frontend work. Live acceptance stays user-owned and pending evidence.
+
+
+## Final UI integration milestone (Task10, controller review pending)
+
+The configured React app now includes the real typed dashboard and all source actions, module-aware organization landing, mobile Settings/nested navigation, exact manually attested Flutter quote/invoice draft imports, critical existing replay headers and weekly deletion receipts. Dashboard-disabled organizations enter the first source-ordered available module; direct denials remain authoritative. Exact financial source predicates/currency groups/fixed org-currency goal and incomplete-read unavailable states are documented in the [Task10 report](implementation-evidence/task-10-report.md).
+
+Final frontend full suite579/579 across68files in161.64s (one worker, unchanged10s timeout); strict configured build/lint, Storybook, actual CORS5, shared foundation32 and final no-update configured native16 pass. Ten deterministic visual baselines assert light/dark desktop/mobile dashboard/profile/navigation, with axe/keyboard/zoom and both actual legacy envelope kinds. Earlier failures/baseline creation and all Task9 historical captures remain preserved. Current inventory38/parity54 retain CRLF and user-owned live gates.
+
+Final matched anonymous release samples:10context-cold+10warm per framework/40total on the same Chrome156/host/local network, both actual login renders/enabled Google controls and matching public Flutter web Firebase options. [BENCHMARK_RESULTS](BENCHMARK_RESULTS.md) preserves all seven metrics or explicit unsupported values, hashes/network/cache/dependency limitations and raw distributions; no measured improvement or authenticated acceptance claim. Flutter source is unchanged, but its SDK-selected transient dependencies differ from the historical lock and are archived. Local artifact/deep-link/cache/SW rollback was rehearsed without deploying. The final configured entry698.46kB/gzip216.41 is distinct from setup-only543.74kB/gzip170.73.
+
+All16 exact chronological controller decisions are durable in [DECISIONS_AND_ACCEPTED_DIFFERENCES](DECISIONS_AND_ACCEPTED_DIFFERENCES.md). [FINAL_READINESS](FINAL_READINESS.md) keeps the concrete identity/tenant/PII/relationship/compensation/zero-hours/finance/partialadvance/idempotency/OCI/PDF/draft/device/hosting gates assigned to the user. GitHub Actions retains backend/Flutter checks and adds frontend gates; remote CI and actual backend/provider testing were not executed by this task. Flutter remains retained; no production cutover or push.

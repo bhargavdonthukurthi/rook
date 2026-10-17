@@ -67,6 +67,7 @@ function Timesheets() {
     return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
   };
   const { context, modules, role, organization } = useWorkspace();
+  const [deleteReceipts, setDeleteReceipts] = useState<WeekReceipt[]>([]);
   const [week, setWeek] = useState(
       weekDates(localCalendarDate(new Date()))[0]!,
     ),
@@ -89,7 +90,8 @@ function Timesheets() {
     summary = useTimesheetSummary(filter),
     employees = useEmployees(modules.includes("employees")),
     projects = useProjects(modules.includes("projects"));
-  const entries = query.data ?? [],
+  const deleted = new Set(deleteReceipts.filter((r) => r.ok).map((r) => r.id));
+  const entries = (query.data ?? []).filter((r) => !deleted.has(r.id)),
     groups = new Map<string, WeeklyRow>();
   for (const e of entries) {
     const key = `${e.employee_id}_${e.project_id ?? -1}`;
@@ -508,10 +510,29 @@ function Timesheets() {
           close={() => setEditor(undefined)}
         />
       )}
+      {deleteReceipts.length > 0 && (
+        <section aria-label="Weekly deletion receipts">
+          <Receipts receipts={deleteReceipts} />
+          <p>
+            Confirmed deletions remain visible while this page is open. Reload
+            persisted rows before reviewing unfinished entries.
+          </p>
+        </section>
+      )}
       {selected && (
         <WeekAction
           key={`${week}:${selected.kind}:${selected.entries.map((e) => e.id).join(",")}`}
           selected={selected}
+          onReceipts={(results) =>
+            setDeleteReceipts((old) => {
+              const latest = new Map(
+                old.map((receipt) => [receipt.operation.id, receipt]),
+              );
+              for (const receipt of results)
+                latest.set(receipt.operation.id, receipt);
+              return [...latest.values()];
+            })
+          }
           reload={async () => {
             await query.refetch({ throwOnError: true });
           }}
@@ -530,6 +551,7 @@ function WeekAction({
   close,
   reload,
   onUpdated,
+  onReceipts,
 }: {
   selected: {
     entries: Timesheet[];
@@ -538,6 +560,7 @@ function WeekAction({
   close: () => void;
   reload: () => Promise<void>;
   onUpdated: (count: number, status: string) => void;
+  onReceipts: (receipts: WeekReceipt[]) => void;
 }) {
   const { store } = useAuth(),
     { context } = useWorkspace();
@@ -593,6 +616,7 @@ function WeekAction({
                 );
                 if (action.current()) {
                   setReceipts(result);
+                  onReceipts(result);
                   setDone(true);
                   try {
                     await reload();

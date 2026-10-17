@@ -1,0 +1,23 @@
+{
+  "base": "f7ff15e9aa972b61a39a3ad24db2053a3d03886b",
+  "unchangedTask9ArtifactsAndReports": 371,
+  "originalMilestoneMetadataSnapshots": [
+    {
+      "source": "docs/migration/functional-parity.csv",
+      "sha256": "590d34a35ee2d35a2ab9d9386bd7bd8c7ada492509ce5d1f682b1c774cbd7445"
+    },
+    {
+      "source": "docs/migration/migration-inventory.csv",
+      "sha256": "8cc26fa36bea126f3212a671f7f0fa2df0bd9f666dc4a75b33b9542d8588785e"
+    },
+    {
+      "source": "docs/migration/IMPLEMENTATION_STATUS.md",
+      "sha256": "5b51960503225e93baa2a16ec98b94b803530849978dc2b57453d0c45f7e2e35"
+    },
+    {
+      "source": "docs/migration/implementation-evidence/README.md",
+      "sha256": "833a55af3a2a649c82354850c02909b6d93560c65a62b5174333cb172076c306"
+    }
+  ],
+  "totalHistoricalFilesPreserved": 375
+}

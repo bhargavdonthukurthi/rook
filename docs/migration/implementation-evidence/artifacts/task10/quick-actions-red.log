@@ -1,0 +1,929 @@
+$ vitest run src/features/dashboard/dashboard.test.tsx --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/dashboard/dashboard.test.tsx (3 tests | 1 failed) 1906ms
+   × org landing mounts real dashboard, groups saved money and source monthly predicates, links actions and settings 1618ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/dashboard/dashboard.test.tsx > org landing mounts real dashboard, groups saved money and source monthly predicates, links actions and settings
+TestingLibraryElementError: Unable to find an accessible element with the role "link" and name "Add employee"
+
+Here are the accessible roles:
+
+  link:
+
+  Name "Skip to content":
+  [36m<a[39m
+    [33mclass[39m=[32m"skip-link"[39m
+    [33mhref[39m=[32m"#main-content"[39m
+  [36m/>[39m
+
+  Name "Dashboard":
+  [36m<a[39m
+    [33maria-current[39m=[32m"page"[39m
+    [33maria-label[39m=[32m"Dashboard"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/dashboard"[39m
+    [33mtitle[39m=[32m"Dashboard"[39m
+  [36m/>[39m
+
+  Name "Projects":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Projects"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/projects"[39m
+    [33mtitle[39m=[32m"Projects"[39m
+  [36m/>[39m
+
+  Name "Clients":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Clients"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/clients"[39m
+    [33mtitle[39m=[32m"Clients"[39m
+  [36m/>[39m
+
+  Name "Quotes":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Quotes"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/quotes"[39m
+    [33mtitle[39m=[32m"Quotes"[39m
+  [36m/>[39m
+
+  Name "Invoices":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Invoices"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices"[39m
+    [33mtitle[39m=[32m"Invoices"[39m
+  [36m/>[39m
+
+  Name "Payments Received":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Payments Received"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/payments"[39m
+    [33mtitle[39m=[32m"Payments Received"[39m
+  [36m/>[39m
+
+  Name "Employees":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Employees"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/employees"[39m
+    [33mtitle[39m=[32m"Employees"[39m
+  [36m/>[39m
+
+  Name "Timesheets":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Timesheets"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/timesheets"[39m
+    [33mtitle[39m=[32m"Timesheets"[39m
+  [36m/>[39m
+
+  Name "Payroll":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Payroll"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/payroll"[39m
+    [33mtitle[39m=[32m"Payroll"[39m
+  [36m/>[39m
+
+  Name "Letters":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Letters"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/letters"[39m
+    [33mtitle[39m=[32m"Letters"[39m
+  [36m/>[39m
+
+  Name "Doc Stamper":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Doc Stamper"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/doc_stamper"[39m
+    [33mtitle[39m=[32m"Doc Stamper"[39m
+  [36m/>[39m
+
+  Name "Team & Accounts":
+  [36m<a[39m
+    [33maria-label[39m=[32m"Team & Accounts"[39m
+    [33mclass[39m=[32m"nav-link"[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/team"[39m
+    [33mtitle[39m=[32m"Team & Accounts"[39m
+  [36m/>[39m
+
+  Name "Settings":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/settings"[39m
+  [36m/>[39m
+
+  Name "All organizations":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/organizations"[39m
+  [36m/>[39m
+
+  Name "Edit Org Details":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/settings/profile"[39m
+  [36m/>[39m
+
+  Name "Review in Projects":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/projects"[39m
+  [36m/>[39m
+
+  Name "Site":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/projects/5"[39m
+  [36m/>[39m
+
+  Name "View all projects":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/projects"[39m
+  [36m/>[39m
+
+  Name "INV-6":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices/6"[39m
+  [36m/>[39m
+
+  Name "USD-DRAFT":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices/7"[39m
+  [36m/>[39m
+
+  Name "VOID":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices/8"[39m
+  [36m/>[39m
+
+  Name "View all invoices":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices"[39m
+  [36m/>[39m
+
+  Name "View all quotes":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/quotes"[39m
+  [36m/>[39m
+
+  Name "New invoice":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices/new"[39m
+  [36m/>[39m
+
+  Name "New quote":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/quotes/new"[39m
+  [36m/>[39m
+
+  Name "Record payment":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/payments"[39m
+  [36m/>[39m
+
+  Name "Manage clients":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/clients"[39m
+  [36m/>[39m
+
+  Name "Open projects":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/projects"[39m
+  [36m/>[39m
+
+  Name "Employees: 3":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/employees"[39m
+  [36m/>[39m
+
+  Name "Quotes: 2":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/quotes"[39m
+  [36m/>[39m
+
+  Name "Invoices: 3":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/invoices"[39m
+  [36m/>[39m
+
+  Name "Team & Accounts":
+  [36m<a[39m
+    [33mdata-discover[39m=[32m"true"[39m
+    [33mhref[39m=[32m"/org/21/team"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  complementary:
+
+  Name "":
+  [36m<aside[39m
+    [33mclass[39m=[32m"sidebar"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  navigation:
+
+  Name "Workspace":
+  [36m<nav[39m
+    [33maria-label[39m=[32m"Workspace"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  paragraph:
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p />[39m
+
+  Name "":
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<p />[39m
+
+  --------------------------------------------------
+  banner:
+
+  Name "":
+  [36m<header[39m
+    [33mclass[39m=[32m"app-header"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  button:
+
+  Name "Open navigation":
+  [36m<button[39m
+    [33maria-expanded[39m=[32m"false"[39m
+    [33maria-haspopup[39m=[32m"dialog"[39m
+    [33maria-label[39m=[32m"Open navigation"[39m
+    [33mclass[39m=[32m"button button-ghost control-md icon-button"[39m
+    [33mdata-state[39m=[32m"closed"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "Sign out":
+  [36m<button[39m
+    [33mclass[39m=[32m"button button-ghost control-md"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "Refresh dashboard":
+  [36m<button[39m
+    [33mclass[39m=[32m"button button-secondary control-md"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "Reset filters":
+  [36m<button[39m
+    [33mclass[39m=[32m"button button-ghost control-md"[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "Sort by Project":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Sort by Project"[39m
+    [33mclass[39m=[32m"sort-button"[39m
+  [36m/>[39m
+
+  Name "Sort by Status":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Sort by Status"[39m
+    [33mclass[39m=[32m"sort-button"[39m
+  [36m/>[39m
+
+  Name "Sort by Contract value":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Sort by Contract value"[39m
+    [33mclass[39m=[32m"sort-button"[39m
+  [36m/>[39m
+
+  Name "Sort by Invoiced revenue":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Sort by Invoiced revenue"[39m
+    [33mclass[39m=[32m"sort-button"[39m
+  [36m/>[39m
+
+  Name "Sort by Logged cost":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Sort by Logged cost"[39m
+    [33mclass[39m=[32m"sort-button"[39m
+  [36m/>[39m
+
+  Name "Sort by Profit":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Sort by Profit"[39m
+    [33mclass[39m=[32m"sort-button"[39m
+  [36m/>[39m
+
+  Name "Previous page":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Previous page"[39m
+    [33mclass[39m=[32m"button button-secondary control-md"[39m
+    [33mdisabled[39m=[32m""[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  Name "Next page":
+  [36m<button[39m
+    [33maria-label[39m=[32m"Next page"[39m
+    [33mclass[39m=[32m"button button-secondary control-md"[39m
+    [33mdisabled[39m=[32m""[39m
+    [33mtype[39m=[32m"button"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  combobox:
+
+  Name "Organization":
+  [36m<select[39m
+    [33mclass[39m=[32m"input"[39m
+    [33mid[39m=[32m"_r_4_"[39m
+  [36m/>[39m
+
+  Name "Theme":
+  [36m<select[39m
+    [33maria-label[39m=[32m"Theme"[39m
+    [33mclass[39m=[32m"input"[39m
+    [33mid[39m=[32m"theme-preference"[39m
+  [36m/>[39m
+
+  Name "Rows per page":
+  [36m<select[39m
+    [33mclass[39m=[32m"input"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  option:
+
+  Name "Alpha":
+  [36m<option[39m
+    [33mvalue[39m=[32m"21"[39m
+  [36m/>[39m
+
+  Name "Beta":
+  [36m<option[39m
+    [33mvalue[39m=[32m"22"[39m
+  [36m/>[39m
+
+  Name "System theme":
+  [36m<option[39m
+    [33mvalue[39m=[32m"system"[39m
+  [36m/>[39m
+
+  Name "Light theme":
+  [36m<option[39m
+    [33mvalue[39m=[32m"light"[39m
+  [36m/>[39m
+
+  Name "Dark theme":
+  [36m<option[39m
+    [33mvalue[39m=[32m"dark"[39m
+  [36m/>[39m
+
+  Name "10":
+  [36m<option[39m
+    [33mvalue[39m=[32m"10"[39m
+  [36m/>[39m
+
+  Name "20":
+  [36m<option[39m
+    [33mvalue[39m=[32m"20"[39m
+  [36m/>[39m
+
+  Name "50":
+  [36m<option[39m
+    [33mvalue[39m=[32m"50"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  main:
+
+  Name "":
+  [36m<main[39m
+    [33mid[39m=[32m"main-content"[39m
+    [33mtabindex[39m=[32m"-1"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  heading:
+
+  Name "Command Center":
+  [36m<h1 />[39m
+
+  Name "Matured retention":
+  [36m<h2 />[39m
+
+  Name "Financial overview":
+  [36m<h2 />[39m
+
+  Name "KWD":
+  [36m<h3 />[39m
+
+  Name "Project expenses":
+  [36m<h2 />[39m
+
+  Name "Monthly billing goal":
+  [36m<h2 />[39m
+
+  Name "KWD":
+  [36m<h3 />[39m
+
+  Name "USD":
+  [36m<h3 />[39m
+
+  Name "Project Performance Matrix":
+  [36m<h2 />[39m
+
+  Name "Recent activity":
+  [36m<h2 />[39m
+
+  Name "Quick actions":
+  [36m<h2 />[39m
+
+  Name "Workspace summary":
+  [36m<h2 />[39m
+
+  Name "Alpha":
+  [36m<h3 />[39m
+
+  --------------------------------------------------
+  region:
+
+  Name "Matured retention":
+  [36m<section[39m
+    [33maria-label[39m=[32m"Matured retention"[39m
+    [33mclass[39m=[32m"detail-panel"[39m
+  [36m/>[39m
+
+  Name "Invoiced and outstanding":
+  [36m<section[39m
+    [33maria-label[39m=[32m"Invoiced and outstanding"[39m
+    [33mclass[39m=[32m"detail-panel"[39m
+  [36m/>[39m
+
+  Name "Monthly billing goal":
+  [36m<section[39m
+    [33maria-label[39m=[32m"Monthly billing goal"[39m
+    [33mclass[39m=[32m"detail-panel"[39m
+  [36m/>[39m
+
+  Name "Dashboard projects":
+  [36m<section[39m
+    [33maria-label[39m=[32m"Dashboard projects"[39m
+    [33mclass[39m=[32m"data-table"[39m
+  [36m/>[39m
+
+  Name "Recent activity":
+  [36m<section[39m
+    [33maria-label[39m=[32m"Recent activity"[39m
+    [33mclass[39m=[32m"detail-panel"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  time:
+
+  Name "":
+  [36m<time[39m
+    [33mdatetime[39m=[32m"2020-01-01"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<time[39m
+    [33mdatetime[39m=[32m"2026-10-10"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<time[39m
+    [33mdatetime[39m=[32m"2026-10-10"[39m
+  [36m/>[39m
+
+  Name "":
+  [36m<time[39m
+    [33mdatetime[39m=[32m"2026-10-10"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  progressbar:
+
+  Name "Monthly billing progress KWD":
+  [36m<progress[39m
+    [33maria-label[39m=[32m"Monthly billing progress KWD"[39m
+    [33mmax[39m=[32m"500000"[39m
+    [33mvalue[39m=[32m"12.345"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  searchbox:
+
+  Name "Search Dashboard projects":
+  [36m<input[39m
+    [33mclass[39m=[32m"input"[39m
+    [33mplaceholder[39m=[32m"Search…"[39m
+    [33mtype[39m=[32m"search"[39m
+    [33mvalue[39m=[32m""[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  table:
+
+  Name "Dashboard projects":
+  [36m<table />[39m
+
+  --------------------------------------------------
+  caption:
+
+  Name "Dashboard projects":
+  [36m<caption[39m
+    [33mclass[39m=[32m"sr-only"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  rowgroup:
+
+  Name "":
+  [36m<thead />[39m
+
+  Name "":
+  [36m<tbody />[39m
+
+  --------------------------------------------------
+  row:
+
+  Name "Project Status Contract value Invoiced revenue Logged cost Profit Margin":
+  [36m<tr />[39m
+
+  Name "Site Active KWD 50.000 KWD 12.345 KWD 1.234 KWD 11.111 90%":
+  [36m<tr />[39m
+
+  --------------------------------------------------
+  columnheader:
+
+  Name "Project":
+  [36m<th[39m
+    [33maria-sort[39m=[32m"none"[39m
+    [33mclass[39m=[32m"align-left"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  Name "Status":
+  [36m<th[39m
+    [33maria-sort[39m=[32m"none"[39m
+    [33mclass[39m=[32m"align-left"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  Name "Contract value":
+  [36m<th[39m
+    [33maria-sort[39m=[32m"none"[39m
+    [33mclass[39m=[32m"align-right"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  Name "Invoiced revenue":
+  [36m<th[39m
+    [33maria-sort[39m=[32m"none"[39m
+    [33mclass[39m=[32m"align-right"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  Name "Logged cost":
+  [36m<th[39m
+    [33maria-sort[39m=[32m"none"[39m
+    [33mclass[39m=[32m"align-right"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  Name "Profit":
+  [36m<th[39m
+    [33maria-sort[39m=[32m"none"[39m
+    [33mclass[39m=[32m"align-right"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  Name "Margin":
+  [36m<th[39m
+    [33mclass[39m=[32m"align-right"[39m
+    [33mscope[39m=[32m"col"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+  cell:
+
+  Name "Site":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-left"[39m
+  [36m/>[39m
+
+  Name "Active":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-left"[39m
+  [36m/>[39m
+
+  Name "KWD 50.000":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-right"[39m
+  [36m/>[39m
+
+  Name "KWD 12.345":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-right"[39m
+  [36m/>[39m
+
+  Name "KWD 1.234":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-right"[39m
+  [36m/>[39m
+
+  Name "KWD 11.111":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-right"[39m
+  [36m/>[39m
+
+  Name "90%":
+  [36m<td[39m
+    [33mclass[39m=[32m"align-right"[39m
+  [36m/>[39m
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<a[39m
+      [33mclass[39m=[32m"skip-link"[39m
+      [33mhref[39m=[32m"#main-content"[39m
+    [36m>[39m
+      [0mSkip to content[0m
+    [36m</a>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"app-shell"[39m
+    [36m>[39m
+      [36m<aside[39m
+        [33mclass[39m=[32m"sidebar"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"sidebar-brand"[39m
+        [36m>[39m
+          [0mSoloHQ[0m
+        [36m</div>[39m
+        [36m<nav[39m
+          [33maria-label[39m=[32m"Workspace"[39m
+        [36m>[39m
+          [36m<a[39m
+            [33maria-current[39m=[32m"page"[39m
+            [33maria-label[39m=[32m"Dashboard"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/dashboard"[39m
+            [33mtitle[39m=[32m"Dashboard"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-layout-dashboard"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<rect[39m
+                [33mheight[39m=[32m"9"[39m
+                [33mrx[39m=[32m"1"[39m
+                [33mwidth[39m=[32m"7"[39m
+                [33mx[39m=[32m"3"[39m
+                [33my[39m=[32m"3"[39m
+              [36m/>[39m
+              [36m<rect[39m
+                [33mheight[39m=[32m"5"[39m
+                [33mrx[39m=[32m"1"[39m
+                [33mwidth[39m=[32m"7"[39m
+                [33mx[39m=[32m"14"[39m
+                [33my[39m=[32m"3"[39m
+              [36m/>[39m
+              [36m<rect[39m
+                [33mheight[39m=[32m"9"[39m
+                [33mrx[39m=[32m"1"[39m
+                [33mwidth[39m=[32m"7"[39m
+                [33mx[39m=[32m"14"[39m
+                [33my[39m=[32m"12"[39m
+              [36m/>[39m
+              [36m<rect[39m
+                [33mheight[39m=[32m"5"[39m
+                [33mrx[39m=[32m"1"[39m
+                [33mwidth[39m=[32m"7"[39m
+                [33mx[39m=[32m"3"[39m
+                [33my[39m=[32m"16"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mDashboard[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Projects"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/projects"[39m
+            [33mtitle[39m=[32m"Projects"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-folder-kanban"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M8 10v4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M12 10v2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M16 10v6"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mProjects[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Clients"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/clients"[39m
+            [33mtitle[39m=[32m"Clients"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-building-complex lucide-building-2"[39m
+              [33mfill[39m=[32m"none"[39m
+              [33mheight[39m=[32m"24"[39m
+              [33mstroke[39m=[32m"currentColor"[39m
+              [33mstroke-linecap[39m=[32m"round"[39m
+              [33mstroke-linejoin[39m=[32m"round"[39m
+              [33mstroke-width[39m=[32m"2"[39m
+              [33mviewBox[39m=[32m"0 0 24 24"[39m
+              [33mwidth[39m=[32m"24"[39m
+              [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+            [36m>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 12h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M10 8h4"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M14 21v-3a2 2 0 0 0-4 0v3"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"[39m
+              [36m/>[39m
+              [36m<path[39m
+                [33md[39m=[32m"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"[39m
+              [36m/>[39m
+            [36m</svg>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"nav-label"[39m
+            [36m>[39m
+              [0mClients[0m
+            [36m</span>[39m
+          [36m</a>[39m
+          [36m<a[39m
+            [33maria-label[39m=[32m"Quotes"[39m
+            [33mclass[39m=[32m"nav-link"[39m
+            [33mdata-discover[39m=[32m"true"[39m
+            [33mhref[39m=[32m"/org/21/quotes"[39m
+            [33mtitle[39m=[32m"Quotes"[39m
+          [36m>[39m
+            [36m<svg[39m
+              [33maria-hidden[39m=[32m"true"[39m
+              [33mclass[39m=[32m"lucide lucide-file-spreadsheet"[39m
+              [33mfill...
+ ❯ Object.getElementError node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/config.js:37:19
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:76:38
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+ ❯ src/features/dashboard/dashboard.test.tsx:122:137
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  16:21:16
+   Duration  5.21s (tests 38%, environment 26%, import 17%, transform 11%, setup 8%)
+
+[ELIFECYCLE] Test failed. See above for more details.

@@ -26,7 +26,9 @@ export function intendedDestination(
     Array.from(value).some((character) => character.charCodeAt(0) < 32)
   )
     return null;
-  const match = value.match(/^\/org\/(\d+)\/(?:[a-z][a-z\d_-]*)(?:[/?].*)?$/);
+  const match = value.match(
+    /^\/org\/(\d+)(?:\/(?:[a-z][a-z\d_-]*)(?:[/?].*)?)?$/,
+  );
   return match && organizations.some((org) => String(org.id) === match[1])
     ? value
     : null;
@@ -46,9 +48,7 @@ export default function LoginPage() {
         replace
         to={
           intendedDestination(search.get("returnTo"), session.organizations) ??
-          (session.orgId !== null
-            ? `/org/${session.orgId}/team`
-            : "/organizations")
+          (session.orgId !== null ? `/org/${session.orgId}` : "/organizations")
         }
       />
     );

@@ -17,6 +17,7 @@ import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { ApiError, safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
+import { readFlutterDraft } from "../../domain/legacy-draft";
 import { DraftStore, type DraftRecovery } from "../../domain/draft-store";
 import { documentBreakdown, type DocumentDraft } from "../../domain/document";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
@@ -78,6 +79,7 @@ export function DocumentEditor({
   const [confirm, setConfirm] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftWarning, setDraftWarning] = useState("");
+  const [legacyImport, setLegacyImport] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
@@ -446,6 +448,73 @@ export function DocumentEditor({
               setVersion(row.updated_at || row.created_at || null);
             }}
           />
+        )}
+        {!draftSourceKey && !locked && role !== "viewer" && (
+          <>
+            <Button
+              variant="secondary"
+              disabled={pending || dirty}
+              onClick={() => setLegacyImport(true)}
+            >
+              Import Flutter draft
+            </Button>
+            {dirty && (
+              <p>
+                Save or discard current edits before importing a Flutter draft.
+              </p>
+            )}
+            {legacyImport && (
+              <ConfirmDialog
+                open
+                destructive={false}
+                title="Import Flutter draft from this device"
+                description="Flutter drafts have no account identity. Continue only if this organization and document draft belongs to you. Import replaces any React local draft for this document with a copy under your current account; it does not save to the server. The Flutter original is retained."
+                confirmLabel="This draft belongs to me — import"
+                onOpenChange={setLegacyImport}
+                onConfirm={() => {
+                  if (!active()) return;
+                  const result = readFlutterDraft(
+                    localStorage,
+                    {
+                      userId: context.userId!,
+                      orgId: context.orgId!,
+                      kind: initial.kind,
+                      documentId: saved?.id ?? null,
+                    },
+                    true,
+                    active,
+                  );
+                  if (result.status === "ready") {
+                    if (
+                      draftStore.save(
+                        result.entry.draft,
+                        result.entry.baseUpdatedAt,
+                        new Date(result.entry.savedAt),
+                      )
+                    ) {
+                      setRecovery({
+                        status:
+                          result.entry.baseUpdatedAt === version
+                            ? "ready"
+                            : "stale",
+                        entry: result.entry,
+                      });
+                      setDraftWarning("");
+                    } else
+                      setDraftWarning(
+                        "The Flutter draft could not be copied to local storage. Its original is unchanged.",
+                      );
+                  } else if (result.status !== "inactive")
+                    setDraftWarning(
+                      result.status === "missing"
+                        ? "No matching Flutter draft was found on this device."
+                        : "The Flutter draft could not be imported. Its identity, format or storage is unavailable; the original is unchanged.",
+                    );
+                  setLegacyImport(false);
+                }}
+              />
+            )}
+          </>
         )}
         {recovery &&
           (recovery.status === "ready" || recovery.status === "stale") && (

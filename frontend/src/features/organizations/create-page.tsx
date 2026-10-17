@@ -48,7 +48,7 @@ export default function CreateOrganization() {
       });
       await store.refreshOrgs(result.id);
       form.reset(values);
-      await navigate(`/org/${result.id}/team`);
+      await navigate(`/org/${result.id}`);
     } catch (error) {
       if (!isAbort(error)) {
         mapFormError(error, form.setError, [

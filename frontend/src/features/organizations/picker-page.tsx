@@ -38,7 +38,7 @@ export default function OrganizationPicker() {
                   variant="secondary"
                   onClick={() => {
                     store.switchOrg(org.id);
-                    void navigate(`/org/${org.id}/team`);
+                    void navigate(`/org/${org.id}`);
                   }}
                 >
                   Open {org.name}

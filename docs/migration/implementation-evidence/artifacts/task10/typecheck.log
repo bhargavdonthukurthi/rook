@@ -1,0 +1,1 @@
+src/features/dashboard/dashboard-page.tsx(302,14): error TS2741: Property 'description' is missing in type '{ title: string; }' but required in type '{ title: string; description: string; action?: ReactNode; filtered?: boolean | undefined; }'.

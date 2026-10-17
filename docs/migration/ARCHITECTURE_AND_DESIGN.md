@@ -1,6 +1,6 @@
 # Proposed React architecture and design system
 
-Status: proposal awaiting approval. Paths below describe future files, not an existing implementation.
+Historical approved preimplementation design. The React implementation now exists in the separate migration frontend; [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) records current evidence and remaining acceptance gates. The design below remains the contract, not a claim of live certification.
 
 ## Technology and boundaries
 

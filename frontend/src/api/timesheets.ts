@@ -51,6 +51,7 @@ export const timesheetsApi = {
     a.request(path(c, id), {
       context: c,
       method: id === undefined ? "POST" : "PUT",
+      idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
       body,
       schema: timesheetSchema,
       refresh: false,
@@ -66,6 +67,7 @@ export const timesheetsApi = {
     a.request(`${path(c)}/status`, {
       context: c,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: z.object({
         updated: z.number().int().nonnegative(),

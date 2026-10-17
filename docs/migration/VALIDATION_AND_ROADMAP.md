@@ -1,6 +1,6 @@
 # Migration roadmap, risks and validation
 
-Status: proposed; no migration implementation authorized yet. The inventory's completion/validation fields remain pending until evidence exists.
+Historical preapproval roadmap. Implementation was subsequently authorized on the separate React migration branch. Current execution/evidence and remaining user-owned acceptance are in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) and [the Task10 report](implementation-evidence/task-10-report.md); the sequence below is retained as the original plan.
 
 ## Recommended implementation order and exit gates
 
@@ -72,7 +72,7 @@ No unresolved critical a11y/security issue is an acceptance condition, not a con
 
 ## Performance benchmark protocol
 
-All measurements currently **not measured**. No React implementation exists; no improvement is claimed.
+Historical preimplementation protocol: at proposal time no React implementation or comparison measurements existed. Task10 subsequently records fresh, limited local release samples and explicit unsupported/live metrics in its report. No production performance improvement is certified.
 
 Baseline and candidate must record commit, build/runtime versions, production release flags, renderer, browser/OS/hardware, CPU throttling, network latency/bandwidth, location/CDN, API environment, dataset snapshot/count/currency mix, auth/cache state, viewport, time/clock and route/workflow. Flutter has internal widget navigation: match semantic module journeys, not nonexistent Flutter deep links.
 

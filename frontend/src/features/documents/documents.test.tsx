@@ -592,3 +592,64 @@ test("viewer keyboard save and direct form submission never send a document writ
   expect(writes).toBe(0);
   expect(screen.queryByText("Document saved.")).toBeNull();
 });
+
+test("explicit Flutter draft import never previews before attestation, preserves legacy storage and recovers scoped local work without server save", async () => {
+  handlers();
+  const legacy = {
+    ...toDraft(documentRowSchema.parse(doc), "KWD"),
+    notes: "Private Flutter work",
+  };
+  const rawDoc = (await import("../../domain/document")).draftToJson(legacy);
+  rawDoc.issue_date = "2026-10-10T00:00:00.000";
+  rawDoc.due_date = "2026-10-25T00:00:00.000";
+  const key = "flutter.invoice_draft:21:8",
+    raw = JSON.stringify(
+      JSON.stringify({
+        saved_at: "2026-10-11T00:00:00.000Z",
+        base_updated_at: "v1",
+        doc: rawDoc,
+      }),
+    );
+  localStorage.setItem(key, raw);
+  let writes = 0;
+  server.use(
+    http.put(`${base}/organizations/21/documents/8`, () => {
+      writes++;
+      return HttpResponse.json(doc);
+    }),
+  );
+  const { user } = await coreSetup("/org/21/invoices/8/edit");
+  await screen.findByLabelText("Notes");
+  expect(screen.getByLabelText("Notes")).toHaveValue("");
+  await user.click(
+    screen.getByRole("button", { name: "Import Flutter draft" }),
+  );
+  expect(await screen.findByRole("alertdialog")).not.toHaveTextContent(
+    "Private Flutter work",
+  );
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByLabelText("Notes")).toHaveValue("");
+  expect(localStorage.getItem(key)).toBe(raw);
+  expect(localStorage.getItem("solohq.draft.v1:7:21:invoice:8")).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Import Flutter draft" }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "This draft belongs to me — import" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Restore local draft" }),
+  );
+  expect(screen.getByLabelText("Notes")).toHaveValue("Private Flutter work");
+  expect(writes).toBe(0);
+  expect(localStorage.getItem(key)).toBe(raw);
+});
+
+test("Flutter import waits while current editor has unsaved changes, preserving the active local draft", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/invoices/8/edit");
+  await user.type(await screen.findByLabelText("Notes"), "Active edits");
+  expect(
+    screen.getByRole("button", { name: "Import Flutter draft" }),
+  ).toBeDisabled();
+});

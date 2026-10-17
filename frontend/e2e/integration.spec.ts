@@ -1,0 +1,259 @@
+import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+test("configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation", async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.clock.install({ time: new Date("2026-10-17T12:00:00Z") });
+  await page.goto("/org/21/dashboard");
+  await page.getByLabel("Email or username").fill("owner");
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Command Center" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Monthly billing goal" }),
+  ).toContainText("123.456");
+  await expect(
+    page.getByRole("link", { name: "INV-6", exact: true }),
+  ).toHaveAttribute("href", "/org/21/invoices/6");
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  const layout = await page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight,
+    bodyHeight: document.body.scrollHeight,
+    viewport: innerHeight,
+    rects: [
+      ...document.querySelectorAll(
+        ".detail-grid,.detail-grid > div,.page-content > .detail-panel",
+      ),
+    ].map((el) => ({
+      className: el.className,
+      text: el.textContent?.slice(0, 40),
+      rect: el.getBoundingClientRect().toJSON(),
+      display: getComputedStyle(el).display,
+      overflow: getComputedStyle(el).overflow,
+      align: getComputedStyle(el).alignItems,
+    })),
+  }));
+  const goalBox = await page
+    .getByRole("region", { name: "Monthly billing goal" })
+    .boundingBox();
+  const recentBox = await page
+    .getByRole("region", { name: "Recent activity" })
+    .boundingBox();
+  const matrixBox = await page
+    .getByRole("heading", { name: "Project Performance Matrix" })
+    .locator("..")
+    .boundingBox();
+  expect(goalBox).not.toBeNull();
+  expect(recentBox).not.toBeNull();
+  expect(matrixBox).not.toBeNull();
+  if ((page.viewportSize()?.width ?? 1440) >= 840) {
+    expect(recentBox!.x).toBeGreaterThan(goalBox!.x + goalBox!.width);
+    expect(Math.abs(recentBox!.y - goalBox!.y)).toBeLessThan(2);
+    expect(matrixBox!.width).toBeGreaterThan(goalBox!.width);
+  } else {
+    expect(recentBox!.y).toBeGreaterThan(goalBox!.y + goalBox!.height);
+    expect(matrixBox!.x + matrixBox!.width).toBeLessThanOrEqual(
+      page.viewportSize()!.width,
+    );
+  }
+  await info.attach("dashboard-layout.json", {
+    body: JSON.stringify(layout, null, 2),
+    contentType: "application/json",
+  });
+  await expect(page).toHaveScreenshot("dashboard.png", { fullPage: true });
+  await page.getByRole("link", { name: "Edit Org Details" }).click();
+  await expect(page.getByLabel("Company name")).toHaveValue("Alpha Workspace");
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+  await expect(page).toHaveScreenshot("organization-form.png", {
+    fullPage: true,
+  });
+  if ((page.viewportSize()?.width ?? 1440) < 840) {
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveScreenshot(
+      "navigation-dialog.png",
+    );
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("button", { name: "Open navigation" }),
+    ).toBeFocused();
+  }
+  await page.goto("/org/21/unknown-child");
+  await expect(
+    page.getByRole("heading", { name: "Page unavailable" }),
+  ).toBeVisible();
+  await expect(page.getByText("pending React migration")).toHaveCount(0);
+  await page.goto("/org/21/dashboard");
+  await expect(
+    page.getByRole("heading", { name: "Command Center" }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = "2";
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+for (const kind of ["invoice", "quote"] as const) {
+  test(`actual Flutter ${kind} browser envelope imports only after attestation and preserves its original key`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/org/21/${kind === "invoice" ? "invoices" : "quotes"}/new`,
+    );
+    await page.getByLabel("Email or username").fill("owner");
+    await page.getByLabel(/^Password/).fill("password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByLabel("Notes", { exact: true })).toBeVisible();
+    const key = `flutter.${kind}_draft:21:new`;
+    const document = {
+      id: null,
+      org_id: 21,
+      kind,
+      issue_date: "2026-10-10T00:00:00.000",
+      due_date: null,
+      notes: "Private Flutter unsaved work",
+      currency_code: "KWD",
+      status: "draft",
+      items: [],
+      meta_json: { keep: 1 },
+    };
+    const raw = JSON.stringify(
+      JSON.stringify({
+        saved_at: "2026-10-11T10:00:00.000Z",
+        base_updated_at: null,
+        doc: document,
+      }),
+    );
+    await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), {
+      key,
+      raw,
+    });
+    await page
+      .getByRole("button", { name: "Import Flutter draft", exact: true })
+      .click();
+    await expect(page.getByRole("alertdialog")).not.toContainText(
+      "Private Flutter unsaved work",
+    );
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByLabel("Notes", { exact: true })).toHaveValue("");
+    for (const patch of [
+      { org_id: 22 },
+      { id: 9 },
+      { kind: kind === "invoice" ? "quote" : "invoice" },
+      { issue_date: "bad" },
+    ]) {
+      const foreign = JSON.stringify(
+        JSON.stringify({
+          saved_at: "2026-10-11T10:00:00.000Z",
+          base_updated_at: null,
+          doc: { ...document, ...patch },
+        }),
+      );
+      await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), {
+        key,
+        raw: foreign,
+      });
+      await page
+        .getByRole("button", { name: "Import Flutter draft", exact: true })
+        .click();
+      await page
+        .getByRole("button", {
+          name: "This draft belongs to me — import",
+          exact: true,
+        })
+        .click();
+      await expect(
+        page.getByText(/The Flutter draft could not be imported/),
+      ).toBeVisible();
+      await expect(page.getByLabel("Notes", { exact: true })).toHaveValue("");
+    }
+    await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), {
+      key,
+      raw,
+    });
+    await page
+      .getByRole("button", { name: "Import Flutter draft", exact: true })
+      .click();
+    await page
+      .getByRole("button", {
+        name: "This draft belongs to me — import",
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole("button", { name: "Restore local draft", exact: true })
+      .click();
+    await expect(page.getByLabel("Notes", { exact: true })).toHaveValue(
+      "Private Flutter unsaved work",
+    );
+    expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(
+      raw,
+    );
+    expect(
+      await page.evaluate(
+        (kind) =>
+          Object.keys(localStorage).some((key) =>
+            key.startsWith(`solohq.draft.v1:7:21:${kind}:new`),
+          ),
+        kind,
+      ),
+    ).toBe(true);
+  });
+}
+
+test("dashboard-disabled organization root and denied/unknown routes resolve to an authorized workspace", async ({
+  page,
+}) => {
+  const dashboardReads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/organizations/22/dashboard"))
+      dashboardReads.push(request.url());
+  });
+  await page.goto("/org/22");
+  await page.getByLabel("Email or username").fill("owner");
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Employees", exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/org\/22\/employees$/);
+  for (const path of ["dashboard", "unknown-child"]) {
+    await page.goto(`/org/22/${path}`);
+    await expect(
+      page.getByRole("heading", { name: "Page unavailable" }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Return to workspace" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Employees", exact: true }),
+    ).toBeVisible();
+  }
+  expect(dashboardReads).toEqual([]);
+});

@@ -42,6 +42,7 @@ export const documentsApi = {
       {
         context,
         method: id === undefined ? "POST" : "PUT",
+        idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
         body,
         schema: documentRowSchema,
         refresh: false,
@@ -82,6 +83,7 @@ export const documentsApi = {
     return api.request(`${orgPath(context)}/documents/${id}/pdf`, {
       context,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: documentRowSchema,
       refresh: false,
@@ -119,6 +121,7 @@ export const paymentsApi = {
     api.request(`${orgPath(context)}/invoices/${invoiceId}/payments`, {
       context,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: paymentRowSchema,
       refresh: false,

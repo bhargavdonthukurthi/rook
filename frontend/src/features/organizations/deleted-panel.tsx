@@ -31,7 +31,7 @@ export function DeletedOrganizations() {
     try {
       await organizationsApi.restore(store.api, context, id);
       await store.refreshOrgs(id);
-      await navigate(`/org/${id}/team`);
+      await navigate(`/org/${id}`);
     } catch (error) {
       if (!isAbort(error)) setError(safeMessage(error));
     } finally {

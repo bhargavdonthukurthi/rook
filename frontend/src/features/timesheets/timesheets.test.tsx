@@ -624,3 +624,75 @@ test.each(["close", "worker", "week", "route"] as const)(
     expect(rows.filter((r) => r.work_date === "2026-10-13")).toHaveLength(1);
   },
 );
+
+test("weekly delete close and reopen after failed reload excludes known deleted IDs and retries only unfinished rows", async () => {
+  setup();
+  rows.push({ ...entry, id: 2, work_date: "2026-10-13" });
+  let failReload = false,
+    failSecond = true;
+  server.use(
+    http.get(`${base}/organizations/:org/timesheets`, () =>
+      failReload
+        ? HttpResponse.json({ detail: "Reload failed" }, { status: 503 })
+        : HttpResponse.json(rows),
+    ),
+    http.delete(`${base}/organizations/:org/timesheets/:id`, ({ params }) => {
+      const id = Number(params.id);
+      deletes.push(id);
+      failReload = true;
+      if (id === 2 && failSecond)
+        return HttpResponse.json(
+          { detail: "Cannot delete shift" },
+          { status: 400 },
+        );
+      rows = rows.filter((r) => r.id !== id);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user } = await openWeek();
+  await user.click(await screen.findByRole("button", { name: "Delete week" }));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm delete",
+    }),
+  );
+  expect(
+    await within(screen.getByRole("dialog")).findByText(
+      /2026-10-12.*Deleted.*#1/,
+    ),
+  ).toBeVisible();
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: /^Close$/ }),
+  );
+  expect(
+    screen.getByRole("region", { name: "Weekly deletion receipts" }),
+  ).toHaveTextContent("Deleted");
+  failSecond = false;
+  failReload = false;
+  await user.click(screen.getByRole("button", { name: /Try again|Retry/i }));
+  await user.click(await screen.findByRole("button", { name: "Delete week" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "1 entries will be processed",
+  );
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm delete",
+    }),
+  );
+  await waitFor(() => expect(deletes).toEqual([1, 2, 2]));
+  await within(screen.getByRole("dialog")).findByText(/2026-10-13.*Deleted.*#2/);
+  await waitFor(()=>expect(within(screen.getByRole("dialog")).getByRole("button",{name:/^Close$/})).toBeEnabled());
+  await user.click(within(screen.getByRole("dialog")).getByRole("button",{name:/^Close$/}));
+  await waitFor(() =>
+    expect(
+      within(
+        screen.getByRole("region", { name: "Weekly deletion receipts" }),
+      ).queryByText(/2026-10-13.*Failed/),
+    ).not.toBeInTheDocument(),
+  );
+  expect(
+    within(
+      screen.getByRole("region", { name: "Weekly deletion receipts" }),
+    ).getByText(/2026-10-13.*Deleted.*#2/),
+  ).toBeVisible();
+});

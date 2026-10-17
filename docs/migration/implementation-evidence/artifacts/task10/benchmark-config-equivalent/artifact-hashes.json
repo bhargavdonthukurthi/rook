@@ -1,0 +1,18 @@
+{
+  "publicFirebaseConfiguration": {
+    "source": "lib/firebase_options.dart web",
+    "sourceSHA256": "a0f1fd6521412a12956cc0ddaba8876008f41a543d2fae13eeb40f7c8b0ab81e",
+    "options": {
+      "apiKey": "AIzaSyDgQtTqJLWyEE9sA4hrLnHJ5iwCZrGuo5c",
+      "authDomain": "rook-51d26.firebaseapp.com",
+      "projectId": "rook-51d26",
+      "appId": "1:124760234727:web:456b137ef5a483bf04e042"
+    },
+    "scope": "Same four public Firebase web options; enabled login control only, no provider interaction; React SDK remains lazy"
+  },
+  "reactEntry": "/assets/index-DJIk0_oD.js",
+  "reactEntrySHA256": "697518fbf41a511d31bb0fb6789f4ef7b267308d1343b826358b3a14e6e7c503",
+  "reactHTMLSHA256": "dc16c0c7e7612cd06ed5cbdb3f05c0bac5a40ec1ba1e5489d634927119201a8d",
+  "flutterMainSHA256": "2020bae9d67e0670df162347435d3db62f854df1d4aa70ff29c23b61e1d56e96",
+  "flutterResolvedLockSHA256": "77cd19970c4e0240f8aa7897f1fc6ef63d1563f8d09f2cfbafccec4f9904a436"
+}

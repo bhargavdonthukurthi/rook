@@ -13,6 +13,7 @@ import {
   OrganizationBoundary,
   PendingFeature,
   ModuleBoundary,
+  WorkspaceLanding,
 } from "./workspace";
 function SessionBoundary() {
   const { session, store } = useAuth();
@@ -118,7 +119,21 @@ export function createAppRoutes(): RouteObject[] {
               path: "/org/:orgId",
               element: <OrganizationBoundary />,
               children: [
-                { index: true, element: <Navigate to="team" replace /> },
+                { index: true, element: <WorkspaceLanding /> },
+                {
+                  path: "dashboard",
+                  element: <ModuleBoundary module="dashboard" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/dashboard/dashboard-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
                 {
                   path: "team",
                   lazy: async () => ({

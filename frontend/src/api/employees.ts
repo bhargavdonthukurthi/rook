@@ -36,6 +36,7 @@ export const employeesApi = {
     a.request(path(c, id), {
       context: c,
       method: id === undefined ? "POST" : "PUT",
+      idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
       body,
       schema: employeeSchema,
       refresh: false,
@@ -50,6 +51,7 @@ export const employeesApi = {
     a.request(`${path(c, id)}/${action}`, {
       context: c,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: employeeSchema,
       refresh: false,
@@ -92,6 +94,7 @@ export const employeesApi = {
     a.request(`${path(c, id)}/documents`, {
       context: c,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: employeeDocumentSchema,
       refresh: false,
@@ -122,6 +125,7 @@ export const employeesApi = {
     return a.request(`${path(c, id)}/attachments`, {
       context: c,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body,
       schema: attachmentSchema,
       refresh: false,
@@ -193,6 +197,7 @@ export const employeesApi = {
       {
         context: c,
         method: comp === undefined ? "POST" : "PUT",
+        idempotencyKey: comp === undefined ? crypto.randomUUID() : undefined,
         body,
         schema: compensationSchema,
         refresh: false,
