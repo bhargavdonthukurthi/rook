@@ -1,0 +1,11 @@
+src/features/stamper/files.ts 231ms
+src/features/stamper/files.test.ts 57ms
+src/features/stamper/stamper-page.tsx 147ms
+src/features/stamper/stamper-selection.test.tsx 55ms
+src/features/letters/letters-page.tsx 101ms
+src/features/letters/letters.test.tsx 71ms
+src/features/payroll/payroll-page.tsx 38ms
+src/features/payroll/run-page.tsx 59ms
+src/features/payroll/payslip-page.tsx 36ms
+src/features/payroll/payroll.test.tsx 76ms
+e2e/payroll-documents.spec.ts 194ms

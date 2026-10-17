@@ -14,7 +14,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 6: contract and linked financial workflows (independent local review approved at 9f08fd94; live checks pending)
 - [x] Task 7: workforce/compensation/PII/files (independent local review approved at f6e1d457; live gates pending)
 - [x] Task 8: weekly timesheets/employee finance (independent local review approved at 19ec3344 after two fix rounds; live gates pending)
-- [ ] Task 9: payroll/letters/stamper (next)
+- [x] Task 9: payroll/letters/stamper (independent local review approved at 066083df after one fix round; live acceptance user-owned)
 - [ ] Task 10: dashboard/browser checks/benchmarks/rollout gates
 
 ## Runtime evidence
@@ -78,3 +78,11 @@ Task 8 implementation `363a9a1d` covers ordered weekly allocation, project/worke
 Explicit zero regular/overtime fields correct the legacy wire omission and can change persisted split/amounts on an intentional save; exact normal/rest-day/exhausted-quota vectors and acceptance notes are retained. Invalid/negative hour text now errors without deleting work; blank/zero/Remove retain deletion. Unsupported backend finance fields, immutable loan principal editing, mixed-currency aggregates and broader timesheet visibility versus backend entitlement remain explicit boundaries. Same-ID weekly-delete404 receipt recovery is deferred to final integration. Exact reports and raw artifacts are durable under implementation-evidence/artifacts/task8. Overwritten original browser failure contexts and the aborted setup-only build run remain disclosed.
 
 Read-only source drift checkpoint16October: shared main `7c0fa7f` adds auth caching, CORS configuration, dashboard batching and Flutter lazy mounting beyond audited source860ee25b. Migration backend/lib remain identical to that audited source. No merge/rebase/backend changes were made; current deployed-backend compatibility and matched-source performance require final verification. All prior live authentication/tenant/PII/financial/storage/security/performance gates remain open. No cutover or Flutter retirement is recommended.
+
+## Payroll, letters and stamper milestone
+
+Task 9 implementation `cd8230c2` and reviewed fix `066083df` cover payroll, payslips, all nine active letter types/history and selected-page document stamping. Independent spec and quality review are approved after fixing custom SVG proportions, asynchronous mark selection/export guards, unfinished-letter History navigation and shared date display. The original full suite passed534/534 across61files in144.13s before the review fix; final covering tests passed46/46 across13files. Configured strict build/lint passed; the prior Storybook build passed. The final affected browser run passed14/14 in1.6m on desktop/mobile, with actual non-square SVG geometry, selection races, draft Cancel/Discard and adjacent workflows. Earlier composed22-case coverage and all failed runs remain separately retained. These local results do not certify production readiness. Read all four Task9 reports/reviews and artifacts/task9 for exact source/action and validation evidence.
+
+Task 10 still covers dashboard completion, full integration, automated visual regression, matched Flutter/React benchmarks and rollback rehearsal. Real authentication/provider/tenant/storage/financial acceptance gates remain open, including the inherited partially-repaid advance summary/manual-repayment mismatch. The React UI preserves server totals and displays the available remaining balance with an explicit limitation. Flutter and the backend/schema remain preserved.
+
+Latest user direction17October: user will perform live testing against the actual test account; agent work focuses on UI integration. No further credentials or live-access confirmation are required for that frontend work. Live acceptance stays user-owned and pending evidence.

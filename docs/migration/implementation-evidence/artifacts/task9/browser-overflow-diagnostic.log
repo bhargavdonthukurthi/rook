@@ -1,0 +1,31 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:650:1 › built uncertain archive survives failed history reads and fresh review permits only a new intentional letter (2.9s)
+
+
+  1) [task9-mobile-dark] › e2e/payroll-documents.spec.ts:650:1 › built uncertain archive survives failed history reads and fresh review permits only a new intentional letter 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      40 |   const overflow=await page.evaluate(()=>({viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,elements:[...document.querySelectorAll("*")].flatMap(element=>{const rect=element.getBoundingClientRect();if(rect.width && rect.height && rect.right > innerWidth+1){const style=getComputedStyle(element);return [{tag:element.tagName,className:element.className,left:rect.left,right:rect.right,width:rect.width,minWidth:style.minWidth,minInlineSize:style.minInlineSize,display:style.display,flexWrap:style.flexWrap}];}return []})}));
+      41 |   await writeFile(`${artifacts}/${name}-overflow.json`,JSON.stringify(overflow,null,2));
+    > 42 |   expect(overflow.scrollWidth <= overflow.viewport).toBe(true);
+         |                                                     ^
+      43 | }
+      44 | async function downloadPdf(page: Page, button: string, path: string) {
+      45 |   const pending = page.waitForEvent("download");
+        at visual (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:42:53)
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:701:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-overflow-diagnostic-output/payroll-documents-built-un-de75b-ly-a-new-intentional-letter-task9-mobile-dark/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-overflow-diagnostic-output/payroll-documents-built-un-de75b-ly-a-new-intentional-letter-task9-mobile-dark/error-context.md
+
+  1 failed
+    [task9-mobile-dark] › e2e/payroll-documents.spec.ts:650:1 › built uncertain archive survives failed history reads and fresh review permits only a new intentional letter 

@@ -1,0 +1,153 @@
+
+Running 10 tests using 1 worker
+
+  ✘   1 [task9-desktop] › e2e/payroll-documents.spec.ts:52:1 › built payroll calculate selected override notes trace approve uncertain pay and reconciliation (2.6s)
+  ✓   2 [task9-desktop] › e2e/payroll-documents.spec.ts:118:1 › built nine letter templates, audited worker PII, archive history PDF and deletion (9.8s)
+  ✓   3 [task9-desktop] › e2e/payroll-documents.spec.ts:189:1 › built hidden worker warning has cancel/blank continue and no masked identifiers in PDF (2.2s)
+  ✘   4 [task9-desktop] › e2e/payroll-documents.spec.ts:223:1 › built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages (2.0m)
+  ✘   5 [task9-desktop] › e2e/payroll-documents.spec.ts:313:1 › built viewer/module denial and late payroll response after organization switch (5.9s)
+  ✘   6 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:52:1 › built payroll calculate selected override notes trace approve uncertain pay and reconciliation (2.3s)
+  ✓   7 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:118:1 › built nine letter templates, audited worker PII, archive history PDF and deletion (8.0s)
+  ✓   8 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:189:1 › built hidden worker warning has cancel/blank continue and no masked identifiers in PDF (1.7s)
+  ✘   9 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:223:1 › built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages (2.0m)
+  ✘  10 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:313:1 › built viewer/module denial and late payroll response after organization switch (5.9s)
+
+
+  1) [task9-desktop] › e2e/payroll-documents.spec.ts:52:1 › built payroll calculate selected override notes trace approve uncertain pay and reconciliation 
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 1
+    Received length: 3
+    Received array:  [{"body": {"notes": "", "paid_date": "2026-10-17", "payment_reference": "NEFT-BATCH-20261017"}, "method": "POST", "path": "/api/v1/organizations/21/payroll-runs/1/pay"}, {"body": {"notes": "", "paid_date": "2026-10-17", "payment_reference": "NEFT-BATCH-20261017"}, "method": "POST", "path": "/api/v1/organizations/21/payroll-runs/1/pay"}, {"body": {"notes": "", "paid_date": "2026-10-17", "payment_reference": "NEFT-BATCH-20261017"}, "method": "POST", "path": "/api/v1/organizations/21/payroll-runs/1/pay"}]
+
+      113 |       w.path.endsWith("/pay"),
+      114 |     ),
+    > 115 |   ).toHaveLength(1);
+          |     ^
+      116 |   await visual(page, `payroll-${info.project.name}`);
+      117 | });
+      118 | test("built nine letter templates, audited worker PII, archive history PDF and deletion", async ({
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:115:5
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-recovery-first-output/payroll-documents-built-pa-6d7bb-tain-pay-and-reconciliation-task9-desktop/error-context.md
+
+  2) [task9-desktop] › e2e/payroll-documents.spec.ts:223:1 › built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages 
+
+    Test timeout of 120000ms exceeded.
+
+    Error: page.waitForEvent: Test timeout of 120000ms exceeded.
+    =========================== logs ===========================
+    waiting for event "download"
+    ============================================================
+
+      45 | }
+      46 | async function downloadPdf(page: Page, button: string, path: string) {
+    > 47 |   const pending = page.waitForEvent("download");
+         |                        ^
+      48 |   await page.getByRole("button", { name: button, exact: true }).click();
+      49 |   await (await pending).saveAs(path);
+      50 |   return execFileSync("pdftotext", [path, "-"], { encoding: "utf8" });
+        at downloadPdf (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:47:24)
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:268:9
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-recovery-first-output/payroll-documents-built-st-eee46-unchanged-nonselected-pages-task9-desktop/error-context.md
+
+  3) [task9-desktop] › e2e/payroll-documents.spec.ts:313:1 › built viewer/module denial and late payroll response after organization switch 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('This feature is pending React migration.')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByText('This feature is pending React migration.') with timeout 5000ms
+      - waiting for getByText('This feature is pending React migration.')
+
+
+      328 |   await expect(
+      329 |     page.getByText("This feature is pending React migration."),
+    > 330 |   ).toBeVisible();
+          |     ^
+      331 |   await login(page, request, "owner", { status: "APPROVED", holdPay: true });
+      332 |   await page.goto("/org/21/payroll/1");
+      333 |   await page
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:330:5
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-recovery-first-output/payroll-documents-built-vi-09c1b-e-after-organization-switch-task9-desktop/error-context.md
+
+  4) [task9-mobile-dark] › e2e/payroll-documents.spec.ts:52:1 › built payroll calculate selected override notes trace approve uncertain pay and reconciliation 
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 1
+    Received length: 3
+    Received array:  [{"body": {"notes": "", "paid_date": "2026-10-17", "payment_reference": "NEFT-BATCH-20261017"}, "method": "POST", "path": "/api/v1/organizations/21/payroll-runs/1/pay"}, {"body": {"notes": "", "paid_date": "2026-10-17", "payment_reference": "NEFT-BATCH-20261017"}, "method": "POST", "path": "/api/v1/organizations/21/payroll-runs/1/pay"}, {"body": {"notes": "", "paid_date": "2026-10-17", "payment_reference": "NEFT-BATCH-20261017"}, "method": "POST", "path": "/api/v1/organizations/21/payroll-runs/1/pay"}]
+
+      113 |       w.path.endsWith("/pay"),
+      114 |     ),
+    > 115 |   ).toHaveLength(1);
+          |     ^
+      116 |   await visual(page, `payroll-${info.project.name}`);
+      117 | });
+      118 | test("built nine letter templates, audited worker PII, archive history PDF and deletion", async ({
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:115:5
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-recovery-first-output/payroll-documents-built-pa-6d7bb-tain-pay-and-reconciliation-task9-mobile-dark/error-context.md
+
+  5) [task9-mobile-dark] › e2e/payroll-documents.spec.ts:223:1 › built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages 
+
+    Test timeout of 120000ms exceeded.
+
+    Error: page.waitForEvent: Test timeout of 120000ms exceeded.
+    =========================== logs ===========================
+    waiting for event "download"
+    ============================================================
+
+      45 | }
+      46 | async function downloadPdf(page: Page, button: string, path: string) {
+    > 47 |   const pending = page.waitForEvent("download");
+         |                        ^
+      48 |   await page.getByRole("button", { name: button, exact: true }).click();
+      49 |   await (await pending).saveAs(path);
+      50 |   return execFileSync("pdftotext", [path, "-"], { encoding: "utf8" });
+        at downloadPdf (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:47:24)
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:268:9
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-recovery-first-output/payroll-documents-built-st-eee46-unchanged-nonselected-pages-task9-mobile-dark/error-context.md
+
+  6) [task9-mobile-dark] › e2e/payroll-documents.spec.ts:313:1 › built viewer/module denial and late payroll response after organization switch 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('This feature is pending React migration.')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByText('This feature is pending React migration.') with timeout 5000ms
+      - waiting for getByText('This feature is pending React migration.')
+
+
+      328 |   await page.reload();
+      329 |   await expect(
+    > 330 |     page.getByText("This feature is pending React migration."),
+          |     ^
+      331 |   ).toBeVisible();
+      332 |   await login(page, request, "owner", { status: "APPROVED", holdPay: true });
+      333 |   await page.goto("/org/21/payroll/1");
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents.spec.ts:330:5
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/browser-recovery-first-output/payroll-documents-built-vi-09c1b-e-after-organization-switch-task9-mobile-dark/error-context.md
+
+  6 failed
+    [task9-desktop] › e2e/payroll-documents.spec.ts:52:1 › built payroll calculate selected override notes trace approve uncertain pay and reconciliation 
+    [task9-desktop] › e2e/payroll-documents.spec.ts:223:1 › built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages 
+    [task9-desktop] › e2e/payroll-documents.spec.ts:313:1 › built viewer/module denial and late payroll response after organization switch 
+    [task9-mobile-dark] › e2e/payroll-documents.spec.ts:52:1 › built payroll calculate selected override notes trace approve uncertain pay and reconciliation 
+    [task9-mobile-dark] › e2e/payroll-documents.spec.ts:223:1 › built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages 
+    [task9-mobile-dark] › e2e/payroll-documents.spec.ts:313:1 › built viewer/module denial and late payroll response after organization switch 
+  4 passed (4.8m)

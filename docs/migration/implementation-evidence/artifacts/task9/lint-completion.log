@@ -1,0 +1,12 @@
+$ eslint . --max-warnings 0
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/letters/letters.test.tsx
+  109:7  error  'rows' is never reassigned. Use 'const' instead  prefer-const
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/payroll/payroll.test.tsx
+  266:7  error  'rows' is never reassigned. Use 'const' instead  prefer-const
+
+✖ 2 problems (2 errors, 0 warnings)
+  2 errors and 0 warnings potentially fixable with the `--fix` option.
+
+[ELIFECYCLE] Command failed with exit code 1.

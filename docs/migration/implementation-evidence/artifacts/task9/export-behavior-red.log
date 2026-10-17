@@ -1,0 +1,44 @@
+$ vitest run src/features/stamper/export.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/stamper/export.test.ts (2 tests | 2 failed) 27ms
+   × raster export draws overlays only on selected page and preserves every page image and rotated visual dimensions 18ms
+   × out of range selected page is rejected rather than silently stamping every page 7ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/stamper/export.test.ts > raster export draws overlays only on selected page and preserves every page image and rotated visual dimensions
+Error: Expected instance of PDFDict, but got instance of undefined
+ ❯ new UnexpectedObjectTypeError node_modules/.pnpm/pdf-lib@1.17.1/node_modules/pdf-lib/src/core/errors.ts:31:5
+ ❯ PDFContext.lookup node_modules/.pnpm/pdf-lib@1.17.1/node_modules/pdf-lib/src/core/PDFContext.ts:166:11
+ ❯ PDFDict.lookup node_modules/.pnpm/pdf-lib@1.17.1/node_modules/pdf-lib/src/core/objects/PDFDict.ts:143:38
+ ❯ src/features/stamper/export.test.ts:6:563
+
+ ❯ src/features/stamper/export.test.ts:6:536
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/features/stamper/export.test.ts > out of range selected page is rejected rather than silently stamping every page
+AssertionError: promise resolved "Blob{}" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
+- }
++ Blob {}
+
+ ❯ src/features/stamper/export.test.ts:7:210
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  11:47:59
+   Duration  1.18s (environment 65%, import 13%, setup 12%, transform 6%, tests 3%)
+
+[ELIFECYCLE] Test failed. See above for more details.

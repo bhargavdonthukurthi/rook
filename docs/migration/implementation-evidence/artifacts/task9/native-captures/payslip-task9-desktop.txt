@@ -1,0 +1,41 @@
+Alpha
+PAYSLIP PS-1
+
+Employee: Ada Worker (EMP-7)
+
+Department: Engineering · Designation: Engineer
+
+Period: 2026-10-01 to 2026-10-31 · Pay date: 2026-11-05
+
+Logged hours: 160 regular / 2 overtime
+
+EARNING
+
+Salary                                                                               KWD 15.000
+
+160 HOUR · Rate source: AGREEMENT · Rule: STANDARD · Source: timesheet 4 · Work dates:
+2026-10-01
+
+DEDUCTION
+
+REIMBURSEMENT
+
+Basic salary                                                                         KWD 13.000
+
+
+Gross earnings                                                                       KWD 15.000
+
+
+Deductions                                                                               KWD 2.655
+
+
+Reimbursements                                                                           KWD 0.000
+
+
+Net pay                                                                              KWD 12.345
+
+
+
+
+Page 1 of 1
+
