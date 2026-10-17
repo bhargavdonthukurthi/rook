@@ -305,6 +305,64 @@ export function createAppRoutes(): RouteObject[] {
                     },
                   ],
                 },
+                {
+                  path: "payroll",
+                  element: <ModuleBoundary module="employees" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/payroll/payroll-page")
+                        ).default,
+                      }),
+                    },
+                    {
+                      path: ":runId",
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/payroll/run-page")
+                        ).default,
+                      }),
+                    },
+                    {
+                      path: ":runId/payslips/:payslipId",
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/payroll/payslip-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
+                {
+                  path: "letters",
+                  element: <ModuleBoundary module="letters" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/letters/letters-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
+                {
+                  path: "doc_stamper",
+                  element: <ModuleBoundary module="doc_stamper" />,
+                  children: [
+                    {
+                      index: true,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/stamper/stamper-page")
+                        ).default,
+                      }),
+                    },
+                  ],
+                },
                 { path: "*", element: <PendingFeature /> },
               ],
             },

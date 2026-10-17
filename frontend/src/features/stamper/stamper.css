@@ -1,0 +1,51 @@
+/* Document geometry is normalized independently of responsive page gutters. */
+.stamp-canvas {
+  position: relative;
+  width: 100%;
+  max-width: 800px;
+  margin-inline: auto;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.stamp-background {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.stamp-mark {
+  position: absolute;
+  border: 1px solid var(--brand);
+}
+.stamp-drag {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: move;
+  touch-action: none;
+}
+.stamp-drag img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.stamp-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 48px;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  background: var(--background);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.stamp-mark button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

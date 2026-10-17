@@ -38,6 +38,7 @@
     "firebase": "13.0.0",
     "lucide-react": "1.54.0",
     "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.4.299",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-hook-form": "7.89.0",

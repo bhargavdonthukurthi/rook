@@ -307,15 +307,20 @@ test("team denial remains in dialog and never echoes PII; org switching destroys
   await act(() => router.navigate("/org/22/team"));
   expect(screen.queryByDisplayValue("Private Draft")).toBeNull();
 });
-test("module nav retains Flutter timesheets/projects and payroll/employees aliases; future screens are explicit pending", async () => {
+test("module nav retains Flutter timesheets/projects and payroll/employees aliases with migrated payroll", async () => {
   const { user } = await setup("/org/21/team");
   await screen.findByRole("heading", { name: "Team & Accounts" });
   expect(screen.getByRole("link", { name: "Timesheets" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Payroll" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Invoices" })).toBeNull();
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs`, () =>
+      HttpResponse.json([]),
+    ),
+  );
   await user.click(screen.getByRole("link", { name: "Payroll" }));
   expect(
-    await screen.findByText("This feature is pending React migration."),
+    await screen.findByRole("heading", { name: "Payroll & payslips" }),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "Create project" })).toBeNull();
 });

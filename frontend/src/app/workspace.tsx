@@ -101,7 +101,8 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
               value={String(context.orgId)}
               onChange={(event) => {
                 const id = Number(event.target.value);
-                store.switchOrg(id);
+                // Let dirty-form blockers decide before replacing the session owner.
+                // OrganizationBoundary adopts the organization from the accepted URL.
                 void navigate(`/org/${id}/team`);
               }}
             >

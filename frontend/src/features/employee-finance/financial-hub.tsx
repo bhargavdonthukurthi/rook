@@ -198,6 +198,14 @@ function FinancialHub({
             {safeMessage(q.error)}
           </InlineAlert>
         ))}
+      {advances.data!.some(
+        (row) => row.status === "PARTIALLY_REPAID" && outstanding(row) > 0,
+      ) && (
+        <InlineAlert tone="warning">
+          The summary excludes partially repaid advances. See Advances for their
+          remaining balances.
+        </InlineAlert>
+      )}
       {tab === "overview" ? (
         <>
           <p>

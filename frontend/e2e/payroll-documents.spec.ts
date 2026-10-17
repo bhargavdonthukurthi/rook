@@ -1,0 +1,734 @@
+import {
+  test,
+  expect,
+  type Page,
+  type APIRequestContext,
+} from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
+const api = "http://127.0.0.1:4185";
+const artifacts =
+  "../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/native-captures";
+async function login(
+  page: Page,
+  request: APIRequestContext,
+  role = "owner",
+  options: Record<string, unknown> = {},
+) {
+  await request.post(`${api}/testing/reset`, { data: options });
+  await page.goto("/login");
+  await page.getByLabel("Email or username").fill(role);
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
+  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
+}
+const state = async (request: APIRequestContext) =>
+  (await request.get(`${api}/testing/state`)).json();
+async function visual(page: Page, name: string) {
+  await mkdir(artifacts, { recursive: true });
+  await page.screenshot({ path: `${artifacts}/${name}.png`, fullPage: true });
+  const result = await new AxeBuilder({ page }).analyze();
+  await writeFile(
+    `${artifacts}/${name}-axe.json`,
+    JSON.stringify(result.violations, null, 2),
+  );
+  expect(result.violations).toEqual([]);
+  const overflow = await page.evaluate(() => ({
+    viewport: innerWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    elements: [...document.querySelectorAll("*")].flatMap((element) => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width && rect.height && rect.right > innerWidth + 1) {
+        const style = getComputedStyle(element);
+        return [
+          {
+            tag: element.tagName,
+            className: element.className,
+            left: rect.left,
+            right: rect.right,
+            width: rect.width,
+            minWidth: style.minWidth,
+            minInlineSize: style.minInlineSize,
+            display: style.display,
+            flexWrap: style.flexWrap,
+          },
+        ];
+      }
+      return [];
+    }),
+  }));
+  await writeFile(
+    `${artifacts}/${name}-overflow.json`,
+    JSON.stringify(overflow, null, 2),
+  );
+  expect(overflow.scrollWidth <= overflow.viewport).toBe(true);
+}
+async function downloadPdf(page: Page, button: string, path: string) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: button, exact: true }).click();
+  await (await pending).saveAs(path);
+  return execFileSync("pdftotext", [path, "-"], { encoding: "utf8" });
+}
+test("built payroll calculate selected override notes trace approve uncertain pay and reconciliation", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(90000);
+  await login(page, request);
+  await page.goto("/org/21/payroll/1");
+  await page
+    .getByRole("button", { name: "Calculate payroll", exact: true })
+    .click();
+  await expect(
+    page.getByText("UNAPPROVED_HOURS:", { exact: false }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Override unapproved hours", exact: true })
+    .click();
+  await page.getByLabel("Include entry 5").uncheck();
+  await page.getByLabel("Override reason").fill("Approved entry 4 for payout");
+  await page.getByRole("button", { name: "Recalculate with override" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByText("MISSING_TIMESHEET_HOURS:", { exact: false }),
+  ).toBeVisible();
+  expect((await state(request)).writes.at(-1).body).toEqual({
+    override_entry_ids: [4],
+    override_reason: "Approved entry 4 for payout",
+  });
+  await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
+  await expect(
+    page.getByRole("table", { name: "Payslip calculation trace" }),
+  ).toContainText("AGREEMENT");
+  await page.getByLabel("Payslip notes").fill("Reviewed payroll");
+  await page.getByRole("button", { name: "Save notes", exact: true }).click();
+  await mkdir(artifacts, { recursive: true });
+  const text = await downloadPdf(
+    page,
+    "Download payslip PDF",
+    `${artifacts}/payslip-${info.project.name}.pdf`,
+  );
+  expect(text).toContain("12.345");
+  expect(text).toContain("AGREEMENT");
+  expect(text).toContain("Reviewed payroll");
+  await page.getByRole("link", { name: "Payroll run", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Approve payroll", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Confirm approve", exact: true })
+    .click();
+  await request.post(`${api}/testing/options`, { data: { dropPay: true } });
+  await page
+    .getByRole("button", { name: "Disburse payroll", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Confirm payout", exact: true })
+    .click();
+  await expect(page.getByText(/The payout outcome is uncertain/)).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Review server state" }).click();
+  await expect(page.getByText("Persisted payroll reviewed.")).toBeVisible();
+  expect(
+    (await state(request)).writes.filter((w: { path: string }) =>
+      w.path.endsWith("/pay"),
+    ),
+  ).toHaveLength(1);
+  await visual(page, `payroll-${info.project.name}`);
+  await page.goto("/org/21/employees/7");
+  await page
+    .getByRole("button", { name: "Financial hub", exact: true })
+    .click();
+  await expect(
+    page.getByText(/The summary excludes partially repaid advances/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Advances", exact: true }).click();
+  await page.getByText("View details ADV-PAY", { exact: true }).click();
+  await expect(page.getByText(/Remaining:/)).toContainText("7.500");
+  await expect(
+    page.getByRole("button", { name: "Repay ADV-PAY", exact: true }),
+  ).toHaveCount(0);
+  await visual(page, `post-payroll-advance-${info.project.name}`);
+});
+test("built nine letter templates, audited worker PII, archive history PDF and deletion", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(120000);
+  await login(page, request);
+  await page.goto("/org/21/letters");
+  const types = [
+    "experience",
+    "relieving",
+    "recommendation",
+    "warning",
+    "termination",
+    "appreciation",
+    "promotion",
+    "salaryRevision",
+    "undertaking",
+  ];
+  await mkdir(artifacts, { recursive: true });
+  for (const type of types) {
+    await page.getByLabel("Letter type", { exact: true }).selectOption(type);
+    if (type === "undertaking")
+      await page
+        .getByLabel("Contractor / Client name", { exact: false })
+        .fill("Contractor LLC");
+    else {
+      await page
+        .getByLabel("Employee name", { exact: false })
+        .fill("Ada Worker");
+      await page.getByLabel("Position", { exact: true }).fill("Engineer");
+      if (type === "promotion")
+        await page.getByLabel("New role / title").fill("Lead");
+      if (type === "salaryRevision")
+        await page.getByLabel("New annual salary").fill("123.456");
+    }
+    const pending = page.waitForEvent("download");
+    await page
+      .getByRole("button", { name: "Generate and archive PDF", exact: true })
+      .click();
+    const result = await pending;
+    const path = `${artifacts}/letter-${type}-${info.project.name}.pdf`;
+    await result.saveAs(path);
+    const text = execFileSync("pdftotext", [path, "-"], { encoding: "utf8" });
+    expect(text).toContain(
+      type === "undertaking" ? "all the liabilities and claims" : "Ada Worker",
+    );
+    if (type === "undertaking") {
+      expect(text).toContain("PASSPORT-REAL-7");
+      expect(text).not.toContain("NATIONAL-REAL-7");
+    }
+    if (type === "salaryRevision") expect(text).toContain("123.456");
+    await page
+      .getByRole("button", { name: "Start another letter", exact: true })
+      .click();
+  }
+  expect((await state(request)).letters).toHaveLength(9);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await visual(page, `history-${info.project.name}`);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download letter 9" }).click();
+  await (
+    await download
+  ).saveAs(`${artifacts}/history-undertaking-${info.project.name}.pdf`);
+  await page.getByRole("button", { name: "Delete letter 9" }).click();
+  await page
+    .getByRole("button", { name: "Delete letter", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Download letter 9" }),
+  ).toHaveCount(0);
+});
+test("built hidden worker warning has cancel/blank continue and no masked identifiers in PDF", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(60000);
+  await login(page, request, "member");
+  await page.goto("/org/21/letters");
+  await page
+    .getByLabel("Letter type", { exact: true })
+    .selectOption("undertaking");
+  await page
+    .getByLabel("Contractor / Client name", { exact: false })
+    .fill("Contractor");
+  await page.getByRole("button", { name: "Generate and archive PDF" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName(
+    "ID numbers are hidden",
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await state(request)).letters).toHaveLength(0);
+  await page.getByRole("button", { name: "Generate and archive PDF" }).click();
+  await mkdir(artifacts, { recursive: true });
+  const text = await downloadPdf(
+    page,
+    "Generate anyway",
+    `${artifacts}/undertaking-blank-${info.project.name}.pdf`,
+  );
+  expect(text).not.toContain("••");
+  expect(text).not.toContain("PASSPORT-REAL");
+  expect(
+    (await state(request)).requests.filter((r: { path: string }) =>
+      r.path.endsWith("/pii"),
+    ),
+  ).toHaveLength(0);
+});
+test("built stamper accepts bounded SVG, selected rotated PDF page, drag keyboard and unchanged nonselected pages", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(120000);
+  await login(page, request);
+  await page.goto("/org/21/doc_stamper");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const pdf = await PDFDocument.create(),
+    font = await pdf.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < 3; i++) {
+    const p = pdf.addPage([300 + i * 20, 400 + i * 30]);
+    p.drawText(`SOURCE PAGE ${i + 1}`, { x: 20, y: 340, font, size: 14 });
+    p.drawRectangle({
+      x: 20,
+      y: 20,
+      width: 80,
+      height: 40,
+      color: rgb(0.7, 0.8, 0.9),
+    });
+    if (i === 1) p.setRotation(degrees(90));
+  }
+  await page.getByLabel("Upload document", { exact: true }).setInputFiles({
+    name: "source-three.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
+  await expect(
+    page.getByRole("img", { name: "Document page 1", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Upload custom stamp", { exact: true }).setInputFiles({
+    name: "mark.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect width="100" height="100" fill="#ff0000"/></svg>',
+    ),
+  });
+  await expect(
+    page.getByText("Custom stamp: mark.svg", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Show signature", { exact: true }).uncheck();
+  await page.getByLabel("Show stamp", { exact: true }).uncheck();
+  await mkdir(artifacts, { recursive: true });
+  await downloadPdf(
+    page,
+    "Export stamped PDF",
+    `${artifacts}/stamp-baseline-${info.project.name}.pdf`,
+  );
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(
+    page.getByRole("img", { name: "Document page 2", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Show stamp", { exact: true }).check();
+  const move = page.getByRole("button", { name: "Move stamp", exact: true });
+  await move.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByLabel("stamp x (%)", { exact: true })).toHaveValue(
+    "56",
+  );
+  await page.keyboard.press("+");
+  await expect(page.getByLabel("stamp width (%)", { exact: true })).toHaveValue(
+    "20",
+  );
+  await move.scrollIntoViewIfNeeded();
+  const box = await move.boundingBox();
+  const canvas = await page
+    .getByRole("group", { name: "Stamp placement on page 2", exact: true })
+    .boundingBox();
+  if (!box || !canvas) throw Error("Placement geometry unavailable");
+  await page.mouse.move(box.x + 5, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(
+    box.x + 5 + canvas.width * 0.05,
+    box.y + 5 + canvas.height * 0.02,
+    { steps: 5 },
+  );
+  await page.mouse.up();
+  expect(
+    Number(await page.getByLabel("stamp x (%)", { exact: true }).inputValue()),
+  ).toBeCloseTo(61, 0);
+  const resize = page.getByRole("button", {
+    name: "Resize stamp",
+    exact: true,
+  });
+  await resize.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByLabel("stamp width (%)", { exact: true })).toHaveValue(
+    "21",
+  );
+  await downloadPdf(
+    page,
+    "Export stamped PDF",
+    `${artifacts}/stamp-selected-${info.project.name}.pdf`,
+  );
+  for (const name of ["baseline", "selected"])
+    execFileSync("pdftoppm", [
+      "-r",
+      "72",
+      "-png",
+      `${artifacts}/stamp-${name}-${info.project.name}.pdf`,
+      `${artifacts}/${name}-${info.project.name}`,
+    ]);
+  const hash = async (name: string, n: number) =>
+    createHash("sha256")
+      .update(
+        await readFile(`${artifacts}/${name}-${info.project.name}-${n}.png`),
+      )
+      .digest("hex");
+  expect(await hash("selected", 1)).toBe(await hash("baseline", 1));
+  expect(await hash("selected", 3)).toBe(await hash("baseline", 3));
+  expect(await hash("selected", 2)).not.toBe(await hash("baseline", 2));
+  await visual(page, `stamper-${info.project.name}`);
+  expect(errors).toEqual([]);
+});
+test("built viewer/module denial and late payroll response after organization switch", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(60000);
+  await login(page, request, "viewer");
+  await page.goto("/org/21/payroll");
+  await expect(
+    page.getByRole("link", { name: "October Payroll" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New payroll run" }),
+  ).toHaveCount(0);
+  await request.post(`${api}/testing/options`, { data: { modules: [] } });
+  await page.reload();
+  await expect(
+    page.getByText("This page is unavailable in your workspace."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await login(page, request, "owner", { status: "APPROVED", holdPay: true });
+  await page.goto("/org/21/payroll/1");
+  await page
+    .getByRole("button", { name: "Disburse payroll", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Confirm payout", exact: true })
+    .click();
+  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await request.post(`${api}/testing/release-pay`);
+  await expect(page.getByText("October Payroll", { exact: true })).toHaveCount(
+    0,
+  );
+  await visual(page, `identity-${info.project.name}`);
+});
+
+test("built before-header transport replay uses one opaque command identity and one payout effect", async ({
+  page,
+  request,
+}, info) => {
+  await page.addInitScript(() => {
+    const original = globalThis.fetch;
+    (window as unknown as { payDispatches: number }).payDispatches = 0;
+    globalThis.fetch = (input, init) => {
+      if (String(input).endsWith("/pay") && init?.method === "POST")
+        (window as unknown as { payDispatches: number }).payDispatches++;
+      return original(input, init);
+    };
+  });
+  await login(page, request, "owner", {
+    status: "APPROVED",
+    dropPayBeforeHeaders: true,
+  });
+  await page.goto("/org/21/payroll/1");
+  await page
+    .getByRole("button", { name: "Disburse payroll", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Confirm payout", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const persisted = await state(request);
+  const requests = persisted.requests.filter((r: { path: string }) =>
+    r.path.endsWith("/pay"),
+  );
+  expect(requests.length).toBeGreaterThan(1);
+  expect(new Set(requests.map((r: { key: string }) => r.key)).size).toBe(1);
+  expect(requests[0].key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(
+    persisted.writes.filter((r: { path: string }) => r.path.endsWith("/pay")),
+  ).toHaveLength(1);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { payDispatches: number }).payDispatches,
+    ),
+  ).toBe(1);
+  await writeFile(
+    `${artifacts}/transport-replay-${info.project.name}.json`,
+    JSON.stringify(
+      {
+        httpRequests: requests.length,
+        jsDispatches: 1,
+        businessEffects: 1,
+        keys: requests.map((r: { key: string }) => r.key),
+      },
+      null,
+      2,
+    ),
+  );
+});
+test("built payroll create schema validation edit cancel and delete retain server metadata", async ({
+  page,
+  request,
+}, info) => {
+  await login(page, request);
+  await page.goto("/org/21/payroll");
+  await page
+    .getByRole("button", { name: "New payroll run", exact: true })
+    .click();
+  await page.getByLabel("Payroll title", { exact: false }).fill("");
+  await page.getByRole("button", { name: "Save payroll", exact: true }).click();
+  await expect(
+    page.getByLabel("Payroll title", { exact: false }),
+  ).toHaveAttribute("aria-invalid", "true");
+  expect((await state(request)).writes).toHaveLength(0);
+  await page.getByLabel("Payroll title", { exact: false }).fill("Test payroll");
+  await page.getByRole("button", { name: "Save payroll", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("link", { name: "Test payroll", exact: true }).click();
+  await page.getByRole("button", { name: "Edit payroll", exact: true }).click();
+  await page.getByLabel("Notes", { exact: true }).fill("Reviewed period");
+  await page.getByRole("button", { name: "Save payroll", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByText("Reviewed period", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Cancel payroll", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Confirm cancel", exact: true })
+    .click();
+  await expect(
+    page.getByText("Cancelled", { exact: true }).first(),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Delete payroll", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Confirm delete", exact: true })
+    .click();
+  await expect(
+    page.getByRole("link", { name: "Test payroll", exact: true }),
+  ).toHaveCount(0);
+  expect((await state(request)).runs).toHaveLength(1);
+  await visual(page, `payroll-list-${info.project.name}`);
+});
+test("built archive success local download failure retries bytes only and denied history download stays explicit", async ({
+  page,
+  request,
+}, info) => {
+  await page.addInitScript(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (
+        this.download.endsWith(".pdf") &&
+        (window as unknown as { failLocalSave: boolean }).failLocalSave
+      )
+        throw Error("Local download unavailable");
+      return click.call(this);
+    };
+  });
+  await login(page, request);
+  await page.goto("/org/21/letters");
+  await page.getByLabel("Employee name", { exact: false }).fill("Ada Worker");
+  await page.evaluate(() => {
+    (window as unknown as { failLocalSave: boolean }).failLocalSave = true;
+  });
+  await page
+    .getByRole("button", { name: "Generate and archive PDF", exact: true })
+    .click();
+  await expect(
+    page.getByText(/Local download failed; retry downloads the existing PDF/),
+  ).toBeVisible();
+  expect((await state(request)).letters).toHaveLength(1);
+  await page.evaluate(() => {
+    (window as unknown as { failLocalSave: boolean }).failLocalSave = false;
+  });
+  const text = await downloadPdf(
+    page,
+    "Retry local download",
+    `${artifacts}/retry-local-${info.project.name}.pdf`,
+  );
+  expect(text).toContain("Ada Worker");
+  expect((await state(request)).letters).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await request.post(`${api}/testing/options`, {
+    data: { denyDownload: true },
+  });
+  await page
+    .getByRole("button", { name: "Download letter 1", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await visual(page, `history-denied-${info.project.name}`);
+});
+test("built pending audited PII reveal is discarded on organization replacement", async ({
+  page,
+  request,
+}, info) => {
+  await login(page, request, "owner", { holdReveal: true });
+  await page.goto("/org/21/letters");
+  await page
+    .getByLabel("Letter type", { exact: true })
+    .selectOption("undertaking");
+  await page
+    .getByLabel("Contractor / Client name", { exact: false })
+    .fill("Contractor");
+  await page
+    .getByRole("button", { name: "Generate and archive PDF", exact: true })
+    .click();
+  await expect
+    .poll(
+      async () =>
+        (await state(request)).requests.filter((r: { path: string }) =>
+          r.path.endsWith("/pii"),
+        ).length,
+    )
+    .toBe(1);
+  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByLabel("Organization", { exact: true })).toHaveValue(
+    "21",
+  );
+  await expect(
+    page.getByLabel("Contractor / Client name", { exact: false }),
+  ).toHaveValue("Contractor");
+  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await page.getByRole("button", { name: "Leave page", exact: true }).click();
+  await request.post(`${api}/testing/release-reveal`);
+  await expect(
+    page.getByRole("heading", { name: "Team & Accounts", exact: true }),
+  ).toBeVisible();
+  expect((await state(request)).letters).toHaveLength(0);
+  expect(
+    await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])),
+  ).not.toContain("PASSPORT-REAL");
+  await visual(page, `pii-identity-${info.project.name}`);
+});
+
+test("built local PNG JPEG inputs preserve image page dimensions and reject unsafe or oversized files", async ({
+  page,
+  request,
+}, info) => {
+  await login(page, request);
+  await page.goto("/org/21/doc_stamper");
+  for (const [type, ext] of [
+    ["image/png", "png"],
+    ["image/jpeg", "jpg"],
+  ]) {
+    const encoded = await page.evaluate((type) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 120;
+      canvas.height = 80;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, 120, 80);
+      ctx.fillStyle = "navy";
+      ctx.fillRect(10, 10, 40, 30);
+      return canvas.toDataURL(type).split(",")[1]!;
+    }, type!);
+    await page.getByLabel("Upload document", { exact: true }).setInputFiles({
+      name: `source.${ext}`,
+      mimeType: type!,
+      buffer: Buffer.from(encoded, "base64"),
+    });
+    await expect(
+      page.getByRole("img", { name: "Document page 1", exact: true }),
+    ).toBeVisible();
+    await page.getByLabel("Show stamp", { exact: true }).uncheck();
+    await page.getByLabel("Show signature", { exact: true }).uncheck();
+    const path = `${artifacts}/image-${ext}-${info.project.name}.pdf`;
+    await downloadPdf(page, "Export stamped PDF", path);
+    const output = await PDFDocument.load(await readFile(path));
+    expect(output.getPages().map((p) => p.getSize())).toEqual([
+      { width: 120, height: 80 },
+    ]);
+  }
+  await page.getByLabel("Upload custom stamp", { exact: true }).setInputFiles({
+    name: "unsafe.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="fetch(\'https://invalid.test\')"/>',
+    ),
+  });
+  await expect(page.getByText(/Unable to read mark/)).toBeVisible();
+  const oversized = Buffer.alloc(33);
+  Buffer.from([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+  ]).copy(oversized);
+  oversized.writeUInt32BE(100000, 16);
+  oversized.writeUInt32BE(100000, 20);
+  await page.getByLabel("Upload document", { exact: true }).setInputFiles({
+    name: "too-large.png",
+    mimeType: "image/png",
+    buffer: oversized,
+  });
+  await expect(page.getByText(/Unable to read document/)).toBeVisible();
+  const pdf = await PDFDocument.create();
+  for (let n = 0; n < 101; n++) pdf.addPage([72, 72]);
+  await page.getByLabel("Upload document", { exact: true }).setInputFiles({
+    name: "101-pages.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
+  await expect(page.getByText(/Unable to read document/)).toBeVisible();
+  expect((await state(request)).writes).toHaveLength(0);
+  await visual(page, `file-bounds-${info.project.name}`);
+});
+
+test("built uncertain archive survives failed history reads and fresh review permits only a new intentional letter", async ({
+  page,
+  request,
+}, info) => {
+  await login(page, request, "owner", { dropArchive: true, denyHistory: true });
+  await page.goto("/org/21/letters");
+  await page.getByLabel("Employee name", { exact: false }).fill("Ada First");
+  await page.getByLabel("Joining date", { exact: true }).fill("");
+  await page.getByLabel("Last working day", { exact: true }).fill("");
+  await page
+    .getByLabel("Letter type", { exact: true })
+    .selectOption("promotion");
+  await page.getByLabel("New role / title", { exact: true }).fill("Lead");
+  await page
+    .getByRole("button", { name: "Generate and archive PDF", exact: true })
+    .click();
+  await expect(
+    page.getByText(/The archive outcome is uncertain/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(
+    page.getByText("Unable to load letter history.", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Generator", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Generate and archive PDF", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(
+    page.getByText("Unable to load letter history.", { exact: true }),
+  ).toBeVisible();
+  await request.post(`${api}/testing/options`, {
+    data: { dropArchive: false, denyHistory: false },
+  });
+  await page
+    .getByRole("button", { name: "Refresh letter history", exact: true })
+    .click();
+  await expect(page.getByText("Ada First", { exact: true })).toBeVisible();
+  expect((await state(request)).letters).toHaveLength(1);
+  await page.getByRole("button", { name: "Generator", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Generate and archive PDF", exact: true }),
+  ).toBeEnabled();
+  await page.getByLabel("Employee name", { exact: false }).fill("Ada Second");
+  const text = await downloadPdf(
+    page,
+    "Generate and archive PDF",
+    `${artifacts}/review-new-letter-${info.project.name}.pdf`,
+  );
+  expect(text).toContain("Ada Second");
+  const records = (await state(request)).letters;
+  expect(records).toHaveLength(2);
+  expect(
+    records.filter(
+      (r: { candidate_name: string }) => r.candidate_name === "Ada First",
+    ),
+  ).toHaveLength(1);
+  await visual(page, `archive-review-${info.project.name}`);
+});

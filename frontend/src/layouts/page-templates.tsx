@@ -81,18 +81,20 @@ export function FormPage({
   saveActions,
   onSubmit,
   unsaved = false,
+  noValidate = false,
   ...header
 }: PageProps & {
   summary?: ReactNode;
   saveActions: ReactNode;
   unsaved?: boolean;
+  noValidate?: boolean;
   onSubmit: React.ComponentProps<"form">["onSubmit"];
 }) {
   return (
     <div className="page page-form">
       <PageHeader {...header} />
       <UnsavedChangesGuard unsaved={unsaved} />
-      <form onSubmit={onSubmit} className="page-content">
+      <form onSubmit={onSubmit} noValidate={noValidate} className="page-content">
         {summary}
         {children}
         <div className="form-actions">{saveActions}</div>
