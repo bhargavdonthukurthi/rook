@@ -92,24 +92,20 @@ async function decodeImage(blob: Blob, svg = false) {
       image.height = 625;
       image.src = url;
       await image.decode();
-      canvas.width = 625;
-      canvas.height = 625;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw Error("Image decoder unavailable.");
       const scale = Math.min(
         625 / image.naturalWidth,
         625 / image.naturalHeight,
       );
-      const width = image.naturalWidth * scale,
-        height = image.naturalHeight * scale;
-      ctx.drawImage(
-        image,
-        (625 - width) / 2,
-        (625 - height) / 2,
-        width,
-        height,
-      );
-      return { image: await pngCanvas(canvas), width: 625, height: 625 };
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw Error("Image decoder unavailable.");
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return {
+        image: await pngCanvas(canvas),
+        width: canvas.width,
+        height: canvas.height,
+      };
     } finally {
       image.src = "";
       URL.revokeObjectURL(url);

@@ -4,6 +4,7 @@ import {
   Button,
   DataTable,
   MoneyText,
+  DateText,
   StatusBadge,
   Select,
   FormField,
@@ -94,8 +95,12 @@ export default function PayrollPage() {
           {
             accessorKey: "period_start",
             header: "Period",
-            cell: ({ row }) =>
-              `${row.original.period_start} – ${row.original.period_end}`,
+            cell: ({ row }) => (
+              <>
+                <DateText value={row.original.period_start} /> –{" "}
+                <DateText value={row.original.period_end} />
+              </>
+            ),
           },
           {
             accessorKey: "status",

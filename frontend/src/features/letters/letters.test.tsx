@@ -172,3 +172,38 @@ test("uncertain archive remains blocked through history failure and allows a new
     1,
   );
 });
+
+test("dirty generator history transition requires explicit discard and cancel retains unfinished fields", async () => {
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
+  );
+  const { user } = await coreSetup("/org/21/letters", "owner", [
+    "letters",
+    "employees",
+  ]);
+  await user.type(await screen.findByLabelText(/^Employee name/), "Draft Ada");
+  await user.type(
+    screen.getByLabelText("Additional notes (optional)"),
+    "Private unfinished details",
+  );
+  await user.click(screen.getByRole("button", { name: "History" }));
+  expect(await screen.findByRole("alertdialog")).toHaveAccessibleName(
+    "Discard unfinished letter?",
+  );
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByLabelText(/^Employee name/)).toHaveValue("Draft Ada");
+  expect(screen.getByLabelText("Additional notes (optional)")).toHaveValue(
+    "Private unfinished details",
+  );
+  await user.click(screen.getByRole("button", { name: "History" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Discard letter" }),
+  );
+  await screen.findByRole("table", { name: "Letter history" });
+  await user.click(screen.getByRole("button", { name: "Generator" }));
+  expect(await screen.findByLabelText(/^Employee name/)).toHaveValue("");
+  expect(screen.getByLabelText("Additional notes (optional)")).toHaveValue("");
+});

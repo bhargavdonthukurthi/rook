@@ -6,6 +6,7 @@ import {
   Button,
   StatusBadge,
   MoneyText,
+  DateText,
   InlineAlert,
   LoadingState,
   ErrorState,
@@ -100,7 +101,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
   return (
     <DetailPage
       title={row.payslip_number || `Payslip ${row.id}`}
-      description={`${row.employee_name} · ${row.period_start} to ${row.period_end}`}
+      description={row.employee_name}
       breadcrumbs={
         <Link to={`/org/${context.orgId}/payroll/${row.payroll_run_id}`}>
           Payroll run
@@ -129,14 +130,18 @@ function PayslipDetail({ row }: { row: Payslip }) {
         </Button>
       }
     >
+      <p>
+        <DateText value={row.period_start} /> to{" "}
+        <DateText value={row.period_end} />
+      </p>
       <StatusBadge domain="payroll" value={row.status} />
       <p>
         {row.employee_name} · {row.employee_code} · {row.department} ·{" "}
         {row.employee_role}
       </p>
       <p>
-        Pay date {row.pay_date} · {row.regular_hours} regular /{" "}
-        {row.overtime_hours} overtime hours
+        Pay date <DateText value={row.pay_date} /> · {row.regular_hours} regular
+        / {row.overtime_hours} overtime hours
       </p>
       <DataTable<Payslip["line_items"][number] & { key: number }>
         mode="client"
@@ -171,7 +176,12 @@ function PayslipDetail({ row }: { row: Payslip }) {
                 <p>
                   {r.original.rate_source} · {r.original.rule_used} ·{" "}
                   {r.original.source_type} {r.original.source_ids.join(", ")} ·{" "}
-                  {r.original.work_dates.join(", ")}
+                  {r.original.work_dates.map((date, index) => (
+                    <span key={`${date}:${index}`}>
+                      {index > 0 && ", "}
+                      <DateText value={date} />
+                    </span>
+                  ))}
                 </p>
               </div>
             ),

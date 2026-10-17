@@ -8,6 +8,7 @@ import {
   DataTable,
   StatusBadge,
   MoneyText,
+  DateText,
   InlineAlert,
   LoadingState,
   ErrorState,
@@ -103,7 +104,7 @@ function RunOwner({ id }: { id: number }) {
   return (
     <DetailPage
       title={run.title}
-      description={`${run.run_number} · ${run.period_start} – ${run.period_end} · Pay date ${run.pay_date}`}
+      description={run.run_number}
       breadcrumbs={<Link to={`/org/${context.orgId}/payroll`}>Payroll</Link>}
       actions={
         <>
@@ -160,6 +161,11 @@ function RunOwner({ id }: { id: number }) {
         </>
       }
     >
+      <p>
+        <DateText value={run.period_start} /> –{" "}
+        <DateText value={run.period_end} /> · Pay date{" "}
+        <DateText value={run.pay_date} />
+      </p>
       <StatusBadge domain="payroll" value={run.status} />
       <div className="metric-grid">
         {[
@@ -176,7 +182,8 @@ function RunOwner({ id }: { id: number }) {
       {run.notes && <p>{run.notes}</p>}
       {run.payment_reference && (
         <p>
-          Payment reference: {run.payment_reference} · {run.paid_date}
+          Payment reference: {run.payment_reference} ·{" "}
+          <DateText value={run.paid_date} />
         </p>
       )}
       {blocked && (
@@ -205,7 +212,8 @@ function RunOwner({ id }: { id: number }) {
           {run.overrides.map((o, i) => (
             <p key={i}>
               Override by user {o.user_id}: {o.reason} · Entries{" "}
-              {o.entry_ids.join(", ")} · {o.timestamp}
+              {o.entry_ids.join(", ")} ·{" "}
+              <DateText value={o.timestamp} kind="timestamp" />
             </p>
           ))}
           {canManage(role) &&

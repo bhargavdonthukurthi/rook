@@ -53,13 +53,19 @@ function Owner() {
     previewController = useRef<AbortController | undefined>(undefined),
     generation = useRef(0),
     active = useRef(false),
-    busyRef = useRef(false);
+    busyRef = useRef(false),
+    markGeneration = useRef({ stamp: 0, signature: 0 }),
+    pendingMarksRef = useRef({ stamp: true, signature: true });
   const [doc, setDoc] = useState<{ name: string; pages: number }>(),
     [preview, setPreview] = useState(""),
     [loading, setLoading] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
+    [pendingMarks, setPendingMarks] = useState({
+      stamp: true,
+      signature: true,
+    }),
     [marks, setMarks] = useState<{ stamp?: PdfImage; signature?: PdfImage }>(
       {},
     ),
@@ -77,23 +83,42 @@ function Owner() {
     active.current = true;
     const request = new AbortController();
     controller.current = request;
-    void (async () => {
-      try {
-        const stamp = await readMark(
-            new Blob([stampSvg], { type: "image/svg+xml" }),
-            request.signal,
-          ),
-          signature = await readMark(
-            new Blob([signSvg], { type: "image/svg+xml" }),
+    for (const key of ["stamp", "signature"] as const) {
+      const version = markGeneration.current[key];
+      if (version !== 0) continue;
+      void (async () => {
+        try {
+          const image = await readMark(
+            new Blob([key === "stamp" ? stampSvg : signSvg], {
+              type: "image/svg+xml",
+            }),
             request.signal,
           );
-        if (!request.signal.aborted && store.isCurrent(context))
-          setMarks({ stamp, signature });
-      } catch {
-        if (!request.signal.aborted)
-          setError("Default marks could not be loaded. Upload custom marks.");
-      }
-    })();
+          if (
+            !request.signal.aborted &&
+            store.isCurrent(context) &&
+            markGeneration.current[key] === version
+          )
+            setMarks((old) => ({ ...old, [key]: image }));
+        } catch {
+          if (
+            !request.signal.aborted &&
+            store.isCurrent(context) &&
+            markGeneration.current[key] === version
+          )
+            setError("Default marks could not be loaded. Upload custom marks.");
+        } finally {
+          if (
+            !request.signal.aborted &&
+            store.isCurrent(context) &&
+            markGeneration.current[key] === version
+          ) {
+            pendingMarksRef.current[key] = false;
+            setPendingMarks({ ...pendingMarksRef.current });
+          }
+        }
+      })();
+    }
     return () => {
       active.current = false;
       request.abort();
@@ -185,9 +210,14 @@ function Owner() {
     }
   };
   const pickMark = async (key: "stamp" | "signature", file: File) => {
+    if (busyRef.current) return;
+    const version = ++markGeneration.current[key];
+    pendingMarksRef.current[key] = true;
+    setPendingMarks({ ...pendingMarksRef.current });
+    const latest = () => current() && markGeneration.current[key] === version;
     try {
       const image = await readMark(file, controller.current.signal);
-      if (current()) {
+      if (latest()) {
         setMarks((old) => ({ ...old, [key]: image }));
         setMarkNames((old) => ({
           ...old,
@@ -197,10 +227,15 @@ function Owner() {
         setError("");
       }
     } catch {
-      if (current())
+      if (latest())
         setError(
           "Unable to read mark. Use a valid bounded PNG, JPEG or inert SVG within 5 MB.",
         );
+    } finally {
+      if (latest()) {
+        pendingMarksRef.current[key] = false;
+        setPendingMarks({ ...pendingMarksRef.current });
+      }
     }
   };
   const setMark = (key: "stamp" | "signature", next: Mark) =>
@@ -250,7 +285,13 @@ function Owner() {
     );
   };
   const exportPdf = async (values: Placement) => {
-    if (busyRef.current || !source.current) return;
+    if (
+      busyRef.current ||
+      !source.current ||
+      pendingMarksRef.current.stamp ||
+      pendingMarksRef.current.signature
+    )
+      return;
     busyRef.current = true;
     setBusy(true);
     setError("");
@@ -295,7 +336,13 @@ function Owner() {
       description="Local files only. Preview at 120 DPI; raster PDF export at 150 DPI. Marks apply only to the selected page."
       onSubmit={form.handleSubmit(exportPdf)}
       saveActions={
-        <Button type="submit" pending={busy} disabled={!doc || loading}>
+        <Button
+          type="submit"
+          pending={busy}
+          disabled={
+            !doc || loading || pendingMarks.stamp || pendingMarks.signature
+          }
+        >
           Export stamped PDF
         </Button>
       }
@@ -487,6 +534,7 @@ function Owner() {
           title={key === "stamp" ? "Company stamp" : "Signature"}
         >
           <p>{markNames[key]}</p>
+          {pendingMarks[key] && <p role="status">Loading {key} selection…</p>}
           <RHFCheckbox
             control={form.control}
             name={`${key}.show`}

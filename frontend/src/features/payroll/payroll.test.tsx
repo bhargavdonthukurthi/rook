@@ -369,3 +369,77 @@ test("payroll collection reads started before a write cannot acknowledge its lat
     ).toBeEnabled(),
   );
 });
+
+test("payroll list run and payslip use shared calendar dates and override timestamp presentation", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs/1`, () =>
+      HttpResponse.json({
+        ...run,
+        payment_reference: "REF",
+        paid_date: "2026-11-06",
+        overrides: [
+          {
+            reason: "Accepted",
+            entry_ids: [4],
+            user_id: 1,
+            timestamp: "2026-10-17 08:30:00",
+          },
+        ],
+      }),
+    ),
+    http.get(`${base}/organizations/21/payslips/9`, () =>
+      HttpResponse.json({
+        id: 9,
+        org_id: 21,
+        payroll_run_id: 1,
+        employee_id: 7,
+        employee_name: "Ada",
+        payslip_number: "PS-9",
+        period_start: run.period_start,
+        period_end: run.period_end,
+        pay_date: run.pay_date,
+        currency: "KWD",
+        status: "PAID",
+        gross_pay_minor: 15000,
+        total_deductions_minor: 2655,
+        reimbursements_minor: 0,
+        net_pay_minor: 12345,
+        line_items: [
+          {
+            category: "EARNING",
+            name: "Salary",
+            amount_minor: 15000,
+            work_dates: ["2026-10-02", "2026-10-03"],
+          },
+        ],
+      }),
+    ),
+  );
+  const { user, router } = await coreSetup("/org/21/payroll", "owner", [
+    "employees",
+  ]);
+  await screen.findByRole("link", { name: "October Payroll" });
+  expect(document.querySelector('time[datetime="2026-10-01"]')).toBeVisible();
+  expect(document.querySelector('time[datetime="2026-10-31"]')).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "October Payroll" }));
+  await screen.findByText(/Override by user/);
+  for (const value of [
+    run.period_start,
+    run.period_end,
+    run.pay_date,
+    "2026-11-06",
+    "2026-10-17T08:30:00Z",
+  ])
+    expect(document.querySelector(`time[datetime="${value}"]`)).toBeVisible();
+  await act(async () => router.navigate("/org/21/payroll/1/payslips/9"));
+  await screen.findByRole("heading", { name: "PS-9" });
+  for (const value of [
+    run.period_start,
+    run.period_end,
+    run.pay_date,
+    "2026-10-02",
+    "2026-10-03",
+  ])
+    expect(document.querySelector(`time[datetime="${value}"]`)).toBeVisible();
+});

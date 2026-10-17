@@ -732,3 +732,256 @@ test("built uncertain archive survives failed history reads and fresh review per
   ).toHaveLength(1);
   await visual(page, `archive-review-${info.project.name}`);
 });
+
+test("review fix nonsquare SVG latest-selection races preserve preview and exported placement", async ({
+  page,
+  request,
+}, info) => {
+  test.setTimeout(90000);
+  await login(page, request);
+  await page.addInitScript(() => {
+    const original = HTMLImageElement.prototype.decode;
+    const held = new Map<string, (() => void)[]>();
+    const released = new Set<string>();
+    const gates = {
+      waiting: [] as string[],
+      release: (name: string) => {
+        released.add(name);
+        held.get(name)?.forEach((resolve) => resolve());
+        held.delete(name);
+      },
+    };
+    Object.assign(window, { markDecodeGates: gates });
+    HTMLImageElement.prototype.decode = async function () {
+      if (this.src.startsWith("blob:")) {
+        const text = await (await fetch(this.src)).text();
+        const name = /<svg[^>]*id="([^"]+)"/.exec(text)?.[1];
+        if (
+          name &&
+          !released.has(name) &&
+          ["Layer_1", "slow-A", "slow-B"].includes(name)
+        ) {
+          gates.waiting.push(name);
+          await new Promise<void>((resolve) =>
+            held.set(name, [...(held.get(name) ?? []), resolve]),
+          );
+        }
+      }
+      return original.call(this);
+    };
+  });
+  await page.goto("/org/21/doc_stamper");
+  const pdf = await PDFDocument.create();
+  pdf.addPage([300, 150]);
+  await page
+    .getByLabel("Upload document", { exact: true })
+    .setInputFiles({
+      name: "geometry.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(await pdf.save()),
+    });
+  await expect(
+    page.getByRole("img", { name: "Document page 1", exact: true }),
+  ).toBeVisible();
+  const waiting = async () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { markDecodeGates: { waiting: string[] } })
+          .markDecodeGates.waiting,
+    );
+  const release = async (name: string) =>
+    page.evaluate(
+      (name) =>
+        (
+          window as unknown as {
+            markDecodeGates: { release: (name: string) => void };
+          }
+        ).markDecodeGates.release(name),
+      name,
+    );
+  await expect
+    .poll(
+      async () => (await waiting()).filter((name) => name === "Layer_1").length,
+    )
+    .toBeGreaterThanOrEqual(1);
+  const svg = (name: string, color: string) => ({
+    name: `${name}.svg`,
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" id="${name}" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="${color}"/></svg>`,
+    ),
+  });
+  await page
+    .getByLabel("Upload custom stamp", { exact: true })
+    .setInputFiles(svg("custom-C", "#ff0000"));
+  await expect(
+    page.getByText("Custom stamp: custom-C.svg", { exact: true }),
+  ).toBeVisible();
+  await release("Layer_1");
+  await expect(
+    page.getByRole("button", { name: "Export stamped PDF", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByText("Custom stamp: custom-C.svg", { exact: true }),
+  ).toBeVisible();
+  const markPixel = async () =>
+    page
+      .getByRole("img", { name: "stamp", exact: true })
+      .evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        return {
+          width: c.width,
+          height: c.height,
+          pixel: [...ctx.getImageData(0, 0, 1, 1).data],
+        };
+      });
+  expect(await markPixel()).toEqual({
+    width: 625,
+    height: 313,
+    pixel: [255, 0, 0, 255],
+  });
+  await page.getByLabel("Show signature", { exact: true }).uncheck();
+  await page
+    .getByLabel("Upload custom stamp", { exact: true })
+    .setInputFiles(svg("slow-A", "#ff0000"));
+  await expect
+    .poll(async () => (await waiting()).includes("slow-A"))
+    .toBe(true);
+  const downloads: string[] = [];
+  page.on("download", (download) =>
+    downloads.push(download.suggestedFilename()),
+  );
+  await expect(
+    page.getByRole("button", { name: "Export stamped PDF", exact: true }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Export stamped PDF", exact: true })
+    .evaluate((button) =>
+      (button.closest("form") as HTMLFormElement).requestSubmit(),
+    );
+  await page
+    .getByLabel("Upload custom stamp", { exact: true })
+    .setInputFiles(svg("slow-B", "#0000ff"));
+  await expect
+    .poll(async () => (await waiting()).includes("slow-B"))
+    .toBe(true);
+  await release("slow-B");
+  await expect(
+    page.getByText("Custom stamp: slow-B.svg", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Export stamped PDF", exact: true }),
+  ).toBeEnabled();
+  expect(downloads).toEqual([]);
+  await release("slow-A");
+  expect(await markPixel()).toEqual({
+    width: 625,
+    height: 313,
+    pixel: [0, 0, 255, 255],
+  });
+  await expect(
+    page.getByText("Custom stamp: slow-B.svg", { exact: true }),
+  ).toBeVisible();
+  for (const [field, value] of [
+    ["x", "10"],
+    ["y", "20"],
+    ["width", "40"],
+    ["height", "40"],
+  ])
+    await page.getByLabel(`stamp ${field} (%)`, { exact: true }).fill(value!);
+  const path = `${artifacts}/fix1-nonsquare-${info.project.name}.pdf`;
+  await downloadPdf(page, "Export stamped PDF", path);
+  execFileSync("pdftoppm", [
+    "-r",
+    "72",
+    "-singlefile",
+    "-png",
+    path,
+    `${artifacts}/fix1-nonsquare-${info.project.name}`,
+  ]);
+  const geometry = JSON.parse(
+    execFileSync(
+      "python3",
+      [
+        "-c",
+        `from PIL import Image; import json,sys
+im=Image.open(sys.argv[1]).convert('RGB');p=im.load();pts=[(x,y) for y in range(im.height) for x in range(im.width) if p[x,y][2]>200 and p[x,y][0]<30 and p[x,y][1]<30];print(json.dumps({'width':im.width,'height':im.height,'bounds':[min(x for x,y in pts),min(y for x,y in pts),max(x for x,y in pts)+1,max(y for x,y in pts)+1]}))`,
+        `${artifacts}/fix1-nonsquare-${info.project.name}.png`,
+      ],
+      { encoding: "utf8" },
+    ),
+  );
+  await writeFile(
+    `${artifacts}/fix1-nonsquare-${info.project.name}-geometry.json`,
+    JSON.stringify(geometry, null, 2),
+  );
+  const [left, top, right, bottom] = geometry.bounds;
+  expect(left / geometry.width).toBeCloseTo(0.1, 2);
+  expect(top / geometry.height).toBeCloseTo(0.2, 2);
+  expect((right - left) / geometry.width).toBeCloseTo(0.4, 2);
+  expect((bottom - top) / geometry.height).toBeCloseTo(0.4, 2);
+  await visual(page, `fix1-mark-races-${info.project.name}`);
+});
+
+test("review fix dirty letter History Cancel retains inputs workers and Discard clears private draft", async ({
+  page,
+  request,
+}, info) => {
+  await login(page, request);
+  await page.goto("/org/21/letters");
+  await page
+    .getByLabel("Employee name", { exact: false })
+    .fill("Unfinished Ada");
+  await page
+    .getByLabel("Letter type", { exact: true })
+    .selectOption("undertaking");
+  await page
+    .getByLabel("Contractor / Client name", { exact: false })
+    .fill("Private contractor draft");
+  await page
+    .getByRole("button", { name: "Clear workers", exact: true })
+    .click();
+  const worker = page.getByRole("checkbox", {
+    name: "Ada Worker",
+    exact: false,
+  });
+  await worker.check();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toHaveAccessibleName(
+    "Discard unfinished letter?",
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(worker).toBeChecked();
+  await expect(
+    page.getByLabel("Contractor / Client name", { exact: false }),
+  ).toHaveValue("Private contractor draft");
+  await page
+    .getByLabel("Letter type", { exact: true })
+    .selectOption("experience");
+  await expect(page.getByLabel("Employee name", { exact: false })).toHaveValue(
+    "Unfinished Ada",
+  );
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Discard letter", exact: true })
+    .click();
+  await expect(
+    page.getByRole("table", { name: "Letter history", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Generator", exact: true }).click();
+  await expect(page.getByLabel("Employee name", { exact: false })).toHaveValue(
+    "",
+  );
+  expect((await state(request)).letters).toHaveLength(0);
+  expect(
+    (await state(request)).requests.filter((r: { path: string }) =>
+      r.path.endsWith("/pii"),
+    ),
+  ).toHaveLength(0);
+  await visual(page, `fix1-dirty-tabs-${info.project.name}`);
+});

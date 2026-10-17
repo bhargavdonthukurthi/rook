@@ -48,7 +48,9 @@ export default function LettersPage() {
   );
 }
 function LettersOwner() {
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState(false),
+    [generatorDirty, setGeneratorDirty] = useState(false),
+    [discard, setDiscard] = useState(false);
   const { role } = useWorkspace();
   return (
     <ListPage
@@ -64,7 +66,9 @@ function LettersOwner() {
           </Button>
           <Button
             variant={history ? "primary" : "secondary"}
-            onClick={() => setHistory(true)}
+            onClick={() =>
+              generatorDirty ? setDiscard(true) : setHistory(true)
+            }
           >
             History
           </Button>
@@ -76,8 +80,19 @@ function LettersOwner() {
       ) : role === "viewer" ? (
         <InlineAlert>Your role can read letter history.</InlineAlert>
       ) : (
-        <Generator />
+        <Generator onDirtyChange={setGeneratorDirty} />
       )}
+      <ConfirmDialog
+        open={discard}
+        onOpenChange={setDiscard}
+        title="Discard unfinished letter?"
+        description="Your unfinished inputs and local document state will be discarded when opening History."
+        confirmLabel="Discard letter"
+        onConfirm={() => {
+          setGeneratorDirty(false);
+          setHistory(true);
+        }}
+      />
     </ListPage>
   );
 }
@@ -192,7 +207,11 @@ function History() {
     </>
   );
 }
-function Generator() {
+function Generator({
+  onDirtyChange,
+}: {
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const { store } = useAuth(),
     { context, organization, role, modules } = useWorkspace(),
     cache = useQueryClient(),
@@ -214,6 +233,8 @@ function Generator() {
     [hidden, setHidden] = useState(0),
     [stage, setStage] = useState("editing"),
     [receipt, setReceipt] = useState<number>();
+  const dirty = form.formState.isDirty && stage === "editing";
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   const owner = useRef({ active: true }),
     controller = useRef<AbortController | undefined>(undefined),
     printable = useRef<Employee[]>([]),
@@ -381,7 +402,7 @@ function Generator() {
         noValidate
         title="Letter generator"
         description="All rendered letters are archived before local download."
-        unsaved={form.formState.isDirty && stage === "editing"}
+        unsaved={dirty}
         onSubmit={form.handleSubmit(generate)}
         saveActions={
           <>
