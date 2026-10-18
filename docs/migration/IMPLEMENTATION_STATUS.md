@@ -15,7 +15,7 @@ No backend/schema changes, production deployment, cutover or Flutter retirement 
 - [x] Task 7: workforce/compensation/PII/files (independent local review approved at f6e1d457; live gates pending)
 - [x] Task 8: weekly timesheets/employee finance (independent local review approved at 19ec3344 after two fix rounds; live gates pending)
 - [x] Task 9: payroll/letters/stamper (independent local review approved at 066083df after one fix round; live acceptance user-owned)
-- [ ] Task 10: UI integration implemented and locally verified; controller independent task/whole-branch review pending; actual backend acceptance user-owned
+- [x] Task 10: UI integration independently approved at 77e626f9 after one fix round; whole-branch review pending; actual backend acceptance user-owned
 
 ## Runtime evidence
 
@@ -88,7 +88,7 @@ Task 10 still covers dashboard completion, full integration, automated visual re
 Latest user direction17October: user will perform live testing against the actual test account; agent work focuses on UI integration. No further credentials or live-access confirmation are required for that frontend work. Live acceptance stays user-owned and pending evidence.
 
 
-## Final UI integration milestone (Task10, controller review pending)
+## Final UI integration milestone (Task10 locally reviewed)
 
 The configured React app now includes the real typed dashboard and all source actions, module-aware organization landing, mobile Settings/nested navigation, exact manually attested Flutter quote/invoice draft imports, critical existing replay headers and weekly deletion receipts. Dashboard-disabled organizations enter the first source-ordered available module; direct denials remain authoritative. Exact financial source predicates/currency groups/fixed org-currency goal and incomplete-read unavailable states are documented in the [Task10 report](implementation-evidence/task-10-report.md).
 
@@ -98,4 +98,4 @@ Final matched anonymous release samples:10context-cold+10warm per framework/40to
 
 All16 exact chronological controller decisions are durable in [DECISIONS_AND_ACCEPTED_DIFFERENCES](DECISIONS_AND_ACCEPTED_DIFFERENCES.md). [FINAL_READINESS](FINAL_READINESS.md) keeps the concrete identity/tenant/PII/relationship/compensation/zero-hours/finance/partialadvance/idempotency/OCI/PDF/draft/device/hosting gates assigned to the user. GitHub Actions retains backend/Flutter checks and adds frontend gates; remote CI and actual backend/provider testing were not executed by this task. Flutter remains retained; no production cutover or push.
 
-Task10 fix1 (18October, scoped re-review pending) repairs coarse dashboard targets/zoom and scratch-dependent benchmark provenance. Fresh affected36unit,10provenance,24native and32foundation cases pass with strict build/lint/Storybook; no whole-suite or40sample repeat. Historical579full-suite and40measurement results remain explicitly tied to their prior source/artifact. R3/inherited real acceptance stays pending; see implementation-evidence/task-10-fix-1-report.md.
+Task10 fix1 (18October, scoped re-review approved) repairs coarse dashboard targets/zoom and scratch-dependent benchmark provenance. Fresh affected36unit,10provenance,24native and32foundation cases pass with strict build/lint/Storybook; no whole-suite or40sample repeat. Historical579full-suite and40measurement results remain explicitly tied to their prior source/artifact. R3/inherited real acceptance stays pending; see implementation-evidence/task-10-fix-1-report.md.
