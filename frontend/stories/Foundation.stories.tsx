@@ -4,6 +4,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   InlineAlert,
   Button,
+  buttonVariants,
   IconButton,
   Input,
   Textarea,
@@ -304,6 +305,30 @@ export const MutationFeedback: Story = {
       <InlineAlert tone="info">
         A restored organization is available in your workspace list.
       </InlineAlert>
+    </div>
+  ),
+};
+
+// Existing button variants composed with real links: keyboard/focus/hover and coarse sizing remain shared.
+export const NavigationActions: Story = {
+  render: () => (
+    <div className="page field-stack">
+      <h1>Navigation actions</h1>
+      <div className="page-actions">
+        <a className={buttonVariants({ variant: "ghost" })} href="#projects">
+          Open projects
+        </a>
+        <a className={buttonVariants({ variant: "secondary" })} href="#all">
+          View all invoices
+        </a>
+        <a className={buttonVariants({ variant: "ghost" })} href="#short">
+          Go
+        </a>
+      </div>
+      <p>
+        Links retain navigation semantics. Inspect hover and keyboard focus;
+        coarse pointers receive at least48px on both axes.
+      </p>
     </div>
   ),
 };

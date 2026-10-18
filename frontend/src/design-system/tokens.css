@@ -193,6 +193,12 @@ svg {
   transition: background var(--motion-fast) ease-out;
   white-space: nowrap;
 }
+/* Navigation labels must wrap at narrow/zoomed widths while retaining the shared target. */
+.button:where(a) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .button-primary {
   background: var(--brand);
   color: var(--on-brand);
@@ -745,6 +751,7 @@ th {
   .sort-button {
     min-height: var(--touch-target);
   }
+  .button,
   .icon-button {
     min-width: var(--touch-target);
   }

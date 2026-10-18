@@ -1,0 +1,10 @@
+src/design-system/controls.tsx 158ms (unchanged)
+src/design-system/foundation.test.tsx 90ms
+src/features/dashboard/dashboard-page.tsx 97ms
+stories/Foundation.stories.tsx 41ms
+scripts/benchmark-inputs.mjs 36ms
+scripts/benchmark-inputs.test.mjs 22ms
+scripts/build-flutter-benchmark.mjs 6ms
+scripts/benchmark-releases.mjs 53ms
+e2e/integration.spec.ts 55ms
+e2e/integration-server.mjs 8ms

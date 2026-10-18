@@ -93,8 +93,19 @@ createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   let value;
   if (path === "/health") value = { ok: true };
-  else if (path.endsWith("/auth/login")) value = { ...identity, tokens };
-  else if (path.endsWith("/auth/refresh")) value = { tokens };
+  else if (path.endsWith("/auth/login")) {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const login = JSON.parse(Buffer.concat(chunks));
+    value = {
+      ...identity,
+      organizations: identity.organizations.map((org) => ({
+        ...org,
+        role: login.email === "viewer" ? "viewer" : "owner",
+      })),
+      tokens,
+    };
+  } else if (path.endsWith("/auth/refresh")) value = { tokens };
   else if (path.endsWith("/auth/logout")) {
     res.writeHead(204);
     res.end();
@@ -124,6 +135,8 @@ createServer(async (req, res) => {
           "invoices",
           "payments",
           "employees",
+          "letters",
+          "doc_stamper",
         ];
   else if (path.endsWith("/dashboard")) value = dashboard;
   else if (path.endsWith("/documents")) value = [invoice];

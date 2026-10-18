@@ -46,11 +46,22 @@ Document editors offer **Import Flutter draft** only through an explicit ownersh
 
 No cutover or Flutter retirement is authorized. Real password/Google/refresh/role/tenant/provider/OCI/PII/financial/PDF acceptance remains assigned to the user; local fixture passes do not certify those services. Retained source-specific readiness gates and the exact measured performance/rollback limitations are in the Task10 report and final readiness document.
 
-To reproduce the limited **anonymous local release benchmark**, retain/build the audited Flutter release separately, then run from this directory:
+To reproduce the limited **anonymous local release benchmark**, run from this directory with a fresh output/context directory:
 
 ```bash
+# Compiles Flutter and captures that invocation's resolved lock + artifact hashes together.
+SOLOHQ_FLUTTER_BIN=/Applications/flutter/bin/flutter \
+SOLOHQ_FLUTTER_CONTEXT_OUT=/tmp/solohq-flutter-current \
+node scripts/build-flutter-benchmark.mjs
 node scripts/build-benchmark-release.mjs
-SOLOHQ_BENCHMARK_OUT=../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task10/benchmark-reproduction node scripts/benchmark-releases.mjs
+SOLOHQ_FLUTTER_CONTEXT=/tmp/solohq-flutter-current/context.json \
+SOLOHQ_FLUTTER_RESOLVED_LOCK=/tmp/solohq-flutter-current/resolved-pubspec.lock \
+SOLOHQ_BENCHMARK_OUT=/tmp/solohq-benchmark-current \
+node scripts/benchmark-releases.mjs
 ```
 
-The helper copies only the four already-public web Firebase options from tracked `lib/firebase_options.dart` into the React test build and records source/config hashes. Both enabled Google controls are asserted without clicking. This is a measurement build, not a production deployment recipe. The sampler permits only the source-pinned Firebase11.9.1 app/auth public JavaScript GETs needed for unchanged Flutter startup and blocks other external HTTP/HTTPS via CDP while keeping browser cache enabled. It collects10 cold+10 warm navigations per framework, raw navigation/LCP/CLS/JS transfer/heap distributions and a local artifact rollback. Anonymous fixtures have no equivalent business interaction or real API latency; INP/API latency/full-process memory remain N/A. Browser-native Flutter canvas LCP cannot be treated as equivalent content timing. Exact provenance, failed attempts, configuration differences and user-owned acceptance are in the Task10 report.
+The Flutter wrapper records its own successful compiler invocation before any generated-lock restoration. Review SDK-selected dependency changes separately; this helper does not authorize committing Flutter/generated changes. Context capture refuses to overwrite an existing context. The sampler requires **explicit** context and resolved-lock paths; it checks the actual Flutter artifact and lock SHA256 against the context, plus required React files/public configuration, **before** creating output, starting servers or launching a browser. It neither infers the current lock from the checkout nor falls back to old scratch files. Failed/mismatched provenance stops before measurements.
+
+For the **exact accepted archived Flutter artifact only**, the durable option is `SOLOHQ_FLUTTER_CONTEXT=../docs/migration/implementation-evidence/artifacts/task10/benchmark-final/artifact-hashes.json` with `SOLOHQ_FLUTTER_RESOLVED_LOCK=../docs/migration/implementation-evidence/artifacts/task10/flutter-build-context/resolved-pubspec.lock`. The actual `../build/web/main.dart.js` must match that archived manifest's hash; a rebuilt/different artifact is rejected. Do not relabel a new build with historical hashes or edit an old context to force acceptance. Use the fresh-build wrapper for a new build. No plan scratch directory is required.
+
+The React helper copies only the four already-public web Firebase options from tracked `lib/firebase_options.dart` into the test build. Both enabled Google controls are asserted without clicking. This is a measurement build, not a deployment recipe. The sampler permits only the source-pinned Firebase11.9.1 app/auth public JavaScript GETs needed for unchanged Flutter startup and blocks other external HTTP/HTTPS via CDP with browser cache enabled. It collects10context-cold+10warm navigations per framework and a local artifact rollback. INP/API latency/full-process memory are N/A; canvas LCP is not interchangeable with React DOM LCP. The accepted40samples belong to the immutable pre-fix `247b824b` artifact; the touch-target fix rebuild is not newly measured. Exact context, samples and limitations are in BENCHMARK_RESULTS and the Task10 fix supplement.

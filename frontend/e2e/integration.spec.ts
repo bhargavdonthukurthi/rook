@@ -113,11 +113,27 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
   await page.evaluate(() => {
     document.documentElement.style.zoom = "2";
   });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  const zoomOverflow = await page.evaluate(() => ({
+    width: innerWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    offenders: [...document.querySelectorAll("main *")]
+      .filter(
+        (el) =>
+          el.getBoundingClientRect().right > innerWidth + 1 &&
+          !el.closest("table"),
+      )
+      .map((el) => ({
+        tag: el.tagName,
+        className: el.className,
+        text: el.textContent?.slice(0, 60),
+        right: el.getBoundingClientRect().right,
+        width: el.getBoundingClientRect().width,
+      }))
+      .slice(0, 25),
+  }));
+  if (zoomOverflow.scrollWidth > zoomOverflow.width)
+    console.log("Zoom overflow diagnostic", JSON.stringify(zoomOverflow));
+  expect(zoomOverflow.scrollWidth <= zoomOverflow.width).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -257,3 +273,88 @@ test("dashboard-disabled organization root and denied/unknown routes resolve to 
   }
   expect(dashboardReads).toEqual([]);
 });
+
+for (const role of ["owner", "viewer"] as const) {
+  test(`coarse-pointer dashboard ${role} actions and read links have48px targets`, async ({
+    browser,
+  }, info) => {
+    const context = await browser.newContext({
+      baseURL: "http://127.0.0.1:4178",
+      viewport: info.project.use.viewport,
+      colorScheme: info.project.use.colorScheme,
+      isMobile: true,
+      hasTouch: true,
+      locale: "en-US",
+      timezoneId: "UTC",
+      reducedMotion: "reduce",
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto("/org/21/dashboard");
+      await page.getByLabel("Email or username").fill(role);
+      await page.getByLabel(/^Password/).fill("password");
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "Command Center" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "INV-6", exact: true }),
+      ).toBeVisible();
+      const dashboard = page.getByRole("main");
+      const required =
+        role === "owner"
+          ? [
+              "New invoice",
+              "New quote",
+              "Record payment",
+              "Manage clients",
+              "Open projects",
+              "Add employee",
+              "Generate letter",
+              "Stamp & sign",
+              "Edit Org Details",
+            ]
+          : ["View payments", "Manage clients", "Open projects"];
+      for (const name of [
+        ...required,
+        "View all invoices",
+        "View all quotes",
+        "Team & Accounts",
+        "View all projects",
+      ])
+        await expect(
+          dashboard.getByRole("link", { name, exact: true }),
+        ).toBeVisible();
+      if (role === "viewer")
+        for (const name of [
+          "New invoice",
+          "New quote",
+          "Generate letter",
+          "Stamp & sign",
+          "Add employee",
+        ])
+          await expect(
+            dashboard.getByRole("link", { name, exact: true }),
+          ).toHaveCount(0);
+      const targets = await page.evaluate(() => ({
+        coarse: matchMedia("(pointer: coarse)").matches,
+        links: [...document.querySelectorAll("main a")].map((link) => ({
+          name: link.textContent?.trim(),
+          height: link.getBoundingClientRect().height,
+          width: link.getBoundingClientRect().width,
+        })),
+      }));
+      await info.attach(`coarse-${role}.json`, {
+        body: JSON.stringify(targets, null, 2),
+        contentType: "application/json",
+      });
+      console.log(JSON.stringify({ role, ...targets }));
+      expect(targets.coarse).toBe(true);
+      expect(
+        targets.links.filter((link) => link.height < 48 || link.width < 48),
+      ).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}

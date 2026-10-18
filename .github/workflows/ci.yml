@@ -75,6 +75,7 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: node --test scripts/benchmark-inputs.test.mjs
       - run: node scripts/check-fixture-cors.mjs
       - run: pnpm test --maxWorkers=1
       - run: pnpm build-storybook

@@ -8,12 +8,10 @@ import { createServer } from "node:http";
 import { readFile, stat, mkdir, writeFile } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import os from "node:os";
+import { preflightBenchmarkInputs } from "./benchmark-inputs.mjs";
 const repo = resolve("..");
-const out = resolve(
-  process.env.SOLOHQ_BENCHMARK_OUT ??
-    "../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task10/benchmark",
-);
-await mkdir(out, { recursive: true });
+const out = resolve(process.env.SOLOHQ_BENCHMARK_OUT ?? "../benchmark-results");
+
 const types = {
   ".html": "text/html",
   ".js": "application/javascript",
@@ -56,6 +54,13 @@ function server(rootFor, port) {
 }
 const flutter = resolve(repo, "build/web"),
   react = resolve("dist-integration");
+const artifactHashes = await preflightBenchmarkInputs({
+  flutter,
+  react,
+  contextPath: process.env.SOLOHQ_FLUTTER_CONTEXT,
+  lockPath: process.env.SOLOHQ_FLUTTER_RESOLVED_LOCK,
+});
+await mkdir(out, { recursive: true });
 let rollbackRoot = flutter;
 const servers = await Promise.all([
   server(() => flutter, 4190),
@@ -206,8 +211,14 @@ try {
             .getByRole("textbox", { name: /Email Address/i })
             .waitFor({ timeout: 20000 });
         }
-        if (!(await page.getByRole("button", { name: "Continue with Google" }).isEnabled()))
-          throw new Error(`${framework} Google configuration is unavailable; comparison rejected`);
+        if (
+          !(await page
+            .getByRole("button", { name: "Continue with Google" })
+            .isEnabled())
+        )
+          throw new Error(
+            `${framework} Google configuration is unavailable; comparison rejected`,
+          );
         const readyConfirmedMs = await page.evaluate(() => performance.now());
         await page.waitForTimeout(2000);
         const cdp = await context.newCDPSession(page);
@@ -320,35 +331,9 @@ try {
       2,
     ),
   );
-  const reactHTML = await readFile(resolve(react, "index.html"), "utf8");
-  const entry = reactHTML.match(/src="(\/assets\/index-[^"]+\.js)"/)[1];
   await writeFile(
     resolve(out, "artifact-hashes.json"),
-    JSON.stringify(
-      {
-        publicFirebaseConfiguration: JSON.parse(await readFile(resolve(react, "benchmark-public-config.json"), "utf8")),
-        reactEntry: entry,
-        reactEntrySHA256: createHash("sha256")
-          .update(await readFile(resolve(react, `.` + entry)))
-          .digest("hex"),
-        reactHTMLSHA256: createHash("sha256").update(reactHTML).digest("hex"),
-        flutterMainSHA256: createHash("sha256")
-          .update(await readFile(resolve(flutter, "main.dart.js")))
-          .digest("hex"),
-        flutterResolvedLockSHA256: createHash("sha256")
-          .update(
-            await readFile(
-              resolve(
-                repo,
-                ".superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task10/flutter-build-context/resolved-pubspec.lock",
-              ),
-            ),
-          )
-          .digest("hex"),
-      },
-      null,
-      2,
-    ),
+    JSON.stringify(artifactHashes, null, 2),
   );
   await writeFile(
     resolve(out, "samples.json"),

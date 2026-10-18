@@ -4,6 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { DashboardPage, FormSection } from "../../layouts";
 import {
   Button,
+  buttonVariants,
   DataTable,
   DateText,
   EmptyState,
@@ -56,7 +57,12 @@ export default function CommandCenter() {
         Refresh dashboard
       </Button>
       {canManage(role) && (
-        <Link to={`${base}/settings/profile`}>Edit Org Details</Link>
+        <Link
+          className={buttonVariants({ variant: "ghost" })}
+          to={`${base}/settings/profile`}
+        >
+          Edit Org Details
+        </Link>
       )}
     </>
   );
@@ -110,7 +116,10 @@ export default function CommandCenter() {
       accessorKey: "name",
       header: "Project",
       cell: ({ row }) => (
-        <Link to={`${base}/projects/${row.original.id}`}>
+        <Link
+          className={buttonVariants({ variant: "ghost" })}
+          to={`${base}/projects/${row.original.id}`}
+        >
           {row.original.name}
         </Link>
       ),
@@ -167,7 +176,12 @@ export default function CommandCenter() {
             title={`${matured.length} ${matured.length === 1 ? "retention is" : "retentions are"} ready for review`}
             action={
               modules.includes("projects") ? (
-                <Link to={`${base}/projects`}>Review in Projects</Link>
+                <Link
+                  className={buttonVariants({ variant: "ghost" })}
+                  to={`${base}/projects`}
+                >
+                  Review in Projects
+                </Link>
               ) : undefined
             }
           >
@@ -342,7 +356,11 @@ export default function CommandCenter() {
                 ).map(
                   ([module, label, path]) =>
                     modules.includes(module) && (
-                      <Link key={module} to={`${base}/${path}`}>
+                      <Link
+                        className={buttonVariants({ variant: "ghost" })}
+                        key={module}
+                        to={`${base}/${path}`}
+                      >
                         {label}
                       </Link>
                     ),
@@ -363,7 +381,11 @@ export default function CommandCenter() {
                     !["employees", "letters", "doc_stamper"].includes(
                       module,
                     )) && (
-                    <Link key={module} to={`${base}/${module}`}>
+                    <Link
+                      className={buttonVariants({ variant: "ghost" })}
+                      key={module}
+                      to={`${base}/${module}`}
+                    >
                       {role === "viewer" && module === "payments"
                         ? "View payments"
                         : label}
@@ -386,6 +408,7 @@ export default function CommandCenter() {
                 recent.map((row) => (
                   <div key={row.id} className="page-actions">
                     <Link
+                      className={buttonVariants({ variant: "ghost" })}
                       to={`${base}/${row.kind === "quote" ? "quotes" : "invoices"}/${row.id}`}
                     >
                       {row.reference || `Draft ${row.kind}`}
@@ -404,10 +427,20 @@ export default function CommandCenter() {
                 ))
               )}
               {invoicesEnabled && (
-                <Link to={`${base}/invoices`}>View all invoices</Link>
+                <Link
+                  className={buttonVariants({ variant: "ghost" })}
+                  to={`${base}/invoices`}
+                >
+                  View all invoices
+                </Link>
               )}
               {modules.includes("quotes") && (
-                <Link to={`${base}/quotes`}>View all quotes</Link>
+                <Link
+                  className={buttonVariants({ variant: "ghost" })}
+                  to={`${base}/quotes`}
+                >
+                  View all quotes
+                </Link>
               )}
             </section>
           )}
@@ -443,13 +476,22 @@ export default function CommandCenter() {
               ).map(
                 ([key, label]) =>
                   modules.includes(key) && (
-                    <Link key={key} to={`${base}/${key}`}>
+                    <Link
+                      className={buttonVariants({ variant: "ghost" })}
+                      key={key}
+                      to={`${base}/${key}`}
+                    >
                       {label}: {data.stats[key]}
                     </Link>
                   ),
               )}
             </div>
-            <Link to={`${base}/team`}>Team &amp; Accounts</Link>
+            <Link
+              className={buttonVariants({ variant: "ghost" })}
+              to={`${base}/team`}
+            >
+              Team &amp; Accounts
+            </Link>
           </FormSection>
         </div>
       </div>
@@ -470,7 +512,12 @@ export default function CommandCenter() {
               Showing {Math.min(5, data.projects_profitability.length)} of{" "}
               {data.projects_profitability.length} projects
             </span>
-            <Link to={`${base}/projects`}>View all projects</Link>
+            <Link
+              className={buttonVariants({ variant: "ghost" })}
+              to={`${base}/projects`}
+            >
+              View all projects
+            </Link>
           </div>
         </FormSection>
       )}

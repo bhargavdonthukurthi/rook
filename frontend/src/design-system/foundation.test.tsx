@@ -4,6 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   Button,
+  buttonVariants,
   StatusBadge,
   ConfirmDialog,
   Dialog,
@@ -319,4 +320,18 @@ it.each([
 ])("shows an unknown status for prototype keys %s/%s", (domain, value) => {
   render(<StatusBadge domain={domain} value={value} />);
   expect(screen.getByText(`Unknown (${value})`)).toBeVisible();
+});
+
+it("existing shared button variants compose with a semantic keyboard navigation link", async () => {
+  const user = userEvent.setup();
+  render(
+    <a href="#projects" className={buttonVariants({ variant: "ghost" })}>
+      Open projects
+    </a>,
+  );
+  const link = screen.getByRole("link", { name: "Open projects" });
+  expect(link).toHaveAttribute("href", "#projects");
+  expect(link).toHaveClass("button", "button-ghost", "control-md");
+  await user.tab();
+  expect(link).toHaveFocus();
 });

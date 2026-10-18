@@ -19,7 +19,8 @@ import { LoaderCircle } from "lucide-react";
 import { cn } from "./utils";
 
 // Shared shadcn-style variant wrapper; native button keeps explicit submit semantics.
-const buttonVariants = cva("button", {
+// Compose these existing shared styles with semantic navigation links as well as buttons.
+export const buttonVariants = cva("button", {
   variants: {
     variant: {
       primary: "button-primary",

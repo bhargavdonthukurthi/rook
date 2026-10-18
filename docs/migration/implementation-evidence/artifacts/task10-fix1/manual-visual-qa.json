@@ -1,0 +1,46 @@
+{
+  "reviewedAllChangedPNGs": [
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/dashboard-desktop-dark-linux.png",
+      "width": 1440,
+      "height": 1528
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/dashboard-desktop-light-linux.png",
+      "width": 1440,
+      "height": 1528
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/dashboard-mobile-dark-linux.png",
+      "width": 390,
+      "height": 2796
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/dashboard-mobile-light-linux.png",
+      "width": 390,
+      "height": 2796
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/navigation-dialog-mobile-dark-linux.png",
+      "width": 358,
+      "height": 812
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/navigation-dialog-mobile-light-linux.png",
+      "width": 358,
+      "height": 812
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/organization-form-desktop-dark-linux.png",
+      "width": 1440,
+      "height": 1374
+    },
+    {
+      "path": "frontend/e2e/integration.spec.ts-snapshots/organization-form-desktop-light-linux.png",
+      "width": 1440,
+      "height": 1374
+    }
+  ],
+  "findings": "Dashboard compact KPI and desktop two-column layout retained; all dashboard actions/read links use shared target spacing and wrap; mobile project table remains in its existing scroll container. Fixture now enables letters/stamper, reflected in sidebar/navigation captures. Existing profile form/sticky footer layout unchanged; no feature form restyle. Ten previous baselines preserved in pre-fix-baselines.tgz.",
+  "comparison": "native-comparison-final.log24/24, no update flag"
+}

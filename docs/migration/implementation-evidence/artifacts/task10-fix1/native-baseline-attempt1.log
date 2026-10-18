@@ -1,0 +1,85 @@
+
+Running 24 tests using 1 worker
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-desktop-light-linux.png is re-generated, writing actual.
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/organization-form-desktop-light-linux.png is re-generated, writing actual.
+  ✓   1 [desktop-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (8.3s)
+  ✓   2 [desktop-light] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (2.1s)
+  ✓   3 [desktop-light] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (1.8s)
+  ✓   4 [desktop-light] › e2e/integration.spec.ts:232:1 › dashboard-disabled organization root and denied/unknown routes resolve to an authorized workspace (1.4s)
+{"role":"owner","coarse":true,"links":[{"name":"Edit Org Details","height":48,"width":129.125},{"name":"Review in Projects","height":48,"width":148.03125},{"name":"New invoice","height":48,"width":107.71875},{"name":"New quote","height":48,"width":98.3125},{"name":"Record payment","height":48,"width":135.59375},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"Add employee","height":48,"width":122.125},{"name":"Generate letter","height":48,"width":125.96875},{"name":"Stamp & sign","height":48,"width":113.703125},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓   5 [desktop-light] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard owner actions and read links have48px targets (1.0s)
+{"role":"viewer","coarse":true,"links":[{"name":"Review in Projects","height":48,"width":148.03125},{"name":"View payments","height":48,"width":128.625},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓   6 [desktop-light] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard viewer actions and read links have48px targets (938ms)
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-desktop-dark-linux.png is re-generated, writing actual.
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/organization-form-desktop-dark-linux.png is re-generated, writing actual.
+  ✓   7 [desktop-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (8.4s)
+  ✓   8 [desktop-dark] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (1.9s)
+  ✓   9 [desktop-dark] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (1.7s)
+  ✓  10 [desktop-dark] › e2e/integration.spec.ts:232:1 › dashboard-disabled organization root and denied/unknown routes resolve to an authorized workspace (2.2s)
+{"role":"owner","coarse":true,"links":[{"name":"Edit Org Details","height":48,"width":129.125},{"name":"Review in Projects","height":48,"width":148.03125},{"name":"New invoice","height":48,"width":107.71875},{"name":"New quote","height":48,"width":98.3125},{"name":"Record payment","height":48,"width":135.59375},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"Add employee","height":48,"width":122.125},{"name":"Generate letter","height":48,"width":125.96875},{"name":"Stamp & sign","height":48,"width":113.703125},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓  11 [desktop-dark] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard owner actions and read links have48px targets (1.4s)
+{"role":"viewer","coarse":true,"links":[{"name":"Review in Projects","height":48,"width":148.03125},{"name":"View payments","height":48,"width":128.625},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓  12 [desktop-dark] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard viewer actions and read links have48px targets (1.5s)
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-mobile-light-linux.png is re-generated, writing actual.
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/navigation-dialog-mobile-light-linux.png is re-generated, writing actual.
+  ✘  13 [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (7.5s)
+  ✓  14 [mobile-light] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (2.2s)
+  ✓  15 [mobile-light] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (2.7s)
+  ✓  16 [mobile-light] › e2e/integration.spec.ts:232:1 › dashboard-disabled organization root and denied/unknown routes resolve to an authorized workspace (2.8s)
+{"role":"owner","coarse":true,"links":[{"name":"Edit Org Details","height":48,"width":129.125},{"name":"Review in Projects","height":48,"width":148.03125},{"name":"New invoice","height":48,"width":107.71875},{"name":"New quote","height":48,"width":98.3125},{"name":"Record payment","height":48,"width":135.59375},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"Add employee","height":48,"width":122.125},{"name":"Generate letter","height":48,"width":125.96875},{"name":"Stamp & sign","height":48,"width":113.703125},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓  17 [mobile-light] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard owner actions and read links have48px targets (1.8s)
+{"role":"viewer","coarse":true,"links":[{"name":"Review in Projects","height":48,"width":148.03125},{"name":"View payments","height":48,"width":128.625},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓  18 [mobile-light] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard viewer actions and read links have48px targets (1.6s)
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-mobile-dark-linux.png is re-generated, writing actual.
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts-snapshots/navigation-dialog-mobile-dark-linux.png is re-generated, writing actual.
+  ✘  19 [mobile-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (14.7s)
+  ✓  20 [mobile-dark] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (3.3s)
+  ✓  21 [mobile-dark] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (3.1s)
+  ✓  22 [mobile-dark] › e2e/integration.spec.ts:232:1 › dashboard-disabled organization root and denied/unknown routes resolve to an authorized workspace (2.6s)
+{"role":"owner","coarse":true,"links":[{"name":"Edit Org Details","height":48,"width":129.125},{"name":"Review in Projects","height":48,"width":148.03125},{"name":"New invoice","height":48,"width":107.71875},{"name":"New quote","height":48,"width":98.3125},{"name":"Record payment","height":48,"width":135.59375},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"Add employee","height":48,"width":122.125},{"name":"Generate letter","height":48,"width":125.96875},{"name":"Stamp & sign","height":48,"width":113.703125},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓  23 [mobile-dark] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard owner actions and read links have48px targets (2.3s)
+{"role":"viewer","coarse":true,"links":[{"name":"Review in Projects","height":48,"width":148.03125},{"name":"View payments","height":48,"width":128.625},{"name":"Manage clients","height":48,"width":127.703125},{"name":"Open projects","height":48,"width":120.046875},{"name":"INV-6","height":48,"width":64.890625},{"name":"View all invoices","height":48,"width":324},{"name":"View all quotes","height":48,"width":324},{"name":"Employees: 3","height":48,"width":115.796875},{"name":"Quotes: 2","height":48,"width":90.65625},{"name":"Invoices: 1","height":48,"width":95.421875},{"name":"Team & Accounts","height":48,"width":324},{"name":"Site","height":48,"width":51.4375},{"name":"View all projects","height":48,"width":135.796875}]}
+  ✓  24 [mobile-dark] › e2e/integration.spec.ts:262:3 › coarse-pointer dashboard viewer actions and read links have48px targets (1.9s)
+
+
+  1) [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      118 |       () => document.documentElement.scrollWidth <= innerWidth,
+      119 |     ),
+    > 120 |   ).toBe(true);
+          |     ^
+      121 |   expect(errors).toEqual([]);
+      122 | });
+      123 |
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts:120:5
+
+    Error Context: test-results/integration-configured-das-150d1-s-and-accessible-navigation-mobile-light/error-context.md
+
+  2) [mobile-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      118 |       () => document.documentElement.scrollWidth <= innerWidth,
+      119 |     ),
+    > 120 |   ).toBe(true);
+          |     ^
+      121 |   expect(errors).toEqual([]);
+      122 | });
+      123 |
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts:120:5
+
+    Error Context: test-results/integration-configured-das-150d1-s-and-accessible-navigation-mobile-dark/error-context.md
+
+  2 failed
+    [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation 
+    [mobile-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation 
+  22 passed (1.5m)
