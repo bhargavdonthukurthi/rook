@@ -24,3 +24,7 @@ Method: static inspection of entry points, screen registries, workflow actions, 
 At proposal delivery, runtime validation was unavailable: system Python had no pytest and the Flutter launcher lacked SDK cache write access. Since approval, isolated test dependencies and SDK access enabled baseline tests, a release build and anonymous local browser measurements. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) and [baseline-results.json](baseline-results.json) for observed results and remaining live-environment gates. No production-readiness or tenant-isolation certification is made.
 
 Approved decision: incremental implementation in a separate `frontend/` directory on a `codex/solohq-react-migration` branch, with Flutter retained. Approving frontend implementation does **not** approve schema changes, authentication contract changes, production cutover or retirement of Flutter. Those are later evidence-based decisions.
+
+## Parallel collaboration
+
+The migration branch is published for collaboration. Start with [COLLABORATION.md](COLLABORATION.md) for local setup, separate worktrees/branches, current review status and exclusive ownership. [AGENT_TASKS.md](AGENT_TASKS.md) contains copyable briefs for four independent evidence tracks; the existing final scoped reviewer is already assigned. Publishing the branch does not authorize merge, deployment or Flutter retirement.
