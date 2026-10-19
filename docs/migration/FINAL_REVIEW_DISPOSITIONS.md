@@ -26,3 +26,7 @@ The reviewer lists16 individual declined-to-judge behaviors in implementation-ev
 Deferred minors remain maintenance/performance debt: ExcelJS transitives, ESLint peer mismatch, lazy chunk sizes, Storybook/Vitest advice and cosmetic environment warnings. Historical weekly404 conjecture is superseded by the observed receipt-feedback fix; it is not a newly established defect. No advisory output is hidden or called pristine.
 
 The combined frontend implementation is recorded in [final-fix-report.md](implementation-evidence/final-fix-report.md), with native Latin/Arabic generation and ownership/storage regression evidence. Findings R1–R5 are submitted for the controller's one scoped re-review; this implementation does not change the With fixes verdict by itself or discharge any retained gate/ruling.
+
+## Published local integration approval — 19 October 2026
+
+The one scoped final re-review approved R1–R5 at source28687cb1 with no new blocking regression; see [final-re-review.md](implementation-evidence/final-re-review.md). All10 implementation task reviews and whole-branch/fix reviews are complete. Prior pending-review paragraphs above record their historical milestone. The source/fix checks are scoped and overlapping, not a fresh full-suite count. The current artifact remains unmeasured, and all actual-account/backend/provider/security/template/accessibility/performance/hosting acceptance gates remain open. The collaborative migration branch is published; no merge/deployment/cutover or Flutter retirement was performed.

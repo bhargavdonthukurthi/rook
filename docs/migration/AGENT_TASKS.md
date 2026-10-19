@@ -1,6 +1,6 @@
 # Copyable migration agent briefs
 
-19 October 2026. These independent evidence tasks start from the **pushed** `origin/codex/solohq-react-migration` SHA in separate worktrees and `codex/<shorttask>` branches. Follow [COLLABORATION.md](COLLABORATION.md) for setup, ownership, gates and integration. All ten tasks have local reviews; final Important R1–R4/minor R5 fixes at `28687cb1` have named passing targeted checks, with one scoped re-review running. Whole-branch verdict is With fixes; replacement is Not ready.
+19 October 2026. These independent evidence tasks start from the **pushed** `origin/codex/solohq-react-migration` SHA in separate worktrees and `codex/<shorttask>` branches. Follow [COLLABORATION.md](COLLABORATION.md) for setup, ownership, gates and integration. All ten tasks have local reviews; final Important R1–R4/minor R5 fixes at `28687cb1` have named passing targeted checks, with its one scoped re-review approved. Local whole-branch integration is approved; replacement is Not ready.
 
 ## Common contract — include with every brief
 
@@ -10,9 +10,9 @@ Write only the assigned report/artifact paths below, relative to `docs/migration
 
 Report: outcome (`review approved`, `with fixes`, `evidence collected`, or `blocked`), immutable source scope, checks/observations and evidence, actionable findings, untouched deferred gates, requested controller decisions. Do not self-certify production readiness. Commit/push only your own branch and propose a PR targeting `codex/solohq-react-migration`; no shared index/worktree use.
 
-## Critical path: scoped final re-review (already assigned)
+## Completed: scoped final re-review (reference only)
 
-Already owned by `/root/whole_branch_review`; use this brief only if the controller explicitly transfers that review. The other four tracks can start immediately without duplicating it.
+Completed and approved by `/root/whole_branch_review`; see implementation-evidence/final-re-review.md. Do not rerun this review. The brief below is historical context; the four evidence tracks can start immediately.
 
 ```text
 Act as the independent final-fix reviewer. Create codex/final-rereview in a separate worktree from the pushed migration branch; record its SHA. Review the combined R1–R5 patch against final-review.md and final-fix-report.md. Inspect actual ownership/cancellation and StrictMode call sites, denied/unavailable draft storage feedback including after server save, immutable client/session/page statement URL lifetime, shared Arabic preparation/disposal/all-text scan, and removed obsolete copy. Inspect affected invoice/quote/import/statement callers and meaningful named regression evidence. Run only checks needed for unresolved affected concerns; do not rerun unrelated historical suites by default. Keep runtime source read-only. Write implementation-evidence/collaboration/final-rereview.md and artifacts only under implementation-evidence/artifacts/collaboration/final-rereview/. Give an explicit scoped approve/with-fixes verdict with findings and retained live/performance/template gates. Do not confuse local integration approval with replacement readiness.

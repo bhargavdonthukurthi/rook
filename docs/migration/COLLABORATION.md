@@ -6,7 +6,7 @@
 
 All ten implementation tasks have completed their local independent reviews. The subsequent whole-branch review found four Important issues (R1–R4) and one minor copy issue (R5). The combined fix wave is implemented: effect-owned document cancellation, truthful unavailable draft-storage handling, client/page-owned statement previews, shared Arabic PDF preparation, and removal of obsolete editing copy. Its named affected tests, native Latin/Arabic statement cases, strict configured build and lint passed as recorded in `implementation-evidence/final-fix-report.md`.
 
-The fix wave is committed and pushed at `28687cb1`; its one scoped independent re-review is already claimed by `/root/whole_branch_review`. Do not dispatch a duplicate reviewer; the final-rereview brief is for an explicit handoff only. **Whole-branch integration remains “With fixes”; controlled replacement remains “Not ready”.** Historical 579-test/full-suite results and 40 anonymous performance samples belong to earlier sources. The final rebuilt artifact is unmeasured. Do not describe the targeted fix checks as a new full-suite run, hosted acceptance, CI success or production readiness.
+The fix wave is committed and pushed at `28687cb1`; its one scoped independent re-review is approved in [final-re-review.md](implementation-evidence/final-re-review.md). Do not dispatch a duplicate reviewer. **Local whole-branch integration is approved; controlled replacement remains “Not ready”.** Historical 579-test/full-suite results and 40 anonymous performance samples belong to earlier sources. The final rebuilt artifact is unmeasured. Do not describe the targeted fix checks as a new full-suite run, hosted acceptance, CI success or production readiness.
 
 The controller owns the fix source and scoped re-review/integration. The independent tracks below can collect evidence in parallel. A track finding becomes a concrete issue for the single source owner; evidence agents do not independently patch shared runtime files.
 
@@ -64,7 +64,7 @@ The backend stays separate and is not started by frontend commands. `backend/REA
 
 ## Ownership board
 
-The scoped reviewer and controller are already assigned; the four independent evidence tracks are available to claim. These are assignments, not completed acceptance results. Each report/artifact directory is exclusive to that track. All unlisted paths are read-only unless the controller explicitly reassigns them.
+The scoped review is complete and the controller remains assigned; the four independent evidence tracks are available to claim. These are assignments, not completed acceptance results. Each report/artifact directory is exclusive to that track. All unlisted paths are read-only unless the controller explicitly reassigns them.
 
 | Track / owner role | Exclusive writable paths | Work and dependencies |
 |---|---|---|
@@ -81,7 +81,7 @@ Copyable briefs and the common reporting contract are in [AGENT_TASKS.md](AGENT_
 
 The complete acceptance matrix and controller decisions remain authoritative in [FINAL_READINESS.md](FINAL_READINESS.md), [FINAL_REVIEW_DISPOSITIONS.md](FINAL_REVIEW_DISPOSITIONS.md) and [DECISIONS_AND_ACCEPTED_DIFFERENCES.md](DECISIONS_AND_ACCEPTED_DIFFERENCES.md). Every retained gate is still open unless fresh evidence explicitly closes it:
 
-- Scoped independent re-review of the combined R1–R5 patch, then controller integration verdict; inspect dirty-dialog dismissal/weekly-worker selection against ruling 17 and actual UX expectations.
+- Local scoped review of R1–R5 is complete and approved. Dirty-dialog dismissal/weekly-worker-selection user acceptance under ruling17 remains open.
 - Actual password/Google/cancel/refresh/multitab/CORS, roles, disabled modules, delayed organization-switch responses, revoked/deleted authority and production authority-cache timing. Record the deployed backend SHA and resolve source drift without a silent main merge.
 - Vault-dependent hidden PII preservation; explicit legacy salary updates in JPY/USD/KWD; employee/document/attachment relationship authorization and real cleanup; compensation revision atomicity.
 - Explicit zero-hour/rest-day/quota vectors and payroll effects; partially repaid advance summary/manual repayment; concurrent financial commands and persisted uncertain-write/replay/file effects. Frontend receipts and idempotency headers do not prove exactly-once effects.
