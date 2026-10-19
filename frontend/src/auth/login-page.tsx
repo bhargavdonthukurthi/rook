@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { InlineAlert, Button, RHFField } from "../design-system";
-import { FormPage, FormSection } from "../layouts";
+import { AuthPage } from "../layouts";
 import { ApiError, isAbort, safeMessage } from "../api/errors";
 import { useAuth } from "./provider";
 import { mapFormError } from "./form-errors";
@@ -81,61 +81,66 @@ export default function LoginPage() {
     }
   }
   return (
-    <main id="main-content">
-      <FormPage
-        title="Sign in to SoloHQ"
-        description="Use the account your organization administrator created."
+    <AuthPage
+      title="Sign in to SoloHQ"
+      description="Welcome back. Sign in to your business workspace."
+    >
+      <form
         onSubmit={form.handleSubmit(login)}
-        saveActions={
-          <Button
-            type="submit"
-            pending={form.formState.isSubmitting}
-            disabled={pending}
-          >
-            Sign in
-          </Button>
-        }
+        noValidate
+        className="auth-form"
       >
-        <FormSection title="Your account">
-          <fieldset
-            disabled={pending || form.formState.isSubmitting}
-            className="field-stack"
-          >
-            <RHFField
-              control={form.control}
-              name="email"
-              label="Email or username"
-              required
-              inputProps={{ autoComplete: "username" }}
-            />
-            <RHFField
-              control={form.control}
-              name="password"
-              label="Password"
-              required
-              inputProps={{
-                type: "password",
-                autoComplete: "current-password",
-              }}
-            />
-          </fieldset>
-          {error && <InlineAlert tone="error">{error}</InlineAlert>}
-          <Button
-            variant="secondary"
-            pending={pending}
-            disabled={form.formState.isSubmitting || !googleConfigured()}
-            onClick={() => void google()}
-          >
-            Continue with Google
-          </Button>
-          {!googleConfigured() && (
-            <p className="text-secondary">
-              Google sign-in is unavailable for this installation. Use your
-              password.
-            </p>
-          )}
-        </FormSection>
-      </FormPage>
-    </main>
+        <fieldset
+          disabled={pending || form.formState.isSubmitting}
+          className="field-stack"
+        >
+          <legend className="sr-only">Your account</legend>
+          <RHFField
+            control={form.control}
+            name="email"
+            label="Email or username"
+            required
+            inputProps={{ autoComplete: "username" }}
+          />
+          <RHFField
+            control={form.control}
+            name="password"
+            label="Password"
+            required
+            inputProps={{
+              type: "password",
+              autoComplete: "current-password",
+            }}
+          />
+        </fieldset>
+        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        <Button
+          type="submit"
+          pending={form.formState.isSubmitting}
+          disabled={pending}
+        >
+          Sign in
+        </Button>
+      </form>
+      <div className="auth-alternative">
+        <div className="auth-divider">
+          <span>or</span>
+        </div>
+        <Button
+          variant="secondary"
+          pending={pending}
+          disabled={form.formState.isSubmitting || !googleConfigured()}
+          onClick={() => void google()}
+        >
+          Continue with Google
+        </Button>
+        {!googleConfigured() && (
+          <p className="auth-note text-secondary">
+            Google sign-in is unavailable for this installation. Use your
+            password.
+          </p>
+        )}
+      </div>
+    </AuthPage>
   );
 }
