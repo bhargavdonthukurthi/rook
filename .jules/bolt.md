@@ -20,3 +20,7 @@
 ## 2024-10-08 - N+1 Sequential Async Execution in Summary Functions
 **Learning:** Found N+1 sequential async execution happening inside `portfolio_profitability_summary` where `await project_profitability(db, org_id, int(p["id"]))` was called iteratively in a `for` loop, causing a sequential network roundtrip per project.
 **Action:** Always fetch derived/calculated data across an array concurrently using `asyncio.gather(*(func(args) for x in list))` to execute async I/O concurrently and map results using `zip()`.
+
+## 2024-10-09 - Avoid N+1 sequential child verification inside list iteration
+**Learning:** Found N+1 database queries happening inside timesheet functions (`submit_timesheets`, `approve_timesheets`, `reject_timesheets`, `lock_timesheets`), checking `verify_child` per each `timesheet_id` inside a for loop.
+**Action:** Extract list iteration and use a single bulk fetch `IN` clause to map all relevant data in an in-memory dictionary grouped by ID, raising `404` for missing IDs programmatically.

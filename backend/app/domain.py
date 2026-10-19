@@ -3338,10 +3338,18 @@ async def save_timesheet(
 
 
 async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
+    placeholders = ",".join(["?"] * len(timesheet_ids))
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id] + timesheet_ids)
+    rows_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        if tid not in rows_by_id:
+            raise HTTPException(status_code=404, detail="Resource not found")
+        row = rows_by_id[tid]
         if row["status"] in ("DRAFT", "REJECTED"):
             uow.add(
                 '''UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')),
@@ -3356,10 +3364,18 @@ async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
+    placeholders = ",".join(["?"] * len(timesheet_ids))
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id] + timesheet_ids)
+    rows_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        if tid not in rows_by_id:
+            raise HTTPException(status_code=404, detail="Resource not found")
+        row = rows_by_id[tid]
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')),
@@ -3376,10 +3392,18 @@ async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int,
 async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int], reason: str) -> int:
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Rejection reason is required")
+    if not timesheet_ids:
+        return 0
+    placeholders = ",".join(["?"] * len(timesheet_ids))
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id] + timesheet_ids)
+    rows_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        if tid not in rows_by_id:
+            raise HTTPException(status_code=404, detail="Resource not found")
+        row = rows_by_id[tid]
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'REJECTED', rejection_reason = ?,
@@ -3394,10 +3418,18 @@ async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def lock_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
+    placeholders = ",".join(["?"] * len(timesheet_ids))
+    rows = await db.query(f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})", [org_id] + timesheet_ids)
+    rows_by_id = {row["id"]: row for row in rows}
+
     count = 0
     uow = UnitOfWork(db, org_id)
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        if tid not in rows_by_id:
+            raise HTTPException(status_code=404, detail="Resource not found")
+        row = rows_by_id[tid]
         if row["status"] == "APPROVED":
             uow.add(
                 '''UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
