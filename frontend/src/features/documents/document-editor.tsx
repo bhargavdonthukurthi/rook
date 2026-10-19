@@ -18,7 +18,11 @@ import { canManage } from "../../auth/permissions";
 import { ApiError, safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { readFlutterDraft } from "../../domain/legacy-draft";
-import { DraftStore, type DraftRecovery } from "../../domain/draft-store";
+import {
+  browserDraftStorage,
+  DraftStore,
+  type DraftRecovery,
+} from "../../domain/draft-store";
 import { documentBreakdown, type DocumentDraft } from "../../domain/document";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
 import type { TaxRate } from "../../api/resource-schemas";
@@ -99,7 +103,7 @@ export function DocumentEditor({
   const draftStore = useMemo(
     () =>
       new DraftStore(
-        localStorage,
+        browserDraftStorage(),
         {
           userId: context.userId!,
           orgId: context.orgId!,
@@ -114,13 +118,15 @@ export function DocumentEditor({
   const [recovery, setRecovery] = useState<DraftRecovery>(() =>
     draftStore.load(version),
   );
-  useEffect(
-    () => () => {
-      abort.current.abort();
+  useEffect(() => {
+    const owner = new AbortController();
+    abort.current = owner;
+    return () => {
+      owner.abort();
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    },
-    [],
-  );
+      urlRef.current = null;
+    };
+  }, []);
   const [workflow] = useState(
     () =>
       new DocumentWorkflow({
@@ -216,9 +222,11 @@ export function DocumentEditor({
         form.reset(formDefaults(d));
         if (!previousStore.clear())
           setDraftWarning(
-            "Saved to the server. The older local draft could not be removed.",
+            "Saved to the server. Local drafts could not be cleared in this browser.",
           );
-        setRecovery({ status: "missing" });
+        setRecovery((previous) =>
+          previous.status === "unavailable" ? previous : { status: "missing" },
+        );
         // Publish committed identity before unrelated refresh work can fail.
         if (active()) onSaved?.(row, result.step === "complete");
         await invalidate(context);
@@ -265,6 +273,7 @@ export function DocumentEditor({
   async function previewPdf() {
     if (pending) return;
     setPending(true);
+    const owner = abort.current;
     try {
       const d = composed(form.getValues());
       const pdf = await createDocumentPdf(
@@ -272,9 +281,9 @@ export function DocumentEditor({
         d,
         context,
         (c) => store.isCurrent(c),
-        abort.current.signal,
+        owner.signal,
       );
-      if (!active()) return;
+      if (!active() || owner.signal.aborted) return;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       const url = URL.createObjectURL(pdf);
       urlRef.current = url;
@@ -474,7 +483,7 @@ export function DocumentEditor({
                 onConfirm={() => {
                   if (!active()) return;
                   const result = readFlutterDraft(
-                    localStorage,
+                    browserDraftStorage(),
                     {
                       userId: context.userId!,
                       orgId: context.orgId!,
@@ -555,6 +564,12 @@ export function DocumentEditor({
               </Button>
             </InlineAlert>
           )}
+        {recovery.status === "unavailable" && (
+          <InlineAlert tone="warning">
+            Local recovery and autosave are unavailable in this browser. Server
+            saving is still available.
+          </InlineAlert>
+        )}
         {recovery?.status === "corrupt" && (
           <InlineAlert tone="warning">
             The local draft could not be read. Server data remains available.

@@ -1,6 +1,6 @@
 import { DateText } from "../../design-system";
-import { loadDocumentFonts } from "../../api/document-fonts";
-import { useState, useEffect } from "react";
+import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { useState, useEffect, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -38,19 +38,44 @@ import {
 } from "./statement";
 export default function ClientPage() {
   const { clientId } = useParams();
-  const id = Number(clientId);
+  const { context } = useWorkspace();
+  return (
+    <ClientDetail
+      key={JSON.stringify([
+        context.sessionKey,
+        context.userId,
+        context.generation,
+        context.orgId,
+        clientId,
+      ])}
+      id={Number(clientId)}
+    />
+  );
+}
+/** One client identity owns local dialogs, render cancellation and every preview URL. */
+function ClientDetail({ id }: { id: number }) {
   const { store } = useAuth();
   const { context, role, organization, modules } = useWorkspace();
   const clients = useClients();
   const action = useResourceAction();
   const [edit, setEdit] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  useEffect(
-    () => () => {
-      if (preview) URL.revokeObjectURL(preview);
-    },
-    [preview],
-  );
+  const abort = useRef(new AbortController());
+  const urlRef = useRef<string | null>(null);
+  function clearPreview() {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    urlRef.current = null;
+    setPreview(null);
+  }
+  useEffect(() => {
+    const owner = new AbortController();
+    abort.current = owner;
+    return () => {
+      owner.abort();
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    };
+  }, []);
   const projects = useProjects(modules.includes("projects"), id);
   const invoices = useQuery({
     queryKey: queryKey(context, "client-invoices", id),
@@ -336,20 +361,24 @@ export default function ClientPage() {
               onClick={() =>
                 void action.run(async () => {
                   if (!model) return;
-                  const { renderPdf } = await import("../../document-engine");
-                  const fonts = await loadDocumentFonts();
-                  if (!store.isCurrent(context)) return;
-                  const bytes = await renderPdf({
-                    ...statementPdfSpec(
+                  const owner = abort.current;
+                  const current = () =>
+                    store.isCurrent(context) && !owner.signal.aborted;
+                  const bytes = await renderDocumentPdf(
+                    statementPdfSpec(
                       organization,
                       client,
                       model,
                       new Date().toLocaleDateString("en-CA"),
                     ),
-                    fonts,
-                  });
-                  if (store.isCurrent(context))
-                    setPreview(URL.createObjectURL(bytes));
+                    current,
+                    owner.signal,
+                  );
+                  if (!current()) return;
+                  if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+                  const url = URL.createObjectURL(bytes);
+                  urlRef.current = url;
+                  setPreview(url);
                 })
               }
             >
@@ -358,10 +387,6 @@ export default function ClientPage() {
           </>
         )}
       </FormSection>
-      <InlineAlert tone="info">
-        Invoice and quote editing routes are pending the document workflow
-        migration.
-      </InlineAlert>
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {edit && (
         <ClientDialog current={client} close={() => setEdit(false)} />
@@ -372,7 +397,7 @@ export default function ClientPage() {
           title="Statement of Account"
           description="Amounts are grouped by currency. No exchange rates or combined total."
           onOpenChange={(open) => {
-            if (!open) setPreview(null);
+            if (!open) clearPreview();
           }}
           footer={
             <a href={preview} download={`statement-${client.id}.pdf`}>

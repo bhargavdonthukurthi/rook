@@ -1,0 +1,13 @@
+$ vitest run src/features/documents/final-lifecycle.test.tsx src/domain/document.test.ts src/document-engine/renderer.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  3 passed (3)
+      Tests  30 passed (30)
+   Start at  11:09:10
+   Duration  11.40s (tests 77%, environment 11%, import 5%, setup 4%, transform 3%)
+
+    Isolate  3 workers spawned · ~496ms startup each (spawn + environment, per file)
+             at least ~991ms faster with isolate: false — reuses workers across files instead of one per file
+

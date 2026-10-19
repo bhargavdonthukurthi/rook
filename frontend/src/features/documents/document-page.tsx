@@ -76,13 +76,15 @@ function DocumentDetail({
   const [preview, setPreview] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
-  useEffect(
-    () => () => {
-      abort.current.abort();
+  useEffect(() => {
+    const owner = new AbortController();
+    abort.current = owner;
+    return () => {
+      owner.abort();
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    },
-    [],
-  );
+      urlRef.current = null;
+    };
+  }, []);
   if (!valid) return <ErrorState description="Invalid document identifier." />;
   if (query.isPending)
     return (
@@ -123,23 +125,23 @@ function DocumentDetail({
             onClick={() =>
               void action.run(
                 async () => {
+                  const owner = abort.current;
                   const blob = row.storage_key
                     ? await documentsApi.downloadPdf(
                         store.api,
                         context,
                         id,
-                        abort.current.signal,
+                        owner.signal,
                       )
                     : await createDocumentPdf(
                         organization,
                         toDraft(row, organization.currency),
                         context,
                         (c) => store.isCurrent(c),
-                        abort.current.signal,
+                        owner.signal,
                         row,
                       );
-                  if (!store.isCurrent(context) || abort.current.signal.aborted)
-                    return;
+                  if (!store.isCurrent(context) || owner.signal.aborted) return;
                   if (urlRef.current) URL.revokeObjectURL(urlRef.current);
                   const url = URL.createObjectURL(blob);
                   urlRef.current = url;

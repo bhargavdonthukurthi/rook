@@ -42,7 +42,11 @@ export function TableImportDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const abort = useRef(new AbortController());
-  useEffect(() => () => abort.current.abort(), []);
+  useEffect(() => {
+    const owner = new AbortController();
+    abort.current = owner;
+    return () => owner.abort();
+  }, []);
   return (
     <Dialog
       open
@@ -57,8 +61,10 @@ export function TableImportDialog({
         onSubmit={(event) => {
           event.stopPropagation();
           void form.handleSubmit(async (values) => {
+            const owner = abort.current;
             try {
               const { buildCustomTable } = await import("../../import-engine");
+              if (owner.signal.aborted) return;
               onImport(
                 buildCustomTable({
                   rawRows: sheets[values.sheet] ?? [],
@@ -70,7 +76,8 @@ export function TableImportDialog({
               );
               close();
             } catch (e) {
-              setError(e instanceof Error ? e.message : "Import failed.");
+              if (!owner.signal.aborted)
+                setError(e instanceof Error ? e.message : "Import failed.");
             }
           })(event);
         }}
@@ -83,6 +90,7 @@ export function TableImportDialog({
             onChange={async (e) => {
               const file = e.target.files?.[0];
               if (!file) return;
+              const owner = abort.current;
               setPending(true);
               setError("");
               try {
@@ -91,16 +99,16 @@ export function TableImportDialog({
                 const result = await parseSpreadsheetWorker(
                   file.name,
                   new Uint8Array(await file.arrayBuffer()),
-                  { signal: abort.current.signal },
+                  { signal: owner.signal },
                 );
-                if (abort.current.signal.aborted) return;
+                if (owner.signal.aborted) return;
                 setSheets(result);
                 form.setValue("sheet", Object.keys(result)[0] ?? "");
               } catch (e) {
-                if (!abort.current.signal.aborted)
+                if (!owner.signal.aborted)
                   setError(e instanceof Error ? e.message : "Import failed.");
               } finally {
-                if (!abort.current.signal.aborted) setPending(false);
+                if (!owner.signal.aborted) setPending(false);
               }
             }}
           />

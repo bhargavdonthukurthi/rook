@@ -12,8 +12,7 @@ import { pdfImageBytes } from "../../api/pdf-image";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { readBrandingAsset } from "../../api/branding-assets";
-import { loadDocumentFonts } from "../../api/document-fonts";
-import { requiresShaping } from "../../document-engine/text-shaping";
+import { renderDocumentPdf } from "../../api/render-document-pdf";
 export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
   d: DocumentDraft,
@@ -191,7 +190,6 @@ export async function createDocumentPdf(
   )
     throw Error("Document workspace changed.");
   const spec = documentPdfSpec(orgSnapshot, d, saved);
-  spec.fonts = await loadDocumentFonts(signal);
   const asset = async (url: unknown) =>
     typeof url === "string" && url
       ? readBrandingAsset({ url, context, current, signal })
@@ -215,37 +213,5 @@ export async function createDocumentPdf(
   } else if (logo) spec.branding.logo = await pdfImageBytes(logo);
   if (!current(context) || signal?.aborted)
     throw Error("Document workspace changed.");
-  const { renderPdf } = await import("../../document-engine");
-  let shaper:
-    | Awaited<
-        ReturnType<
-          typeof import("../../document-engine/browser-text-shaper").createBrowserTextShaper
-        >
-      >
-    | undefined;
-  try {
-    const text = JSON.stringify([
-      spec.title,
-      spec.reference,
-      spec.branding.name,
-      spec.branding.details,
-      spec.blocks,
-    ]);
-    if (requiresShaping(text)) {
-      const { loadArabicDocumentFont } =
-        await import("../../api/document-fonts");
-      const { createBrowserTextShaper } =
-        await import("../../document-engine/browser-text-shaper");
-      shaper = await createBrowserTextShaper(
-        await loadArabicDocumentFont(signal),
-      );
-      spec.shaper = shaper;
-    }
-    const pdf = await renderPdf(spec);
-    if (!current(context) || signal?.aborted)
-      throw Error("Document workspace changed.");
-    return pdf;
-  } finally {
-    shaper?.dispose();
-  }
+  return renderDocumentPdf(spec, () => current(context), signal);
 }

@@ -28,13 +28,14 @@ function legacyDate(value: unknown): string | null {
 }
 /** Explicit local-file-style import. The old format has no account identity; attestation is not authentication. */
 export function readFlutterDraft(
-  storage: Pick<DraftStorage, "getItem">,
+  storage: Pick<DraftStorage, "getItem"> | null,
   scope: DraftScope,
   attested: boolean,
   current: () => boolean,
 ): FlutterRecovery {
   if (!current() || scope.workflowSource) return { status: "inactive" };
   if (!attested) return { status: "unconfirmed" };
+  if (!storage) return { status: "unavailable" };
   let raw: string | null;
   try {
     raw = storage.getItem(flutterDraftKey(scope));

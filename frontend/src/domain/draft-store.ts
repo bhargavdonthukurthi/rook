@@ -6,6 +6,14 @@ import {
   type DocumentDraft,
 } from "./document";
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+/** Getter denial is separate from method denial. Never share an in-memory draft fallback. */
+export function browserDraftStorage(): DraftStorage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 export type DraftScope = Readonly<{
   userId: number;
   orgId: number;
@@ -47,7 +55,7 @@ export class DraftStore {
   readonly #scope: DraftScope;
   readonly #key: string;
   constructor(
-    private readonly storage: DraftStorage,
+    private readonly storage: DraftStorage | null,
     scope: DraftScope,
     private readonly isCurrent: () => boolean,
   ) {
@@ -66,7 +74,7 @@ export class DraftStore {
     baseUpdatedAt: string | null,
     now = new Date(),
   ): boolean {
-    if (!this.isCurrent()) return false;
+    if (!this.isCurrent() || !this.storage) return false;
     try {
       const draft = documentDraft(value);
       if (!this.compatible(draft)) return false;
@@ -87,6 +95,7 @@ export class DraftStore {
   }
   load(serverUpdatedAt: string | null): DraftRecovery {
     if (!this.isCurrent()) return { status: "inactive" };
+    if (!this.storage) return { status: "unavailable" };
     let raw: string | null;
     try {
       raw = this.storage.getItem(this.#key);
@@ -113,7 +122,7 @@ export class DraftStore {
     }
   }
   clear(): boolean {
-    if (!this.isCurrent()) return false;
+    if (!this.isCurrent() || !this.storage) return false;
     try {
       this.storage.removeItem(this.#key);
       return true;

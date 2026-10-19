@@ -24,3 +24,5 @@ The reviewer lists16 individual declined-to-judge behaviors in implementation-ev
 |16 dependency/security certification|Retain disclosed maintenance/peer-range debt and separate security acceptance; this review is not a penetration/advisory audit.|
 
 Deferred minors remain maintenance/performance debt: ExcelJS transitives, ESLint peer mismatch, lazy chunk sizes, Storybook/Vitest advice and cosmetic environment warnings. Historical weekly404 conjecture is superseded by the observed receipt-feedback fix; it is not a newly established defect. No advisory output is hidden or called pristine.
+
+The combined frontend implementation is recorded in [final-fix-report.md](implementation-evidence/final-fix-report.md), with native Latin/Arabic generation and ownership/storage regression evidence. Findings R1–R5 are submitted for the controller's one scoped re-review; this implementation does not change the With fixes verdict by itself or discharge any retained gate/ruling.
