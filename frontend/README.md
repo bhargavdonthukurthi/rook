@@ -2,6 +2,10 @@
 
 The approved migration lives in this directory on `codex/solohq-react-migration`. It uses the existing `/api/v1` backend; Flutter remains available. Current implementation and user-owned backend acceptance are tracked in [IMPLEMENTATION_STATUS](../docs/migration/IMPLEMENTATION_STATUS.md) and the [Task10 report](../docs/migration/implementation-evidence/task-10-report.md).
 
+A committed `.env.development` now supplies the local API address and the existing public Flutter web Firebase settings for `pnpm dev`. With the existing API running at localhost8000, you can run `pnpm install --frozen-lockfile` and `pnpm dev` directly. An existing `.env.local` overrides these defaults. Production builds still require their own public API configuration.
+
+For a local API, `backend/.env.example` is now tracked. Copy it to `backend/.env`, fill the private database/storage/encryption settings, and generate a private JWT secret before following `backend/README.md`. The template alone cannot connect to the existing database. Backend startup applies migrations; use your configured test environment. No backend was started or database changed by publishing these files.
+
 Use Node24.19.x and pnpm11.25.0. Run from this directory in the migration checkout:
 
 ```bash
