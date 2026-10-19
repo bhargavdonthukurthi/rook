@@ -2,7 +2,7 @@
 
 The approved migration lives in this directory on `codex/solohq-react-migration`. It uses the existing `/api/v1` backend; Flutter remains available. Current implementation and user-owned backend acceptance are tracked in [IMPLEMENTATION_STATUS](../docs/migration/IMPLEMENTATION_STATUS.md) and the [Task10 report](../docs/migration/implementation-evidence/task-10-report.md).
 
-A committed `.env.development` now supplies the local API address and the existing public Flutter web Firebase settings for `pnpm dev`. With the existing API running at localhost8000, you can run `pnpm install --frozen-lockfile` and `pnpm dev` directly. An existing `.env.local` overrides these defaults. Production builds still require their own public API configuration.
+A committed `.env.development` supplies `https://api.nikithtechservice.com` and the existing public Flutter web Firebase settings for `pnpm dev`. You can run `pnpm install --frozen-lockfile` and `pnpm dev` directly against that hosted API. An existing `.env.local` overrides these defaults. Production builds still require their own public API configuration.
 
 For a local API, `backend/.env.example` is now tracked. Copy it to `backend/.env`, fill the private database/storage/encryption settings, and generate a private JWT secret before following `backend/README.md`. The template alone cannot connect to the existing database. Backend startup applies migrations; use your configured test environment. No backend was started or database changed by publishing these files.
 
@@ -15,7 +15,7 @@ cp .env.example .env.local
 pnpm dev
 ```
 
-Development uses **http://localhost:3000** with a strict port. This matches the retained backend's default localhost3000/8080 CORS allowlist; use that hostname, or an origin explicitly allowed by your backend. A busy3000 port produces an error instead of silently choosing another origin. `.env.example` points to localhost8000. No backend process or migrations are started by these commands. Vite public variables cannot contain JWT/Turso/OCI PAR credentials. Optional Firebase public configuration is documented in `.env.example`; backend sessions and permissions remain authoritative.
+Development uses **http://localhost:3000** with a strict port. This matches the retained backend's default localhost3000/8080 CORS allowlist; use that hostname, or an origin explicitly allowed by your backend. A busy3000 port produces an error instead of silently choosing another origin. `.env.example` points to `https://api.nikithtechservice.com`. No backend process or migrations are started by these commands. Vite public variables cannot contain JWT/Turso/OCI PAR credentials. Optional Firebase public configuration is documented in `.env.example`; backend sessions and permissions remain authoritative.
 
 Without a valid `VITE_API_BASE_URL`, the build deliberately exposes the setup screen. Set the address **at build time** for the actual SaaS routes; setup-only bundle sizes cannot represent the configured application.
 
