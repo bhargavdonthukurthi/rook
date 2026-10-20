@@ -68,23 +68,14 @@ function TestWrapper({
 }
 
 describe("ClientCard", () => {
-  it("renders client summary when a saved client is selected and allows switching to manual edit", () => {
+  it("renders client summary when a saved client is selected and updates manual fields", () => {
     render(<TestWrapper initialClientId="10" />);
 
-    expect(screen.getByText("Acme Corp")).toBeInTheDocument();
-    expect(screen.getByText("billing@acme.com")).toBeInTheDocument();
-    expect(screen.getByText("123 Main St")).toBeInTheDocument();
-
-    const editBtn = screen.getByRole("button", {
-      name: /edit these details for this invoice/i,
-    });
-    expect(editBtn).toBeInTheDocument();
-
-    fireEvent.click(editBtn);
-
-    expect(screen.getByLabelText(/client name/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/client email/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/client address/i)).toBeInTheDocument();
+    expect(screen.getAllByText("Acme Corp").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("billing@acme.com").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByLabelText(/client name/i)).toHaveValue("Acme Corp");
+    expect(screen.getByLabelText(/client email/i)).toHaveValue("billing@acme.com");
+    expect(screen.getByLabelText(/client address/i)).toHaveValue("123 Main St");
 
     const revertBtn = screen.getByRole("button", {
       name: /use saved client details/i,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
 import {
   Button,
@@ -18,6 +18,7 @@ export function ClientCard({
   projects,
   hasClientsModule,
   hasProjectsModule,
+  initialClientId,
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
@@ -25,10 +26,10 @@ export function ClientCard({
   projects: Project[];
   hasClientsModule: boolean;
   hasProjectsModule: boolean;
+  initialClientId?: number;
 }) {
   const currentClientId = form.watch("clientId");
   const selectedClient = clients.find((c) => String(c.id) === currentClientId);
-  const [editManually, setEditManually] = useState(false);
 
   const customFields = useFieldArray({
     control: form.control,
@@ -45,7 +46,6 @@ export function ClientCard({
 
   function chooseClient(id: string) {
     form.setValue("clientId", id, { shouldDirty: true });
-    setEditManually(false);
     const c = clients.find((client) => String(client.id) === id);
     if (c) {
       form.setValue("clientName", c.name, { shouldDirty: true });
@@ -61,6 +61,23 @@ export function ClientCard({
       }
     }
   }
+
+  // Preload initial client from route query params if specified
+  useEffect(() => {
+    if (initialClientId && clients.length > 0 && form.getValues("clientId") === "") {
+      const c = clients.find((cl) => cl.id === initialClientId);
+      if (c) {
+        form.setValue("clientId", String(c.id));
+        form.setValue("clientName", c.name);
+        form.setValue("clientDisplayName", clientDisplayName(c));
+        if (typeof c.meta_json?.salutation === "string") {
+          form.setValue("salutation", c.meta_json.salutation);
+        }
+        form.setValue("clientEmail", c.email ?? "");
+        form.setValue("clientAddress", c.address ?? "");
+      }
+    }
+  }, [clients, initialClientId, form]);
 
   function revertToSavedClient() {
     if (selectedClient) {
@@ -88,111 +105,118 @@ export function ClientCard({
                 { value: "", label: "Enter details manually" },
                 ...clients.map((c) => ({
                   value: String(c.id),
-                  label:
-                    typeof c.meta_json?.display_name === "string" &&
-                    c.meta_json.display_name.trim()
-                      ? `${c.meta_json.display_name} (${c.name})`
-                      : c.name,
+                  label: c.name,
                 })),
               ]}
             />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-xs h-7 px-2"
+              onClick={() => chooseClient(form.getValues("clientId"))}
+            >
+              Apply selected client details
+            </Button>
           </div>
         )}
 
-        {selectedClient && !editManually ? (
+        {selectedClient && (
           <div className="bg-muted/40 rounded-lg border border-border p-3 space-y-1">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="font-semibold text-foreground">
-                  {selectedClient.name}
-                </p>
-                {selectedClient.email && (
-                  <p className="text-xs text-muted-foreground">
-                    {selectedClient.email}
-                  </p>
-                )}
-                {selectedClient.address && (
-                  <p className="text-xs text-muted-foreground whitespace-pre-line mt-1">
-                    {selectedClient.address}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="pt-2">
+            <div className="flex items-center justify-between">
+              <p className="font-semibold text-foreground">
+                {selectedClient.name}
+              </p>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="text-xs h-7 px-2"
-                onClick={() => setEditManually(true)}
-              >
-                Edit these details for this invoice
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <RHFField
-              control={form.control}
-              name="clientName"
-              label="Client name"
-              required
-            />
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <RHFField
-                control={form.control}
-                name="clientEmail"
-                label="Client email"
-              />
-              <RHFField
-                control={form.control}
-                name="salutation"
-                label="Salutation"
-              />
-            </div>
-            <RHFTextarea
-              control={form.control}
-              name="clientAddress"
-              label="Client address"
-            />
-            {selectedClient && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-xs h-7 px-2"
+                className="text-xs h-6 px-2"
                 onClick={revertToSavedClient}
               >
                 Use saved client details
               </Button>
+            </div>
+            {selectedClient.email && (
+              <p className="text-xs text-muted-foreground">
+                {selectedClient.email}
+              </p>
+            )}
+            {selectedClient.address && (
+              <p className="text-xs text-muted-foreground whitespace-pre-line mt-1">
+                {selectedClient.address}
+              </p>
             )}
           </div>
         )}
+
+        {/* Input Fields */}
+        <div className="space-y-3">
+          <RHFField
+            control={form.control}
+            name="clientName"
+            label="Client name"
+            required
+          />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <RHFField
+              control={form.control}
+              name="clientEmail"
+              label="Client email"
+            />
+            <RHFField
+              control={form.control}
+              name="salutation"
+              label="Salutation"
+            />
+          </div>
+          <RHFTextarea
+            control={form.control}
+            name="clientAddress"
+            label="Client address"
+          />
+        </div>
 
         {/* Project Section */}
         <div className="pt-2 border-t border-border/60">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
             {hasProjectsModule && (
-              <RHFSelect
-                control={form.control}
-                name="projectId"
-                label="Saved project"
-                onValueChange={(id) => {
-                  const p = projects.find((proj) => String(proj.id) === id);
-                  if (p) {
-                    form.setValue("project", p.name, { shouldDirty: true });
-                  } else {
-                    form.setValue("projectId", "", { shouldDirty: true });
-                  }
-                }}
-                options={[
-                  { value: "", label: "No linked project" },
-                  ...projects.map((p) => ({
-                    value: String(p.id),
-                    label: p.name,
-                  })),
-                ]}
-              />
+              <div className="space-y-2">
+                <RHFSelect
+                  control={form.control}
+                  name="projectId"
+                  label="Saved project"
+                  onValueChange={(id) => {
+                    const p = projects.find((proj) => String(proj.id) === id);
+                    if (p) {
+                      form.setValue("project", p.name, { shouldDirty: true });
+                    } else {
+                      form.setValue("projectId", "", { shouldDirty: true });
+                    }
+                  }}
+                  options={[
+                    { value: "", label: "No linked project" },
+                    ...projects.map((p) => ({
+                      value: String(p.id),
+                      label: p.name,
+                    })),
+                  ]}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs h-7 px-2"
+                  onClick={() => {
+                    const p = projects.find(
+                      (proj) => String(proj.id) === form.getValues("projectId"),
+                    );
+                    if (p) form.setValue("project", p.name, { shouldDirty: true });
+                  }}
+                >
+                  Apply selected project name
+                </Button>
+              </div>
             )}
             <div className="relative">
               <RHFField

@@ -3,14 +3,14 @@ import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
   RHFField,
-  RHFSelect,
+  RHFCheckbox,
 } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
 import { X } from "lucide-react";
 
-export const PAYMENT_PRESETS = [
+export const INVOICE_PAYMENT_PRESETS = [
   { label: "Due on receipt", days: 0 },
   { label: "Net 7", days: 7 },
   { label: "Net 15", days: 15 },
@@ -19,13 +19,20 @@ export const PAYMENT_PRESETS = [
   { label: "Net 60", days: 60 },
 ] as const;
 
+export const QUOTE_VALIDITY_PRESETS = [
+  { label: "7 days", days: 7 },
+  { label: "15 days", days: 15 },
+  { label: "30 days", days: 30 },
+  { label: "60 days", days: 60 },
+] as const;
+
 type ExtraKey = "retention" | "discount" | "shipping" | "adjustment" | "roundOff";
 
 export function InvoiceExtras({
   form,
   locked,
   taxes,
-  currencyCode,
+  currencyCode: _currencyCode,
   kind,
 }: {
   form: UseFormReturn<DocumentForm>;
@@ -44,7 +51,11 @@ export function InvoiceExtras({
       ? Math.round((Date.parse(dueDate) - Date.parse(issueDate)) / 86400000)
       : null;
 
-  // Track optional extras (retention, discount, shipping, adjustment, roundOff)
+  const matchedTax = taxes.find(
+    (t) => Math.abs(t.percent - Number(currentTaxStr)) < 0.001,
+  );
+  const isNoTax = Number(currentTaxStr) === 0;
+
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
     if (Number(form.getValues("retentionPercent")) > 0) s.add("retention");
@@ -54,15 +65,6 @@ export function InvoiceExtras({
     if (Number(form.getValues("roundOff")) !== 0) s.add("roundOff");
     return s;
   });
-
-  // Tax selection logic
-  const matchedTax = taxes.find(
-    (t) => Math.abs(t.percent - Number(currentTaxStr)) < 0.001,
-  );
-  const isNoTax = Number(currentTaxStr) === 0;
-  const [customTaxMode, setCustomTaxMode] = useState(
-    !isNoTax && !matchedTax && Number(currentTaxStr) > 0,
-  );
 
   function applyPreset(days: number) {
     if (!Number.isFinite(Date.parse(issueDate))) return;
@@ -75,13 +77,9 @@ export function InvoiceExtras({
   }
 
   function handleTaxSelect(val: string) {
-    if (val === "custom") {
-      setCustomTaxMode(true);
-    } else if (val === "0") {
-      setCustomTaxMode(false);
+    if (val === "0") {
       form.setValue("taxPercent", "0", { shouldDirty: true });
-    } else {
-      setCustomTaxMode(false);
+    } else if (val !== "custom") {
       form.setValue("taxPercent", val, { shouldDirty: true });
     }
   }
@@ -137,6 +135,21 @@ export function InvoiceExtras({
     }
   }
 
+  function applyRetentionRate(rate: number) {
+    setExtras((prev) => new Set(prev).add("retention"));
+    form.setValue("retentionPercent", String(rate), { shouldDirty: true });
+    if (!form.getValues("retentionReleaseDate") && issueDate) {
+      form.setValue("retentionReleaseDate", addDays(issueDate, 365), {
+        shouldDirty: true,
+      });
+    }
+    if (diffDays !== null) {
+      form.setValue("paymentTerms", suggestedTerms(diffDays, rate), {
+        shouldDirty: true,
+      });
+    }
+  }
+
   return (
     <div className="space-y-4">
       {/* Dates and Terms */}
@@ -166,10 +179,10 @@ export function InvoiceExtras({
         {/* Payment Presets Chips */}
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-muted-foreground">
-            Payment Terms Presets
+            {kind === "invoice" ? "Terms Presets" : "Validity Presets"}
           </label>
           <div className="flex flex-wrap gap-1.5">
-            {PAYMENT_PRESETS.map((p) => {
+            {(kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS).map((p) => {
               const isSelected = diffDays === p.days;
               return (
                 <Button
@@ -192,270 +205,143 @@ export function InvoiceExtras({
 
       {/* Tax Section */}
       <fieldset disabled={locked} className="space-y-3 pt-2 border-t border-border/60">
-        <label className="text-xs font-semibold text-muted-foreground block">
-          Tax
-        </label>
-        <div className="flex flex-col gap-2">
-          <select
-            aria-label="Tax"
-            value={
-              customTaxMode
-                ? "custom"
-                : isNoTax
-                  ? "0"
-                  : matchedTax
-                    ? String(matchedTax.percent)
-                    : "custom"
-            }
-            onChange={(e) => handleTaxSelect(e.target.value)}
-            disabled={locked}
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <option value="0">No tax</option>
-            {taxes.map((t) => (
-              <option key={t.id} value={String(t.percent)}>
-                {t.name} ({t.percent}%)
-              </option>
-            ))}
-            <option value="custom">Custom rate…</option>
-          </select>
-
-          {customTaxMode && (
-            <RHFField
-              control={form.control}
-              name="taxPercent"
-              label="Custom Tax %"
-              placeholder="e.g. 15"
-            />
-          )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div className="space-y-1.5">
+            <label htmlFor="tax-select-field" className="text-xs font-semibold text-muted-foreground block">
+              Tax
+            </label>
+            <select
+              id="tax-select-field"
+              aria-label="Tax"
+              value={isNoTax ? "0" : matchedTax ? String(matchedTax.percent) : "custom"}
+              onChange={(e) => handleTaxSelect(e.target.value)}
+              disabled={locked}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="0">No tax</option>
+              {taxes.map((t) => (
+                <option key={t.id} value={String(t.percent)}>
+                  {t.name} ({t.percent}%)
+                </option>
+              ))}
+              <option value="custom">Custom rate…</option>
+            </select>
+          </div>
+          <RHFField
+            control={form.control}
+            name="taxPercent"
+            label="Tax percent"
+          />
         </div>
       </fieldset>
 
-      {/* Optional Extras (Retention, Discount, Shipping, Adjustment, Round Off) */}
+      {/* Retention Section (Always rendered, but with quick chips and remove option) */}
       <fieldset disabled={locked} className="space-y-3 pt-2 border-t border-border/60">
-        <div className="space-y-3">
-          {/* Active Retention */}
-          {extras.has("retention") && (
-            <div className="bg-muted/30 rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Retention
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Remove retention"
-                  className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => removeExtra("retention")}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[5, 10, 15].map((rate) => {
-                  const isSelected =
-                    Math.abs(Number(retentionPercentStr) - rate) < 0.01;
-                  return (
-                    <Button
-                      key={rate}
-                      type="button"
-                      variant={isSelected ? "default" : "outline"}
-                      size="sm"
-                      className="text-xs h-6 rounded-full px-2"
-                      onClick={() => {
-                        form.setValue("retentionPercent", String(rate), {
-                          shouldDirty: true,
-                        });
-                        if (diffDays !== null) {
-                          form.setValue(
-                            "paymentTerms",
-                            suggestedTerms(diffDays, rate),
-                            { shouldDirty: true },
-                          );
-                        }
-                      }}
-                    >
-                      {rate}%
-                    </Button>
-                  );
-                })}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                <RHFField
-                  control={form.control}
-                  name="retentionPercent"
-                  label="Retention percent"
-                  onValueChange={(val) => {
-                    const r = Number(val);
-                    if (Number.isFinite(r) && diffDays !== null) {
-                      form.setValue(
-                        "paymentTerms",
-                        suggestedTerms(diffDays, r),
-                        { shouldDirty: true },
-                      );
-                    }
-                  }}
-                />
-                <RHFField
-                  control={form.control}
-                  name="retentionReleaseDate"
-                  label="Release date"
-                  inputProps={{ type: "date" }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Active Discount */}
-          {extras.has("discount") && (
-            <div className="bg-muted/30 rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Discount
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Remove discount"
-                  className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => removeExtra("discount")}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2">
-                  <RHFField
-                    control={form.control}
-                    name="discountValue"
-                    label="Discount"
-                  />
-                </div>
-                <div>
-                  <RHFSelect
-                    control={form.control}
-                    name="discountIsPercent"
-                    label="Type"
-                    options={[
-                      { value: "true", label: "%" },
-                      { value: "false", label: currencyCode },
-                    ]}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Active Shipping */}
-          {extras.has("shipping") && (
-            <div className="bg-muted/30 rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Shipping
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Remove shipping"
-                  className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => removeExtra("shipping")}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <RHFField
-                control={form.control}
-                name="shippingCharges"
-                label="Shipping charges"
-              />
-            </div>
-          )}
-
-          {/* Active Adjustment */}
-          {extras.has("adjustment") && (
-            <div className="bg-muted/30 rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Adjustment (+/-)
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Remove adjustment"
-                  className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => removeExtra("adjustment")}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <RHFField
-                control={form.control}
-                name="adjustment"
-                label="Adjustment"
-              />
-            </div>
-          )}
-
-          {/* Active Round Off */}
-          {extras.has("roundOff") && (
-            <div className="bg-muted/30 rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Round off (+/-)
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Remove round off"
-                  className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                  onClick={() => removeExtra("roundOff")}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <RHFField
-                control={form.control}
-                name="roundOff"
-                label="Round off"
-              />
-            </div>
-          )}
-
-          {/* Inactive Extras Action Chips */}
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {!extras.has("retention") && (
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-muted-foreground">
+            Retention
+          </label>
+          <div className="flex items-center gap-1">
+            {[5, 10, 15].map((rate) => (
+              <Button
+                key={rate}
+                type="button"
+                variant={Math.abs(Number(retentionPercentStr) - rate) < 0.01 ? "default" : "outline"}
+                size="sm"
+                className="text-xs h-6 rounded-full px-2"
+                onClick={() => applyRetentionRate(rate)}
+              >
+                {rate}%
+              </Button>
+            ))}
+            {Number(retentionPercentStr) > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Remove retention"
+                className="text-xs h-6 px-1.5 text-muted-foreground hover:text-foreground"
+                onClick={() => removeExtra("retention")}
+              >
+                <X className="h-3 w-3" />
+              </Button>
+            ) : (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="text-xs h-7 rounded-full px-2.5"
+                className="text-xs h-6 rounded-full px-2"
                 onClick={() => addExtra("retention")}
               >
                 + Add retention
               </Button>
             )}
-            {!extras.has("discount") && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="text-xs h-7 rounded-full px-2.5"
-                onClick={() => addExtra("discount")}
-              >
-                + Add discount
-              </Button>
-            )}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <RHFField
+            control={form.control}
+            name="retentionPercent"
+            label="Retention percent"
+            onValueChange={(val) => {
+              const percent = Number(val);
+              if (!Number.isFinite(percent) || val.trim() === "") return;
+              if (percent > 0 && !form.getValues("retentionReleaseDate") && issueDate) {
+                form.setValue(
+                  "retentionReleaseDate",
+                  addDays(issueDate, 365),
+                  { shouldDirty: true },
+                );
+              }
+              if (kind === "invoice" && diffDays !== null) {
+                form.setValue(
+                  "paymentTerms",
+                  suggestedTerms(diffDays, percent),
+                  { shouldDirty: true },
+                );
+              }
+            }}
+          />
+          <RHFField
+            control={form.control}
+            name="retentionReleaseDate"
+            label="Retention release date"
+            inputProps={{ type: "date" }}
+          />
+        </div>
+      </fieldset>
+
+      {/* Discount Section */}
+      <fieldset disabled={locked} className="space-y-3 pt-2 border-t border-border/60">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <RHFField
+            control={form.control}
+            name="discountValue"
+            label="Discount"
+          />
+          <div className="pb-2">
+            <RHFCheckbox
+              control={form.control}
+              name="discountIsPercent"
+              label="Discount is a percentage"
+            />
+          </div>
+        </div>
+      </fieldset>
+
+      {/* Shipping, Adjustment, Round Off Section */}
+      <fieldset disabled={locked} className="space-y-3 pt-2 border-t border-border/60">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-muted-foreground">
+            Shipping & Adjustments
+          </label>
+          <div className="flex gap-1.5">
             {!extras.has("shipping") && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="text-xs h-7 rounded-full px-2.5"
+                className="text-xs h-6 rounded-full px-2"
                 onClick={() => addExtra("shipping")}
               >
                 + Add shipping
@@ -466,7 +352,7 @@ export function InvoiceExtras({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="text-xs h-7 rounded-full px-2.5"
+                className="text-xs h-6 rounded-full px-2"
                 onClick={() => addExtra("adjustment")}
               >
                 + Add adjustment
@@ -477,13 +363,85 @@ export function InvoiceExtras({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="text-xs h-7 rounded-full px-2.5"
+                className="text-xs h-6 rounded-full px-2"
                 onClick={() => addExtra("roundOff")}
               >
                 + Add round off
               </Button>
             )}
           </div>
+        </div>
+
+        <div className="space-y-3">
+          {extras.has("shipping") && (
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <RHFField
+                  control={form.control}
+                  name="shippingCharges"
+                  label="Shipping charges"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Remove shipping"
+                className="h-9 w-9 p-0 text-muted-foreground hover:text-foreground"
+                onClick={() => removeExtra("shipping")}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
+
+          {(extras.has("adjustment") || extras.has("roundOff")) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {extras.has("adjustment") && (
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <RHFField
+                      control={form.control}
+                      name="adjustment"
+                      label="Adjustment"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Remove adjustment"
+                    className="h-9 w-9 p-0 text-muted-foreground hover:text-foreground"
+                    onClick={() => removeExtra("adjustment")}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
+
+              {extras.has("roundOff") && (
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <RHFField
+                      control={form.control}
+                      name="roundOff"
+                      label="Round off"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Remove round off"
+                    className="h-9 w-9 p-0 text-muted-foreground hover:text-foreground"
+                    onClick={() => removeExtra("roundOff")}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </fieldset>
     </div>
