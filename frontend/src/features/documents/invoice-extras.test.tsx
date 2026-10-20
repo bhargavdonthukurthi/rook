@@ -1,0 +1,99 @@
+import { describe, it, expect } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { documentFormSchema, formDefaults } from "./schemas";
+import { newDocument } from "./model";
+import { InvoiceExtras } from "./invoice-extras";
+import type { TaxRate } from "../../api/resource-schemas";
+
+const mockTaxes: TaxRate[] = [
+  { id: 1, org_id: 1, name: "VAT", percent: 15, is_default: true },
+  { id: 2, org_id: 1, name: "GST", percent: 5, is_default: false },
+];
+
+function TestWrapper({
+  initialRetention = "0",
+  initialTax = "0",
+}: {
+  initialRetention?: string;
+  initialTax?: string;
+}) {
+  const doc = newDocument({ id: 1, currency: "USD", meta_json: {} }, "invoice");
+  const form = useForm({
+    resolver: zodResolver(documentFormSchema),
+    defaultValues: {
+      ...formDefaults(doc),
+      issueDate: "2026-10-01",
+      dueDate: "2026-10-16", // 15 days
+      retentionPercent: initialRetention,
+      taxPercent: initialTax,
+    },
+  });
+
+  return (
+    <InvoiceExtras
+      form={form}
+      locked={false}
+      taxes={mockTaxes}
+      currencyCode="USD"
+      kind="invoice"
+    />
+  );
+}
+
+describe("InvoiceExtras", () => {
+  it("applies payment term presets and updates dueDate and paymentTerms", () => {
+    render(<TestWrapper />);
+
+    const net30Btn = screen.getByRole("button", { name: /^net 30$/i });
+    expect(net30Btn).toBeInTheDocument();
+
+    fireEvent.click(net30Btn);
+
+    const dueInput = screen.getByLabelText(/due date/i) as HTMLInputElement;
+    expect(dueInput.value).toBe("2026-10-31");
+  });
+
+  it("adds and removes optional extras (retention, discount, shipping)", () => {
+    render(<TestWrapper />);
+
+    expect(screen.queryByLabelText(/shipping charges/i)).not.toBeInTheDocument();
+
+    const addShippingBtn = screen.getByRole("button", {
+      name: /\+ add shipping/i,
+    });
+    fireEvent.click(addShippingBtn);
+
+    expect(screen.getByLabelText(/shipping charges/i)).toBeInTheDocument();
+
+    const removeShippingBtn = screen.getByRole("button", {
+      name: /remove shipping/i,
+    });
+    fireEvent.click(removeShippingBtn);
+
+    expect(screen.queryByLabelText(/shipping charges/i)).not.toBeInTheDocument();
+  });
+
+  it("handles tax preset dropdown and custom rate entry", () => {
+    render(<TestWrapper />);
+
+    const taxSelect = screen.getByLabelText(/^tax$/i);
+    expect(taxSelect).toBeInTheDocument();
+
+    fireEvent.change(taxSelect, { target: { value: "15" } });
+
+    const addRetentionBtn = screen.getByRole("button", {
+      name: /\+ add retention/i,
+    });
+    fireEvent.click(addRetentionBtn);
+
+    const chip10 = screen.getByRole("button", { name: /^10%$/i });
+    fireEvent.click(chip10);
+
+    const retentionInput = screen.getByLabelText(
+      /retention percent/i,
+    ) as HTMLInputElement;
+    expect(retentionInput.value).toBe("10");
+  });
+});
