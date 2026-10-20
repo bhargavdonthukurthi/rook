@@ -59,7 +59,6 @@ export function DocumentTableEditor({
   const [error, setError] = useState("");
   const grid = useRef<HTMLDivElement>(null);
   const id = useId();
-  const [r, c] = selected;
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -86,13 +85,57 @@ export function DocumentTableEditor({
     }
   }
 
+  function addColumn(atIndex?: number) {
+    change((t) => {
+      // Default: insert before Amount column if Amount is last, or at the end
+      const insertIdx =
+        atIndex !== undefined
+          ? Math.max(0, Math.min(atIndex, t.headers.length))
+          : t.amountColumnIndex !== null &&
+              t.amountColumnIndex === t.headers.length - 1
+            ? t.headers.length - 1
+            : t.headers.length;
+
+      const newHeaderName = `Column ${t.headers.length + 1}`;
+      t.headers.splice(insertIdx, 0, newHeaderName);
+
+      t.rows.forEach((row) => {
+        const isHeading =
+          row.length > 1 && row.slice(1).every((c) => c === "<<");
+        row.splice(insertIdx, 0, isHeading ? "<<" : "");
+      });
+
+      if (t.columnWidths) {
+        t.columnWidths.splice(insertIdx, 0, 150);
+      }
+
+      // Update role column indices if shifted
+      for (const key of [
+        "amountColumnIndex",
+        "quantityColumnIndex",
+        "rateColumnIndex",
+      ] as const) {
+        const v = t[key];
+        if (v !== null && v >= insertIdx) {
+          t[key] = v + 1;
+        }
+      }
+    });
+  }
+
   function moveColumn(from: number, to: number) {
     if (to < 0 || to >= table.headers.length) return;
     change((t) => {
-      t.headers.splice(to, 0, t.headers.splice(from, 1)[0]!);
-      t.rows.forEach((row) => row.splice(to, 0, row.splice(from, 1)[0] ?? ""));
-      if (t.columnWidths)
-        t.columnWidths.splice(to, 0, t.columnWidths.splice(from, 1)[0]!);
+      const [h] = t.headers.splice(from, 1);
+      t.headers.splice(to, 0, h!);
+      t.rows.forEach((row) => {
+        const [cell] = row.splice(from, 1);
+        row.splice(to, 0, cell ?? "");
+      });
+      if (t.columnWidths) {
+        const [w] = t.columnWidths.splice(from, 1);
+        t.columnWidths.splice(to, 0, w ?? 150);
+      }
       for (const key of [
         "amountColumnIndex",
         "quantityColumnIndex",
@@ -112,21 +155,21 @@ export function DocumentTableEditor({
         throw Error("Table must have at least one column");
       t.headers.splice(index, 1);
       t.rows.forEach((row) => row.splice(index, 1));
-      t.columnWidths?.splice(index, 1);
+      if (t.columnWidths) t.columnWidths.splice(index, 1);
       for (const key of [
         "amountColumnIndex",
         "quantityColumnIndex",
         "rateColumnIndex",
       ] as const) {
         const v = t[key];
-        t[key] =
-          v === index
-            ? key === "amountColumnIndex"
-              ? t.headers.length - 1
-              : null
-            : v !== null && v > index
-              ? v - 1
-              : v;
+        if (v === index) {
+          t[key] =
+            key === "amountColumnIndex"
+              ? Math.max(0, t.headers.length - 1)
+              : null;
+        } else if (v !== null && v > index) {
+          t[key] = v - 1;
+        }
       }
     });
   }
@@ -234,9 +277,9 @@ export function DocumentTableEditor({
 
   return (
     <section className="space-y-4" aria-label="Document table editor">
-      {/* 1. Sleek Toolbar Row Matching Image 1 */}
+      {/* 1. Sleek Toolbar Row: Label, Import, Settings, Add Column */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        {/* Section / Table Label Input */}
+        {/* Table Section Label Input */}
         <div className="relative flex-1">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
             <LayoutGrid className="h-4 w-4" />
@@ -256,7 +299,7 @@ export function DocumentTableEditor({
           />
         </div>
 
-        {/* Action Buttons: Import Excel, Settings, Add Column */}
+        {/* Action Buttons */}
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             type="button"
@@ -287,15 +330,7 @@ export function DocumentTableEditor({
             disabled={disabled}
             variant="secondary"
             size="sm"
-            onClick={() =>
-              change((t) => {
-                t.headers.push(`Column ${t.headers.length + 1}`);
-                t.rows.forEach((row) => row.push(""));
-                t.columnWidths?.push(150);
-                if (t.amountColumnIndex === null)
-                  t.amountColumnIndex = t.headers.length - 1;
-              })
-            }
+            onClick={() => addColumn()}
             className="gap-1.5 h-9 text-xs font-medium cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -304,79 +339,7 @@ export function DocumentTableEditor({
         </div>
       </div>
 
-      {/* 2. Quick Cell Merge Actions Sub-toolbar */}
-      <div className="flex items-center gap-1.5 flex-wrap text-xs py-1 border-y border-border/60 bg-surface-subtle/30 px-2 rounded-lg">
-        <span className="text-muted-foreground font-medium text-[11px] mr-1">
-          Cell [{r + 1}, {c + 1}]:
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-          disabled={disabled || !table.rows[r] || c >= table.headers.length - 1}
-          onClick={() =>
-            change((t) => {
-              t.rows[r]![c + 1] = "<<";
-            })
-          }
-        >
-          Merge right
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-          disabled={disabled || !table.rows[r + 1]}
-          onClick={() =>
-            change((t) => {
-              t.rows[r + 1]![c] = "^^";
-            })
-          }
-        >
-          Merge down
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-          disabled={disabled || !table.rows[r]}
-          onClick={() =>
-            change((t) => {
-              const [a, b] = horizontalMergeSpan(t, r, c);
-              for (let i = a + 1; i <= b; i++) t.rows[r]![i] = "";
-              const [top, bottom] = verticalMergeSpan(t, r, c);
-              for (let i = top + 1; i <= bottom; i++) t.rows[i]![c] = "";
-            })
-          }
-        >
-          Split selected merge
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-          disabled={disabled || !table.rows[r]}
-          onClick={() => change((t) => convertToHeaderRow(t, r))}
-        >
-          Convert selected row to heading
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-          disabled={disabled || !table.rows[r]}
-          onClick={() => change((t) => splitHeaderRow(t, r))}
-        >
-          Split heading row
-        </Button>
-      </div>
-
-      {/* 3. High-Density Spreadsheet Table Grid */}
+      {/* 2. High-Density Spreadsheet Table Grid */}
       <div
         ref={grid}
         className="overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface"
@@ -387,78 +350,88 @@ export function DocumentTableEditor({
         <table
           role="grid"
           aria-label="Editable document cells"
-          className="w-full border-collapse border border-border/80 text-xs table-fixed"
+          className="min-w-full border-collapse border border-border/80 text-xs table-auto"
         >
           <thead>
             <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-[11px] font-semibold">
-              {/* Row Index # Header */}
-              <th
-                scope="col"
-                className="w-10 text-center py-2.5 px-2 border border-border/80 font-mono text-[11px]"
-              >
-                #
-              </th>
+              {/* Dynamic Column Headers directly from table.headers (No duplicate fake # column) */}
+              {table.headers.map((h, i) => {
+                const isFirstColHash = i === 0 && (h === "#" || h === "Sl No" || h === "No");
+                return (
+                  <th
+                    key={i}
+                    scope="col"
+                    style={{
+                      width:
+                        table.columnWidths?.[i] ??
+                        (isFirstColHash ? 60 : 160),
+                      minWidth: isFirstColHash ? 50 : 80,
+                    }}
+                    className="relative py-2 px-2 text-left border border-border/80 group bg-surface-subtle/70"
+                  >
+                    <div className="flex items-center gap-1">
+                      {/* Header Title Input: clean, editable on click */}
+                      <input
+                        disabled={disabled}
+                        aria-label={`Column ${i + 1} header`}
+                        value={h}
+                        placeholder={`Column ${i + 1}`}
+                        onChange={(e) =>
+                          change((t) => {
+                            t.headers[i] = e.target.value;
+                          })
+                        }
+                        className="flex-1 min-w-0 bg-transparent hover:bg-surface focus:bg-surface border border-transparent hover:border-border/60 focus:border-brand focus:ring-1 focus:ring-brand rounded px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground placeholder:text-muted-foreground outline-none transition-colors"
+                      />
 
-              {/* Dynamic Column Headers */}
-              {table.headers.map((h, i) => (
-                <th
-                  key={i}
-                  scope="col"
-                  style={{
-                    width: table.columnWidths?.[i] ?? 160,
-                    minWidth: 70,
-                  }}
-                  className="relative py-2 px-2 text-left border border-border/80 group bg-surface-subtle/60"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <input
-                      disabled={disabled}
-                      aria-label={`Column ${i + 1} header`}
-                      value={h}
-                      placeholder={`Column ${i + 1}`}
-                      onChange={(e) =>
-                        change((t) => {
-                          t.headers[i] = e.target.value;
-                        })
-                      }
-                      className="w-full bg-transparent border-0 font-bold uppercase text-[11px] tracking-wider text-muted-foreground focus:text-foreground focus:ring-1 focus:ring-brand rounded px-1.5 py-0.5 outline-none transition-colors"
-                    />
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                      <button
-                        type="button"
-                        aria-label={`Move ${h || `Column ${i + 1}`} left`}
-                        title="Move column left"
-                        className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
-                        disabled={disabled || i === 0}
-                        onClick={() => moveColumn(i, i - 1)}
-                      >
-                        <ChevronLeft className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${h || `Column ${i + 1}`} right`}
-                        title="Move column right"
-                        className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
-                        disabled={disabled || i === table.headers.length - 1}
-                        onClick={() => moveColumn(i, i + 1)}
-                      >
-                        <ChevronRight className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${h || `Column ${i + 1}`} column`}
-                        title="Remove column"
-                        className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 cursor-pointer"
-                        disabled={disabled || table.headers.length <= 1}
-                        onClick={() => removeColumn(i)}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      {/* Header Actions: Insert Right, Move Left/Right, Delete Column */}
+                      <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          aria-label={`Insert column after ${h || `Column ${i + 1}`}`}
+                          title="Insert column to the right"
+                          className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-surface transition-colors cursor-pointer"
+                          disabled={disabled}
+                          onClick={() => addColumn(i + 1)}
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${h || `Column ${i + 1}`} left`}
+                          title="Move column left"
+                          className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-surface disabled:opacity-20 transition-colors cursor-pointer"
+                          disabled={disabled || i === 0}
+                          onClick={() => moveColumn(i, i - 1)}
+                        >
+                          <ChevronLeft className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${h || `Column ${i + 1}`} right`}
+                          title="Move column right"
+                          className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-surface disabled:opacity-20 transition-colors cursor-pointer"
+                          disabled={disabled || i === table.headers.length - 1}
+                          onClick={() => moveColumn(i, i + 1)}
+                        >
+                          <ChevronRight className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${h || `Column ${i + 1}`} column`}
+                          title="Remove column"
+                          className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 transition-colors cursor-pointer"
+                          disabled={disabled || table.headers.length <= 1}
+                          onClick={() => removeColumn(i)}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  {separator("column", i)}
-                </th>
-              ))}
+                    {separator("column", i)}
+                  </th>
+                );
+              })}
 
               {/* Action Column Header */}
               <th
@@ -480,11 +453,6 @@ export function DocumentTableEditor({
                     heading ? "bg-surface-subtle/70 font-semibold" : ""
                   }`}
                 >
-                  {/* Row Index # Cell */}
-                  <td className="w-10 text-center text-muted-foreground font-mono text-xs border border-border/80 py-2 px-1 select-none">
-                    {ri + 1}
-                  </td>
-
                   {/* Row Data Cells */}
                   {row.map((value, ci) => {
                     if (value === "<<" || value === "^^") return null;
@@ -561,7 +529,7 @@ export function DocumentTableEditor({
                     );
                   })}
 
-                  {/* Row Actions Matching Image 1 Trio: [ ⊟  ⋮  🗑 ] */}
+                  {/* Row Actions Matching Image 1: [ ⊟  ⋮  🗑 ] */}
                   <td className="w-24 border border-border/80 py-1.5 px-2 text-center align-middle relative">
                     <div className="flex items-center justify-center gap-1">
                       {/* 1. Quick Merge / Split Button ⊟ */}
@@ -569,14 +537,24 @@ export function DocumentTableEditor({
                         type="button"
                         disabled={disabled}
                         aria-label={`Merge or split row ${ri + 1}`}
-                        title="Merge row or split merge"
+                        title={
+                          row.some((c) => c === "<<")
+                            ? "Split merged cells in row"
+                            : "Merge cells right"
+                        }
                         onClick={() => {
                           change((t) => {
-                            const [, end] = horizontalMergeSpan(t, ri, 1);
-                            if (end > 1) {
-                              for (let i = 2; i <= end; i++) t.rows[ri]![i] = "";
-                            } else if (t.headers.length > 2) {
-                              t.rows[ri]![2] = "<<";
+                            const hasMerge = t.rows[ri]?.some((c) => c === "<<");
+                            if (hasMerge) {
+                              // Split all merges in this row
+                              t.rows[ri] = t.rows[ri]!.map((c) =>
+                                c === "<<" ? "" : c,
+                              );
+                            } else {
+                              const col = selected[0] === ri ? selected[1] : 1;
+                              if (col < t.headers.length - 1) {
+                                t.rows[ri]![col + 1] = "<<";
+                              }
                             }
                           });
                         }}
@@ -611,7 +589,11 @@ export function DocumentTableEditor({
                                 className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"
                                 onClick={() => {
                                   change((t) => {
-                                    t.rows.splice(ri, 0, t.headers.map(() => ""));
+                                    t.rows.splice(
+                                      ri,
+                                      0,
+                                      t.headers.map(() => ""),
+                                    );
                                     t.rowHeights?.splice(ri, 0, 40);
                                   });
                                   setOpenMenuRow(null);
@@ -745,7 +727,7 @@ export function DocumentTableEditor({
         </table>
       </div>
 
-      {/* 4. Bottom Row Actions & Subtotal */}
+      {/* 3. Bottom Row Actions & Subtotal */}
       <div className="flex items-center justify-between flex-wrap gap-3 pt-1">
         <div className="flex items-center gap-2">
           <Button
@@ -787,7 +769,7 @@ export function DocumentTableEditor({
 
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
 
-      {/* 5. Modal Dialogs: Import Spreadsheet & Settings */}
+      {/* 4. Modal Dialogs: Import Spreadsheet & Settings */}
       {importing && (
         <TableImportDialog
           existing={table}
@@ -852,6 +834,74 @@ export function DocumentTableEditor({
               <option value="detailed">Detailed (Unit, Qty, Rate, Amount)</option>
               <option value="simple">Simple (Description & Amount)</option>
             </select>
+          </div>
+
+          {/* Manage Columns Section in Settings Modal */}
+          <div className="pt-2 border-t border-border/60 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="block font-semibold text-foreground">
+                Current Columns ({table.headers.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => addColumn()}
+                className="text-xs text-brand hover:underline inline-flex items-center gap-1 font-medium cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Add new column</span>
+              </button>
+            </div>
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              {table.headers.map((h, i) => (
+                <div
+                  key={i}
+                  className="flex items-center gap-2 bg-surface-subtle/50 p-1.5 rounded-lg border border-border/60"
+                >
+                  <span className="text-muted-foreground font-mono text-[11px] w-5 text-center">
+                    {i + 1}
+                  </span>
+                  <input
+                    type="text"
+                    value={h}
+                    onChange={(e) =>
+                      change((t) => {
+                        t.headers[i] = e.target.value;
+                      })
+                    }
+                    className="flex-1 h-7 px-2 text-xs rounded border border-border bg-surface text-foreground font-medium"
+                  />
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={i === 0}
+                      onClick={() => moveColumn(i, i - 1)}
+                      title="Move up"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-20 cursor-pointer"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={i === table.headers.length - 1}
+                      onClick={() => moveColumn(i, i + 1)}
+                      title="Move down"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-20 cursor-pointer"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={table.headers.length <= 1}
+                      onClick={() => removeColumn(i)}
+                      title="Delete column"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive disabled:opacity-20 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Column Roles */}
