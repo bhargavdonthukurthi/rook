@@ -490,9 +490,11 @@ export function DocumentTableEditor({
                         })
                       }
                     />
-                    <div className="page-actions">
+                    <div className="flex items-center gap-1 mt-1 flex-wrap">
                       <Button
                         variant="ghost"
+                        size="sm"
+                        className="h-6 px-1.5 text-[11px] leading-none text-muted-foreground hover:text-foreground"
                         disabled={disabled || i === 0}
                         onClick={() => moveColumn(i, i - 1)}
                       >
@@ -500,6 +502,8 @@ export function DocumentTableEditor({
                       </Button>
                       <Button
                         variant="ghost"
+                        size="sm"
+                        className="h-6 px-1.5 text-[11px] leading-none text-muted-foreground hover:text-foreground"
                         disabled={disabled || i === table.headers.length - 1}
                         onClick={() => moveColumn(i, i + 1)}
                       >
@@ -507,6 +511,8 @@ export function DocumentTableEditor({
                       </Button>
                       <Button
                         variant="ghost"
+                        size="sm"
+                        className="h-6 px-1.5 text-[11px] leading-none text-muted-foreground hover:text-destructive"
                         disabled={disabled || table.headers.length <= 1}
                         onClick={() => removeColumn(i)}
                       >

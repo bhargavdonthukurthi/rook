@@ -95,30 +95,19 @@ export function ClientCard({
 
       <fieldset disabled={locked} className="space-y-4">
         {hasClientsModule && (
-          <div className="space-y-2">
-            <RHFSelect
-              control={form.control}
-              name="clientId"
-              label="Saved client"
-              onValueChange={chooseClient}
-              options={[
-                { value: "", label: "Enter details manually" },
-                ...clients.map((c) => ({
-                  value: String(c.id),
-                  label: c.name,
-                })),
-              ]}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-xs h-7 px-2"
-              onClick={() => chooseClient(form.getValues("clientId"))}
-            >
-              Apply selected client details
-            </Button>
-          </div>
+          <RHFSelect
+            control={form.control}
+            name="clientId"
+            label="Saved client"
+            onValueChange={chooseClient}
+            options={[
+              { value: "", label: "Enter details manually" },
+              ...clients.map((c) => ({
+                value: String(c.id),
+                label: c.name,
+              })),
+            ]}
+          />
         )}
 
         {selectedClient && (
@@ -181,42 +170,26 @@ export function ClientCard({
         <div className="pt-2 border-t border-border/60">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
             {hasProjectsModule && (
-              <div className="space-y-2">
-                <RHFSelect
-                  control={form.control}
-                  name="projectId"
-                  label="Saved project"
-                  onValueChange={(id) => {
-                    const p = projects.find((proj) => String(proj.id) === id);
-                    if (p) {
-                      form.setValue("project", p.name, { shouldDirty: true });
-                    } else {
-                      form.setValue("projectId", "", { shouldDirty: true });
-                    }
-                  }}
-                  options={[
-                    { value: "", label: "No linked project" },
-                    ...projects.map((p) => ({
-                      value: String(p.id),
-                      label: p.name,
-                    })),
-                  ]}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-xs h-7 px-2"
-                  onClick={() => {
-                    const p = projects.find(
-                      (proj) => String(proj.id) === form.getValues("projectId"),
-                    );
-                    if (p) form.setValue("project", p.name, { shouldDirty: true });
-                  }}
-                >
-                  Apply selected project name
-                </Button>
-              </div>
+              <RHFSelect
+                control={form.control}
+                name="projectId"
+                label="Saved project"
+                onValueChange={(id) => {
+                  const p = projects.find((proj) => String(proj.id) === id);
+                  if (p) {
+                    form.setValue("project", p.name, { shouldDirty: true });
+                  } else {
+                    form.setValue("projectId", "", { shouldDirty: true });
+                  }
+                }}
+                options={[
+                  { value: "", label: "No linked project" },
+                  ...projects.map((p) => ({
+                    value: String(p.id),
+                    label: p.name,
+                  })),
+                ]}
+              />
             )}
             <div className="relative">
               <RHFField
@@ -304,34 +277,28 @@ export function ClientCard({
           {/* Action Chips */}
           <div className="flex flex-wrap gap-2 pt-1">
             {!showSubject && (
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="text-xs h-7 rounded-full px-3"
+                className="text-xs h-7 rounded-full px-3 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
                 onClick={() => setShowSubject(true)}
               >
                 + Add subject
-              </Button>
+              </button>
             )}
-            <Button
+            <button
               type="button"
-              variant="outline"
-              size="sm"
-              className="text-xs h-7 rounded-full px-3"
+              className="text-xs h-7 rounded-full px-3 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
               onClick={() => customFields.append({ label: "PO number", value: "" })}
             >
               + Add PO number
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              variant="outline"
-              size="sm"
-              className="text-xs h-7 rounded-full px-3"
+              className="text-xs h-7 rounded-full px-3 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
               onClick={() => customFields.append({ label: "", value: "" })}
             >
               + Add field
-            </Button>
+            </button>
           </div>
         </div>
       </fieldset>

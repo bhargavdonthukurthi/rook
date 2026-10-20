@@ -58,19 +58,12 @@ export default function DocumentFormPage() {
       initial.pdfLayout = organization.default_pdf_template;
   }
   return (
-    <>
-      <Link
-        to={`/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`}
-      >
-        Documents
-      </Link>
-      <DocumentEditor
-        key={`${context.generation}:${context.orgId}:${id ?? "new"}:${duplicate}`}
-        initial={initial}
-        current={duplicate ? undefined : query.data}
-        taxes={taxes.data ?? []}
-        initialClientId={Number(search.get("clientId")) || undefined}
-      />
-    </>
+    <DocumentEditor
+      key={`${context.generation}:${context.orgId}:${id ?? "new"}:${duplicate}`}
+      initial={initial}
+      current={duplicate ? undefined : query.data}
+      taxes={taxes.data ?? []}
+      initialClientId={Number(search.get("clientId")) || undefined}
+    />
   );
 }

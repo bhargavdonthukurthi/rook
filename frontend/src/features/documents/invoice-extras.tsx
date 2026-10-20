@@ -4,11 +4,12 @@ import {
   Button,
   RHFField,
   RHFCheckbox,
+  cn,
 } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
-import { X } from "lucide-react";
+import { X, Plus } from "lucide-react";
 
 export const INVOICE_PAYMENT_PRESETS = [
   { label: "Due on receipt", days: 0 },
@@ -185,18 +186,19 @@ export function InvoiceExtras({
             {(kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS).map((p) => {
               const isSelected = diffDays === p.days;
               return (
-                <Button
+                <button
                   key={p.days}
                   type="button"
-                  variant={isSelected ? "default" : "outline"}
-                  size="sm"
-                  className={`text-xs h-7 rounded-full px-2.5 ${
-                    isSelected ? "bg-primary text-primary-foreground font-semibold" : ""
-                  }`}
+                  className={cn(
+                    "text-xs h-7 rounded-full px-3 transition-colors font-medium border cursor-pointer",
+                    isSelected
+                      ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                      : "bg-background text-foreground border-border hover:bg-muted",
+                  )}
                   onClick={() => applyPreset(p.days)}
                 >
                   {p.label}
-                </Button>
+                </button>
               );
             })}
           </div>
@@ -243,16 +245,19 @@ export function InvoiceExtras({
           </label>
           <div className="flex items-center gap-1">
             {[5, 10, 15].map((rate) => (
-              <Button
+              <button
                 key={rate}
                 type="button"
-                variant={Math.abs(Number(retentionPercentStr) - rate) < 0.01 ? "default" : "outline"}
-                size="sm"
-                className="text-xs h-6 rounded-full px-2"
+                className={cn(
+                  "text-xs h-6 rounded-full px-2.5 transition-colors font-medium border cursor-pointer",
+                  Math.abs(Number(retentionPercentStr) - rate) < 0.01
+                    ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                    : "bg-background text-foreground border-border hover:bg-muted",
+                )}
                 onClick={() => applyRetentionRate(rate)}
               >
                 {rate}%
-              </Button>
+              </button>
             ))}
             {Number(retentionPercentStr) > 0 ? (
               <Button
@@ -266,15 +271,13 @@ export function InvoiceExtras({
                 <X className="h-3 w-3" />
               </Button>
             ) : (
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="text-xs h-6 rounded-full px-2"
+                className="text-xs h-6 rounded-full px-2.5 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
                 onClick={() => addExtra("retention")}
               >
                 + Add retention
-              </Button>
+              </button>
             )}
           </div>
         </div>
@@ -335,39 +338,33 @@ export function InvoiceExtras({
           <label className="text-xs font-semibold text-muted-foreground">
             Shipping & Adjustments
           </label>
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 flex-wrap">
             {!extras.has("shipping") && (
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="text-xs h-6 rounded-full px-2"
+                className="text-xs h-6 rounded-full px-2.5 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
                 onClick={() => addExtra("shipping")}
               >
                 + Add shipping
-              </Button>
+              </button>
             )}
             {!extras.has("adjustment") && (
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="text-xs h-6 rounded-full px-2"
+                className="text-xs h-6 rounded-full px-2.5 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
                 onClick={() => addExtra("adjustment")}
               >
                 + Add adjustment
-              </Button>
+              </button>
             )}
             {!extras.has("roundOff") && (
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="text-xs h-6 rounded-full px-2"
+                className="text-xs h-6 rounded-full px-2.5 font-medium border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
                 onClick={() => addExtra("roundOff")}
               >
                 + Add round off
-              </Button>
+              </button>
             )}
           </div>
         </div>

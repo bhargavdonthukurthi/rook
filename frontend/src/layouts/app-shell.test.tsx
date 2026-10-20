@@ -1,10 +1,11 @@
-import { expect, test } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { LayoutDashboard, Users } from "lucide-react";
 import { AppShell } from "./app-shell";
-import { FormField, Select } from "../design-system";
+import { FormField, Select, ThemeProvider } from "../design-system";
+afterEach(() => vi.restoreAllMocks());
 const items = [
   {
     label: "Command Center",
@@ -98,4 +99,182 @@ test("compact header preserves labelled native organization and theme controls",
   await user.selectOptions(organization, "beta");
   expect(organization).toHaveValue("beta");
   expect(screen.getByRole("combobox", { name: "Theme" })).toBeVisible();
+});
+
+test("one organization control moves between desktop sidebar and header, with media listener cleanup", () => {
+  let wide = true;
+  const listeners = new Set<() => void>();
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    media: query,
+    get matches() {
+      return query === "(min-width: 1100px)" && wide;
+    },
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => true,
+    addEventListener: (_event: string, listener: unknown) => {
+      if (query === "(min-width: 1100px)")
+        listeners.add(listener as () => void);
+    },
+    removeEventListener: (_event: string, listener: unknown) => {
+      listeners.delete(listener as () => void);
+    },
+  }));
+  const view = render(
+    <MemoryRouter>
+      <AppShell
+        navigation={items}
+        workspace={
+          <FormField label="Organization">
+            <Select defaultValue="alpha">
+              <option value="alpha">Alpha</option>
+            </Select>
+          </FormField>
+        }
+      >
+        <p>Content</p>
+      </AppShell>
+    </MemoryRouter>,
+  );
+  expect(
+    screen.getAllByRole("combobox", { name: "Organization" }),
+  ).toHaveLength(1);
+  expect(
+    within(screen.getByRole("complementary")).getByRole("combobox", {
+      name: "Organization",
+    }),
+  ).toBeVisible();
+  expect(
+    within(screen.getByRole("banner")).getByText("Command Center"),
+  ).toBeVisible();
+  act(() => {
+    wide = false;
+    listeners.forEach((listener) => listener());
+  });
+  expect(
+    screen.getAllByRole("combobox", { name: "Organization" }),
+  ).toHaveLength(1);
+  expect(
+    within(screen.getByRole("banner")).getByRole("combobox", {
+      name: "Organization",
+    }),
+  ).toBeVisible();
+  expect(
+    within(screen.getByRole("complementary")).queryByRole("combobox", {
+      name: "Organization",
+    }),
+  ).toBeNull();
+  view.unmount();
+  expect(listeners.size).toBe(0);
+});
+
+test("account disclosure exposes real identity, theme and logout, closes on Escape and outside interaction", async () => {
+  const user = userEvent.setup();
+  const onSignOut = vi.fn();
+  render(
+    <MemoryRouter>
+      <ThemeProvider>
+        <AppShell
+          navigation={items}
+          workspace="Alpha"
+          settingsHref="/org/21/settings/profile"
+          notificationsHref="/org/21/settings/notifications"
+          account={{
+            name: "A User",
+            role: "owner",
+            organizationsHref: "/organizations",
+            onSignOut,
+          }}
+        >
+          <button>Outside action</button>
+        </AppShell>
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+  const header = screen.getByRole("banner");
+  expect(
+    within(header).getByRole("link", { name: "Workspace settings" }),
+  ).toHaveAttribute("href", "/org/21/settings/profile");
+  expect(
+    within(header).getByRole("link", { name: "Notifications" }),
+  ).toHaveAttribute("href", "/org/21/settings/notifications");
+  expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  const trigger = within(header).getByRole("button", { name: "Account menu" });
+  await user.click(trigger);
+  const menu = screen.getByRole("region", { name: "Account menu" });
+  expect(within(menu).getByText("A User")).toBeVisible();
+  expect(within(menu).getByText("owner")).toBeVisible();
+  expect(
+    within(menu).getByRole("link", { name: "All organizations" }),
+  ).toHaveFocus();
+  await user.selectOptions(
+    within(menu).getByRole("combobox", { name: "Theme" }),
+    "dark",
+  );
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "Account menu" })).toBeNull();
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "Outside action" }));
+  expect(screen.queryByRole("region", { name: "Account menu" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Outside action" })).toHaveFocus();
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(onSignOut).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("region", { name: "Account menu" })).toBeNull();
+});
+
+test("restricted notification utility has a role hint and no navigation destination", () => {
+  render(
+    <MemoryRouter>
+      <AppShell
+        navigation={items}
+        workspace="Alpha"
+        notificationsDisabledReason="Draft review notifications are unavailable for viewer accounts."
+      >
+        <p>Content</p>
+      </AppShell>
+    </MemoryRouter>,
+  );
+  const header = screen.getByRole("banner");
+  expect(
+    within(header).queryByRole("link", { name: "Notifications" }),
+  ).toBeNull();
+  expect(
+    within(header).getByRole("button", { name: "Notifications" }),
+  ).toBeDisabled();
+  expect(
+    within(header).getByRole("button", { name: "Notifications" }),
+  ).toHaveAccessibleDescription(
+    "Draft review notifications are unavailable for viewer accounts.",
+  );
+});
+
+test("sidebar can be collapsed and expanded with persistent preference", async () => {
+  localStorage.clear();
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <AppShell navigation={items} workspace="Alpha">
+        <p>Main content area</p>
+      </AppShell>
+    </MemoryRouter>,
+  );
+
+  const collapseBtns = screen.getAllByRole("button", { name: "Collapse sidebar" });
+  expect(collapseBtns.length).toBeGreaterThanOrEqual(1);
+
+  await user.click(collapseBtns[0]!);
+
+  expect(localStorage.getItem("solohq_sidebar_collapsed")).toBe("true");
+
+  const expandBtn = screen.getByRole("button", { name: "Expand sidebar" });
+  expect(expandBtn).toBeVisible();
+
+  await user.click(expandBtn);
+
+  expect(localStorage.getItem("solohq_sidebar_collapsed")).toBe("false");
 });

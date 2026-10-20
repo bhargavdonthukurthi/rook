@@ -94,7 +94,7 @@ export function FormPage({
     <div className="page page-form">
       <PageHeader {...header} />
       <UnsavedChangesGuard unsaved={unsaved} />
-      <form onSubmit={onSubmit} noValidate={noValidate} className="page-content">
+      <form onSubmit={onSubmit} noValidate={noValidate} className="page-content pb-28">
         {summary}
         {children}
         <div className="form-actions">{saveActions}</div>

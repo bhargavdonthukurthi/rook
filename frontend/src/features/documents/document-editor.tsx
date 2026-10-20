@@ -49,7 +49,7 @@ import { DocumentTableEditor } from "./table-editor";
 import { DocumentStatusControl } from "./document-status";
 import { TableImportDialog } from "./table-import-dialog";
 import { InvoiceSummaryPanel } from "./invoice-summary-panel";
-import { Lock, Cloud } from "lucide-react";
+import { Lock, Cloud, ArrowLeft, Clock } from "lucide-react";
 export function DocumentEditor({
   initial,
   current,
@@ -399,50 +399,68 @@ export function DocumentEditor({
   return (
     <FormPage
       title={`${saved ? "Edit" : "New"} ${base.kind}`}
+      breadcrumbs={
+        <>
+          <Link
+            to={`/org/${context.orgId}/${base.kind === "quote" ? "quotes" : "invoices"}`}
+          >
+            {base.kind === "quote" ? "Quotes" : "Invoices"}
+          </Link>
+          <span aria-hidden="true" className="text-muted-foreground"> / </span>
+          <span>
+            {saved ? "Edit" : "New"} {base.kind}
+          </span>
+        </>
+      }
       unsaved={dirty}
       onSubmit={form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))}
       actions={
         <Link
+          className="button button-secondary control-sm inline-flex items-center gap-1.5"
           to={`/org/${context.orgId}/${base.kind === "quote" ? "quotes" : "invoices"}`}
         >
+          <ArrowLeft className="h-4 w-4" />
           Back to list
         </Link>
       }
       summary={
-        <>
-          <div className="flex items-center gap-3 flex-wrap">
-            <StatusBadge
-              domain={base.kind}
-              value={saved?.status ?? base.status}
-            />
-            <span className="text-xs text-muted-foreground">
-              {dirty
-                ? "Unsaved changes · kept on this device"
-                : version
-                  ? "Saved"
-                  : "Draft"}
-            </span>
-          </div>
-          {breakdown && (
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <span>
-                Total:{" "}
-                <MoneyText
-                  currency={values.currencyCode}
-                  minor={breakdown.total}
-                />
+        <div className="space-y-3 pb-1">
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <StatusBadge
+                domain={base.kind}
+                value={saved?.status ?? base.status}
+              />
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md border border-border/50">
+                <Clock className="h-3.5 w-3.5" />
+                {dirty
+                  ? "Unsaved changes · kept on this device"
+                  : version
+                    ? "Saved"
+                    : "Draft"}
               </span>
-              {breakdown.retention > 0 && (
-                <span className="text-emerald-600 dark:text-emerald-400">
-                  · Net due:{" "}
+            </div>
+            {breakdown && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-muted text-foreground border border-border">
+                  Total:{" "}
                   <MoneyText
                     currency={values.currencyCode}
-                    minor={breakdown.balance}
+                    minor={breakdown.total}
                   />
                 </span>
-              )}
-            </div>
-          )}
+                {breakdown.retention > 0 && (
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                    Net due:{" "}
+                    <MoneyText
+                      currency={values.currencyCode}
+                      minor={breakdown.balance}
+                    />
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
           {locked && (
             <InlineAlert tone="info">
               Issued invoice financial fields are locked. Notes, dates, terms
@@ -455,7 +473,7 @@ export function DocumentEditor({
               currency; no conversion has been made.
             </InlineAlert>
           )}
-        </>
+        </div>
       }
       saveActions={
         finishAction ? (

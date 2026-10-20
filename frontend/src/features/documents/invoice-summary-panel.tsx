@@ -46,31 +46,32 @@ export function InvoiceSummaryPanel({
   const activeBreakdown = breakdown ?? defaultBreakdown;
 
   return (
-    <div className="bg-card rounded-xl border border-border p-5 shadow-sm space-y-5">
-      {/* Invoice Reference / Number */}
-      <div>
-        <RHFField
-          control={form.control}
-          name="reference"
-          label="Reference"
-          hint="Leave blank for server numbering."
+    <div className="space-y-4">
+      {/* 1. Reference, Dates, Presets & Extras Card */}
+      <section className="bg-card rounded-xl border border-border p-4 shadow-xs space-y-4">
+        <div>
+          <RHFField
+            control={form.control}
+            name="reference"
+            label="Reference"
+            hint="Leave blank for server numbering."
+          />
+        </div>
+
+        <InvoiceExtras
+          form={form}
+          locked={locked}
+          taxes={taxes}
+          currencyCode={values.currencyCode || organization.currency || "USD"}
+          kind={kind}
         />
-      </div>
+      </section>
 
-      {/* Dates, Presets, Tax and Extras */}
-      <InvoiceExtras
-        form={form}
-        locked={locked}
-        taxes={taxes}
-        currencyCode={values.currencyCode || organization.currency || "USD"}
-        kind={kind}
-      />
-
-      {/* Live Financial Totals Box */}
-      <div className="pt-2 border-t border-border/60">
-        <label className="text-xs font-semibold text-muted-foreground block mb-2">
+      {/* 2. Financial Summary Box Card */}
+      <section className="bg-card rounded-xl border border-border p-4 shadow-xs space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
           Financial Summary
-        </label>
+        </h3>
         <InvoiceTotalsBox
           breakdown={activeBreakdown}
           currency={values.currencyCode || organization.currency || "USD"}
@@ -82,10 +83,13 @@ export function InvoiceSummaryPanel({
           roundOff={Number(values.roundOff) || 0}
           retentionPercent={Number(values.retentionPercent) || 0}
         />
-      </div>
+      </section>
 
-      {/* Payment Terms and Bank Details */}
-      <div className="pt-2 border-t border-border/60 space-y-3">
+      {/* 3. Settlement & Bank Details Card */}
+      <section className="bg-card rounded-xl border border-border p-4 shadow-xs space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          Terms & Settlement
+        </h3>
         <RHFTextarea
           control={form.control}
           name="paymentTerms"
@@ -96,12 +100,10 @@ export function InvoiceSummaryPanel({
         {kind === "invoice" && (
           <RHFBankDetails control={form.control} name="bankDetails" />
         )}
-      </div>
+      </section>
 
-      {/* PDF Template & Letterhead Branding */}
-      <div className="pt-2 border-t border-border/60">
-        <LetterheadTemplateCard form={form} organization={organization} />
-      </div>
+      {/* 4. PDF Template & Letterhead Branding Card */}
+      <LetterheadTemplateCard form={form} organization={organization} />
     </div>
   );
 }
