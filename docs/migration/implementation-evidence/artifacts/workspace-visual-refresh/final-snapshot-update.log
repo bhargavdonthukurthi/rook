@@ -1,0 +1,29 @@
+[WebServer] (node:15567) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:15576) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 4 tests using 1 worker
+
+(node:15594) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-desktop-light-linux.png is re-generated, writing actual.
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/organization-form-desktop-light-linux.png is re-generated, writing actual.
+  ✓  1 [desktop-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (8.1s)
+(node:15782) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-desktop-dark-linux.png is re-generated, writing actual.
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/organization-form-desktop-dark-linux.png is re-generated, writing actual.
+  ✓  2 [desktop-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (10.1s)
+(node:16002) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-mobile-light-linux.png is re-generated, writing actual.
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/organization-form-mobile-light-linux.png is re-generated, writing actual.
+  ✓  3 [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (7.4s)
+(node:16196) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/dashboard-mobile-dark-linux.png is re-generated, writing actual.
+/home/bhargav/Documents/GitHub/rook/frontend/e2e/integration.spec.ts-snapshots/organization-form-mobile-dark-linux.png is re-generated, writing actual.
+  ✓  4 [mobile-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (7.6s)
+
+  4 passed (39.6s)

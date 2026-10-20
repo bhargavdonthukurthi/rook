@@ -35,8 +35,15 @@ function Navigation({ items }: { items: NavigationItem[] }) {
 export function Sidebar({ items, brand = "SoloHQ", footer }: SidebarProps) {
   return (
     <aside className="sidebar">
-      <div className="sidebar-brand">{brand}</div>
-      <Navigation items={items} />
+      <div className="sidebar-brand">
+        <span className="sidebar-mark" aria-hidden="true">
+          S
+        </span>
+        <span className="sidebar-wordmark">{brand}</span>
+      </div>
+      <div className="sidebar-navigation">
+        <Navigation items={items} />
+      </div>
       {footer}
     </aside>
   );
@@ -77,17 +84,19 @@ export function AppHeader({
                   ref={index === 0 ? firstNavigationLink : undefined}
                   className="nav-link"
                   to={item.href}
+                  aria-current={item.current ? "page" : undefined}
                   onClick={() => {
                     setOpen(false);
                   }}
                 >
+                  <item.icon aria-hidden="true" />
                   {item.label}
                 </Link>
               ))}
             </div>
           </Dialog>
         </div>
-        <div>{workspace}</div>
+        <div className="header-workspace">{workspace}</div>
       </div>
       <div className="header-actions">
         {actions}

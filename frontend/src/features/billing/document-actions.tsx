@@ -7,7 +7,9 @@ import {
   Input,
   InlineAlert,
   ConfirmDialog,
+  buttonVariants,
 } from "../../design-system";
+import { ArrowRight, FolderPlus } from "lucide-react";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
@@ -21,12 +23,26 @@ import {
   type DocumentRow,
 } from "../documents/model";
 import { quoteInvoiceDraft, retentionEligible } from "./model";
-export function DocumentBillingActions({ row }: { row: DocumentRow }) {
+export function DocumentBillingActions({
+  row,
+  presentation,
+}: {
+  row: DocumentRow;
+  presentation?: "detail";
+}) {
   const { modules, role, context, organization } = useWorkspace();
   const [now] = useState(() => Date.now());
   if (row.kind === "invoice") {
     return role !== "viewer" && retentionEligible(row, now) ? (
-      <Link to={`/org/${context.orgId}/invoices/linked/retention/${row.id}`}>
+      <Link
+        className={
+          presentation === "detail"
+            ? buttonVariants({ variant: "secondary" })
+            : undefined
+        }
+        to={`/org/${context.orgId}/invoices/linked/retention/${row.id}`}
+      >
+        {presentation === "detail" && <ArrowRight aria-hidden="true" />}
         Claim retention release
       </Link>
     ) : null;
@@ -38,6 +54,7 @@ export function DocumentBillingActions({ row }: { row: DocumentRow }) {
       invoiceEnabled={modules.includes("invoices") && role !== "viewer"}
       projectEnabled={modules.includes("projects") && role !== "viewer"}
       orgCurrency={organization.currency}
+      presentation={presentation}
     />
   );
 }
@@ -46,11 +63,13 @@ function QuoteActions({
   invoiceEnabled,
   projectEnabled,
   orgCurrency,
+  presentation,
 }: {
   row: DocumentRow;
   invoiceEnabled: boolean;
   projectEnabled: boolean;
   orgCurrency: string;
+  presentation?: "detail";
 }) {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
@@ -114,11 +133,16 @@ function QuoteActions({
             setError("");
           }}
         >
+          {presentation === "detail" && <ArrowRight aria-hidden="true" />}
           Convert to invoice
         </Button>
       )}
       {projectEnabled && (
-        <Button onClick={() => setProject(true)}>
+        <Button
+          variant={presentation === "detail" ? "secondary" : undefined}
+          onClick={() => setProject(true)}
+        >
+          {presentation === "detail" && <FolderPlus aria-hidden="true" />}
           Create project from quote
         </Button>
       )}

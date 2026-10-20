@@ -55,19 +55,27 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
   const recentBox = await page
     .getByRole("region", { name: "Recent activity" })
     .boundingBox();
+  const actionsBox = await page
+    .getByRole("region", { name: "Quick actions" })
+    .boundingBox();
   const matrixBox = await page
     .getByRole("heading", { name: "Project Performance Matrix" })
     .locator("..")
     .boundingBox();
   expect(goalBox).not.toBeNull();
   expect(recentBox).not.toBeNull();
+  expect(actionsBox).not.toBeNull();
   expect(matrixBox).not.toBeNull();
+  expect(recentBox!.y).toBeGreaterThan(actionsBox!.y + actionsBox!.height);
+  expect(goalBox!.y).toBeGreaterThan(actionsBox!.y + actionsBox!.height);
+  expect(matrixBox!.y).toBeGreaterThan(recentBox!.y + recentBox!.height);
+  expect(matrixBox!.y).toBeGreaterThan(goalBox!.y + goalBox!.height);
   if ((page.viewportSize()?.width ?? 1440) >= 840) {
-    expect(recentBox!.x).toBeGreaterThan(goalBox!.x + goalBox!.width);
+    expect(goalBox!.x).toBeGreaterThan(recentBox!.x + recentBox!.width);
     expect(Math.abs(recentBox!.y - goalBox!.y)).toBeLessThan(2);
     expect(matrixBox!.width).toBeGreaterThan(goalBox!.width);
   } else {
-    expect(recentBox!.y).toBeGreaterThan(goalBox!.y + goalBox!.height);
+    expect(goalBox!.y).toBeGreaterThan(recentBox!.y + recentBox!.height);
     expect(matrixBox!.x + matrixBox!.width).toBeLessThanOrEqual(
       page.viewportSize()!.width,
     );
@@ -76,6 +84,24 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
     body: JSON.stringify(layout, null, 2),
     contentType: "application/json",
   });
+  if ((page.viewportSize()?.width ?? 1440) >= 840) {
+    // Scrolling the content must not carry the workspace navigation off screen.
+    const sidebar = page.locator(".app-shell > .sidebar");
+    await page.mouse.move(page.viewportSize()!.width - 100, 400);
+    await page.mouse.wheel(0, 600);
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(0);
+    const pinned = await sidebar.boundingBox();
+    expect(pinned).not.toBeNull();
+    expect(Math.abs(pinned!.y)).toBeLessThan(2);
+    expect(pinned!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await expect(
+      page.getByRole("navigation", { name: "Workspace" }),
+    ).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  }
   await expect(page).toHaveScreenshot("dashboard.png", { fullPage: true });
   await page.getByRole("link", { name: "Edit Org Details" }).click();
   await expect(page.getByLabel("Company name")).toHaveValue("Alpha Workspace");

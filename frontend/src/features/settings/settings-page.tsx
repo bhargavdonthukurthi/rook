@@ -45,7 +45,7 @@ export default function SettingsPage() {
       title="Settings"
       description="Organization defaults, access and data."
     >
-      <nav aria-label="Settings sections" className="page-actions">
+      <nav aria-label="Settings sections" className="settings-tabs">
         {sections.map(([id, label]) => (
           <Link
             key={id}

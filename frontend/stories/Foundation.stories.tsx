@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { Settings } from "lucide-react";
+import {
+  Settings,
+  ReceiptText,
+  ArrowDownLeft,
+  LockKeyhole,
+} from "lucide-react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   InlineAlert,
@@ -163,6 +168,53 @@ export const FeedbackAndMoney: Story = {
       />
       <ErrorState onRetry={() => {}} />
       <LoadingState rows={4} />
+    </div>
+  ),
+};
+// Optional icons are consumed by the financial dashboard; values and scopes stay textual.
+export const FinancialMetrics: Story = {
+  render: () => (
+    <div className="dashboard-view">
+      <div className="page">
+        <h1>Financial metric states</h1>
+        <div className="metric-grid">
+          <StatCard
+            label="Invoiced KWD"
+            scope="Invoice totals"
+            icon={ReceiptText}
+            tone="info"
+            value={<MoneyText minor={12345} currency="KWD" />}
+          />
+          <StatCard
+            label="Outstanding USD"
+            scope="Balance due"
+            icon={ArrowDownLeft}
+            tone="warning"
+            value={<MoneyText minor={0} currency="USD" />}
+          />
+          <StatCard
+            label="Retention locked KWD"
+            scope="Settled invoices · held retention"
+            icon={LockKeyhole}
+            pending
+          />
+          <StatCard
+            label="Retention locked USD"
+            scope="Full invoice read unavailable"
+            icon={LockKeyhole}
+            value="Unavailable"
+          />
+          <StatCard
+            label="Default metric"
+            scope="Existing consumers need no icon or tone"
+            value="12"
+          />
+        </div>
+        <p className="text-secondary">
+          Static metrics have no hover, pressed or disabled interaction. Inspect
+          light, dark and narrow viewport states.
+        </p>
+      </div>
     </div>
   ),
 };

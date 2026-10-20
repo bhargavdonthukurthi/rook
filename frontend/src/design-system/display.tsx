@@ -268,15 +268,30 @@ export function StatCard({
   value,
   scope,
   pending = false,
+  icon: Icon,
+  tone = "neutral",
 }: {
   label: string;
   value?: ReactNode;
   scope: string;
   pending?: boolean;
+  /** Optional visual cue for financial dashboard metrics. Labels remain authoritative. */
+  icon?: LucideIcon;
+  tone?: Tone;
 }) {
   return (
-    <section className="stat-card" aria-label={label}>
-      <p>{label}</p>
+    <section
+      className={`stat-card stat-card-tone-${tone}${Icon ? " stat-card-accented" : ""}`}
+      aria-label={label}
+    >
+      <div className="stat-card-heading">
+        <p>{label}</p>
+        {Icon && (
+          <span className={`stat-card-icon tone-${tone}`}>
+            <Icon aria-hidden="true" />
+          </span>
+        )}
+      </div>
       {pending ? (
         <LoadingState label={`Loading ${label}`} rows={1} />
       ) : (
