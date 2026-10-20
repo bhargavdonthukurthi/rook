@@ -190,10 +190,14 @@ export async function createDocumentPdf(
   )
     throw Error("Document workspace changed.");
   const spec = documentPdfSpec(orgSnapshot, d, saved);
-  const asset = async (url: unknown) =>
-    typeof url === "string" && url
-      ? readBrandingAsset({ url, context, current, signal })
-      : null;
+  const asset = async (url: unknown) => {
+    if (typeof url !== "string" || !url) return null;
+    try {
+      return await readBrandingAsset({ url, context, current, signal });
+    } catch {
+      return null;
+    }
+  };
   const letterhead =
     d.pdfLayout === "letterhead"
       ? await asset(orgSnapshot.letterhead_url)
