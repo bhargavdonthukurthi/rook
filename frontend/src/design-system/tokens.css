@@ -727,6 +727,11 @@ th {
   max-width: var(--form-max);
   margin-inline: auto;
 }
+.page-wide,
+.page-form.page-wide {
+  max-width: 100% !important;
+  width: 100% !important;
+}
 .settings-tabs {
   display: flex;
   flex-wrap: wrap;

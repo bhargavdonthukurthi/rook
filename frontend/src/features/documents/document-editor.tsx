@@ -9,6 +9,7 @@ import {
   StatusBadge,
   DateText,
   Dialog,
+  RHFField,
 } from "../../design-system";
 import { FormPage, FormSection } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
@@ -47,8 +48,10 @@ import { EditorFields } from "./editor-fields";
 import { DocumentTableEditor } from "./table-editor";
 import { DocumentStatusControl } from "./document-status";
 import { TableImportDialog } from "./table-import-dialog";
-import { InvoiceSummaryPanel } from "./invoice-summary-panel";
+import { InvoiceExtras } from "./invoice-extras";
+import { LetterheadTemplateCard } from "./letterhead-template-card";
 import { InvoiceTotalsBox } from "./invoice-totals-box";
+import { RHFBankDetails, RHFTextarea } from "../../design-system";
 import {
   Lock,
   Cloud,
@@ -58,6 +61,8 @@ import {
   Copy,
   Check,
   FileDown,
+  Receipt,
+  CreditCard,
 } from "lucide-react";
 
 export function DocumentEditor({
@@ -347,6 +352,7 @@ export function DocumentEditor({
         </Button>
       )}
       <Button
+        type="button"
         variant="secondary"
         size="sm"
         pending={pending}
@@ -358,6 +364,7 @@ export function DocumentEditor({
       </Button>
       {saved && role !== "viewer" && !finishAction && (
         <Button
+          type="button"
           variant="secondary"
           size="sm"
           disabled={pending}
@@ -430,6 +437,7 @@ export function DocumentEditor({
   return (
     <FormPage
       title={docTitle}
+      wide={true}
       breadcrumbs={
         <>
           <Link
@@ -522,250 +530,339 @@ export function DocumentEditor({
       }
       saveActions={saveActions}
     >
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-        {/* Left Column: The Physical Document Canvas */}
-        <div className="xl:col-span-8 space-y-6">
-          {/* Header Branding Card */}
-          <div className="bg-surface rounded-2xl border border-border p-6 shadow-xs flex items-center justify-between flex-wrap gap-4">
-            <div className="flex items-center gap-3.5">
+      <div className="space-y-6 w-full">
+        {/* SECTION 1: Document Timing & Branding Header (Full Width Strip) */}
+        <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 items-start">
+            {/* Organization Info */}
+            <div className="flex items-center gap-3">
               <div className="h-11 w-11 rounded-xl bg-brand/10 border border-brand/20 text-brand flex items-center justify-center font-bold text-base shrink-0">
                 {organization.name ? organization.name.slice(0, 2).toUpperCase() : "SO"}
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-foreground">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-foreground truncate">
                   {organization.name}
                 </h2>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground truncate">
                   {typeof organization.tagline === "string" ? organization.tagline : "Official Document"}
                 </p>
+                <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-surface-subtle text-secondary border border-border/80">
+                  Currency: {values.currencyCode || organization.currency || "USD"}
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-surface-subtle text-secondary border border-border/80">
-                Currency: {values.currencyCode || organization.currency || "USD"}
-              </span>
-              {values.pdfLayout === "letterhead" && (
-                <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                  Letterhead Active
-                </span>
-              )}
+            {/* Reference Number */}
+            <div>
+              <RHFField
+                control={form.control}
+                name="reference"
+                label={base.kind === "invoice" ? "Invoice Reference #" : "Quote Reference #"}
+                inputProps={{ placeholder: "e.g. INV-0001 (auto if blank)" }}
+              />
+            </div>
+
+            {/* Issue Date & Due Date */}
+            <div>
+              <RHFField
+                control={form.control}
+                name="issueDate"
+                label="Issue date"
+                inputProps={{ type: "date" }}
+              />
+            </div>
+
+            <div>
+              <RHFField
+                control={form.control}
+                name="dueDate"
+                label={base.kind === "invoice" ? "Due date" : "Valid until"}
+                inputProps={{ type: "date" }}
+              />
             </div>
           </div>
+        </section>
 
-          {/* Legacy Import Confirmation Modal */}
-          {legacyImport && (
-            <ConfirmDialog
-              open
-              destructive={false}
-              title="Import Flutter draft from this device"
-              description="Flutter drafts have no account identity. Continue only if this organization and document draft belongs to you. Import replaces any React local draft for this document with a copy under your current account; it does not save to the server. The Flutter original is retained."
-              confirmLabel="This draft belongs to me — import"
-              onOpenChange={setLegacyImport}
-              onConfirm={() => {
-                if (!active()) return;
-                const result = readFlutterDraft(
-                  browserDraftStorage(),
-                  {
-                    userId: context.userId!,
-                    orgId: context.orgId!,
-                    kind: initial.kind,
-                    documentId: saved?.id ?? null,
-                  },
-                  true,
-                  active,
-                );
-                if (result.status === "ready") {
-                  if (
-                    draftStore.save(
-                      result.entry.draft,
-                      result.entry.baseUpdatedAt,
-                      new Date(result.entry.savedAt),
-                    )
-                  ) {
-                    setRecovery({
-                      status:
-                        result.entry.baseUpdatedAt === version
-                          ? "ready"
-                          : "stale",
-                      entry: result.entry,
-                    });
-                    setDraftWarning("");
-                  } else
-                    setDraftWarning(
-                      "The Flutter draft could not be copied to local storage. Its original is unchanged.",
-                    );
-                } else if (result.status !== "inactive")
+        {/* Legacy Import Confirmation Modal */}
+        {legacyImport && (
+          <ConfirmDialog
+            open
+            destructive={false}
+            title="Import Flutter draft from this device"
+            description="Flutter drafts have no account identity. Continue only if this organization and document draft belongs to you. Import replaces any React local draft for this document with a copy under your current account; it does not save to the server. The Flutter original is retained."
+            confirmLabel="This draft belongs to me — import"
+            onOpenChange={setLegacyImport}
+            onConfirm={() => {
+              if (!active()) return;
+              const result = readFlutterDraft(
+                browserDraftStorage(),
+                {
+                  userId: context.userId!,
+                  orgId: context.orgId!,
+                  kind: initial.kind,
+                  documentId: saved?.id ?? null,
+                },
+                true,
+                active,
+              );
+              if (result.status === "ready") {
+                if (
+                  draftStore.save(
+                    result.entry.draft,
+                    result.entry.baseUpdatedAt,
+                    new Date(result.entry.savedAt),
+                  )
+                ) {
+                  setRecovery({
+                    status:
+                      result.entry.baseUpdatedAt === version
+                        ? "ready"
+                        : "stale",
+                    entry: result.entry,
+                  });
+                  setDraftWarning("");
+                } else
                   setDraftWarning(
-                    result.status === "missing"
-                      ? "No matching Flutter draft was found on this device."
-                      : "The Flutter draft could not be imported. Its identity, format or storage is unavailable; the original is unchanged.",
+                    "The Flutter draft could not be copied to local storage. Its original is unchanged.",
                   );
-                setLegacyImport(false);
-              }}
-            />
+              } else if (result.status !== "inactive")
+                setDraftWarning(
+                  result.status === "missing"
+                    ? "No matching Flutter draft was found on this device."
+                    : "The Flutter draft could not be imported. Its identity, format or storage is unavailable; the original is unchanged.",
+                );
+              setLegacyImport(false);
+            }}
+          />
+        )}
+
+        {/* Local Draft Recovery Notification */}
+        {recovery &&
+          (recovery.status === "ready" || recovery.status === "stale") && (
+            <InlineAlert tone="warning">
+              Local draft saved{" "}
+              <DateText value={recovery.entry.savedAt} kind="timestamp" />.{" "}
+              {recovery.status === "stale" &&
+                "Restoring replaces newer changes; the original version is retained to prevent silent overwrites."}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const d = recovery.entry.draft;
+                  setBase(d);
+                  setVersion(recovery.entry.baseUpdatedAt);
+                  setTables([
+                    d.customTable ?? defaultTable(),
+                    ...(d.additionalTables ?? []),
+                  ]);
+                  form.reset(formDefaults(initial));
+                  for (const [key, value] of Object.entries(formDefaults(d)))
+                    form.setValue(key as keyof DocumentForm, value, {
+                      shouldDirty: true,
+                    });
+                  setRecovery({ status: "missing" });
+                }}
+              >
+                Restore local draft
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (!draftStore.clear())
+                    setDraftWarning("The local draft could not be removed.");
+                  else setRecovery({ status: "missing" });
+                }}
+              >
+                Discard
+              </Button>
+            </InlineAlert>
           )}
 
-          {/* Local Draft Recovery Notification */}
-          {recovery &&
-            (recovery.status === "ready" || recovery.status === "stale") && (
-              <InlineAlert tone="warning">
-                Local draft saved{" "}
-                <DateText value={recovery.entry.savedAt} kind="timestamp" />.{" "}
-                {recovery.status === "stale" &&
-                  "Restoring replaces newer changes; the original version is retained to prevent silent overwrites."}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    const d = recovery.entry.draft;
-                    setBase(d);
-                    setVersion(recovery.entry.baseUpdatedAt);
-                    setTables([
-                      d.customTable ?? defaultTable(),
-                      ...(d.additionalTables ?? []),
-                    ]);
-                    form.reset(formDefaults(initial));
-                    for (const [key, value] of Object.entries(formDefaults(d)))
-                      form.setValue(key as keyof DocumentForm, value, {
-                        shouldDirty: true,
-                      });
-                    setRecovery({ status: "missing" });
-                  }}
-                >
-                  Restore local draft
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    if (!draftStore.clear())
-                      setDraftWarning("The local draft could not be removed.");
-                    else setRecovery({ status: "missing" });
-                  }}
-                >
-                  Discard
-                </Button>
-              </InlineAlert>
-            )}
-
-          {/* Main Editor Fields (Customer + Line Items Table + Notes) */}
-          <fieldset
-            disabled={pending || role === "viewer" || unfinished}
-            className="space-y-6"
-          >
-            <EditorFields
-              form={form}
-              locked={locked}
-              taxes={taxes}
-              kind={initial.kind}
-              initialClientId={initialClientId}
-            />
-
-            {/* Custom Multi-column Tables (Subcontracting BOQ) */}
-            {values.isCustomTable && (
-              <FormSection title="Multi-Column BOQ & Custom Tables">
-                {tables.map((table, i) => (
-                  <section
-                    key={i}
-                    className="detail-panel space-y-3"
-                    aria-label={`Table ${i + 1}`}
-                  >
-                    <DocumentTableEditor
-                      table={table}
-                      currency={values.currencyCode}
-                      disabled={
-                        locked || pending || role === "viewer" || unfinished
-                      }
-                      isLast={i === tables.length - 1}
-                      onChange={(t) =>
-                        setTables((previous) =>
-                          previous.map((old, n) => (n === i ? t : old)),
-                        )
-                      }
-                    />
-                    {tables.length > 1 && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={
-                          locked || pending || role === "viewer" || unfinished
-                        }
-                        onClick={() =>
-                          setTables((t) => t.filter((_, n) => n !== i))
-                        }
-                      >
-                        Remove table {i + 1}
-                      </Button>
-                    )}
-                  </section>
-                ))}
-                <div className="flex items-center gap-2 pt-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={locked}
-                    onClick={() => setTables((t) => [...t, defaultTable()])}
-                  >
-                    Add another table
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={locked}
-                    onClick={() => setImporting(true)}
-                  >
-                    Import spreadsheet
-                  </Button>
-                </div>
-              </FormSection>
-            )}
-
-            {/* Financial Summary Box Anchored at Bottom Right of Document Sheet */}
-            {breakdown && (
-              <div className="pt-2">
-                <InvoiceTotalsBox
-                  breakdown={breakdown}
-                  currency={values.currencyCode || organization.currency || "USD"}
-                  discountValue={Number(values.discountValue) || 0}
-                  discountIsPercent={values.discountIsPercent}
-                  taxPercent={Number(values.taxPercent) || 0}
-                  shippingCharges={Number(values.shippingCharges) || 0}
-                  adjustment={Number(values.adjustment) || 0}
-                  roundOff={Number(values.roundOff) || 0}
-                  retentionPercent={Number(values.retentionPercent) || 0}
-                />
-              </div>
-            )}
-          </fieldset>
-
-          {/* Oracle Cloud Storage Badge */}
-          {saved?.storage_key && (
-            <div className="bg-surface rounded-xl border border-border p-3.5 flex items-center gap-3 shadow-xs">
-              <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  Archived to Oracle Object Storage
-                </p>
-                <p className="text-[11px] text-muted-foreground font-mono truncate">
-                  {saved.storage_key}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Column: Document Inspector & Settings Panel */}
-        <div className="xl:col-span-4 space-y-5 xl:sticky xl:top-4">
-          <InvoiceSummaryPanel
+        {/* SECTION 2: Main Editor Fields (Customer + Line Items Table + Notes) - FULL WIDTH */}
+        <fieldset
+          disabled={pending || role === "viewer" || unfinished}
+          className="space-y-6 w-full"
+        >
+          <EditorFields
             form={form}
             locked={locked}
             taxes={taxes}
-            organization={organization}
             kind={initial.kind}
-            breakdown={breakdown}
+            initialClientId={initialClientId}
           />
-        </div>
+
+          {/* Custom Multi-column Tables (Subcontracting BOQ) - FULL WIDTH */}
+          {values.isCustomTable && (
+            <FormSection title="Multi-Column BOQ & Custom Tables">
+              {tables.map((table, i) => (
+                <section
+                  key={i}
+                  className="detail-panel space-y-3 w-full"
+                  aria-label={`Table ${i + 1}`}
+                >
+                  <DocumentTableEditor
+                    table={table}
+                    currency={values.currencyCode}
+                    disabled={
+                      locked || pending || role === "viewer" || unfinished
+                    }
+                    isLast={i === tables.length - 1}
+                    onChange={(t) =>
+                      setTables((previous) =>
+                        previous.map((old, n) => (n === i ? t : old)),
+                      )
+                    }
+                  />
+                  {tables.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={
+                        locked || pending || role === "viewer" || unfinished
+                      }
+                      onClick={() =>
+                        setTables((t) => t.filter((_, n) => n !== i))
+                      }
+                    >
+                      Remove table {i + 1}
+                    </Button>
+                  )}
+                </section>
+              ))}
+              <div className="flex items-center gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={locked}
+                  onClick={() => setTables((t) => [...t, defaultTable()])}
+                >
+                  Add another table
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={locked}
+                  onClick={() => setImporting(true)}
+                >
+                  Import spreadsheet
+                </Button>
+              </div>
+            </FormSection>
+          )}
+
+          {/* SECTION 3: Taxes, Presets & Financial Totals Ledger (Full Width 2-Column Split) */}
+          <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+              {/* Left Column: Tax, Retention, Discount, Presets */}
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 pb-2 border-b border-border/60">
+                  <Receipt className="h-4 w-4 text-brand" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Tax, Discounts & Payment Terms
+                  </h3>
+                </div>
+
+                <InvoiceExtras
+                  form={form}
+                  locked={locked}
+                  taxes={taxes}
+                  currencyCode={values.currencyCode || organization.currency || "USD"}
+                  kind={initial.kind}
+                />
+              </div>
+
+              {/* Right Column: Financial Totals Box */}
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 pb-2 border-b border-border/60">
+                  <Receipt className="h-4 w-4 text-brand" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Financial Summary
+                  </h3>
+                </div>
+
+                {breakdown ? (
+                  <InvoiceTotalsBox
+                    breakdown={breakdown}
+                    currency={values.currencyCode || organization.currency || "USD"}
+                    discountValue={Number(values.discountValue) || 0}
+                    discountIsPercent={values.discountIsPercent}
+                    taxPercent={Number(values.taxPercent) || 0}
+                    shippingCharges={Number(values.shippingCharges) || 0}
+                    adjustment={Number(values.adjustment) || 0}
+                    roundOff={Number(values.roundOff) || 0}
+                    retentionPercent={Number(values.retentionPercent) || 0}
+                  />
+                ) : (
+                  <div className="text-xs text-muted-foreground p-4 bg-surface-subtle/50 rounded-xl">
+                    Add line items to calculate financial breakdown.
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* SECTION 4: PDF Template & Bank Details (Full Width 2-Column Split) */}
+          <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+              {/* Left Column: PDF Template & Letterhead */}
+              <div>
+                <LetterheadTemplateCard form={form} organization={organization} />
+              </div>
+
+              {/* Right Column: Bank & Wire Instructions */}
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 pb-2 border-b border-border/60">
+                  <CreditCard className="h-4 w-4 text-brand" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Settlement & Wire Details
+                  </h3>
+                </div>
+
+                <RHFTextarea
+                  control={form.control}
+                  name="paymentTerms"
+                  label="Payment Terms Memo"
+                  inputProps={{
+                    rows: 2,
+                    placeholder:
+                      "e.g. 50% advance upon PO, 50% upon final delivery. Retention released after 365 days.",
+                  }}
+                />
+
+                {initial.kind === "invoice" && (
+                  <div className="pt-2 border-t border-border/60">
+                    <RHFBankDetails
+                      control={form.control}
+                      name="bankDetails"
+                      disabled={locked}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        </fieldset>
+
+        {/* Oracle Cloud Storage Badge */}
+        {saved?.storage_key && (
+          <div className="bg-surface rounded-xl border border-border p-3.5 flex items-center gap-3 shadow-xs">
+            <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                Archived to Oracle Object Storage
+              </p>
+              <p className="text-[11px] text-muted-foreground font-mono truncate">
+                {saved.storage_key}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
@@ -777,6 +874,7 @@ export function DocumentEditor({
             : safeMessage(failure.error)}
           {unfinished && (
             <Button
+              type="button"
               variant="secondary"
               disabled={pending}
               onClick={() => {
@@ -793,6 +891,7 @@ export function DocumentEditor({
           )}
           {unfinished && (
             <Button
+              type="button"
               pending={pending}
               onClick={async () => {
                 setPending(true);

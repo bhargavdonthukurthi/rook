@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { UnsavedChangesGuard } from "./unsaved-changes";
+import { cn } from "../design-system/utils";
 export type PageHeaderProps = {
   title: string;
   description?: string;
@@ -82,16 +83,18 @@ export function FormPage({
   onSubmit,
   unsaved = false,
   noValidate = false,
+  wide = false,
   ...header
 }: PageProps & {
   summary?: ReactNode;
   saveActions: ReactNode;
   unsaved?: boolean;
   noValidate?: boolean;
+  wide?: boolean;
   onSubmit: React.ComponentProps<"form">["onSubmit"];
 }) {
   return (
-    <div className="page page-form">
+    <div className={cn("page page-form", wide && "page-wide")}>
       <PageHeader {...header} />
       <UnsavedChangesGuard unsaved={unsaved} />
       <form onSubmit={onSubmit} noValidate={noValidate} className="page-content pb-28">
