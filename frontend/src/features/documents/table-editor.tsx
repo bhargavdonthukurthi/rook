@@ -38,6 +38,156 @@ import {
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import { TableImportDialog } from "./table-import-dialog";
 
+/** Resolves smart default column widths based on header name, column role, and count. */
+export function getColumnWidth(table: CustomTable, index: number): number {
+  if (
+    table.columnWidths &&
+    table.columnWidths[index] !== undefined &&
+    table.columnWidths[index] !== null
+  ) {
+    return Math.max(45, table.columnWidths[index]!);
+  }
+  const h = (table.headers[index] ?? "").trim().toUpperCase();
+  // 1. Serial / Row number
+  if (
+    index === 0 &&
+    (h === "#" ||
+      h === "SN" ||
+      h === "S.N." ||
+      h === "S/N" ||
+      h === "NO" ||
+      h === "NO." ||
+      h === "SL" ||
+      h === "SL NO" ||
+      h === "SL. NO." ||
+      h === "SR" ||
+      h === "SR NO" ||
+      h === "SR. NO.")
+  ) {
+    return 55;
+  }
+  if (h === "#" || h === "SN" || h === "S.N." || h === "NO" || h === "SL NO") {
+    return 55;
+  }
+  // 2. Quantity / Units
+  if (
+    h === "QTY" ||
+    h === "QUANTITY" ||
+    h === "QTY." ||
+    h === "NOS" ||
+    h === "UNIT" ||
+    h === "UNITS" ||
+    h === "UOM"
+  ) {
+    return 75;
+  }
+  // 3. Percentage columns (e.g. CURRENT %, PREVIOUS %, CUMULATIVE %, %)
+  if (h === "%" || h.endsWith("%") || h.includes("PERCENT")) {
+    return 95;
+  }
+  // 4. Rate / Price
+  if (
+    h === "RATE" ||
+    h === "UNIT PRICE" ||
+    h === "PRICE" ||
+    h === "UNIT RATE"
+  ) {
+    return 100;
+  }
+  // 5. Amount / Total
+  if (
+    h === "AMOUNT" ||
+    h === "TOTAL" ||
+    h === "NET AMOUNT" ||
+    h === "TOTAL AMOUNT" ||
+    h === "LINE TOTAL"
+  ) {
+    return 125;
+  }
+  // 6. Short codes / classifications (e.g. PHASE, ZONE, TYPE, DATE, STATUS)
+  if (
+    h === "PHASE" ||
+    h === "ZONE" ||
+    h === "TYPE" ||
+    h === "DATE" ||
+    h === "STATUS"
+  ) {
+    return 90;
+  }
+  if (
+    h === "PLEX NUMBER" ||
+    h === "PLEX TYPE" ||
+    h === "VILLA TYPE" ||
+    h === "ITEM CODE" ||
+    h === "CODE"
+  ) {
+    return 110;
+  }
+  if (h === "PLEX NAME") {
+    return 130;
+  }
+  // 7. Long text descriptions (e.g. DESCRIPTION, SCOPE, GROUND FLOOR SOG PIPING)
+  if (
+    h.includes("DESCRIPTION") ||
+    h.includes("PARTICULARS") ||
+    h.includes("SCOPE") ||
+    h.includes("PIPING") ||
+    h.includes("WORK") ||
+    h.includes("ITEM")
+  ) {
+    return 220;
+  }
+  // Fallback: If table has many columns (> 7), keep default compact (120px)
+  return table.headers.length > 7 ? 120 : 160;
+}
+
+/** Resolves semantic text alignment for headers and cell content. */
+export function getColumnAlignment(
+  table: CustomTable,
+  index: number,
+  isHeading: boolean,
+): {
+  thAlign: "text-left" | "text-center" | "text-right";
+  tdAlign: "text-left" | "text-center" | "text-right";
+} {
+  if (isHeading) return { thAlign: "text-left", tdAlign: "text-left" };
+  const h = (table.headers[index] ?? "").trim().toUpperCase();
+  if (
+    index === 0 &&
+    (h === "#" ||
+      h === "SN" ||
+      h === "S.N." ||
+      h === "S/N" ||
+      h === "NO" ||
+      h === "SL NO" ||
+      h === "SR NO")
+  ) {
+    return { thAlign: "text-center", tdAlign: "text-center" };
+  }
+  if (h === "#" || h === "SN" || h === "S.N." || h === "NO") {
+    return { thAlign: "text-center", tdAlign: "text-center" };
+  }
+  if (
+    index === table.amountColumnIndex ||
+    h === "AMOUNT" ||
+    h === "TOTAL" ||
+    h === "RATE" ||
+    h === "PRICE"
+  ) {
+    return { thAlign: "text-right", tdAlign: "text-right" };
+  }
+  if (
+    h === "QTY" ||
+    h === "QUANTITY" ||
+    h === "%" ||
+    h.endsWith("%") ||
+    h.includes("PERCENT")
+  ) {
+    return { thAlign: "text-center", tdAlign: "text-center" };
+  }
+  return { thAlign: "text-left", tdAlign: "text-left" };
+}
+
 /** Domain grid: dimensions are user document data; entity tables use DataTable. */
 export function DocumentTableEditor({
   table,
@@ -106,7 +256,7 @@ export function DocumentTableEditor({
       });
 
       if (t.columnWidths) {
-        t.columnWidths.splice(insertIdx, 0, 150);
+        t.columnWidths.splice(insertIdx, 0, 120);
       }
 
       // Update role column indices if shifted
@@ -179,11 +329,11 @@ export function DocumentTableEditor({
       if (axis === "column") {
         t.columnWidths = Array.from(
           { length: t.headers.length },
-          (_, i) => t.columnWidths?.[i] ?? 150,
+          (_, i) => getColumnWidth(t, i),
         );
         t.columnWidths[index] = Math.min(
           2000,
-          Math.max(60, t.columnWidths[index]! + delta),
+          Math.max(45, t.columnWidths[index]! + delta),
         );
       } else {
         t.rowHeights = Array.from(
@@ -245,10 +395,10 @@ export function DocumentTableEditor({
         aria-orientation={axis === "column" ? "vertical" : "horizontal"}
         aria-valuenow={
           axis === "column"
-            ? (table.columnWidths?.[index] ?? 150)
+            ? getColumnWidth(table, index)
             : (table.rowHeights?.[index] ?? 40)
         }
-        aria-valuemin={axis === "column" ? 60 : 28}
+        aria-valuemin={axis === "column" ? 45 : 28}
         aria-valuemax={2000}
         tabIndex={disabled ? -1 : 0}
         className={`document-resize document-resize-${axis}`}
@@ -275,10 +425,17 @@ export function DocumentTableEditor({
     );
   }
 
+  const actionColWidth = 96;
+  const totalTableWidth =
+    table.headers.reduce(
+      (sum, _, i) => sum + getColumnWidth(table, i),
+      0,
+    ) + actionColWidth;
+
   return (
-    <section className="space-y-4" aria-label="Document table editor">
+    <section className="space-y-4 min-w-0 max-w-full" aria-label="Document table editor">
       {/* 1. Sleek Toolbar Row: Label, Import, Settings, Add Column */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0 max-w-full">
         {/* Table Section Label Input */}
         <div className="relative flex-1">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
@@ -342,7 +499,7 @@ export function DocumentTableEditor({
       {/* 2. High-Density Spreadsheet Table Grid */}
       <div
         ref={grid}
-        className="overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface"
+        className="w-full max-w-full overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface"
         tabIndex={0}
         role="region"
         aria-label="Editable document table"
@@ -350,24 +507,29 @@ export function DocumentTableEditor({
         <table
           role="grid"
           aria-label="Editable document cells"
-          className="min-w-full border-collapse border border-border/80 text-xs table-auto"
+          style={{ minWidth: "100%", width: `${totalTableWidth}px` }}
+          className="border-collapse border border-border/80 text-xs table-fixed"
         >
           <thead>
             <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-[11px] font-semibold">
               {/* Dynamic Column Headers directly from table.headers (No duplicate fake # column) */}
               {table.headers.map((h, i) => {
-                const isFirstColHash = i === 0 && (h === "#" || h === "Sl No" || h === "No");
+                const colWidth = getColumnWidth(table, i);
+                const { thAlign } = getColumnAlignment(table, i, false);
+                const isFirstColHash =
+                  i === 0 &&
+                  (h === "#" ||
+                    h.toUpperCase() === "SN" ||
+                    h.toUpperCase() === "NO");
                 return (
                   <th
                     key={i}
                     scope="col"
                     style={{
-                      width:
-                        table.columnWidths?.[i] ??
-                        (isFirstColHash ? 60 : 160),
-                      minWidth: isFirstColHash ? 50 : 80,
+                      width: colWidth,
+                      minWidth: isFirstColHash ? 45 : 60,
                     }}
-                    className="relative py-2 px-2 text-left border border-border/80 group bg-surface-subtle/70"
+                    className={`relative py-2 px-2 border border-border/80 group bg-surface-subtle/70 ${thAlign}`}
                   >
                     <div className="flex items-center gap-1">
                       {/* Header Title Input: clean, editable on click */}
@@ -381,7 +543,7 @@ export function DocumentTableEditor({
                             t.headers[i] = e.target.value;
                           })
                         }
-                        className="flex-1 min-w-0 bg-transparent hover:bg-surface focus:bg-surface border border-transparent hover:border-border/60 focus:border-brand focus:ring-1 focus:ring-brand rounded px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground placeholder:text-muted-foreground outline-none transition-colors"
+                        className={`flex-1 min-w-0 bg-transparent hover:bg-surface focus:bg-surface border border-transparent hover:border-border/60 focus:border-brand focus:ring-1 focus:ring-brand rounded px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-foreground placeholder:text-muted-foreground outline-none transition-colors ${thAlign}`}
                       />
 
                       {/* Header Actions: Insert Right, Move Left/Right, Delete Column */}
@@ -458,17 +620,27 @@ export function DocumentTableEditor({
                     if (value === "<<" || value === "^^") return null;
                     const [, end] = horizontalMergeSpan(table, ri, ci);
                     const [, bottom] = verticalMergeSpan(table, ri, ci);
+                    const isVerticalMerged = bottom > ri;
                     const computed =
                       hasAutoAmount(table) &&
                       ci === table.amountColumnIndex &&
                       !heading;
+                    const { tdAlign } = getColumnAlignment(table, ci, heading);
                     return (
                       <td
                         key={ci}
                         colSpan={end - ci + 1}
                         rowSpan={bottom - ri + 1}
                         onFocus={() => setSelected([ri, ci])}
-                        className="border border-border/80 p-0 relative align-top"
+                        style={{
+                          verticalAlign:
+                            isVerticalMerged && table.centerMergedCells
+                              ? "middle"
+                              : "top",
+                        }}
+                        className={`border border-border/80 p-0 relative ${
+                          heading ? "bg-surface-subtle/70" : ""
+                        }`}
                       >
                         {computed ? (
                           <div className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-foreground">
@@ -522,7 +694,7 @@ export function DocumentTableEditor({
                                 change((t) => pasteGrid(t, text, ri, ci));
                               }
                             }}
-                            className="w-full h-full min-h-[38px] p-2 bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs resize-none outline-none block"
+                            className={`w-full h-full min-h-[38px] p-2 bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs resize-none outline-none block ${tdAlign}`}
                           />
                         )}
                       </td>
@@ -580,7 +752,7 @@ export function DocumentTableEditor({
                         {/* Popover Menu */}
                         {openMenuRow === ri && (
                           <div
-                            className="absolute right-0 top-full mt-1 z-50 w-48 rounded-xl border border-border bg-surface p-1 shadow-lg text-left divide-y divide-border/60"
+                            className="absolute right-0 top-full mt-1 z-50 w-52 rounded-xl border border-border bg-surface p-1 shadow-lg text-left divide-y divide-border/60"
                             onMouseLeave={() => setOpenMenuRow(null)}
                           >
                             <div className="py-1">
@@ -678,6 +850,49 @@ export function DocumentTableEditor({
                             </div>
 
                             <div className="py-1">
+                              {/* Merge Selected Cell Down */}
+                              {ri < table.rows.length - 1 && (
+                                <button
+                                  type="button"
+                                  className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"
+                                  onClick={() => {
+                                    change((t) => {
+                                      const col = selected[0] === ri ? selected[1] : 0;
+                                      if (ri + 1 < t.rows.length) {
+                                        t.rows[ri + 1]![col] = "^^";
+                                      }
+                                    });
+                                    setOpenMenuRow(null);
+                                  }}
+                                >
+                                  <SplitSquareVertical className="h-3 w-3 text-muted-foreground" />
+                                  <span>Merge cell down (^^)</span>
+                                </button>
+                              )}
+                              {(row.some((c) => c === "^^") ||
+                                (ri + 1 < table.rows.length &&
+                                  table.rows[ri + 1]?.some((c) => c === "^^"))) && (
+                                <button
+                                  type="button"
+                                  className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"
+                                  onClick={() => {
+                                    change((t) => {
+                                      t.rows[ri] = t.rows[ri]!.map((c) =>
+                                        c === "^^" ? "" : c,
+                                      );
+                                      if (ri + 1 < t.rows.length) {
+                                        t.rows[ri + 1] = t.rows[ri + 1]!.map((c) =>
+                                          c === "^^" ? "" : c,
+                                        );
+                                      }
+                                    });
+                                    setOpenMenuRow(null);
+                                  }}
+                                >
+                                  <SplitSquareVertical className="h-3 w-3 text-muted-foreground" />
+                                  <span>Split vertical merges</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"

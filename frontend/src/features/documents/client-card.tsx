@@ -111,7 +111,7 @@ export function ClientCard({
     : "CL";
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0 max-w-full">
       {/* Client Header / Bill To */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -139,9 +139,9 @@ export function ClientCard({
         )}
       </div>
 
-      <fieldset disabled={locked} className="space-y-3">
-        {/* If a client is selected and not editing manually, show sleek summary card */}
-        {selectedClient && !editDetails ? (
+      <fieldset disabled={locked} className="space-y-3 min-w-0 max-w-full [min-inline-size:0]">
+        {/* If a client is selected or clientName is already filled and not editing manually, show sleek summary card */}
+        {(selectedClient || (clientName && clientName.trim())) && !editDetails ? (
           <div className="bg-surface-subtle/60 rounded-xl border border-border/80 p-4 transition-all">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-start gap-3">
@@ -153,10 +153,16 @@ export function ClientCard({
                     <span className="font-semibold text-foreground text-sm">
                       {clientName}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                      <UserCheck className="h-3 w-3" />
-                      Saved client
-                    </span>
+                    {selectedClient ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                        <UserCheck className="h-3 w-3" />
+                        Saved client
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-surface-subtle text-muted-foreground border border-border">
+                        Direct recipient
+                      </span>
+                    )}
                   </div>
 
                   {clientEmail && (
@@ -182,20 +188,22 @@ export function ClientCard({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="text-xs h-7 px-2.5"
+                  className="text-xs h-7 px-2.5 cursor-pointer"
                   onClick={() => setEditDetails(true)}
                 >
                   Edit details
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground"
-                  onClick={() => chooseClient("")}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
+                {selectedClient && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    onClick={() => chooseClient("")}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -204,17 +212,17 @@ export function ClientCard({
           <div className="bg-surface-subtle/30 rounded-xl border border-border p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-muted-foreground">
-                {selectedClient ? "Edit Client Details for this Document" : "Enter Recipient Details"}
+                {selectedClient ? "Edit Client Details for this Document" : "Recipient Details"}
               </span>
-              {selectedClient && (
+              {(selectedClient || clientName) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="text-xs h-6 px-2"
+                  className="text-xs h-6 px-2 cursor-pointer"
                   onClick={() => setEditDetails(false)}
                 >
-                  Use saved details
+                  Done / Collapse
                 </Button>
               )}
             </div>

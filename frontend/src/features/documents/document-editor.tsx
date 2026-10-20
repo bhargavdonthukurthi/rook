@@ -342,7 +342,7 @@ export function DocumentEditor({
       onSubmit={form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))}
       actions={null}
     >
-      <div className="w-full space-y-6">
+      <div className="w-full min-w-0 max-w-full space-y-6">
         {/* TOP APP BAR (Exact Match to Image 2) */}
         <div className="flex items-center justify-between flex-wrap gap-4 py-2 border-b border-border/80">
           {/* Left: Back Link & Document Title */}
@@ -518,12 +518,12 @@ export function DocumentEditor({
           )}
 
         {/* MAIN WORKSPACE 2-COLUMN LAYOUT (Image 2 Match) */}
-        <div className="flex flex-col xl:flex-row gap-6 items-start w-full">
+        <div className="flex flex-col xl:flex-row gap-6 items-start w-full min-w-0 max-w-full">
           {/* LEFT COLUMN: Document Body (Client + Line Items Table + Notes) */}
-          <div className="flex-1 min-w-0 space-y-6 w-full">
+          <div className="flex-1 min-w-0 max-w-full space-y-6 w-full">
             <fieldset
               disabled={pending || role === "viewer" || unfinished}
-              className="space-y-6 w-full"
+              className="space-y-6 w-full min-w-0 max-w-full [min-inline-size:0]"
             >
               <EditorFields
                 form={form}

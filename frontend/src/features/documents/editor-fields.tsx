@@ -47,9 +47,9 @@ export function EditorFields({
   const isCustomTable = form.watch("isCustomTable");
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full">
       {/* 1. Recipient / Bill To Section */}
-      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
+      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs min-w-0 max-w-full">
         <ClientCard
           form={form}
           locked={locked}
@@ -69,7 +69,7 @@ export function EditorFields({
       </section>
 
       {/* 2. Line Items Section (Hero Card Matching Image 1) */}
-      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-5">
+      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-5 min-w-0 max-w-full">
         {/* Section Header with Segmented Mode Switcher */}
         <div className="flex items-center justify-between flex-wrap gap-4 pb-3 border-b border-border/80">
           <div>
@@ -119,7 +119,7 @@ export function EditorFields({
 
         {/* MODE A: Standard Line Items Table */}
         {!isCustomTable && (
-          <fieldset disabled={locked} className="space-y-4">
+          <fieldset disabled={locked} className="space-y-4 min-w-0 max-w-full [min-inline-size:0]">
             {/* Toolbar: Section / Title Input Matching Image 1 */}
             <div className="relative w-full">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
@@ -300,9 +300,9 @@ export function EditorFields({
 
         {/* MODE B: Custom Multi-Column BOQ Tables */}
         {isCustomTable && (
-          <div className="space-y-6">
+          <div className="space-y-6 min-w-0 max-w-full">
             {tables.map((table, i) => (
-              <div key={i} className="space-y-3">
+              <div key={i} className="space-y-3 min-w-0 max-w-full">
                 <DocumentTableEditor
                   table={table}
                   currency={currencyCode}
@@ -351,7 +351,7 @@ export function EditorFields({
       </section>
 
       {/* 3. Customer Notes Section */}
-      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
+      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs min-w-0 max-w-full">
         <RHFTextarea
           control={form.control}
           name="notes"

@@ -657,6 +657,11 @@ th {
 }
 .shell-main {
   min-width: 0;
+  max-width: 100%;
+}
+#main-content {
+  min-width: 0;
+  max-width: 100%;
 }
 .app-header {
   min-height: var(--header-height);
@@ -695,6 +700,7 @@ th {
   display: grid;
   gap: var(--section-gap);
   min-width: 0;
+  max-width: 100%;
 }
 .page-header {
   display: flex;
@@ -731,6 +737,7 @@ th {
 .page-form.page-wide {
   max-width: 100% !important;
   width: 100% !important;
+  min-width: 0;
 }
 .settings-tabs {
   display: flex;
