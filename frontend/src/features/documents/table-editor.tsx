@@ -1,12 +1,9 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useEffect } from "react";
 import {
   Button,
-  FormField,
-  Input,
-  Textarea,
-  Select,
   MoneyText,
   InlineAlert,
+  Dialog,
 } from "../../design-system";
 import {
   ChevronLeft,
@@ -14,6 +11,15 @@ import {
   ChevronUp,
   ChevronDown,
   Trash2,
+  Plus,
+  Heading,
+  Copy,
+  ArrowUp,
+  MoreVertical,
+  Settings2,
+  FileSpreadsheet,
+  LayoutGrid,
+  SplitSquareVertical,
 } from "lucide-react";
 import {
   type CustomTable,
@@ -31,6 +37,7 @@ import {
 } from "../../domain/custom-table";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import { TableImportDialog } from "./table-import-dialog";
+
 /** Domain grid: dimensions are user document data; entity tables use DataTable. */
 export function DocumentTableEditor({
   table,
@@ -47,10 +54,26 @@ export function DocumentTableEditor({
 }) {
   const [selected, setSelected] = useState<[number, number]>([0, 0]);
   const [importing, setImporting] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [openMenuRow, setOpenMenuRow] = useState<number | null>(null);
   const [error, setError] = useState("");
   const grid = useRef<HTMLDivElement>(null);
   const id = useId();
   const [r, c] = selected;
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-row-menu]")) {
+        setOpenMenuRow(null);
+      }
+    };
+    if (openMenuRow !== null) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [openMenuRow]);
+
   function change(action: (next: CustomTable) => void) {
     if (disabled) return;
     try {
@@ -62,6 +85,7 @@ export function DocumentTableEditor({
       setError(e instanceof Error ? e.message : "Table could not be changed.");
     }
   }
+
   function moveColumn(from: number, to: number) {
     if (to < 0 || to >= table.headers.length) return;
     change((t) => {
@@ -81,6 +105,7 @@ export function DocumentTableEditor({
       }
     });
   }
+
   function removeColumn(index: number) {
     change((t) => {
       if (t.headers.length <= 1)
@@ -105,6 +130,7 @@ export function DocumentTableEditor({
       }
     });
   }
+
   function resize(axis: "column" | "row", index: number, delta: number) {
     change((t) => {
       if (axis === "column") {
@@ -128,6 +154,7 @@ export function DocumentTableEditor({
       }
     });
   }
+
   function focus(row: number, col: number) {
     const next = grid.current?.querySelector<HTMLTextAreaElement>(
       `[data-cell="${row}:${col}"]`,
@@ -135,6 +162,7 @@ export function DocumentTableEditor({
     next?.focus();
     next?.select();
   }
+
   function navigate(row: number, col: number, key: string, shift: boolean) {
     let rr = row,
       cc = col;
@@ -164,6 +192,7 @@ export function DocumentTableEditor({
       }
     }
   }
+
   function separator(axis: "column" | "row", index: number) {
     return (
       <span
@@ -202,38 +231,62 @@ export function DocumentTableEditor({
       />
     );
   }
+
   return (
-    <section className="field-stack" aria-label="Document table editor">
-      <fieldset aria-disabled={disabled} className="field-stack">
-        <FormField label="Table label">
-          <Input
+    <section className="space-y-4" aria-label="Document table editor">
+      {/* 1. Sleek Toolbar Row Matching Image 1 */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        {/* Section / Table Label Input */}
+        <div className="relative flex-1">
+          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
+            <LayoutGrid className="h-4 w-4" />
+          </div>
+          <input
+            type="text"
             disabled={disabled}
+            aria-label="Table label"
             value={table.label ?? ""}
+            placeholder="Line if required (e.g. Scope of Work, Deliverables, Phase #1)"
             onChange={(e) =>
               change((t) => {
                 t.label = e.target.value || null;
               })
             }
+            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-border/80 bg-surface text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-brand focus:border-brand transition-colors h-9 font-medium"
           />
-        </FormField>
-        <div className="page-actions">
+        </div>
+
+        {/* Action Buttons: Import Excel, Settings, Add Column */}
+        <div className="flex items-center gap-2 flex-wrap">
           <Button
+            type="button"
             disabled={disabled}
             variant="secondary"
-            onClick={() => change((t) => t.rows.push(t.headers.map(() => "")))}
+            size="sm"
+            onClick={() => setImporting(true)}
+            className="gap-1.5 h-9 text-xs font-medium cursor-pointer"
           >
-            Add row
+            <FileSpreadsheet className="h-3.5 w-3.5 text-brand" />
+            <span>Import Excel</span>
           </Button>
+
           <Button
+            type="button"
             disabled={disabled}
             variant="secondary"
-            onClick={() => change((t) => addHeaderRow(t))}
+            size="sm"
+            onClick={() => setSettingsOpen(true)}
+            className="gap-1.5 h-9 text-xs font-medium cursor-pointer"
           >
-            Add heading row
+            <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Columns & Settings</span>
           </Button>
+
           <Button
+            type="button"
             disabled={disabled}
             variant="secondary"
+            size="sm"
             onClick={() =>
               change((t) => {
                 t.headers.push(`Column ${t.headers.length + 1}`);
@@ -243,306 +296,200 @@ export function DocumentTableEditor({
                   t.amountColumnIndex = t.headers.length - 1;
               })
             }
+            className="gap-1.5 h-9 text-xs font-medium cursor-pointer"
           >
-            Add column
-          </Button>
-          <Button
-            disabled={disabled}
-            variant="secondary"
-            onClick={() => setImporting(true)}
-          >
-            Import spreadsheet
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add column</span>
           </Button>
         </div>
-        <details>
-          <summary>Table configuration</summary>
-          <div className="field-stack">
-            <FormField label="Column template">
-              <Select
-                disabled={disabled}
-                defaultValue=""
-                onChange={(e) =>
-                  change((t) => {
-                    const detailed = e.target.value === "detailed",
-                      simple = e.target.value === "simple";
-                    t.headers = simple
-                      ? ["#", "Item description", "Amount"]
-                      : detailed
-                        ? [
-                            "#",
-                            "Item description",
-                            "Unit",
-                            "Quantity",
-                            "Rate",
-                            "Amount",
-                          ]
-                        : [
-                            "#",
-                            "Item description",
-                            "Quantity",
-                            "Rate",
-                            "Amount",
-                          ];
-                    t.rows = t.rows.map((row) =>
-                      t.headers.map((_, i) => row[i] ?? ""),
-                    );
-                    t.amountColumnIndex = t.headers.length - 1;
-                    t.quantityColumnIndex = simple ? null : detailed ? 3 : 2;
-                    t.rateColumnIndex = simple ? null : detailed ? 4 : 3;
-                    t.columnWidths = null;
-                  })
-                }
-              >
-                <option value="">Choose template</option>
-                {["standard", "detailed", "simple"].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </Select>
-            </FormField>
-            {(
-              [
-                "amountColumnIndex",
-                "quantityColumnIndex",
-                "rateColumnIndex",
-              ] as const
-            ).map((key) => (
-              <FormField
-                key={key}
-                label={
-                  key === "amountColumnIndex"
-                    ? "Amount column"
-                    : key === "quantityColumnIndex"
-                      ? "Quantity column"
-                      : "Rate column"
-                }
-              >
-                <Select
-                  disabled={disabled}
-                  value={table[key] ?? ""}
-                  onChange={(e) =>
-                    change((t) => {
-                      t[key] =
-                        e.target.value === "" ? null : Number(e.target.value);
-                    })
-                  }
-                >
-                  <option value="">None</option>
-                  {table.headers.map((h, i) => (
-                    <option key={i} value={i}>
-                      {h || `Column ${i + 1}`}
-                    </option>
-                  ))}
-                </Select>
-              </FormField>
-            ))}
-            {(
-              [
-                "showSubtotal",
-                "showTotal",
-                "boxedTotal",
-                "centerMergedCells",
-              ] as const
-            )
-              .filter((k) => isLast || k !== "showTotal")
-              .map((key) => (
-                <FormField
-                  key={key}
-                  label={
-                    {
-                      showSubtotal: "Show table subtotal",
-                      showTotal: "Show document total",
-                      boxedTotal: "Box total",
-                      centerMergedCells: "Center merged cells",
-                    }[key]
-                  }
-                >
-                  <Input
-                    disabled={disabled}
-                    type="checkbox"
-                    checked={table[key]}
-                    onChange={(e) =>
-                      change((t) => {
-                        t[key] = e.target.checked;
-                      })
-                    }
-                  />
-                </FormField>
-              ))}
-            {(["fontSize", "cellPadding"] as const).map((key) => (
-              <FormField
-                key={key}
-                label={
-                  key === "fontSize" ? "PDF font size" : "PDF cell padding"
-                }
-              >
-                <Input
-                  disabled={disabled}
-                  type="number"
-                  min={key === "fontSize" ? 6 : 0}
-                  max={key === "fontSize" ? 32 : 30}
-                  value={table[key] ?? ""}
-                  onChange={(e) =>
-                    change((t) => {
-                      t[key] =
-                        e.target.value === "" ? null : Number(e.target.value);
-                    })
-                  }
-                />
-              </FormField>
-            ))}
-            <FormField label="PDF orientation">
-              <Select
-                disabled={disabled}
-                value={table.orientation ?? ""}
-                onChange={(e) =>
-                  change((t) => {
-                    t.orientation =
-                      e.target.value === ""
-                        ? null
-                        : (e.target.value as "portrait" | "landscape");
-                  })
-                }
-              >
-                <option value="">Automatic</option>
-                <option>portrait</option>
-                <option>landscape</option>
-              </Select>
-            </FormField>
-          </div>
-        </details>
-        <div className="page-actions" aria-label="Selected cell actions">
-          <Button
-            variant="ghost"
-            disabled={
-              disabled || !table.rows[r] || c >= table.headers.length - 1
-            }
-            onClick={() =>
-              change((t) => {
-                t.rows[r]![c + 1] = "<<";
-              })
-            }
-          >
-            Merge right
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={disabled || !table.rows[r + 1]}
-            onClick={() =>
-              change((t) => {
-                t.rows[r + 1]![c] = "^^";
-              })
-            }
-          >
-            Merge down
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={disabled || !table.rows[r]}
-            onClick={() =>
-              change((t) => {
-                const [a, b] = horizontalMergeSpan(t, r, c);
-                for (let i = a + 1; i <= b; i++) t.rows[r]![i] = "";
-                const [top, bottom] = verticalMergeSpan(t, r, c);
-                for (let i = top + 1; i <= bottom; i++) t.rows[i]![c] = "";
-              })
-            }
-          >
-            Split selected merge
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={disabled || !table.rows[r]}
-            onClick={() => change((t) => convertToHeaderRow(t, r))}
-          >
-            Convert selected row to heading
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={disabled || !table.rows[r]}
-            onClick={() => change((t) => splitHeaderRow(t, r))}
-          >
-            Split heading row
-          </Button>
-        </div>
-        <div
-          ref={grid}
-          className="document-grid-scroll"
-          tabIndex={0}
-          role="region"
-          aria-label="Editable document table"
+      </div>
+
+      {/* 2. Quick Cell Merge Actions Sub-toolbar */}
+      <div className="flex items-center gap-1.5 flex-wrap text-xs py-1 border-y border-border/60 bg-surface-subtle/30 px-2 rounded-lg">
+        <span className="text-muted-foreground font-medium text-[11px] mr-1">
+          Cell [{r + 1}, {c + 1}]:
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+          disabled={disabled || !table.rows[r] || c >= table.headers.length - 1}
+          onClick={() =>
+            change((t) => {
+              t.rows[r]![c + 1] = "<<";
+            })
+          }
         >
-          <table
-            role="grid"
-            aria-label="Editable document cells"
-            className="document-grid"
-          >
-            <thead>
-              <tr>
-                {table.headers.map((h, i) => (
-                  <th
-                    key={i}
-                    scope="col"
-                    style={{
-                      width: table.columnWidths?.[i] ?? 150,
-                      minWidth: 60,
-                    }}
-                  >
-                    <Input
+          Merge right
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+          disabled={disabled || !table.rows[r + 1]}
+          onClick={() =>
+            change((t) => {
+              t.rows[r + 1]![c] = "^^";
+            })
+          }
+        >
+          Merge down
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+          disabled={disabled || !table.rows[r]}
+          onClick={() =>
+            change((t) => {
+              const [a, b] = horizontalMergeSpan(t, r, c);
+              for (let i = a + 1; i <= b; i++) t.rows[r]![i] = "";
+              const [top, bottom] = verticalMergeSpan(t, r, c);
+              for (let i = top + 1; i <= bottom; i++) t.rows[i]![c] = "";
+            })
+          }
+        >
+          Split selected merge
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+          disabled={disabled || !table.rows[r]}
+          onClick={() => change((t) => convertToHeaderRow(t, r))}
+        >
+          Convert selected row to heading
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+          disabled={disabled || !table.rows[r]}
+          onClick={() => change((t) => splitHeaderRow(t, r))}
+        >
+          Split heading row
+        </Button>
+      </div>
+
+      {/* 3. High-Density Spreadsheet Table Grid */}
+      <div
+        ref={grid}
+        className="overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface"
+        tabIndex={0}
+        role="region"
+        aria-label="Editable document table"
+      >
+        <table
+          role="grid"
+          aria-label="Editable document cells"
+          className="w-full border-collapse border border-border/80 text-xs table-fixed"
+        >
+          <thead>
+            <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-[11px] font-semibold">
+              {/* Row Index # Header */}
+              <th
+                scope="col"
+                className="w-10 text-center py-2.5 px-2 border border-border/80 font-mono text-[11px]"
+              >
+                #
+              </th>
+
+              {/* Dynamic Column Headers */}
+              {table.headers.map((h, i) => (
+                <th
+                  key={i}
+                  scope="col"
+                  style={{
+                    width: table.columnWidths?.[i] ?? 160,
+                    minWidth: 70,
+                  }}
+                  className="relative py-2 px-2 text-left border border-border/80 group bg-surface-subtle/60"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <input
                       disabled={disabled}
                       aria-label={`Column ${i + 1} header`}
                       value={h}
+                      placeholder={`Column ${i + 1}`}
                       onChange={(e) =>
                         change((t) => {
                           t.headers[i] = e.target.value;
                         })
                       }
+                      className="w-full bg-transparent border-0 font-bold uppercase text-[11px] tracking-wider text-muted-foreground focus:text-foreground focus:ring-1 focus:ring-brand rounded px-1.5 py-0.5 outline-none transition-colors"
                     />
-                    <div className="flex items-center justify-end gap-0.5 mt-1">
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
-                        aria-label={`Move column ${i + 1} left`}
-                        title={`Move column left`}
-                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
+                        aria-label={`Move ${h || `Column ${i + 1}`} left`}
+                        title="Move column left"
+                        className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
                         disabled={disabled || i === 0}
                         onClick={() => moveColumn(i, i - 1)}
                       >
-                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <ChevronLeft className="h-3 w-3" />
                       </button>
                       <button
                         type="button"
-                        aria-label={`Move column ${i + 1} right`}
-                        title={`Move column right`}
-                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
+                        aria-label={`Move ${h || `Column ${i + 1}`} right`}
+                        title="Move column right"
+                        className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
                         disabled={disabled || i === table.headers.length - 1}
                         onClick={() => moveColumn(i, i + 1)}
                       >
-                        <ChevronRight className="h-3.5 w-3.5" />
+                        <ChevronRight className="h-3 w-3" />
                       </button>
                       <button
                         type="button"
-                        aria-label={`Remove column ${i + 1}`}
-                        title={`Remove column`}
-                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 cursor-pointer"
+                        aria-label={`Remove ${h || `Column ${i + 1}`} column`}
+                        title="Remove column"
+                        className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 cursor-pointer"
                         disabled={disabled || table.headers.length <= 1}
                         onClick={() => removeColumn(i)}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3 w-3" />
                       </button>
                     </div>
-                    {separator("column", i)}
-                  </th>
-                ))}
-                <th scope="col">Rows</th>
-              </tr>
-            </thead>
-            <tbody>
-              {table.rows.map((row, ri) => (
-                <tr key={ri} style={{ height: table.rowHeights?.[ri] ?? 40 }}>
+                  </div>
+                  {separator("column", i)}
+                </th>
+              ))}
+
+              {/* Action Column Header */}
+              <th
+                scope="col"
+                className="w-24 text-center py-2.5 px-2 border border-border/80 uppercase tracking-wider text-[11px] font-semibold"
+              >
+                ACTION
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/80">
+            {table.rows.map((row, ri) => {
+              const heading = isHeaderRow(table, ri);
+              return (
+                <tr
+                  key={ri}
+                  style={{ height: table.rowHeights?.[ri] ?? 40 }}
+                  className={`group hover:bg-surface-subtle/20 transition-colors ${
+                    heading ? "bg-surface-subtle/70 font-semibold" : ""
+                  }`}
+                >
+                  {/* Row Index # Cell */}
+                  <td className="w-10 text-center text-muted-foreground font-mono text-xs border border-border/80 py-2 px-1 select-none">
+                    {ri + 1}
+                  </td>
+
+                  {/* Row Data Cells */}
                   {row.map((value, ci) => {
                     if (value === "<<" || value === "^^") return null;
                     const [, end] = horizontalMergeSpan(table, ri, ci);
                     const [, bottom] = verticalMergeSpan(table, ri, ci);
-                    const heading = isHeaderRow(table, ri);
                     const computed =
                       hasAutoAmount(table) &&
                       ci === table.amountColumnIndex &&
@@ -553,22 +500,26 @@ export function DocumentTableEditor({
                         colSpan={end - ci + 1}
                         rowSpan={bottom - ri + 1}
                         onFocus={() => setSelected([ri, ci])}
+                        className="border border-border/80 p-0 relative align-top"
                       >
                         {computed ? (
-                          <MoneyText
-                            minor={toMinor(
-                              computedAmountForRow(table, ri),
-                              exponentForCurrency(currency),
-                            )}
-                            currency={currency}
-                          />
+                          <div className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-foreground">
+                            <MoneyText
+                              minor={toMinor(
+                                computedAmountForRow(table, ri),
+                                exponentForCurrency(currency),
+                              )}
+                              currency={currency}
+                            />
+                          </div>
                         ) : (
-                          <Textarea
+                          <textarea
                             disabled={disabled}
                             id={`${id}-${ri}-${ci}`}
                             data-cell={`${ri}:${ci}`}
                             aria-label={`Row ${ri + 1} ${heading ? "Heading" : table.headers[ci]}`}
                             value={value}
+                            rows={1}
                             onChange={(e) =>
                               change((t) => {
                                 t.rows[ri]![ci] = e.target.value;
@@ -597,103 +548,190 @@ export function DocumentTableEditor({
                               }
                             }}
                             onPaste={(e) => {
-                              const text =
-                                e.clipboardData.getData("text/plain");
+                              const text = e.clipboardData.getData("text/plain");
                               if (/[\t\n\r]/.test(text)) {
                                 e.preventDefault();
                                 change((t) => pasteGrid(t, text, ri, ci));
                               }
                             }}
+                            className="w-full h-full min-h-[38px] p-2 bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs resize-none outline-none block"
                           />
                         )}
                       </td>
                     );
                   })}
-                  <td>
-                    <div className="page-actions">
-                      <Button
-                        disabled={disabled}
-                        variant="ghost"
-                        onClick={() =>
-                          change((t) => {
-                            t.rows.splice(
-                              ri,
-                              0,
-                              t.headers.map(() => ""),
-                            );
-                            t.rowHeights?.splice(ri, 0, 40);
-                          })
-                        }
-                      >
-                        Insert above row {ri + 1}
-                      </Button>
-                      <Button
-                        disabled={disabled}
-                        variant="ghost"
-                        onClick={() =>
-                          change((t) => {
-                            t.rows.splice(
-                              ri + 1,
-                              0,
-                              row.map((v) => (v === "^^" ? "" : v)),
-                            );
-                            t.rowHeights?.splice(
-                              ri + 1,
-                              0,
-                              t.rowHeights[ri] ?? 40,
-                            );
-                          })
-                        }
-                      >
-                        Duplicate row {ri + 1}
-                      </Button>
-                      {([-1, 1] as const).map((delta) => (
-                        <button
-                          key={delta}
-                          type="button"
-                          aria-label={`Move row ${ri + 1} ${delta < 0 ? "up" : "down"}`}
-                          title={`Move row ${delta < 0 ? "up" : "down"}`}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
-                          disabled={
-                            disabled ||
-                            ri + delta < 0 ||
-                            ri + delta >= table.rows.length
-                          }
-                          onClick={() =>
-                            change((t) => {
-                              t.rows.splice(
-                                ri + delta,
-                                0,
-                                t.rows.splice(ri, 1)[0]!,
-                              );
-                              if (t.rowHeights)
-                                t.rowHeights.splice(
-                                  ri + delta,
-                                  0,
-                                  t.rowHeights.splice(ri, 1)[0]!,
-                                );
-                            })
-                          }
-                        >
-                          {delta < 0 ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      ))}
+
+                  {/* Row Actions Matching Image 1 Trio: [ ⊟  ⋮  🗑 ] */}
+                  <td className="w-24 border border-border/80 py-1.5 px-2 text-center align-middle relative">
+                    <div className="flex items-center justify-center gap-1">
+                      {/* 1. Quick Merge / Split Button ⊟ */}
                       <button
                         type="button"
+                        disabled={disabled}
+                        aria-label={`Merge or split row ${ri + 1}`}
+                        title="Merge row or split merge"
+                        onClick={() => {
+                          change((t) => {
+                            const [, end] = horizontalMergeSpan(t, ri, 1);
+                            if (end > 1) {
+                              for (let i = 2; i <= end; i++) t.rows[ri]![i] = "";
+                            } else if (t.headers.length > 2) {
+                              t.rows[ri]![2] = "<<";
+                            }
+                          });
+                        }}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+                      >
+                        <SplitSquareVertical className="h-3.5 w-3.5" />
+                      </button>
+
+                      {/* 2. More Options Dropdown Trigger ⋮ */}
+                      <div className="relative" data-row-menu>
+                        <button
+                          type="button"
+                          aria-label={`Row ${ri + 1} options`}
+                          title="Row options"
+                          onClick={() =>
+                            setOpenMenuRow(openMenuRow === ri ? null : ri)
+                          }
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+                        >
+                          <MoreVertical className="h-3.5 w-3.5" />
+                        </button>
+
+                        {/* Popover Menu */}
+                        {openMenuRow === ri && (
+                          <div
+                            className="absolute right-0 top-full mt-1 z-50 w-48 rounded-xl border border-border bg-surface p-1 shadow-lg text-left divide-y divide-border/60"
+                            onMouseLeave={() => setOpenMenuRow(null)}
+                          >
+                            <div className="py-1">
+                              <button
+                                type="button"
+                                className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"
+                                onClick={() => {
+                                  change((t) => {
+                                    t.rows.splice(ri, 0, t.headers.map(() => ""));
+                                    t.rowHeights?.splice(ri, 0, 40);
+                                  });
+                                  setOpenMenuRow(null);
+                                }}
+                              >
+                                <ArrowUp className="h-3 w-3 text-muted-foreground" />
+                                <span>Insert above row {ri + 1}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"
+                                onClick={() => {
+                                  change((t) => {
+                                    t.rows.splice(
+                                      ri + 1,
+                                      0,
+                                      row.map((v) => (v === "^^" ? "" : v)),
+                                    );
+                                    t.rowHeights?.splice(
+                                      ri + 1,
+                                      0,
+                                      t.rowHeights?.[ri] ?? 40,
+                                    );
+                                  });
+                                  setOpenMenuRow(null);
+                                }}
+                              >
+                                <Copy className="h-3 w-3 text-muted-foreground" />
+                                <span>Duplicate row {ri + 1}</span>
+                              </button>
+                            </div>
+
+                            <div className="py-1">
+                              <button
+                                type="button"
+                                disabled={ri === 0}
+                                className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 disabled:opacity-30 cursor-pointer"
+                                onClick={() => {
+                                  change((t) => {
+                                    t.rows.splice(
+                                      ri - 1,
+                                      0,
+                                      t.rows.splice(ri, 1)[0]!,
+                                    );
+                                    if (t.rowHeights)
+                                      t.rowHeights.splice(
+                                        ri - 1,
+                                        0,
+                                        t.rowHeights.splice(ri, 1)[0]!,
+                                      );
+                                  });
+                                  setOpenMenuRow(null);
+                                }}
+                              >
+                                <ChevronUp className="h-3 w-3 text-muted-foreground" />
+                                <span>Move row up</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={ri >= table.rows.length - 1}
+                                className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 disabled:opacity-30 cursor-pointer"
+                                onClick={() => {
+                                  change((t) => {
+                                    t.rows.splice(
+                                      ri + 1,
+                                      0,
+                                      t.rows.splice(ri, 1)[0]!,
+                                    );
+                                    if (t.rowHeights)
+                                      t.rowHeights.splice(
+                                        ri + 1,
+                                        0,
+                                        t.rowHeights.splice(ri, 1)[0]!,
+                                      );
+                                  });
+                                  setOpenMenuRow(null);
+                                }}
+                              >
+                                <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                                <span>Move row down</span>
+                              </button>
+                            </div>
+
+                            <div className="py-1">
+                              <button
+                                type="button"
+                                className="w-full text-left px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-subtle rounded-md transition-colors flex items-center gap-2 cursor-pointer"
+                                onClick={() => {
+                                  change((t) => {
+                                    if (heading) splitHeaderRow(t, ri);
+                                    else convertToHeaderRow(t, ri);
+                                  });
+                                  setOpenMenuRow(null);
+                                }}
+                              >
+                                <Heading className="h-3 w-3 text-muted-foreground" />
+                                <span>
+                                  {heading
+                                    ? "Split heading row"
+                                    : "Convert to heading"}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 3. Delete Row Button 🗑 */}
+                      <button
+                        type="button"
+                        disabled={disabled}
                         aria-label={`Delete row ${ri + 1}`}
                         title="Delete row"
-                        disabled={disabled}
-                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 cursor-pointer"
                         onClick={() =>
                           change((t) => {
                             t.rows.splice(ri, 1);
                             t.rowHeights?.splice(ri, 1);
                           })
                         }
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-20 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -701,21 +739,55 @@ export function DocumentTableEditor({
                     {separator("row", ri)}
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 4. Bottom Row Actions & Subtotal */}
+      <div className="flex items-center justify-between flex-wrap gap-3 pt-1">
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            disabled={disabled}
+            variant="secondary"
+            size="sm"
+            className="gap-1.5 text-xs h-8 cursor-pointer"
+            onClick={() => change((t) => t.rows.push(t.headers.map(() => "")))}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add row</span>
+          </Button>
+          <Button
+            type="button"
+            disabled={disabled}
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 text-xs h-8 cursor-pointer text-muted-foreground hover:text-foreground"
+            onClick={() => change((t) => addHeaderRow(t))}
+          >
+            <Heading className="h-3.5 w-3.5" />
+            <span>Add heading row</span>
+          </Button>
         </div>
+
         {table.showSubtotal && (
-          <p>
-            Table subtotal:{" "}
-            <MoneyText
-              minor={subtotalMinor(table, exponentForCurrency(currency))}
-              currency={currency}
-            />
-          </p>
+          <div className="text-right text-xs text-muted-foreground">
+            Table Subtotal:{" "}
+            <span className="font-mono text-sm font-bold text-foreground ml-1">
+              <MoneyText
+                minor={subtotalMinor(table, exponentForCurrency(currency))}
+                currency={currency}
+              />
+            </span>
+          </div>
         )}
-      </fieldset>
+      </div>
+
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
+
+      {/* 5. Modal Dialogs: Import Spreadsheet & Settings */}
       {importing && (
         <TableImportDialog
           existing={table}
@@ -723,6 +795,204 @@ export function DocumentTableEditor({
           close={() => setImporting(false)}
         />
       )}
+
+      <Dialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        title="Columns & Table Settings"
+        description="Configure column templates, automated calculations, and PDF styling."
+        footer={
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setSettingsOpen(false)}
+          >
+            Done
+          </Button>
+        }
+      >
+        <div className="space-y-4 py-2 text-xs">
+          {/* Quick Column Templates */}
+          <div>
+            <label className="block font-semibold text-foreground mb-1.5">
+              Column Template
+            </label>
+            <select
+              disabled={disabled}
+              defaultValue=""
+              onChange={(e) =>
+                change((t) => {
+                  const detailed = e.target.value === "detailed";
+                  const simple = e.target.value === "simple";
+                  t.headers = simple
+                    ? ["#", "Item description", "Amount"]
+                    : detailed
+                      ? [
+                          "#",
+                          "Item description",
+                          "Unit",
+                          "Quantity",
+                          "Rate",
+                          "Amount",
+                        ]
+                      : ["#", "Item description", "Quantity", "Rate", "Amount"];
+                  t.rows = t.rows.map((row) =>
+                    t.headers.map((_, i) => row[i] ?? ""),
+                  );
+                  t.amountColumnIndex = t.headers.length - 1;
+                  t.quantityColumnIndex = simple ? null : detailed ? 3 : 2;
+                  t.rateColumnIndex = simple ? null : detailed ? 4 : 3;
+                  t.columnWidths = null;
+                })
+              }
+              className="w-full h-8 px-2.5 rounded-lg border border-border bg-surface text-foreground"
+            >
+              <option value="">Choose preset template...</option>
+              <option value="standard">Standard (Qty × Rate = Amount)</option>
+              <option value="detailed">Detailed (Unit, Qty, Rate, Amount)</option>
+              <option value="simple">Simple (Description & Amount)</option>
+            </select>
+          </div>
+
+          {/* Column Roles */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/60">
+            {(
+              [
+                ["amountColumnIndex", "Amount column"],
+                ["quantityColumnIndex", "Quantity column"],
+                ["rateColumnIndex", "Rate column"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key}>
+                <label className="block font-medium text-muted-foreground mb-1">
+                  {label}
+                </label>
+                <select
+                  disabled={disabled}
+                  value={table[key] ?? ""}
+                  onChange={(e) =>
+                    change((t) => {
+                      t[key] =
+                        e.target.value === "" ? null : Number(e.target.value);
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded-lg border border-border bg-surface text-foreground"
+                >
+                  <option value="">None</option>
+                  {table.headers.map((h, i) => (
+                    <option key={i} value={i}>
+                      {h || `Column ${i + 1}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+
+          {/* Display Toggles */}
+          <div className="pt-2 border-t border-border/60 space-y-2">
+            <span className="block font-semibold text-foreground mb-1">
+              Display & PDF Options
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["showSubtotal", "Show table subtotal"],
+                  ["showTotal", "Show document total"],
+                  ["boxedTotal", "Box total in PDF"],
+                  ["centerMergedCells", "Center merged cells"],
+                ] as const
+              )
+                .filter(([k]) => isLast || k !== "showTotal")
+                .map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="flex items-center gap-2 cursor-pointer select-none"
+                  >
+                    <input
+                      disabled={disabled}
+                      type="checkbox"
+                      checked={Boolean(table[key])}
+                      onChange={(e) =>
+                        change((t) => {
+                          t[key] = e.target.checked;
+                        })
+                      }
+                      className="rounded border-border text-brand focus:ring-brand"
+                    />
+                    <span className="text-foreground">{label}</span>
+                  </label>
+                ))}
+            </div>
+          </div>
+
+          {/* PDF Sizing & Orientation */}
+          <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border/60">
+            <div>
+              <label className="block font-medium text-muted-foreground mb-1">
+                PDF Font Size
+              </label>
+              <input
+                disabled={disabled}
+                type="number"
+                min={6}
+                max={32}
+                value={table.fontSize ?? ""}
+                placeholder="Default"
+                onChange={(e) =>
+                  change((t) => {
+                    t.fontSize =
+                      e.target.value === "" ? null : Number(e.target.value);
+                  })
+                }
+                className="w-full h-8 px-2 rounded-lg border border-border bg-surface text-foreground font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-muted-foreground mb-1">
+                PDF Cell Padding
+              </label>
+              <input
+                disabled={disabled}
+                type="number"
+                min={0}
+                max={30}
+                value={table.cellPadding ?? ""}
+                placeholder="Default"
+                onChange={(e) =>
+                  change((t) => {
+                    t.cellPadding =
+                      e.target.value === "" ? null : Number(e.target.value);
+                  })
+                }
+                className="w-full h-8 px-2 rounded-lg border border-border bg-surface text-foreground font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-muted-foreground mb-1">
+                PDF Orientation
+              </label>
+              <select
+                disabled={disabled}
+                value={table.orientation ?? ""}
+                onChange={(e) =>
+                  change((t) => {
+                    t.orientation =
+                      e.target.value === ""
+                        ? null
+                        : (e.target.value as "portrait" | "landscape");
+                  })
+                }
+                className="w-full h-8 px-2 rounded-lg border border-border bg-surface text-foreground"
+              >
+                <option value="">Automatic</option>
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </Dialog>
     </section>
   );
 }
