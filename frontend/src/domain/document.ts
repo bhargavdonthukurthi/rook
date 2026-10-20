@@ -8,6 +8,7 @@ import {
   sumMinor,
   type MoneyBreakdown,
 } from "./money";
+export type { MoneyBreakdown };
 export { dateOnly } from "./dates";
 const id = z.number().int().positive().safe().nullable().default(null);
 const text = z.string().default(""),

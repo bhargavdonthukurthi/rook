@@ -9,6 +9,13 @@ import {
   InlineAlert,
 } from "../../design-system";
 import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  Trash2,
+} from "lucide-react";
+import {
   type CustomTable,
   hasAutoAmount,
   isHeaderRow,
@@ -490,34 +497,37 @@ export function DocumentTableEditor({
                         })
                       }
                     />
-                    <div className="flex items-center gap-1 mt-1 flex-wrap">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-1.5 text-[11px] leading-none text-muted-foreground hover:text-foreground"
+                    <div className="flex items-center justify-end gap-0.5 mt-1">
+                      <button
+                        type="button"
+                        aria-label={`Move column ${i + 1} left`}
+                        title={`Move column left`}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
                         disabled={disabled || i === 0}
                         onClick={() => moveColumn(i, i - 1)}
                       >
-                        Move {h} left
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-1.5 text-[11px] leading-none text-muted-foreground hover:text-foreground"
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move column ${i + 1} right`}
+                        title={`Move column right`}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
                         disabled={disabled || i === table.headers.length - 1}
                         onClick={() => moveColumn(i, i + 1)}
                       >
-                        Move {h} right
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-1.5 text-[11px] leading-none text-muted-foreground hover:text-destructive"
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove column ${i + 1}`}
+                        title={`Remove column`}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 cursor-pointer"
                         disabled={disabled || table.headers.length <= 1}
                         onClick={() => removeColumn(i)}
                       >
-                        Remove {h} column
-                      </Button>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                     {separator("column", i)}
                   </th>
@@ -638,9 +648,12 @@ export function DocumentTableEditor({
                         Duplicate row {ri + 1}
                       </Button>
                       {([-1, 1] as const).map((delta) => (
-                        <Button
+                        <button
                           key={delta}
-                          variant="ghost"
+                          type="button"
+                          aria-label={`Move row ${ri + 1} ${delta < 0 ? "up" : "down"}`}
+                          title={`Move row ${delta < 0 ? "up" : "down"}`}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-20 cursor-pointer"
                           disabled={
                             disabled ||
                             ri + delta < 0 ||
@@ -662,12 +675,19 @@ export function DocumentTableEditor({
                             })
                           }
                         >
-                          Move row {ri + 1} {delta < 0 ? "up" : "down"}
-                        </Button>
+                          {delta < 0 ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
                       ))}
-                      <Button
+                      <button
+                        type="button"
+                        aria-label={`Delete row ${ri + 1}`}
+                        title="Delete row"
                         disabled={disabled}
-                        variant="ghost"
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-20 cursor-pointer"
                         onClick={() =>
                           change((t) => {
                             t.rows.splice(ri, 1);
@@ -675,8 +695,8 @@ export function DocumentTableEditor({
                           })
                         }
                       >
-                        Delete row {ri + 1}
-                      </Button>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                     {separator("row", ri)}
                   </td>

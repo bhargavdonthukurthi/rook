@@ -97,7 +97,7 @@ export function FormPage({
       <form onSubmit={onSubmit} noValidate={noValidate} className="page-content pb-28">
         {summary}
         {children}
-        <div className="form-actions">{saveActions}</div>
+        {saveActions ? <div className="form-actions">{saveActions}</div> : null}
       </form>
     </div>
   );

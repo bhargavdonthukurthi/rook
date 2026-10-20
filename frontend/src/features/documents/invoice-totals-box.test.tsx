@@ -9,6 +9,7 @@ describe("InvoiceTotalsBox", () => {
         breakdown={{
           subtotal: 10000, // $100.00
           discount: 0,
+          net: 10000,
           tax: 1500, // $15.00
           shipping: 0,
           adjustment: 0,
@@ -37,6 +38,7 @@ describe("InvoiceTotalsBox", () => {
         breakdown={{
           subtotal: 10000,
           discount: 1000, // $10.00
+          net: 9000,
           tax: 1350,
           shipping: 500,
           adjustment: 0,

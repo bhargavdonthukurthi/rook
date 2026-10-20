@@ -8,8 +8,8 @@ import { InvoiceExtras } from "./invoice-extras";
 import type { TaxRate } from "../../api/resource-schemas";
 
 const mockTaxes: TaxRate[] = [
-  { id: 1, org_id: 1, name: "VAT", percent: 15, is_default: true },
-  { id: 2, org_id: 1, name: "GST", percent: 5, is_default: false },
+  { id: 1, name: "VAT", percent: 15, is_default: true },
+  { id: 2, name: "GST", percent: 5, is_default: false },
 ];
 
 function TestWrapper({

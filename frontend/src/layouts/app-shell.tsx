@@ -68,12 +68,26 @@ export function Sidebar({
   return (
     <aside className={cn("sidebar", collapsed && "sidebar-collapsed")}>
       <div className="flex items-center justify-between min-h-[40px]">
-        <div className="sidebar-brand">
-          <span className="sidebar-mark" aria-hidden="true">
-            S
-          </span>
-          <span className="sidebar-wordmark">{brand}</span>
-        </div>
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title="Expand sidebar"
+            aria-label="Expand sidebar"
+            className="sidebar-brand cursor-pointer hover:opacity-85 transition-opacity"
+          >
+            <span className="sidebar-mark" aria-hidden="true">
+              S
+            </span>
+          </button>
+        ) : (
+          <div className="sidebar-brand">
+            <span className="sidebar-mark" aria-hidden="true">
+              S
+            </span>
+            <span className="sidebar-wordmark">{brand}</span>
+          </div>
+        )}
         {onToggleCollapse && !collapsed && (
           <IconButton
             label="Collapse sidebar"

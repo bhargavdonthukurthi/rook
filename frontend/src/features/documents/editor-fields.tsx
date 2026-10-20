@@ -3,8 +3,6 @@ import {
   Button,
   RHFField,
   RHFTextarea,
-  RHFSelect,
-  RHFCheckbox,
   InlineAlert,
 } from "../../design-system";
 import { useClients, useProjects } from "../../api/resource-hooks";
@@ -12,7 +10,7 @@ import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspace } from "../../app/workspace-context";
 import type { DocumentForm } from "./schemas";
 import { ClientCard } from "./client-card";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, Layers, TableProperties } from "lucide-react";
 
 export function EditorFields({
   form,
@@ -38,163 +36,235 @@ export function EditorFields({
 
   return (
     <div className="space-y-6">
-      {/* Client and Recipient Details */}
-      <ClientCard
-        form={form}
-        locked={locked}
-        clients={clients.data ?? []}
-        projects={projects.data ?? []}
-        hasClientsModule={hasClients}
-        hasProjectsModule={hasProjects}
-        initialClientId={initialClientId}
-      />
+      {/* 1. Recipient / Bill To Section */}
+      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
+        <ClientCard
+          form={form}
+          locked={locked}
+          clients={clients.data ?? []}
+          projects={projects.data ?? []}
+          hasClientsModule={hasClients}
+          hasProjectsModule={hasProjects}
+          initialClientId={initialClientId}
+        />
+        {clients.isError && (
+          <div className="mt-3">
+            <InlineAlert tone="error">
+              Client choices could not load. Enter the recipient manually or retry.
+            </InlineAlert>
+          </div>
+        )}
+      </section>
 
-      {clients.isError && (
-        <InlineAlert tone="error">
-          Client choices could not load. Enter the recipient manually or retry.
-        </InlineAlert>
-      )}
+      {/* 2. Line Items Table Section */}
+      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-4">
+        {/* Section Header with Segmented View Mode Toggle */}
+        <div className="flex items-center justify-between flex-wrap gap-3 pb-2 border-b border-border/60">
+          <div className="flex items-center gap-2">
+            <TableProperties className="h-4 w-4 text-brand" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              Line Items & Services
+            </h3>
+          </div>
 
-      {/* Standard Line Items Section */}
-      <section className="bg-card rounded-xl border border-border p-5 shadow-sm space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Line Items
-          </h2>
-          <RHFCheckbox
-            control={form.control}
-            name="isCustomTable"
-            label="Use custom tables"
-          />
+          {/* Mode Switcher: Standard Table vs Custom BOQ Table */}
+          <div className="inline-flex rounded-lg border border-border bg-surface-subtle/70 p-0.5 text-xs font-medium">
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => form.setValue("isCustomTable", false, { shouldDirty: true })}
+              className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                !isCustomTable
+                  ? "bg-surface text-foreground shadow-xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Standard Items
+            </button>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => form.setValue("isCustomTable", true, { shouldDirty: true })}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md transition-all cursor-pointer ${
+                isCustomTable
+                  ? "bg-surface text-foreground shadow-xs font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Layers className="h-3 w-3" />
+              <span>Multi-column BOQ</span>
+            </button>
+          </div>
         </div>
 
+        {/* Standard Line Items Table */}
         {!isCustomTable && (
           <fieldset disabled={locked} className="space-y-4">
-            <RHFField
-              control={form.control}
-              name="tableLabel"
-              label="Items table label"
-              placeholder="e.g. Description of Services & Deliverables"
-            />
-
-            <div className="space-y-3">
-              {items.fields.map((item, index) => {
-                const itemType = form.watch(`items.${index}.type`);
-                const qty = Number(form.watch(`items.${index}.quantity`)) || 0;
-                const price = Number(form.watch(`items.${index}.unitPrice`)) || 0;
-                const lineTotal =
-                  itemType === "descriptionOnly"
-                    ? 0
-                    : itemType === "flatFee"
-                      ? price
-                      : qty * price;
-
-                return (
-                  <div
-                    key={item.id}
-                    className="bg-muted/30 rounded-lg border border-border p-3 space-y-3"
-                  >
-                    <div className="flex items-start gap-2">
-                      <div className="flex-1">
-                        <RHFField
-                          control={form.control}
-                          name={`items.${index}.description`}
-                          label={`Item ${index + 1} description`}
-                          placeholder="Item or service description"
-                        />
-                      </div>
-                      <div className="w-36">
-                        <RHFSelect
-                          control={form.control}
-                          name={`items.${index}.type`}
-                          label={`Item ${index + 1} type`}
-                          options={[
-                            { value: "standard", label: "Qty × Rate" },
-                            { value: "flatFee", label: "Flat fee" },
-                            {
-                              value: "descriptionOnly",
-                              label: "Text only",
-                            },
-                          ]}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                      {itemType === "standard" && (
-                        <div className="sm:col-span-4">
-                          <RHFField
-                            control={form.control}
-                            name={`items.${index}.quantity`}
-                            label={`Item ${index + 1} quantity`}
-                          />
-                        </div>
-                      )}
-                      {itemType !== "descriptionOnly" && (
-                        <div className={itemType === "flatFee" ? "sm:col-span-8" : "sm:col-span-4"}>
-                          <RHFField
-                            control={form.control}
-                            name={`items.${index}.unitPrice`}
-                            label={`Item ${index + 1} rate`}
-                          />
-                        </div>
-                      )}
-                      {itemType !== "descriptionOnly" && (
-                        <div className="sm:col-span-3 flex items-center justify-between sm:justify-start sm:gap-2 pb-2">
-                          <span className="text-xs text-muted-foreground font-medium">
-                            Amount:
-                          </span>
-                          <span className="font-mono tabular-nums font-semibold text-xs text-foreground">
-                            {lineTotal.toFixed(2)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="sm:col-span-1 flex justify-end pb-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Remove item ${index + 1}`}
-                          className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
-                          onClick={() => items.remove(index)}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="w-full sm:w-80">
+              <RHFField
+                control={form.control}
+                name="tableLabel"
+                label="Table section label (optional)"
+                inputProps={{ placeholder: "e.g. Deliverables & Milestones" }}
+              />
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={() =>
-                items.append({
-                  description: "",
-                  quantity: "1",
-                  unitPrice: "0",
-                  type: "standard",
-                })
-              }
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add line item</span>
-            </Button>
+            {/* Desktop / Tablet Table View */}
+            <div className="overflow-x-auto rounded-xl border border-border/80">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-[11px] font-semibold border-b border-border/80">
+                    <th className="py-2.5 px-3 w-8 text-center">#</th>
+                    <th className="py-2.5 px-3">Description</th>
+                    <th className="py-2.5 px-3 w-32">Type</th>
+                    <th className="py-2.5 px-3 w-20 text-right">Qty</th>
+                    <th className="py-2.5 px-3 w-28 text-right">Rate</th>
+                    <th className="py-2.5 px-3 w-28 text-right">Amount</th>
+                    <th className="py-2.5 px-2 w-10 text-center"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {items.fields.map((item, index) => {
+                    const itemType = form.watch(`items.${index}.type`);
+                    const qty = Number(form.watch(`items.${index}.quantity`)) || 0;
+                    const price = Number(form.watch(`items.${index}.unitPrice`)) || 0;
+                    const lineTotal =
+                      itemType === "descriptionOnly"
+                        ? 0
+                        : itemType === "flatFee"
+                          ? price
+                          : qty * price;
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="group hover:bg-surface-subtle/30 transition-colors"
+                      >
+                        {/* Index */}
+                        <td className="py-2 px-3 text-center text-muted-foreground font-mono">
+                          {index + 1}
+                        </td>
+
+                        {/* Description */}
+                        <td className="py-2 px-3">
+                          <input
+                            {...form.register(`items.${index}.description`)}
+                            disabled={locked}
+                            placeholder="Description of item or service..."
+                            className="w-full px-2.5 py-1.5 rounded-md border border-transparent hover:border-border focus:border-brand focus:ring-1 focus:ring-brand bg-transparent text-foreground text-xs transition-colors"
+                          />
+                        </td>
+
+                        {/* Type */}
+                        <td className="py-2 px-3">
+                          <select
+                            {...form.register(`items.${index}.type`)}
+                            disabled={locked}
+                            aria-label={`Item ${index + 1} type`}
+                            className="w-full px-2 py-1.5 rounded-md border border-border/60 bg-surface text-foreground text-xs"
+                          >
+                            <option value="standard">Qty × Rate</option>
+                            <option value="flatFee">Flat fee</option>
+                            <option value="descriptionOnly">Text only</option>
+                          </select>
+                        </td>
+
+                        {/* Quantity */}
+                        <td className="py-2 px-3 text-right">
+                          {itemType === "standard" ? (
+                            <input
+                              {...form.register(`items.${index}.quantity`)}
+                              disabled={locked}
+                              type="number"
+                              step="any"
+                              aria-label={`Item ${index + 1} quantity`}
+                              className="w-full text-right font-mono tabular-nums px-2 py-1.5 rounded-md border border-border/60 bg-surface text-foreground text-xs"
+                            />
+                          ) : (
+                            <span className="text-muted-foreground font-mono">—</span>
+                          )}
+                        </td>
+
+                        {/* Rate */}
+                        <td className="py-2 px-3 text-right">
+                          {itemType !== "descriptionOnly" ? (
+                            <input
+                              {...form.register(`items.${index}.unitPrice`)}
+                              disabled={locked}
+                              type="number"
+                              step="any"
+                              aria-label={`Item ${index + 1} rate`}
+                              className="w-full text-right font-mono tabular-nums px-2 py-1.5 rounded-md border border-border/60 bg-surface text-foreground text-xs"
+                            />
+                          ) : (
+                            <span className="text-muted-foreground font-mono">—</span>
+                          )}
+                        </td>
+
+                        {/* Amount */}
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-foreground">
+                          {itemType !== "descriptionOnly"
+                            ? lineTotal.toLocaleString(undefined, {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })
+                            : "—"}
+                        </td>
+
+                        {/* Remove Action */}
+                        <td className="py-2 px-2 text-center">
+                          <button
+                            type="button"
+                            disabled={locked || items.fields.length <= 1}
+                            aria-label={`Remove item ${index + 1}`}
+                            onClick={() => items.remove(index)}
+                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-20 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Add Item Trigger */}
+            <div className="flex items-center justify-between pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="gap-1.5 text-xs h-8"
+                onClick={() =>
+                  items.append({
+                    description: "",
+                    quantity: "1",
+                    unitPrice: "0",
+                    type: "standard",
+                  })
+                }
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add line item</span>
+              </Button>
+            </div>
           </fieldset>
         )}
       </section>
 
-      {/* Notes Section */}
-      <section className="bg-card rounded-xl border border-border p-5 shadow-sm">
+      {/* 3. Notes Section */}
+      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs">
         <RHFTextarea
           control={form.control}
           name="notes"
-          label="Notes"
-          placeholder="Thank you for your business. Please include invoice number on your payment reference."
+          label="Customer Notes & Instructions"
+          inputProps={{
+            rows: 3,
+            placeholder:
+              "Thank you for your business. Please include the invoice number in your payment reference.",
+          }}
         />
       </section>
     </div>

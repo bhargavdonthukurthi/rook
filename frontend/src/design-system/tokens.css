@@ -922,12 +922,14 @@ th {
   flex-wrap: wrap;
   position: sticky;
   bottom: 0;
+  z-index: 20;
   display: flex;
   justify-content: flex-end;
   gap: var(--space-8);
-  padding: var(--space-16);
+  padding: var(--space-12) var(--space-24);
   border-top: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(8px);
 }
 .mobile-menu {
   display: none;

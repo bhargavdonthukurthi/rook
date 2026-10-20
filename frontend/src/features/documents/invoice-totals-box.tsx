@@ -1,5 +1,5 @@
 import { formatMoney } from "../../domain/money";
-import type { DocumentBreakdown } from "../../domain/document";
+import type { MoneyBreakdown } from "../../domain/document";
 
 export function InvoiceTotalsBox({
   breakdown,
@@ -12,7 +12,7 @@ export function InvoiceTotalsBox({
   roundOff = 0,
   retentionPercent = 0,
 }: {
-  breakdown: DocumentBreakdown;
+  breakdown: MoneyBreakdown;
   currency: string;
   discountValue?: number;
   discountIsPercent?: boolean;
@@ -40,18 +40,18 @@ export function InvoiceTotalsBox({
   const hasRetention = breakdown.retention > 0 || retentionPercent > 0;
 
   return (
-    <div className="bg-muted/40 rounded-xl border border-border p-4 space-y-2.5 text-xs">
+    <div className="w-full max-w-sm ml-auto bg-surface-subtle/50 rounded-xl border border-border/80 p-4 space-y-2.5 text-xs shadow-xs">
       {/* Subtotal */}
       <div className="flex items-center justify-between">
-        <span className="text-muted-foreground font-medium">Subtotal</span>
-        <span className="font-mono tabular-nums font-semibold text-foreground">
+        <span className="text-secondary font-medium">Subtotal</span>
+        <span className="font-mono tabular-nums font-semibold text-primary">
           {money(breakdown.subtotal)}
         </span>
       </div>
 
       {/* Discount */}
       {hasDiscount && (
-        <div className="flex items-center justify-between text-destructive">
+        <div className="flex items-center justify-between text-danger">
           <span className="font-medium">
             Discount (
             {discountIsPercent
@@ -67,11 +67,11 @@ export function InvoiceTotalsBox({
 
       {/* Tax */}
       {hasTax && (
-        <div className="flex items-center justify-between text-muted-foreground">
+        <div className="flex items-center justify-between text-secondary">
           <span className="font-medium">
             Tax {taxPercent > 0 ? `(${taxPercent}%)` : ""}
           </span>
-          <span className="font-mono tabular-nums font-semibold text-foreground">
+          <span className="font-mono tabular-nums font-semibold text-primary">
             +{money(breakdown.tax)}
           </span>
         </div>
@@ -79,9 +79,9 @@ export function InvoiceTotalsBox({
 
       {/* Shipping charges */}
       {hasShipping && (
-        <div className="flex items-center justify-between text-muted-foreground">
+        <div className="flex items-center justify-between text-secondary">
           <span className="font-medium">Shipping charges</span>
-          <span className="font-mono tabular-nums font-semibold text-foreground">
+          <span className="font-mono tabular-nums font-semibold text-primary">
             +{money(breakdown.shipping)}
           </span>
         </div>
@@ -89,9 +89,9 @@ export function InvoiceTotalsBox({
 
       {/* Adjustment */}
       {hasAdjustment && (
-        <div className="flex items-center justify-between text-muted-foreground">
+        <div className="flex items-center justify-between text-secondary">
           <span className="font-medium">Adjustment</span>
-          <span className="font-mono tabular-nums font-semibold text-foreground">
+          <span className="font-mono tabular-nums font-semibold text-primary">
             {breakdown.adjustment > 0 ? "+" : ""}
             {money(breakdown.adjustment)}
           </span>
@@ -100,21 +100,21 @@ export function InvoiceTotalsBox({
 
       {/* Round off */}
       {hasRoundOff && (
-        <div className="flex items-center justify-between text-muted-foreground">
+        <div className="flex items-center justify-between text-secondary">
           <span className="font-medium">Round off</span>
-          <span className="font-mono tabular-nums font-semibold text-foreground">
+          <span className="font-mono tabular-nums font-semibold text-primary">
             {breakdown.roundOff > 0 ? "+" : ""}
             {money(breakdown.roundOff)}
           </span>
         </div>
       )}
 
-      <hr className="my-2 border-border/80" />
+      <div className="border-t border-border/70 my-2" />
 
       {/* Grand total */}
-      <div className="flex items-center justify-between text-sm font-bold text-foreground">
+      <div className="flex items-center justify-between text-sm font-bold text-primary">
         <span>Grand total</span>
-        <span className="font-mono tabular-nums">
+        <span className="font-mono tabular-nums text-base">
           {money(breakdown.total)}
         </span>
       </div>
@@ -122,7 +122,7 @@ export function InvoiceTotalsBox({
       {/* Retention and Payable Now */}
       {hasRetention && (
         <div className="pt-2 border-t border-border/60 space-y-1.5">
-          <div className="flex items-center justify-between text-purple-600 dark:text-purple-400 font-medium">
+          <div className="flex items-center justify-between text-amber-700 dark:text-amber-400 font-medium">
             <span>
               Retention held {retentionPercent > 0 ? `(${retentionPercent}%)` : ""}
             </span>
@@ -131,9 +131,9 @@ export function InvoiceTotalsBox({
             </span>
           </div>
 
-          <div className="flex items-center justify-between text-sm font-bold text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center justify-between text-sm font-bold text-emerald-700 dark:text-emerald-400">
             <span>Payable now</span>
-            <span className="font-mono tabular-nums">
+            <span className="font-mono tabular-nums text-base">
               {money(breakdown.balance)}
             </span>
           </div>

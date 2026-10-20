@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,11 +10,17 @@ import type { Client, Project } from "../../api/resource-schemas";
 const mockClients: Client[] = [
   {
     id: 10,
-    org_id: 1,
     name: "Acme Corp",
+    contact_name: "Alice",
     email: "billing@acme.com",
+    phone: "123456789",
     address: "123 Main St",
+    industry: "Tech",
+    website: "https://acme.com",
+    notes: "",
+    status: "active",
     created_at: "2026-01-01",
+    updated_at: "2026-01-01",
     meta_json: { display_name: "Acme Global", contact_name: "Alice" },
   },
 ];
@@ -25,9 +31,10 @@ const mockProjects: Project[] = [
     org_id: 1,
     client_id: 10,
     name: "Tower A Phase 1",
+    tagline: "",
+    contract_value: 50000,
     status: "active",
-    budget: 50000,
-    created_at: "2026-01-01",
+    start_date: "2026-01-01",
     meta_json: {},
   },
 ];

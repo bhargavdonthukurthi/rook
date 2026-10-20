@@ -1,7 +1,5 @@
 import { useState } from "react";
 import {
-  FormField,
-  Select,
   ConfirmDialog,
   InlineAlert,
 } from "../../design-system";
@@ -12,6 +10,7 @@ import { documentsApi } from "../../api/documents";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useInvalidateDocuments, useTransitions } from "./hooks";
 import type { DocumentRow } from "./model";
+
 export function DocumentStatusControl({
   row,
   disabled,
@@ -27,33 +26,43 @@ export function DocumentStatusControl({
   const action = useResourceAction();
   const invalidate = useInvalidateDocuments();
   const [target, setTarget] = useState("");
+
   if (!canManage(role)) return null;
+
   return (
-    <>
-      <FormField
-        label="Document status"
-        hint={disabled ? "Save your edits before changing status." : undefined}
+    <div className="flex items-center gap-2 flex-wrap">
+      <label htmlFor="doc-status-select" className="text-xs font-semibold text-muted-foreground">
+        Lifecycle Status:
+      </label>
+      <select
+        id="doc-status-select"
+        value={row.status}
+        disabled={disabled || action.pending || !transitions.data}
+        onChange={(e) => {
+          if (e.target.value !== row.status) setTarget(e.target.value);
+        }}
+        className="text-xs font-semibold h-7 px-2.5 rounded-lg border border-border bg-surface text-foreground focus:ring-1 focus:ring-brand cursor-pointer"
       >
-        <Select
-          value={row.status}
-          disabled={disabled || action.pending || !transitions.data}
-          onChange={(e) => {
-            if (e.target.value !== row.status) setTarget(e.target.value);
-          }}
-        >
-          {[
-            row.status,
-            ...(transitions.data?.allowed.filter((v) => v !== row.status) ??
-              []),
-          ].map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </Select>
-      </FormField>
+        {[
+          row.status,
+          ...(transitions.data?.allowed.filter((v) => v !== row.status) ?? []),
+        ].map((s) => (
+          <option key={s} value={s}>
+            {s.replace(/_/g, " ").toUpperCase()}
+          </option>
+        ))}
+      </select>
+      {disabled && (
+        <span className="text-[11px] text-muted-foreground">
+          (Save changes to transition status)
+        </span>
+      )}
+
       {transitions.isError && (
         <InlineAlert tone="error">Allowed statuses could not load.</InlineAlert>
       )}
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+
       <ConfirmDialog
         open={!!target}
         title={target === "void" ? "Void invoice" : "Change document status"}
@@ -85,6 +94,6 @@ export function DocumentStatusControl({
           setTarget("");
         }}
       />
-    </>
+    </div>
   );
 }
