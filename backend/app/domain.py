@@ -3338,10 +3338,23 @@ async def save_timesheet(
 
 
 async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
     count = 0
     uow = UnitOfWork(db, org_id)
+
+    # Bulk fetch to avoid N+1 database queries
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(
+        f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})",
+        [org_id, *timesheet_ids]
+    )
+    timesheets_by_id = {r["id"]: r for r in rows}
+
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id.get(tid)
+        if not row:
+            raise HTTPException(status_code=404, detail="Resource not found")
         if row["status"] in ("DRAFT", "REJECTED"):
             uow.add(
                 '''UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')),
@@ -3356,10 +3369,23 @@ async def submit_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
     count = 0
     uow = UnitOfWork(db, org_id)
+
+    # Bulk fetch to avoid N+1 database queries
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(
+        f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})",
+        [org_id, *timesheet_ids]
+    )
+    timesheets_by_id = {r["id"]: r for r in rows}
+
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id.get(tid)
+        if not row:
+            raise HTTPException(status_code=404, detail="Resource not found")
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')),
@@ -3376,10 +3402,23 @@ async def approve_timesheets(db: TursoPipelineClient, org_id: int, user_id: int,
 async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int], reason: str) -> int:
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Rejection reason is required")
+    if not timesheet_ids:
+        return 0
     count = 0
     uow = UnitOfWork(db, org_id)
+
+    # Bulk fetch to avoid N+1 database queries
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(
+        f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})",
+        [org_id, *timesheet_ids]
+    )
+    timesheets_by_id = {r["id"]: r for r in rows}
+
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id.get(tid)
+        if not row:
+            raise HTTPException(status_code=404, detail="Resource not found")
         if row["status"] == "SUBMITTED":
             uow.add(
                 '''UPDATE timesheets SET status = 'REJECTED', rejection_reason = ?,
@@ -3394,10 +3433,23 @@ async def reject_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, 
 
 
 async def lock_timesheets(db: TursoPipelineClient, org_id: int, user_id: int, timesheet_ids: list[int]) -> int:
+    if not timesheet_ids:
+        return 0
     count = 0
     uow = UnitOfWork(db, org_id)
+
+    # Bulk fetch to avoid N+1 database queries
+    placeholders = ",".join("?" for _ in timesheet_ids)
+    rows = await db.query(
+        f"SELECT * FROM timesheets WHERE org_id = ? AND id IN ({placeholders})",
+        [org_id, *timesheet_ids]
+    )
+    timesheets_by_id = {r["id"]: r for r in rows}
+
     for tid in timesheet_ids:
-        row = await verify_child(db, org_id, "timesheets", tid)
+        row = timesheets_by_id.get(tid)
+        if not row:
+            raise HTTPException(status_code=404, detail="Resource not found")
         if row["status"] == "APPROVED":
             uow.add(
                 '''UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?''',
@@ -5211,8 +5263,8 @@ async def calculate_payroll_run(
         [org_id, period_end, period_start],
     )
     leaves_by_emp = {}
-    for l in all_unpaid_leaves:
-        leaves_by_emp.setdefault(l["employee_id"], []).append(l)
+    for leave in all_unpaid_leaves:
+        leaves_by_emp.setdefault(leave["employee_id"], []).append(leave)
 
     # 5. Advances
     all_advances = await db.query(
@@ -5229,8 +5281,8 @@ async def calculate_payroll_run(
         [org_id],
     )
     loans_by_emp = {}
-    for l in all_loans:
-        loans_by_emp.setdefault(l["employee_id"], []).append(l)
+    for loan in all_loans:
+        loans_by_emp.setdefault(loan["employee_id"], []).append(loan)
 
     # 7. Reimbursements
     all_reimbursements = await db.query(
@@ -5254,7 +5306,7 @@ async def calculate_payroll_run(
             base_rate_minor = int(comp["rate_minor"])
             overtime_rate_minor = int(comp["overtime_rate_minor"])
             std_hours_day = float(comp["standard_hours_per_day"] or 8.0)
-            std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
+            # std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
             if comp["meta_json"]:
                 try:
                     comp_meta = json.loads(comp["meta_json"])
@@ -5266,7 +5318,7 @@ async def calculate_payroll_run(
             base_rate_minor = int(round(float(emp["salary"] or 0) * 100))
             overtime_rate_minor = 0
             std_hours_day = 8.0
-            std_hours_week = 40.0
+            # std_hours_week = 40.0
 
         # Fetch all timesheets in the period for this employee
         all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
