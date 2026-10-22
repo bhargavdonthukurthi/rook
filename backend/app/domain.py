@@ -1479,13 +1479,50 @@ async def resolve_worker_rate(
     location: str = "",
     role: str = "",
     pay_basis: str = "",
+    _prefetch_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not work_date:
         work_date = datetime.now(UTC).strftime("%Y-%m-%d")
 
+    _prefetch_cache = _prefetch_cache or {}
+
+    # Extract cache
+    pay_rate_rules = _prefetch_cache.get("pay_rate_rules", [])
+    comps_cache = _prefetch_cache.get("compensations", {})
+    emps_cache = _prefetch_cache.get("employees", {})
+    org_curr = _prefetch_cache.get("org_currency")
+    org_meta = _prefetch_cache.get("org_meta")
+
+    def _match_rule(r: dict[str, Any], **kwargs: Any) -> bool:
+        if r["org_id"] != org_id:
+            return False
+        if r["effective_from"] > work_date:
+            return False
+        if r.get("effective_to") and r["effective_to"] < work_date:
+            return False
+        for k, v in kwargs.items():
+            if r.get(k) != v:
+                return False
+        return True
+
+    def _find_rule(**kwargs: Any) -> dict[str, Any] | None:
+        matches = [r for r in pay_rate_rules if _match_rule(r, **kwargs)]
+        if not matches:
+            return None
+        return sorted(matches, key=lambda x: x["effective_from"], reverse=True)[0]
+
+    # Helper to find historical compensations if loaded in cache
+    def _find_comp(emp_id: int) -> dict[str, Any] | None:
+        comps = comps_cache.get(emp_id, [])
+        for c in comps:
+            # effective_from <= work_date AND (effective_to IS NULL OR effective_to >= work_date)
+            if c["effective_from"] <= work_date and (not c.get("effective_to") or c["effective_to"] >= work_date):
+                return c
+        return None
+
     # 1. Worker + Project rate
     if project_id is not None:
-        rule = await db.one(
+        rule = _find_rule(employee_id=employee_id, project_id=project_id) if "pay_rate_rules" in _prefetch_cache else await db.one(
             '''SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND project_id = ?
             AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
             ORDER BY effective_from DESC LIMIT 1''',
@@ -1504,7 +1541,7 @@ async def resolve_worker_rate(
 
     # 2. Worker + Site rate
     if location:
-        rule = await db.one(
+        rule = _find_rule(employee_id=employee_id, location=location) if "pay_rate_rules" in _prefetch_cache else await db.one(
             '''SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND location = ?
             AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
             ORDER BY effective_from DESC LIMIT 1''',
@@ -1522,7 +1559,7 @@ async def resolve_worker_rate(
             }
 
     # 3. Worker Pay Agreement
-    comp = await get_active_compensation(db, org_id, employee_id, target_date=work_date)
+    comp = _find_comp(employee_id) if "compensations" in _prefetch_cache else await get_active_compensation(db, org_id, employee_id, target_date=work_date)
     if comp:
         return {
             "rate_minor": int(comp.get("rate_minor") or 0),
@@ -1540,7 +1577,7 @@ async def resolve_worker_rate(
 
     # 4. Trade / Role rate
     if role:
-        rule = await db.one(
+        rule = _find_rule(employee_id=None, role=role) if "pay_rate_rules" in _prefetch_cache else await db.one(
             '''SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id IS NULL AND role = ?
             AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
             ORDER BY effective_from DESC LIMIT 1''',
@@ -1558,16 +1595,18 @@ async def resolve_worker_rate(
             }
 
     # 5. Organization default fallback
-    emp = await verify_child(db, org_id, "employees", employee_id)
-    org_curr = await _org_currency(db, org_id)
-    sal = float(emp.get("salary") or 0)
+    emp = emps_cache.get(employee_id) if "employees" in _prefetch_cache else await verify_child(db, org_id, "employees", employee_id)
+    if not org_curr:
+        org_curr = await _org_currency(db, org_id)
+    sal = float(emp.get("salary") or 0) if emp else 0.0
     exp = currency_exponent(org_curr)
     base_m = to_minor(sal, exp)
-    org_row = await db.one("SELECT meta_json FROM orgs WHERE id = ?", [org_id])
-    try:
-        org_meta = json.loads((org_row or {}).get("meta_json") or "{}")
-    except Exception:
-        org_meta = {}
+    if org_meta is None:
+        org_row = await db.one("SELECT meta_json FROM orgs WHERE id = ?", [org_id])
+        try:
+            org_meta = json.loads((org_row or {}).get("meta_json") or "{}")
+        except Exception:
+            org_meta = {}
     std_h_day = float(org_meta.get("standard_hours_per_day") or 8.0)
     std_h_week = float(org_meta.get("standard_hours_per_week") or 40.0)
     return {
@@ -5241,6 +5280,45 @@ async def calculate_payroll_run(
     for r in all_reimbursements:
         reimbursements_by_emp.setdefault(r["employee_id"], []).append(r)
 
+    # 8. Prefetch cache for resolve_worker_rate
+    org_curr = await _org_currency(db, org_id)
+    org_row = await db.one("SELECT meta_json FROM orgs WHERE id = ?", [org_id])
+    try:
+        org_meta = json.loads((org_row or {}).get("meta_json") or "{}")
+    except Exception:
+        org_meta = {}
+
+    emp_ids = [e["id"] for e in employees]
+    emp_placeholders = ",".join("?" for _ in emp_ids) if emp_ids else "NULL"
+    pay_rate_rules = await db.query(
+        f"SELECT * FROM pay_rate_rules WHERE org_id = ? AND (employee_id IN ({emp_placeholders}) OR employee_id IS NULL)",
+        [org_id] + emp_ids
+    )
+
+    emps_cache = {e["id"]: e for e in employees}
+
+    # We already have active compensations in comp_by_emp which we can shape or use directly.
+    # However, `get_active_compensation` uses `_shape_compensation`, so we will pre-shape them for the cache.
+    # To do this safely and asynchronously for all comps:
+    comp_lists_by_emp = {}
+    for c in comps:
+        comp_lists_by_emp.setdefault(c["employee_id"], []).append(c)
+
+    comps_cache = {}
+    for emp_id, raw_comps in comp_lists_by_emp.items():
+        shaped_comps = []
+        for raw_comp in raw_comps:
+            shaped_comps.append(await _shape_compensation(db, org_id, raw_comp, components_by_comp_id.get(raw_comp["id"], [])))
+        comps_cache[emp_id] = shaped_comps
+
+    prefetch_cache = {
+        "pay_rate_rules": pay_rate_rules,
+        "compensations": comps_cache,
+        "employees": emps_cache,
+        "org_currency": org_curr,
+        "org_meta": org_meta,
+    }
+
     for emp in employees:
         emp_id = emp["id"]
 
@@ -5254,7 +5332,7 @@ async def calculate_payroll_run(
             base_rate_minor = int(comp["rate_minor"])
             overtime_rate_minor = int(comp["overtime_rate_minor"])
             std_hours_day = float(comp["standard_hours_per_day"] or 8.0)
-            std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
+            # std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
             if comp["meta_json"]:
                 try:
                     comp_meta = json.loads(comp["meta_json"])
@@ -5266,7 +5344,7 @@ async def calculate_payroll_run(
             base_rate_minor = int(round(float(emp["salary"] or 0) * 100))
             overtime_rate_minor = 0
             std_hours_day = 8.0
-            std_hours_week = 40.0
+
 
         # Fetch all timesheets in the period for this employee
         all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
@@ -5340,6 +5418,7 @@ async def calculate_payroll_run(
                 # Resolve worker rate for this specific entry (tier 1: worker+project, tier 2: worker+site, etc.)
                 rate_res = await resolve_worker_rate(
                     db, org_id, emp_id, project_id=t.get("project_id"), work_date=t["work_date"], pay_basis="hourly",
+                    _prefetch_cache=prefetch_cache
                 )
                 entry_rate_minor = rate_res["rate_minor"]
                 entry_rate_source = rate_res["source"]
@@ -5414,7 +5493,7 @@ async def calculate_payroll_run(
                     elif day_hours >= daily_half_th:
                         total_days_earned += 0.5
 
-            rate_res = await resolve_worker_rate(db, org_id, emp_id, pay_basis="daily")
+            rate_res = await resolve_worker_rate(db, org_id, emp_id, pay_basis="daily", _prefetch_cache=prefetch_cache)
             daily_rate = rate_res["rate_minor"]
             basic_pay = int(round(total_days_earned * daily_rate))
             line_items.append({

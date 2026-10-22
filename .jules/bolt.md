@@ -20,3 +20,7 @@
 ## 2024-10-08 - N+1 Sequential Async Execution in Summary Functions
 **Learning:** Found N+1 sequential async execution happening inside `portfolio_profitability_summary` where `await project_profitability(db, org_id, int(p["id"]))` was called iteratively in a `for` loop, causing a sequential network roundtrip per project.
 **Action:** Always fetch derived/calculated data across an array concurrently using `asyncio.gather(*(func(args) for x in list))` to execute async I/O concurrently and map results using `zip()`.
+
+## 2024-10-23 - Batch Data Pre-Fetching to Prevent N+1 Database Lookups
+**Learning:** Calling functions (e.g., `resolve_worker_rate`) inside a loop that independently execute multiple database queries (e.g. falling back to queries if not cached correctly) produces critical N+1 overhead, particularly in processing large batch jobs like `calculate_payroll_run`.
+**Action:** Consolidate data retrieval by bulk fetching relevant collections (e.g., `pay_rate_rules`, active `compensations`, organizational variables) before the loop into a dictionary-based `_prefetch_cache` and passing the cache as an optional argument to the inner function.
