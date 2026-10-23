@@ -5,7 +5,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{db::projects::list_by_org, error::AppError, state::AppState};
+use crate::{auth::CurrentUser, db::projects::list_by_org, error::AppError, state::AppState};
 
 #[derive(Deserialize)]
 pub struct ProjectQuery {
@@ -14,6 +14,7 @@ pub struct ProjectQuery {
 
 pub async fn list_projects(
     State(state): State<AppState>,
+    _user: CurrentUser,
     Path(org_id): Path<i64>,
     Query(query): Query<ProjectQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {

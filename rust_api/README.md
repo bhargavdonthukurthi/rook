@@ -52,3 +52,5 @@ Currently, the following read-only endpoints are served by this Rust API:
 * `GET /api/v1/organizations/{org_id}/projects`
 * `GET /api/v1/organizations/{org_id}/projects/{project_id}/expenses`
 * `GET /api/v1/organizations/{org_id}/projects/{project_id}/milestones`
+
+* `POST /api/v1/organizations/{org_id}/clients` (Write endpoint with Domain Event emission)

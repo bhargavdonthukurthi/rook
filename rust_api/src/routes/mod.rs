@@ -1,4 +1,6 @@
 pub mod clients;
+pub mod documents;
+pub mod employees;
 pub mod expenses;
 pub mod health;
 pub mod milestones;
@@ -6,7 +8,10 @@ pub mod organizations;
 pub mod projects;
 
 use crate::state::AppState;
-use axum::{Router, routing::get};
+use axum::{
+    Router,
+    routing::get,
+};
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
@@ -17,7 +22,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/clients",
-            get(clients::list_clients),
+            get(clients::list_clients).post(clients::create_client),
         )
         .route(
             "/api/v1/organizations/{org_id}/projects",
@@ -30,6 +35,14 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/milestones",
             get(milestones::list_milestones),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents",
+            get(documents::list_documents),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees",
+            get(employees::list_employees),
         )
         .with_state(state)
 }

@@ -7,6 +7,7 @@ pub struct Config {
     pub database_token: String,
     pub port: u16,
     pub rust_log: String,
+    pub jwt_secret: String, // Needed for porting JWT verification
 }
 
 impl Config {
@@ -25,11 +26,15 @@ impl Config {
         let rust_log = env::var("RUST_LOG")
             .unwrap_or_else(|_| "info,rust_api=debug,tower_http=debug".to_string());
 
+        let jwt_secret =
+            env::var("JWT_SECRET").unwrap_or_else(|_| "development_secret".to_string());
+
         Self {
             database_url,
             database_token,
             port,
             rust_log,
+            jwt_secret,
         }
     }
 }

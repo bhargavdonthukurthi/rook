@@ -4,10 +4,11 @@ use axum::{
 };
 use serde_json::Value;
 
-use crate::{db::milestones::list_by_project, error::AppError, state::AppState};
+use crate::{auth::CurrentUser, db::milestones::list_by_project, error::AppError, state::AppState};
 
 pub async fn list_milestones(
     State(state): State<AppState>,
+    _user: CurrentUser,
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let milestones = list_by_project(&state.db, project_id).await?;

@@ -1,3 +1,4 @@
+mod auth;
 mod config;
 mod db;
 mod error;
@@ -32,12 +33,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Starting Rust API service on port {}", config.port);
 
     // 3. Connect to Turso DB
-    let db = libsql::Builder::new_remote(config.database_url, config.database_token)
-        .build()
-        .await?
-        .connect()?;
+    let db =
+        libsql::Builder::new_remote(config.database_url.clone(), config.database_token.clone())
+            .build()
+            .await?
+            .connect()?;
 
-    let state = state::AppState { db: Arc::new(db) };
+    let port = config.port;
+
+    let state = state::AppState {
+        db: Arc::new(db),
+        config: Arc::new(config),
+    };
 
     // 4. Build router
     let x_request_id = HeaderName::from_static("x-request-id");
@@ -57,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(CorsLayer::permissive()); // Adjust CORS for production
 
     // 5. Serve with graceful shutdown
-    let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
 
     // Using tokio::net::TcpListener for axum 0.7+
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
