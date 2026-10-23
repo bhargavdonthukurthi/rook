@@ -1142,3 +1142,113 @@ async def test_payroll_admin_override_unapproved_timesheets(world):
     for t in ts1_data:
         assert t["status"] == "SUBMITTED"
 
+
+@pytest.mark.asyncio
+async def test_monthly_salary_prorated_by_hours(world):
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+
+    # Base salary $1,000 / month (100,000 minor)
+    emp_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees",
+        owner_id,
+        json=EmployeePayload(
+            name="Vikram Sethi",
+            email="vikram@example.com",
+            joining_date="2026-01-01",
+            salary=1000.0,
+        ).model_dump(),
+    )
+    assert emp_res.status_code == 200
+    emp_id = emp_res.json()["id"]
+
+    # Compensation with pay_type="monthly_timesheet_hours"
+    await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations",
+        owner_id,
+        json=CompensationPayload(
+            pay_type="monthly_timesheet_hours",
+            rate_minor=100000,
+            currency="USD",
+            effective_from="2026-01-01",
+        ).model_dump(),
+    )
+
+    # Log 10 days of 8 hours regular timesheets (80 hours total) in Oct 2026
+    ts_ids = []
+    for day in range(1, 11):
+        ts_res = await world.request(
+            "POST",
+            f"/api/v1/organizations/{org_id}/timesheets",
+            owner_id,
+            json=TimesheetPayload(
+                employee_id=emp_id,
+                work_date=f"2026-10-{day:02d}",
+                total_hours=8.0,
+                regular_hours=8.0,
+                overtime_hours=0.0,
+            ).model_dump(),
+        )
+        assert ts_res.status_code == 200
+        ts_ids.append(ts_res.json()["id"])
+
+    # Submit and approve timesheets
+    await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/timesheets/status",
+        owner_id,
+        json=TimesheetStatusPayload(timesheet_ids=ts_ids, status="SUBMITTED").model_dump(),
+    )
+    await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/timesheets/status",
+        owner_id,
+        json=TimesheetStatusPayload(timesheet_ids=ts_ids, status="APPROVED").model_dump(),
+    )
+
+    # Run Payroll for Oct 1 to Oct 31, 2026 (22 Mon-Fri workdays -> 176 standard hours)
+    run_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/payroll-runs",
+        owner_id,
+        json=PayrollRunPayload(
+            title="October 2026 Prorated Run",
+            period_start="2026-10-01",
+            period_end="2026-10-31",
+            pay_date="2026-11-05",
+            currency="USD",
+        ).model_dump(),
+    )
+    assert run_res.status_code == 200
+    run_id = run_res.json()["id"]
+
+    calc_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/payroll-runs/{run_id}/calculate",
+        owner_id,
+    )
+    assert calc_res.status_code == 200
+
+    ps_res = await world.request(
+        "GET",
+        f"/api/v1/organizations/{org_id}/payslips?run_id={run_id}&employee_id={emp_id}",
+        owner_id,
+    )
+    assert ps_res.status_code == 200
+    ps = ps_res.json()[0]
+
+    # Expected: 80 hours * (100,000 / 176) = 80 * 568.1818 = 45455 minor ($454.55)
+    hourly_rate = 100000 / 176.0
+    expected_basic = int(round(80.0 * hourly_rate))
+    assert ps["basic_salary_minor"] == expected_basic
+    assert ps["gross_pay_minor"] == expected_basic
+    assert ps["net_pay_minor"] == expected_basic
+
+    item = next(i for i in ps["line_items"] if "Monthly Salary by Hours" in i["name"])
+    assert item["quantity"] == 80.0
+    assert item["unit"] == "HOURS"
+    assert item["amount_minor"] == expected_basic
+
+

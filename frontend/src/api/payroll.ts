@@ -10,7 +10,16 @@ import type {
 import { payrollRunSchema, payslipSchema } from "../features/payroll/model";
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/payroll-runs${id === undefined ? "" : `/${id}`}`;
+export const payrollCapabilitiesSchema = z.object({
+  employee_scope: z.literal(true),
+});
 export const payrollApi = {
+  capabilities: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
+    a.request(`${path(c)}/capabilities`, {
+      context: c,
+      signal,
+      schema: payrollCapabilitiesSchema,
+    }),
   list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
     a.request(path(c), {
       context: c,

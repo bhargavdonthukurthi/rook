@@ -17,6 +17,7 @@ import {
   SearchBar,
   Select,
 } from "../../design-system";
+import { Plus, Download, Trash2, UploadCloud, FileText } from "lucide-react";
 import { FormPage } from "../../layouts";
 import { dateOnlySchema } from "../../domain/dates";
 import { useAuth } from "../../auth/provider";
@@ -302,7 +303,10 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
             <Button
               disabled={attachments.isPending || attachments.isError}
               onClick={() => setAdding(true)}
+              size="sm"
+              className="gap-1.5"
             >
+              <Plus className="h-4 w-4" />
               Add document
             </Button>
           )
@@ -393,28 +397,34 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                   (a) => a.id === doc.attachment_id,
                 );
                 return (
-                  <>
+                  <div className="flex items-center justify-end gap-1">
                     {attachment ? (
                       <Button
                         disabled={pending}
                         variant="secondary"
+                        size="sm"
+                        className="h-7 px-2 text-xs gap-1"
                         onClick={() => void read(attachment)}
                       >
-                        Download {doc.title}
+                        <Download className="h-3 w-3" />
+                        Download
                       </Button>
                     ) : doc.attachment_id ? (
-                      <span>File unavailable</span>
+                      <span className="text-xs text-text-muted italic">Unavailable</span>
                     ) : null}
                     {canManage(role) && (
                       <Button
                         disabled={pending || action.pending}
                         variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs gap-1 text-destructive hover:text-destructive"
                         onClick={() => setRemoving({ document: doc })}
                       >
-                        Delete {doc.title}
+                        <Trash2 className="h-3 w-3" />
+                        Delete
                       </Button>
                     )}
-                  </>
+                  </div>
                 );
               },
             },
@@ -423,24 +433,38 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
       </DetailPanel>
       <DetailPanel title="Employee files">
         {role !== "viewer" && (
-          <label>
-            Upload employee file
-            <input
-              className="input"
-              type="file"
-              disabled={pending}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (file) void upload(file);
-              }}
-            />
-          </label>
+          <div className="mb-4 p-4 rounded-xl border border-dashed border-border bg-surface-subtle/40 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-surface border border-border flex items-center justify-center shrink-0 text-text-muted">
+                <UploadCloud className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-text-primary">
+                  Upload employee verification file
+                </p>
+                <p className="text-[11px] text-text-muted">
+                  Maximum 5 MB. PDF, PNG, JPG accepted. Automatically registers as a compliance attachment.
+                </p>
+              </div>
+            </div>
+            <label className="cursor-pointer">
+              <input
+                className="sr-only"
+                type="file"
+                disabled={pending}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void upload(file);
+                }}
+              />
+              <span className="button button-secondary control-sm gap-1.5 cursor-pointer">
+                <Plus className="h-3.5 w-3.5" />
+                Select file
+              </span>
+            </label>
+          </div>
         )}
-        <p>
-          Maximum 5 MB per file. Uploads are also registered as compliance
-          attachments by the existing API.
-        </p>
         <DataTable
           mode="client"
           label="Employee files"
@@ -452,35 +476,69 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
           }
           onRetry={() => void attachments.refetch()}
           columns={[
-            { accessorKey: "filename", header: "File" },
-            { accessorKey: "mime_type", header: "Type" },
+            {
+              accessorKey: "filename",
+              header: "File",
+              cell: ({ row }) => (
+                <div className="flex items-center gap-2">
+                  <FileText className="h-3.5 w-3.5 text-text-muted shrink-0" />
+                  <span className="font-medium text-text-primary text-xs truncate max-w-xs">
+                    {row.original.filename}
+                  </span>
+                </div>
+              ),
+            },
+            {
+              accessorKey: "mime_type",
+              header: "Type",
+              cell: ({ row }) => (
+                <span className="font-mono text-[11px] text-text-muted">
+                  {row.original.mime_type}
+                </span>
+              ),
+            },
             {
               accessorKey: "size_bytes",
-              header: "Bytes",
+              header: "Size",
               meta: { align: "right" },
+              cell: ({ row }) => {
+                const b = row.original.size_bytes;
+                const kb = (b / 1024).toFixed(1);
+                return (
+                  <span className="text-xs tabular-nums text-text-secondary">
+                    {kb} KB
+                  </span>
+                );
+              },
             },
             {
               id: "actions",
               header: "Actions",
               cell: ({ row }) => (
-                <>
+                <div className="flex items-center justify-end gap-1">
                   <Button
                     disabled={pending}
                     variant="secondary"
+                    size="sm"
+                    className="h-7 px-2 text-xs gap-1"
                     onClick={() => void read(row.original)}
                   >
-                    Download {row.original.filename}
+                    <Download className="h-3 w-3" />
+                    Download
                   </Button>
                   {canManage(role) && (
                     <Button
                       disabled={pending || action.pending}
                       variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs gap-1 text-destructive hover:text-destructive"
                       onClick={() => setRemoving({ attachment: row.original })}
                     >
-                      Delete file {row.original.filename}
+                      <Trash2 className="h-3 w-3" />
+                      Delete
                     </Button>
                   )}
-                </>
+                </div>
               ),
             },
           ]}

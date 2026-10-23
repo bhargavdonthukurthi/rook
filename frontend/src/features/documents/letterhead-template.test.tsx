@@ -69,4 +69,14 @@ describe("LetterheadTemplateCard", () => {
       screen.getByText(/renders your name, logo, and contact details directly/i),
     ).toBeInTheDocument();
   });
+
+  it("toggles hide table headers in PDF option", () => {
+    render(<TestWrapper letterheadUrl="" initialLayout="letterhead" />);
+
+    const checkbox = screen.getByLabelText(/hide table headers in pdf/i);
+    expect(checkbox).not.toBeChecked();
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+  });
 });

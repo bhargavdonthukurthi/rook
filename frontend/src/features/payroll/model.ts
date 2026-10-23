@@ -31,6 +31,12 @@ export const payrollRunSchema = z.object({
   payment_reference: rowText,
   paid_date: z.string().nullish(),
   notes: rowText,
+  employee_ids: z
+    .array(idSchema)
+    .nonempty()
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
   meta_json: metadataSchema,
   exceptions: z.array(exceptionSchema).default([]),
   overrides: z
@@ -99,6 +105,7 @@ export const runFormSchema = z
     pay_date: dateOnlySchema,
     currency: z.string().min(1),
     notes: z.string(),
+    employee_ids: z.array(idSchema).nonempty().nullable(),
   })
   .refine((v) => v.period_start <= v.period_end, {
     path: ["period_end"],
@@ -108,20 +115,26 @@ export type RunForm = z.input<typeof runFormSchema>;
 export function runDefaults(
   currency: string,
   today: string = localCalendarDate(new Date()),
+  initial?: { periodStart: string; periodEnd: string; employeeIds: number[] },
 ): RunForm {
-  const [year, month] = today.split("-").map(Number) as [
+  const referenceDate = initial?.periodStart ?? today;
+  const [year, month] = referenceDate.split("-").map(Number) as [
     number,
     number,
     number,
   ];
   const next = new Date(Date.UTC(year, month, 5));
   return {
-    title: `${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${today}T12:00:00Z`))} Payroll`,
-    period_start: `${today.slice(0, 7)}-01`,
-    period_end: `${today.slice(0, 7)}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`,
+    title: `${new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${referenceDate}T12:00:00Z`))} Payroll`,
+    period_start: initial?.periodStart ?? `${today.slice(0, 7)}-01`,
+    period_end:
+      initial?.periodEnd ??
+      `${today.slice(0, 7)}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`,
     pay_date: next.toISOString().slice(0, 10),
     currency,
     notes: "",
+    employee_ids:
+      (initial?.employeeIds as [number, ...number[]] | undefined) ?? null,
   };
 }
 export function payrollActions(status: string, role: Role): string[] {

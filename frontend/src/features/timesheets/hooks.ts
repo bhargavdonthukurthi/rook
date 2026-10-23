@@ -40,7 +40,18 @@ export function useTimesheets(filters: TimesheetFilters, enabled = true) {
     retry: false,
   });
 }
-export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">) {
+/** Period review reads cannot acknowledge a week editor's recovery receipts. */
+export function useMonthlyTimesheets(filters: TimesheetFilters, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "timesheets", "monthly", JSON.stringify(filters)),
+    queryFn: ({ signal }) => timesheetsApi.list(store.api, context, filters, signal),
+    enabled,
+    retry: false,
+  });
+}
+export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">, enabled = true) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
@@ -52,6 +63,7 @@ export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">) {
     ),
     queryFn: ({ signal }) =>
       timesheetsApi.summary(store.api, context, filters, signal),
+    enabled,
     retry: false,
   });
 }

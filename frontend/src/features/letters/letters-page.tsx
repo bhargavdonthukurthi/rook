@@ -469,10 +469,28 @@ function Generator({
             <RHFSelect
               control={form.control}
               name="pdf_layout"
-              label="PDF layout"
+              label="PDF layout & template"
               options={[
-                { value: "letterhead", label: "Official letterhead" },
-                { value: "modern", label: "Modern clean" },
+                {
+                  value: "letterhead",
+                  label: "Official letterhead (full background)",
+                },
+                {
+                  value: "modern",
+                  label: "Modern clean (executive vector)",
+                },
+                {
+                  value: "formal_seal",
+                  label: "Formal legal & official seal",
+                },
+                {
+                  value: "compact",
+                  label: "Executive memorandum (dense notice)",
+                },
+                {
+                  value: "compliance_tabular",
+                  label: "Compliance schedule (tabular verification)",
+                },
               ]}
             />
           </FormSection>

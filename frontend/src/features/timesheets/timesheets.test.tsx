@@ -1,5 +1,5 @@
 import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
-import { screen, within, waitFor, act } from "@testing-library/react";
+import { screen, within, waitFor, act, fireEvent } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
@@ -49,6 +49,7 @@ function setup() {
   reads = 0;
   postDays = [];
   server.use(
+    http.get(`${base}/organizations/:org/members`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
     ),
@@ -105,8 +106,10 @@ async function openWeek(
 ) {
   const app = await coreSetup("/org/21/timesheets", role, modules);
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await app.user.clear(screen.getByLabelText("Week containing"));
-  await app.user.type(screen.getByLabelText("Week containing"), "2026-10-12");
+  await app.user.click(screen.getByRole("button", { name: "Weekly entry" }));
+  fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
+
+  expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   return app;
 }
 test("source any-module route mounts timesheets with projects alone but never reads disabled roster or finance", async () => {
@@ -126,8 +129,28 @@ test("source any-module route mounts timesheets with projects alone but never re
   ).toBeVisible();
   expect(roster).toBe(0);
   expect(
-    screen.queryByRole("button", { name: "Log week timesheet" }),
+    screen.queryByRole("button", { name: /log week timesheet/i }),
   ).not.toBeInTheDocument();
+});
+test("projects-only manager keeps weekly entry and can inspect historical monthly records", async () => {
+  setup();
+  const { user } = await coreSetup("/org/21/timesheets", "owner", ["projects"]);
+  expect(await screen.findByRole("button", { name: "Weekly entry" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(screen.getByRole("button", { name: "Monthly review" }));
+  expect(await screen.findByText(/Employees module is needed to review the full roster/)).toBeVisible();
+  expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Ada Worker")).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeDisabled();
+});
+test("weekly Active Workers counts one employee across multiple projects once", async () => {
+  setup();
+  rows.push({ ...entry, id: 2, project_id: 6, project_name: "Office" });
+  server.use(http.get(`${base}/organizations/:org/timesheets/summary`, () => HttpResponse.json({
+    entries_count: 2, total_hours: 16, regular_hours: 16, overtime_hours: 0,
+    billable_hours: 16, billable_amount_minor: 24690, status_breakdown: { DRAFT: 2 },
+  })));
+  await openWeek();
+  expect(await screen.findByText("Active Workers")).toBeVisible();
+  expect(screen.getByText("Active Workers").closest("div")?.parentElement).toHaveTextContent("1");
 });
 test("no feature reads with all source modules disabled", async () => {
   setup();
@@ -135,22 +158,29 @@ test("no feature reads with all source modules disabled", async () => {
   await screen.findByText("This page is unavailable in your workspace.");
   expect(reads).toBe(0);
 });
+test("employee and project deep links open the existing weekly workflow", async () => {
+  setup();
+  await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects"]);
+  expect(await screen.findByRole("button", { name: "Weekly entry" })).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(screen.getByLabelText("Worker")).toHaveValue("7"));
+  await waitFor(() => expect(screen.getByLabelText("Project")).toHaveValue("5"));
+});
 test("weekly editor quick fill honors compensation, clear deletes existing, multi-project save sends ordered explicit zero splits", async () => {
   setup();
   const { user } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Log week timesheet" }),
+    await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   const dialog = screen.getByRole("dialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "Quick fill 8h Mon–Sat" }),
+    within(dialog).getByRole("button", { name: "8h Mon–Sat" }),
   );
   expect(within(dialog).getByLabelText("Row 1 Sat hours")).toHaveValue("8");
   expect(within(dialog).getByLabelText("Row 1 Sun hours")).toHaveValue("");
-  await user.click(within(dialog).getByRole("button", { name: "Clear hours" }));
+  await user.click(within(dialog).getByRole("button", { name: "Clear" }));
   await user.type(within(dialog).getByLabelText("Row 1 Sun hours"), "4");
   await user.click(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toMatchObject({
@@ -165,14 +195,14 @@ test("partial save keeps exact receipts, refetches persisted rows and does not d
   failDay = "2026-10-13";
   const { user } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Log week timesheet" }),
+    await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   const dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText("Row 1 Tue hours"), "4");
   await user.type(within(dialog).getByLabelText("Row 1 Wed hours"), "5");
   const prior = reads;
   await user.click(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   expect(await within(dialog).findByText(/Some entries failed/)).toBeVisible();
   expect(
@@ -184,7 +214,7 @@ test("partial save keeps exact receipts, refetches persisted rows and does not d
   failDay = "";
   await user.type(within(dialog).getByLabelText("Row 1 Tue hours"), "4");
   await user.click(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -207,7 +237,8 @@ test("reject requires trimmed reason, approved locking uses status endpoint and 
     ),
   );
   const { user } = await openWeek();
-  await user.click(await screen.findByRole("button", { name: "Reject week" }));
+  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Reject week" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
     within(dialog).getByRole("button", { name: "Confirm reject" }),
@@ -228,10 +259,10 @@ test("reject requires trimmed reason, approved locking uses status endpoint and 
     }),
   );
   rows = [{ ...entry, status: "LOCKED" }];
-  await user.click(screen.getByRole("button", { name: "Refresh timesheets" }));
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
   await screen.findByText("Locked");
   expect(
-    screen.queryByRole("button", { name: "Edit worker week" }),
+    screen.queryByRole("button", { name: "Edit Ada Worker" }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Delete week" }),
@@ -250,11 +281,11 @@ test("late weekly save cannot close a replacement week or populate its form", as
   );
   const { user, router } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Log week timesheet" }),
+    await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Save timesheet",
+      name: "Save Timesheet",
     }),
   );
   await waitFor(() => expect(release).toBeTypeOf("function"));
@@ -282,12 +313,12 @@ test("confirmed saves retain receipts after failed refresh without replaying wri
   );
   const { user } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Log week timesheet" }),
+    await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   const dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText("Row 1 Tue hours"), "4");
   await user.click(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   expect(
     await within(dialog).findByText(
@@ -295,7 +326,7 @@ test("confirmed saves retain receipts after failed refresh without replaying wri
     ),
   ).toBeVisible();
   expect(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   ).toBeDisabled();
   expect(refreshReads).toBeGreaterThanOrEqual(1);
   expect(writes).toHaveLength(2);
@@ -305,7 +336,7 @@ test("confirmed saves retain receipts after failed refresh without replaying wri
   );
   await waitFor(() =>
     expect(
-      within(dialog).getByRole("button", { name: "Save timesheet" }),
+      within(dialog).getByRole("button", { name: "Save Timesheet" }),
     ).toBeEnabled(),
   );
   expect(writes).toHaveLength(2);
@@ -329,7 +360,8 @@ test("weekly delete partial receipts match persisted leftovers and never replay 
     }),
   );
   const { user } = await openWeek();
-  await user.click(await screen.findByRole("button", { name: "Delete week" }));
+  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
     within(dialog).getByRole("button", { name: "Confirm delete" }),
@@ -350,13 +382,13 @@ test.each(["-1", "not-hours"])(
     setup();
     const { user } = await openWeek();
     await user.click(
-      await screen.findByRole("button", { name: "Log week timesheet" }),
+      await screen.findByRole("button", { name: /log week timesheet/i }),
     );
     const dialog = screen.getByRole("dialog");
     await user.clear(within(dialog).getByLabelText("Row 1 Mon hours"));
     await user.type(within(dialog).getByLabelText("Row 1 Mon hours"), value);
     await user.click(
-      within(dialog).getByRole("button", { name: "Save timesheet" }),
+      within(dialog).getByRole("button", { name: "Save Timesheet" }),
     );
     expect(
       await within(dialog).findByText("Use hours from 0 to 24."),
@@ -375,7 +407,7 @@ test("status feedback uses authoritative updated count rather than submitted IDs
   );
   const { user } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Submit drafts" }),
+    await screen.findByRole("button", { name: /Submit Drafts/ }),
   );
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -404,13 +436,15 @@ test("unknown organization currency keeps hours readable and does not invent USD
     },
   );
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await user.clear(screen.getByLabelText("Week containing"));
-  await user.type(screen.getByLabelText("Week containing"), "2026-10-12");
+  await user.click(screen.getByRole("button", { name: "Weekly entry" }));
+  fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
+
+  expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   expect(
     await screen.findByText(/Timesheet currency is unavailable/),
   ).toBeVisible();
   expect(
-    screen.getByRole("table", { name: "Weekly timesheets" }),
+    await screen.findByRole("table", { name: "Weekly timesheets" }),
   ).toContainHTML("Ada Worker");
 });
 
@@ -427,18 +461,18 @@ test.each([
     ];
     const { user } = await openWeek(role);
     await user.click(
-      await screen.findByRole("button", { name: "Edit worker week" }),
+      await screen.findByRole("button", { name: "Edit Ada Worker" }),
     );
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Row 1 Mon hours")).toBeDisabled();
     expect(within(dialog).getByLabelText("Row 2 Mon hours")).toBeEnabled();
     await user.click(
-      within(dialog).getByRole("button", { name: "Clear hours" }),
+      within(dialog).getByRole("button", { name: "Clear" }),
     );
     expect(within(dialog).getByLabelText("Row 1 Mon hours")).toHaveValue("8");
     await user.type(within(dialog).getByLabelText("Row 2 Mon hours"), "4");
     await user.click(
-      within(dialog).getByRole("button", { name: "Save timesheet" }),
+      within(dialog).getByRole("button", { name: "Save Timesheet" }),
     );
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -483,15 +517,15 @@ test("newly denied sibling retains accepted project identity and retry never dup
   );
   const { user } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Log week timesheet" }),
+    await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   const dialog = screen.getByRole("dialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "Add project row" }),
+    within(dialog).getByRole("button", { name: "Add Project Row" }),
   );
   await user.type(within(dialog).getByLabelText("Row 2 Tue hours"), "3");
   await user.click(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   expect(
     await within(dialog).findByText(/Failed.*Check the entered information/),
@@ -506,7 +540,7 @@ test("newly denied sibling retains accepted project identity and retry never dup
   deny = false;
   await user.type(within(dialog).getByLabelText("Row 2 Wed hours"), "2");
   await user.click(
-    within(dialog).getByRole("button", { name: "Save timesheet" }),
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -523,7 +557,7 @@ test("a mixed-status project row exposes editing of its unlocked day", async () 
   ];
   const { user } = await openWeek();
   await user.click(
-    await screen.findByRole("button", { name: "Edit worker week" }),
+    await screen.findByRole("button", { name: "Edit Ada Worker" }),
   );
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByLabelText("Row 1 Mon hours")).toBeDisabled();
@@ -550,25 +584,25 @@ test.each(["close", "worker", "week", "route"] as const)(
     );
     const { user, router } = await openWeek();
     await user.click(
-      screen.getByRole("button", { name: "Log week timesheet" }),
+      screen.getByRole("button", { name: /log week timesheet/i }),
     );
     await user.type(screen.getByLabelText("Row 1 Tue hours"), "4");
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Save timesheet",
+        name: "Save Timesheet",
       }),
     );
     await within(screen.getByRole("dialog")).findByText(
       /Reload persisted rows before saving again/,
     );
     if (change === "worker") {
-      await user.selectOptions(screen.getByLabelText("Worker"), "8");
-      expect(
+      await user.selectOptions(within(screen.getByRole("dialog")).getByLabelText("Worker *"), "8");
+      await waitFor(() => expect(
         within(screen.getByRole("dialog")).queryByText(
           /2026-10-13.*Saved.*#42/,
         ),
-      ).not.toBeInTheDocument();
-      await user.selectOptions(screen.getByLabelText("Worker"), "7");
+      ).not.toBeInTheDocument());
+      await user.selectOptions(await within(screen.getByRole("dialog")).findByLabelText("Worker *"), "7");
     } else {
       await user.click(
         within(screen.getByRole("dialog")).getByRole("button", {
@@ -579,15 +613,18 @@ test.each(["close", "worker", "week", "route"] as const)(
         await act(() => router.navigate("/org/21/team"));
         await act(() => router.navigate("/org/21/timesheets"));
         await screen.findByRole("heading", { name: "Workforce timesheets" });
+        await user.click(screen.getByRole("button", { name: "Weekly entry" }));
       }
       if (change === "week") {
-        await user.clear(screen.getByLabelText("Week containing"));
-        await user.type(screen.getByLabelText("Week containing"), "2026-10-19");
+        fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-19" } });
+
+        expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-19");
       }
-      await user.clear(screen.getByLabelText("Week containing"));
-      await user.type(screen.getByLabelText("Week containing"), "2026-10-12");
+      fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
+
+      expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
       await user.click(
-        screen.getByRole("button", { name: "Log week timesheet" }),
+        screen.getByRole("button", { name: /log week timesheet/i }),
       );
     }
     const dialog = screen.getByRole("dialog");
@@ -595,7 +632,7 @@ test.each(["close", "worker", "week", "route"] as const)(
       await within(dialog).findByText(/2026-10-13.*Saved.*#42/),
     ).toBeVisible();
     const save = within(dialog).queryByRole("button", {
-      name: "Save timesheet",
+      name: "Save Timesheet",
     });
     if (save) expect(save).toBeDisabled();
     await user.click(
@@ -615,7 +652,7 @@ test.each(["close", "worker", "week", "route"] as const)(
     );
     await user.type(within(dialog).getByLabelText("Row 1 Wed hours"), "3");
     await user.click(
-      within(dialog).getByRole("button", { name: "Save timesheet" }),
+      within(dialog).getByRole("button", { name: "Save Timesheet" }),
     );
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -650,7 +687,8 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
     }),
   );
   const { user } = await openWeek();
-  await user.click(await screen.findByRole("button", { name: "Delete week" }));
+  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: "Confirm delete",
@@ -670,7 +708,8 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
   failSecond = false;
   failReload = false;
   await user.click(screen.getByRole("button", { name: /Try again|Retry/i }));
-  await user.click(await screen.findByRole("button", { name: "Delete week" }));
+  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
   expect(screen.getByRole("dialog")).toHaveTextContent(
     "1 entries will be processed",
   );

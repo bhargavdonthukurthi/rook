@@ -1,9 +1,6 @@
+import type { ReactNode } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
-import {
-  Button,
-  RHFTextarea,
-  InlineAlert,
-} from "../../design-system";
+import { Button, RHFCheckbox, RHFTextarea, InlineAlert } from "../../design-system";
 import { useClients, useProjects } from "../../api/resource-hooks";
 import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspace } from "../../app/workspace-context";
@@ -11,25 +8,20 @@ import type { DocumentForm } from "./schemas";
 import { ClientCard } from "./client-card";
 import { DocumentTableEditor } from "./table-editor";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
-import {
-  Plus,
-  Trash2,
-  TableProperties,
-  LayoutGrid,
-} from "lucide-react";
+import { Plus, Trash2, TableProperties, LayoutGrid } from "lucide-react";
 
 export function EditorFields({
   form,
   locked,
-  taxes: _taxes,
+  documentDetails,
   initialClientId,
-  kind: _kind,
   tables = [],
   onTablesChange,
   currencyCode = "USD",
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
+  documentDetails?: ReactNode;
   taxes: TaxRate[];
   initialClientId?: number;
   kind: "quote" | "invoice";
@@ -47,79 +39,61 @@ export function EditorFields({
   const isCustomTable = form.watch("isCustomTable");
 
   return (
-    <div className="space-y-6 min-w-0 max-w-full">
-      {/* 1. Recipient / Bill To Section */}
-      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs min-w-0 max-w-full">
-        <ClientCard
-          form={form}
-          locked={locked}
-          clients={clients.data ?? []}
-          projects={projects.data ?? []}
-          hasClientsModule={hasClients}
-          hasProjectsModule={hasProjects}
-          initialClientId={initialClientId}
-        />
-        {clients.isError && (
-          <div className="mt-3">
-            <InlineAlert tone="error">
-              Client choices could not load. Enter the recipient manually or retry.
-            </InlineAlert>
-          </div>
-        )}
-      </section>
+    <div className="document-editor-fields">
+      <div className="document-editor-top">
+        {/* 1. Recipient / Bill To Section */}
+        <section className="document-editor-recipient">
+          <ClientCard
+            form={form}
+            locked={locked}
+            clients={clients.data ?? []}
+            projects={projects.data ?? []}
+            hasClientsModule={hasClients}
+            hasProjectsModule={hasProjects}
+            initialClientId={initialClientId}
+          />
+          {clients.isError && (
+            <div className="mt-3">
+              <InlineAlert tone="error">
+                Client choices could not load. Enter the recipient manually or
+                retry.
+              </InlineAlert>
+            </div>
+          )}
+        </section>
+
+        {documentDetails}
+      </div>
 
       {/* 2. Line Items Section (Hero Card Matching Image 1) */}
-      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-5 min-w-0 max-w-full">
+      <section className="document-editor-items">
         {/* Section Header with Segmented Mode Switcher */}
-        <div className="flex items-center justify-between flex-wrap gap-4 pb-3 border-b border-border/80">
+        <div className="document-editor-items-heading">
           <div>
             <div className="flex items-center gap-2">
               <TableProperties className="h-4 w-4 text-brand" />
-              <h3 className="text-base font-bold text-foreground">Line items</h3>
+              <h3 className="text-base font-bold text-foreground">
+                Line items
+              </h3>
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5 ml-6">
-              {isCustomTable
-                ? "Custom Multi-Column Table"
-                : "Standard Line Items"}
-            </p>
           </div>
 
           {/* Mode Switcher: Standard Table vs Custom BOQ Table */}
-          <div className="inline-flex rounded-lg border border-border bg-surface-subtle/80 p-0.5 text-xs font-semibold">
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() =>
-                form.setValue("isCustomTable", false, { shouldDirty: true })
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all cursor-pointer ${
-                !isCustomTable
-                  ? "bg-surface text-foreground shadow-xs font-bold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <span>Standard</span>
-            </button>
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() =>
-                form.setValue("isCustomTable", true, { shouldDirty: true })
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-all cursor-pointer ${
-                isCustomTable
-                  ? "bg-surface text-foreground shadow-xs font-bold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <span>Custom Table</span>
-            </button>
+          <div className="flex items-center gap-3">
+            <RHFCheckbox
+              control={form.control}
+              name="isCustomTable"
+              label="Use custom tables"
+            />
           </div>
         </div>
 
         {/* MODE A: Standard Line Items Table */}
         {!isCustomTable && (
-          <fieldset disabled={locked} className="space-y-4 min-w-0 max-w-full [min-inline-size:0]">
+          <fieldset
+            disabled={locked}
+            className="space-y-4 min-w-0 max-w-full [min-inline-size:0]"
+          >
             {/* Toolbar: Section / Title Input Matching Image 1 */}
             <div className="relative w-full">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
@@ -138,8 +112,8 @@ export function EditorFields({
             <div className="overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface">
               <table className="w-full text-left border-collapse border border-border/80 text-xs table-fixed">
                 <thead>
-                  <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-[11px] font-semibold">
-                    <th className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-[11px]">
+                  <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-xs font-semibold">
+                    <th className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-xs">
                       #
                     </th>
                     <th className="py-2.5 px-3 border border-border/80">
@@ -191,6 +165,7 @@ export function EditorFields({
                           <input
                             {...form.register(`items.${index}.description`)}
                             disabled={locked}
+                            aria-label={`Item ${index + 1} description`}
                             placeholder="Description of item or service..."
                             className="w-full px-2.5 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs transition-colors outline-none placeholder:text-muted-foreground"
                           />
@@ -216,8 +191,7 @@ export function EditorFields({
                             <input
                               {...form.register(`items.${index}.quantity`)}
                               disabled={locked}
-                              type="number"
-                              step="any"
+                              inputMode="decimal"
                               aria-label={`Item ${index + 1} quantity`}
                               className="w-full text-right font-mono tabular-nums px-2 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs outline-none"
                             />
@@ -234,8 +208,7 @@ export function EditorFields({
                             <input
                               {...form.register(`items.${index}.unitPrice`)}
                               disabled={locked}
-                              type="number"
-                              step="any"
+                              inputMode="decimal"
                               aria-label={`Item ${index + 1} rate`}
                               className="w-full text-right font-mono tabular-nums px-2 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs outline-none"
                             />
@@ -302,7 +275,12 @@ export function EditorFields({
         {isCustomTable && (
           <div className="space-y-6 min-w-0 max-w-full">
             {tables.map((table, i) => (
-              <div key={i} className="space-y-3 min-w-0 max-w-full">
+              <div
+                key={i}
+                role="region"
+                aria-label={`Table ${i + 1}`}
+                className="space-y-3 min-w-0 max-w-full"
+              >
                 <DocumentTableEditor
                   table={table}
                   currency={currencyCode}
@@ -335,7 +313,7 @@ export function EditorFields({
               <div className="pt-2 border-t border-border/60">
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   disabled={locked}
                   onClick={() => onTablesChange([...tables, defaultTable()])}
@@ -351,11 +329,12 @@ export function EditorFields({
       </section>
 
       {/* 3. Customer Notes Section */}
-      <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs min-w-0 max-w-full">
+      <section className="document-editor-notes">
         <RHFTextarea
           control={form.control}
           name="notes"
-          label="Customer Notes & Instructions"
+          label="Notes"
+          hint="Customer notes, instructions, and wire reference details"
           inputProps={{
             rows: 3,
             placeholder:

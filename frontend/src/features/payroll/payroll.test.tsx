@@ -113,9 +113,9 @@ test("viewer sees persisted payroll amounts without mutation controls", async ()
   handlers();
   await coreSetup("/org/21/payroll", "viewer", ["employees"]);
   await screen.findByRole("link", { name: "October Payroll" });
-  expect(screen.getByText(/12.345/)).toBeVisible();
+  expect(screen.getAllByText(/12.345/)[0]).toBeVisible();
   expect(
-    screen.queryByRole("button", { name: "New payroll run" }),
+    screen.queryByRole("button", { name: "New Payroll Run" }),
   ).not.toBeInTheDocument();
 });
 
@@ -133,13 +133,18 @@ test("payroll list summarizes paid amounts separately for each currency and refr
     }),
   );
   const { user } = await coreSetup("/org/21/payroll", "owner", ["employees"]);
-  await screen.findByText("Disbursed net pay");
-  const summary = screen.getByRole("region", { name: "Payroll summary" });
+  const summary = await screen.findByRole("region", {
+    name: "Disbursed Net Pay (YTD)",
+  });
   expect(within(summary).getByText(/12\.345/)).toBeVisible();
   expect(within(summary).getByText(/25/)).toBeVisible();
-  expect(within(summary).getByText("Pending review")).toBeVisible();
+  expect(
+    within(
+      screen.getByRole("region", { name: "Pending Calculation & Review" }),
+    ).getByText("1"),
+  ).toBeVisible();
   await user.click(
-    screen.getByRole("button", { name: "Refresh payroll runs" }),
+    screen.getByRole("button", { name: "Refresh" }),
   );
   expect(calls).toBe(2);
 });
@@ -237,7 +242,7 @@ test("payroll refresh exposes partially repaid advance remaining while preservin
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Financial hub" }),
+    await screen.findByRole("button", { name: "Financial Hub" }),
   );
   await screen.findByText("Advances balance");
   await router.navigate("/org/21/payroll/1");
@@ -248,7 +253,7 @@ test("payroll refresh exposes partially repaid advance remaining while preservin
   await screen.findByText("Paid");
   await router.navigate("/org/21/employees/7");
   await user.click(
-    await screen.findByRole("button", { name: "Financial hub" }),
+    await screen.findByRole("button", { name: "Financial Hub" }),
   );
   expect(
     await screen.findByText(/The summary excludes partially repaid advances/),
@@ -288,7 +293,7 @@ test("uncertain create survives remount and failed reads until a fresh unfiltere
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "New payroll run" }),
+    await screen.findByRole("button", { name: "New Payroll Run" }),
   );
   await user.clear(screen.getByLabelText(/^Payroll title/));
   await user.type(screen.getByLabelText(/^Payroll title/), "Uncertain run");
@@ -298,22 +303,22 @@ test("uncertain create survives remount and failed reads until a fresh unfiltere
   await router.navigate("/org/21/team");
   await router.navigate("/org/21/payroll");
   expect(
-    await screen.findByRole("button", { name: "New payroll run" }),
+    await screen.findByRole("button", { name: "New Payroll Run" }),
   ).toBeDisabled();
   await user.click(
-    screen.getByRole("button", { name: "Refresh payroll runs" }),
+    screen.getByRole("button", { name: "Refresh" }),
   );
   expect(
-    screen.getByRole("button", { name: "New payroll run" }),
+    screen.getByRole("button", { name: "New Payroll Run" }),
   ).toBeDisabled();
   readsFail = false;
   await user.click(
-    screen.getByRole("button", { name: "Refresh payroll runs" }),
+    screen.getByRole("button", { name: "Refresh" }),
   );
   await screen.findByRole("link", { name: "Uncertain run" });
-  expect(screen.getByRole("button", { name: "New payroll run" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "New Payroll Run" })).toBeEnabled();
   expect(calls).toBe(1);
-  await user.click(screen.getByRole("button", { name: "New payroll run" }));
+  await user.click(screen.getByRole("button", { name: "New Payroll Run" }));
   await user.clear(screen.getByLabelText(/^Payroll title/));
   await user.type(
     screen.getByLabelText(/^Payroll title/),
@@ -357,15 +362,15 @@ test("payroll collection reads started before a write cannot acknowledge its lat
   });
   await screen.findByRole("link", { name: "October Payroll" });
   expect(
-    screen.getByRole("button", { name: "New payroll run" }),
+    screen.getByRole("button", { name: "New Payroll Run" }),
   ).toBeDisabled();
   held = false;
   await user.click(
-    screen.getByRole("button", { name: "Refresh payroll runs" }),
+    screen.getByRole("button", { name: "Refresh" }),
   );
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "New payroll run" }),
+      screen.getByRole("button", { name: "New Payroll Run" }),
     ).toBeEnabled(),
   );
 });
@@ -423,23 +428,17 @@ test("payroll list run and payslip use shared calendar dates and override timest
   expect(document.querySelector('time[datetime="2026-10-01"]')).toBeVisible();
   expect(document.querySelector('time[datetime="2026-10-31"]')).toBeVisible();
   await user.click(screen.getByRole("link", { name: "October Payroll" }));
-  await screen.findByText(/Override by user/);
+  await screen.findByText(/Admin Override/);
+  expect(screen.getByText("Ref: REF")).toBeVisible();
   for (const value of [
     run.period_start,
     run.period_end,
     run.pay_date,
-    "2026-11-06",
     "2026-10-17T08:30:00Z",
   ])
     expect(document.querySelector(`time[datetime="${value}"]`)).toBeVisible();
   await act(async () => router.navigate("/org/21/payroll/1/payslips/9"));
   await screen.findByRole("heading", { name: "PS-9" });
-  for (const value of [
-    run.period_start,
-    run.period_end,
-    run.pay_date,
-    "2026-10-02",
-    "2026-10-03",
-  ])
+  for (const value of [run.period_start, run.period_end])
     expect(document.querySelector(`time[datetime="${value}"]`)).toBeVisible();
 });

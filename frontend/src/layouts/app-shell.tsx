@@ -17,7 +17,14 @@ import {
   PanelLeft,
   type LucideIcon,
 } from "lucide-react";
-import { Button, Dialog, IconButton, Select, useTheme, cn } from "../design-system";
+import {
+  Button,
+  Dialog,
+  IconButton,
+  Select,
+  useTheme,
+  cn,
+} from "../design-system";
 export type NavigationItem = {
   label: string;
   href: string;
@@ -375,6 +382,8 @@ export type AppShellProps = {
   workspace: ReactNode;
   headerActions?: ReactNode;
   sidebarFooter?: ReactNode;
+  /** Temporarily collapse navigation without replacing the saved workspace preference. */
+  compactSidebar?: boolean;
 } & Pick<
   AppHeaderProps,
   | "account"
@@ -388,12 +397,13 @@ export function AppShell({
   workspace,
   headerActions,
   sidebarFooter,
+  compactSidebar = false,
   account,
   settingsHref,
   notificationsHref,
   notificationsDisabledReason,
 }: AppShellProps) {
-  const [collapsed, setCollapsed] = useState(() => {
+  const [savedCollapsed, setSavedCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
       return localStorage.getItem("solohq_sidebar_collapsed") === "true";
@@ -402,8 +412,24 @@ export function AppShell({
     }
   });
 
+  const [temporarySidebar, setTemporarySidebar] = useState({
+    compact: compactSidebar,
+    collapsed: true,
+  });
+  // Reset the temporary override on entering/leaving Settings, before committing the layout.
+  if (temporarySidebar.compact !== compactSidebar) {
+    setTemporarySidebar({ compact: compactSidebar, collapsed: true });
+  }
+  const collapsed = compactSidebar
+    ? temporarySidebar.collapsed
+    : savedCollapsed;
+
   const toggleCollapse = () => {
-    setCollapsed((prev) => {
+    if (compactSidebar) {
+      setTemporarySidebar({ compact: true, collapsed: !collapsed });
+      return;
+    }
+    setSavedCollapsed((prev) => {
       const next = !prev;
       try {
         localStorage.setItem("solohq_sidebar_collapsed", String(next));

@@ -13,9 +13,11 @@ import {
 import { FormPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { useEmployees } from "../employees/hooks";
+import { ApiError } from "../../api/errors";
 import { payrollApi } from "../../api/payroll";
 import { localCalendarDate, dateOnlySchema } from "../../domain/dates";
-import { usePayrollCommand } from "./hooks";
+import { usePayrollCapabilities, usePayrollCommand } from "./hooks";
 import {
   runDefaults,
   runFormSchema,
@@ -24,9 +26,15 @@ import {
 } from "./model";
 export function RunDialog({
   current,
+  initial,
+  employeeNames,
+  filteredSource = false,
   close,
 }: {
   current?: PayrollRun;
+  initial?: { periodStart: string; periodEnd: string; employeeIds: number[] };
+  employeeNames?: readonly string[];
+  filteredSource?: boolean;
   close: () => void;
 }) {
   const { store } = useAuth(),
@@ -35,14 +43,30 @@ export function RunDialog({
   const form = useForm<RunForm>({
     resolver: zodResolver(runFormSchema),
     defaultValues: current
-      ? { ...current }
-      : runDefaults(organization.currency),
+      ? { ...current, employee_ids: current.employee_ids }
+      : runDefaults(organization.currency, undefined, initial),
   });
+  const employeeIds = form.watch("employee_ids");
+  const selectionCandidate = initial?.employeeIds ?? current?.employee_ids ?? null;
+  const selected = employeeIds !== null;
+  const capability = usePayrollCapabilities(selected);
+  const employees = useEmployees(selected && !employeeNames);
+  const supported =
+    capability.isSuccess &&
+    !capability.isFetching &&
+    capability.data.employee_scope === true;
+  const selectionNames =
+    employeeNames ??
+    (employeeIds ?? []).map(
+      (id) =>
+        employees.data?.find((employee) => employee.id === id)?.name ??
+        `Employee #${id}`,
+    );
   return (
     <Dialog
       open
       title={current ? "Edit payroll" : "New payroll run"}
-      description="Define a payroll period. The server validates and calculates the run."
+      description="Define a payroll period and save a draft. Calculation is a separate step."
       onOpenChange={(v) => {
         if (!v && !cmd.pending) close();
       }}
@@ -52,6 +76,7 @@ export function RunDialog({
         title="Payroll period"
         unsaved={form.formState.isDirty && !cmd.pending}
         onSubmit={form.handleSubmit(async (v) => {
+          if (v.employee_ids !== null && !supported) return;
           if (
             await cmd.execute("save", () =>
               payrollApi.save(
@@ -69,7 +94,7 @@ export function RunDialog({
             <Button
               type="submit"
               pending={cmd.pending}
-              disabled={cmd.state.required}
+              disabled={cmd.state.required || (selected && !supported)}
             >
               Save payroll
             </Button>
@@ -123,6 +148,65 @@ export function RunDialog({
           />
         </div>
         <RHFTextarea control={form.control} name="notes" label="Notes" />
+        <fieldset className="space-y-2 border-t border-border pt-4">
+          <legend className="font-medium text-sm">Employee scope</legend>
+          {selectionCandidate && selectionCandidate.length > 0 && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="employee-scope"
+                checked={selected}
+                onChange={() =>
+                  form.setValue("employee_ids", selectionCandidate, {
+                    shouldDirty: true,
+                  })
+                }
+              />
+              Selected employees ({selectionCandidate.length})
+            </label>
+          )}
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              name="employee-scope"
+              checked={!selected}
+              onChange={() =>
+                form.setValue("employee_ids", null, { shouldDirty: true })
+              }
+            />
+            All eligible employees
+          </label>
+          {selected && (
+            <p className="text-sm text-text-secondary">
+              {selectionNames.join(", ")}
+            </p>
+          )}
+        </fieldset>
+        {selected && filteredSource && (
+          <InlineAlert tone="warning">
+            Payroll covers all selected employees’ time for the full period,
+            including projects and statuses hidden by Timesheets filters.
+          </InlineAlert>
+        )}
+        {selected && (capability.isPending || capability.isFetching) && (
+          <p className="text-sm">Checking payroll selection support…</p>
+        )}
+        {selected && capability.isError && (
+          <InlineAlert tone="warning">
+            {capability.error instanceof ApiError &&
+            capability.error.status === 404
+              ? "Selected payroll requires a backend update before this draft can be saved."
+              : "Unable to confirm payroll selection support. Retry before saving."}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => void capability.refetch()}
+            >
+              Retry capability check
+            </Button>
+          </InlineAlert>
+        )}
         {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
         {cmd.state.required && (
           <InlineAlert tone="warning">

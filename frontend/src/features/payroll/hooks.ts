@@ -24,6 +24,17 @@ export const payrollResources = [
   "projects",
   "project",
 ] as const;
+export function usePayrollCapabilities(enabled = true) {
+  const { store } = useAuth(),
+    { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "payroll-capabilities"),
+    queryFn: ({ signal }) =>
+      payrollApi.capabilities(store.api, context, signal),
+    enabled,
+    retry: false,
+  });
+}
 export function usePayrollRuns() {
   const { store } = useAuth(),
     { context } = useWorkspace();

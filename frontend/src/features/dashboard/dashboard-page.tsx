@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -46,15 +47,23 @@ import {
 } from "../../domain/money";
 import { effectiveCurrency, savedMinor } from "../documents/model";
 import { groupedInvoiceMetrics, maturedRetentions } from "./model";
+import { cn } from "../../design-system/utils";
+
+type PeriodOption = "month" | "quarter" | "year" | "all";
+
 export default function CommandCenter() {
   const { context, organization, modules, role } = useWorkspace();
   const { store } = useAuth();
+  const [selectedPeriod, setSelectedPeriod] = useState<PeriodOption>("month");
+
   const invoicesEnabled = modules.includes("invoices");
+
   const query = useQuery({
     queryKey: queryKey(context, "dashboard"),
     queryFn: ({ signal }) => dashboardApi.get(store.api, context, signal),
     retry: false,
   });
+
   const invoices = useQuery({
     queryKey: queryKey(context, "documents", "invoice"),
     queryFn: ({ signal }) =>
@@ -62,28 +71,32 @@ export default function CommandCenter() {
     enabled: invoicesEnabled,
     retry: false,
   });
+
   const orgCurrency = normalizeCurrency(organization.currency);
   const base = `/org/${context.orgId}`;
+
   const refresh = () => {
     void query.refetch();
     if (invoicesEnabled) void invoices.refetch();
   };
+
   const actions = (
-    <>
-      <Button variant="secondary" onClick={refresh}>
-        <RefreshCw aria-hidden="true" />
-        Refresh dashboard
+    <div className="flex items-center gap-2">
+      <Button variant="secondary" onClick={refresh} className="gap-1.5 shadow-xs">
+        <RefreshCw className={cn("h-3.5 w-3.5", query.isFetching && "animate-spin")} aria-hidden="true" />
+        <span>Refresh dashboard</span>
       </Button>
       {canManage(role) && (
         <Link
-          className={buttonVariants({ variant: "ghost" })}
+          className={cn(buttonVariants({ variant: "ghost" }), "text-xs font-medium")}
           to={`${base}/settings/profile`}
         >
           Edit Org Details
         </Link>
       )}
-    </>
+    </div>
   );
+
   if (query.isPending)
     return (
       <DashboardPage
@@ -106,12 +119,14 @@ export default function CommandCenter() {
         <LoadingState label="Loading business summary" />
       </DashboardPage>
     );
+
   if (query.isError)
     return (
       <DashboardPage title="Command Center" actions={actions}>
         <ErrorState description={safeMessage(query.error)} onRetry={refresh} />
       </DashboardPage>
     );
+
   if (!orgCurrency)
     return (
       <DashboardPage title="Command Center">
@@ -120,25 +135,31 @@ export default function CommandCenter() {
         </InlineAlert>
       </DashboardPage>
     );
-  const data = query.data,
-    now = new Date();
+
+  const data = query.data;
+  const now = new Date();
+
   const recent = data.recent_documents
     .filter((r) => modules.includes(r.kind === "quote" ? "quotes" : "invoices"))
-    .slice(0, 4);
+    .slice(0, 5);
+
   const matured = invoicesEnabled
     ? maturedRetentions(data.upcoming_retentions, now)
     : [];
+
   type Project = Dashboard["projects_profitability"][number];
+
   const projectColumns: ColumnDef<Project>[] = [
     {
       accessorKey: "name",
       header: "Project",
       cell: ({ row }) => (
         <Link
-          className={buttonVariants({ variant: "ghost" })}
+          className="font-medium text-text-primary hover:text-primary transition-colors text-xs flex items-center gap-1.5"
           to={`${base}/projects/${row.original.id}`}
         >
-          {row.original.name}
+          <span>{row.original.name}</span>
+          <ArrowUpRight className="h-3 w-3 text-text-tertiary opacity-70" />
         </Link>
       ),
     },
@@ -168,10 +189,31 @@ export default function CommandCenter() {
       id: "margin",
       header: "Margin",
       meta: { align: "right" },
-      cell: ({ row }) =>
-        `${(row.original.revenue_minor > 0 ? (row.original.profit_minor / row.original.revenue_minor) * 100 : row.original.cost_minor > 0 ? -100 : 0).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`,
+      cell: ({ row }) => {
+        const rev = row.original.revenue_minor;
+        const profit = row.original.profit_minor;
+        const margin = rev > 0 ? (profit / rev) * 100 : row.original.cost_minor > 0 ? -100 : 0;
+        const isHealthy = margin >= 15;
+        const isTight = margin > 0 && margin < 15;
+
+        return (
+          <span
+            className={cn(
+              "inline-block font-mono text-xs px-2 py-0.5 rounded-full font-semibold",
+              isHealthy
+                ? "bg-success/10 text-success"
+                : isTight
+                  ? "bg-warning/10 text-warning"
+                  : "bg-destructive/10 text-destructive",
+            )}
+          >
+            {margin.toLocaleString(undefined, { maximumFractionDigits: 1 })}%
+          </span>
+        );
+      },
     },
   ];
+
   let groups: ReturnType<typeof groupedInvoiceMetrics> = [],
     metricError = "";
   if (invoices.data)
@@ -181,13 +223,65 @@ export default function CommandCenter() {
       metricError = safeMessage(e);
     }
   const readError = invoices.isError || !!metricError;
+
   return (
-    <div className="dashboard-view">
+    <div className="dashboard-view space-y-6 w-full">
       <DashboardPage
         title="Command Center"
-        description="Your business, at a glance."
+        description="Your business intelligence, receivables, projects, and cashflow at a glance."
         actions={actions}
       >
+        {/* Executive Header Metadata Strip */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-2xl bg-surface border border-border/80 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-bold text-base shadow-xs shrink-0">
+              {organization.name.charAt(0).toUpperCase()}
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-text-primary">
+                  {organization.name}
+                </h3>
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                  {organization.business_type}
+                </span>
+              </div>
+              <p className="text-xs text-text-tertiary mt-0.5">
+                Base Reporting Currency:{" "}
+                <span className="font-semibold text-text-secondary">{orgCurrency}</span>
+                {organization.industry ? ` · ${organization.industry}` : ""}
+              </p>
+            </div>
+          </div>
+
+          {/* Timeframe Scope Selector */}
+          <div className="flex items-center gap-1 p-1 bg-surface-subtle rounded-xl border border-border/60 self-start sm:self-auto">
+            {(
+              [
+                ["month", "This Month"],
+                ["quarter", "Quarter"],
+                ["year", "Year"],
+                ["all", "All Time"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSelectedPeriod(key)}
+                className={cn(
+                  "px-2.5 py-1 text-xs font-medium rounded-lg transition-all",
+                  selectedPeriod === key
+                    ? "bg-surface text-text-primary font-semibold shadow-xs"
+                    : "text-text-tertiary hover:text-text-primary",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Action Center: Attention Needed / Matured Retentions */}
         {matured.length > 0 && (
           <section aria-label="Matured retention">
             <InlineAlert
@@ -196,7 +290,7 @@ export default function CommandCenter() {
               action={
                 modules.includes("projects") ? (
                   <Link
-                    className={buttonVariants({ variant: "ghost" })}
+                    className={cn(buttonVariants({ variant: "ghost" }), "text-xs font-semibold")}
                     to={`${base}/projects`}
                   >
                     Review in Projects
@@ -204,10 +298,14 @@ export default function CommandCenter() {
                 ) : undefined
               }
             >
-              <div className="page-actions">
+              <div className="page-actions flex flex-wrap gap-3 pt-1">
                 {matured.map((row) => (
-                  <span key={row.id}>
-                    {row.reference}:{" "}
+                  <span
+                    key={row.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-warning/30 text-xs font-medium text-text-primary shadow-xs"
+                  >
+                    <span className="font-semibold">{row.reference}</span>
+                    <span className="text-text-tertiary">·</span>
                     <MoneyText
                       currency={effectiveCurrency(row, orgCurrency)}
                       minor={savedMinor(
@@ -215,32 +313,42 @@ export default function CommandCenter() {
                         row.retention_amount,
                         effectiveCurrency(row, orgCurrency),
                       )}
-                    />{" "}
-                    · <DateText value={row.retention_release_date} />
+                    />
+                    <span className="text-text-tertiary">· Release:</span>
+                    <DateText value={row.retention_release_date} />
                   </span>
                 ))}
               </div>
             </InlineAlert>
           </section>
         )}
+
+        {/* Executive Financial KPI Strip */}
         {(invoicesEnabled || modules.includes("projects")) && (
           <section
             aria-label="Invoiced and outstanding"
-            className="dashboard-financials"
+            className="dashboard-financials space-y-3"
           >
-            <div className="dashboard-section-heading">
-              <h2>Financial overview</h2>
-              {invoicesEnabled && (
-                <p>Excludes drafts and voids · currencies shown separately</p>
-              )}
+            <div className="dashboard-section-heading flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+              <div>
+                <h2 className="text-base font-semibold text-text-primary">
+                  Financial Overview & Cashflow
+                </h2>
+                {invoicesEnabled && (
+                  <p className="text-xs text-text-tertiary">
+                    Excludes drafts and voids · Currencies tracked separately for multi-national trade
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="metric-grid">
+
+            <div className="metric-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {invoicesEnabled &&
                 data.by_currency.flatMap((g) => [
                   <StatCard
                     key={`${g.currency}:invoiced`}
                     label={`Invoiced ${g.currency}`}
-                    scope="Invoice totals"
+                    scope="Gross Invoiced Revenue"
                     icon={ReceiptText}
                     tone="info"
                     value={
@@ -253,7 +361,7 @@ export default function CommandCenter() {
                   <StatCard
                     key={`${g.currency}:outstanding`}
                     label={`Outstanding ${g.currency}`}
-                    scope="Balance due"
+                    scope="Receivables Balance Due"
                     icon={ArrowDownLeft}
                     tone="warning"
                     value={
@@ -286,10 +394,11 @@ export default function CommandCenter() {
                     }
                   />,
                 ])}
+
               {modules.includes("projects") && (
                 <StatCard
                   label={`Project expenses ${orgCurrency}`}
-                  scope="Logged project costs"
+                  scope="Logged Project Labor & Material"
                   icon={BriefcaseBusiness}
                   tone="neutral"
                   value={
@@ -301,19 +410,26 @@ export default function CommandCenter() {
                 />
               )}
             </div>
+
             {invoicesEnabled && data.by_currency.length === 0 && (
-              <p>No invoice totals yet.</p>
+              <div className="p-4 rounded-xl border border-dashed border-border bg-surface-subtle text-center text-xs text-text-tertiary">
+                No invoice transactions recorded yet. Create an invoice to begin tracking receivables.
+              </div>
             )}
           </section>
         )}
+
+        {/* Quick Actions Toolbar */}
         <section
-          className="dashboard-shortcuts"
+          className="dashboard-shortcuts space-y-3"
           aria-labelledby="quick-actions-heading"
         >
           <div className="dashboard-section-heading">
-            <h2 id="quick-actions-heading">Quick actions</h2>
+            <h2 id="quick-actions-heading" className="text-base font-semibold text-text-primary">
+              Quick Actions
+            </h2>
           </div>
-          <div className="dashboard-action-grid">
+          <div className="dashboard-action-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {role !== "viewer" &&
               (
                 [
@@ -324,16 +440,18 @@ export default function CommandCenter() {
                 ([module, label, path, Icon]) =>
                   modules.includes(module) && (
                     <Link
-                      className="dashboard-action"
+                      className="dashboard-action p-3 rounded-xl border border-border/80 bg-surface hover:bg-surface-subtle hover:border-border transition-all flex flex-col items-center justify-center gap-2 text-center group shadow-xs"
                       aria-label={label}
                       key={module}
                       to={`${base}/${path}`}
                     >
-                      <span className="dashboard-action-icon">
-                        <Icon aria-hidden="true" />
+                      <span className="dashboard-action-icon h-9 w-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
+                        <Icon className="h-4 w-4" aria-hidden="true" />
                       </span>
                       <span className="dashboard-action-copy">
-                        <strong>{label}</strong>
+                        <strong className="text-xs font-semibold text-text-primary block">
+                          {label}
+                        </strong>
                       </span>
                     </Link>
                   ),
@@ -355,7 +473,7 @@ export default function CommandCenter() {
                     module,
                   )) && (
                   <Link
-                    className="dashboard-action"
+                    className="dashboard-action p-3 rounded-xl border border-border/80 bg-surface hover:bg-surface-subtle hover:border-border transition-all flex flex-col items-center justify-center gap-2 text-center group shadow-xs"
                     aria-label={
                       role === "viewer" && module === "payments"
                         ? "View payments"
@@ -364,11 +482,11 @@ export default function CommandCenter() {
                     key={module}
                     to={`${base}/${module}`}
                   >
-                    <span className="dashboard-action-icon">
-                      <Icon aria-hidden="true" />
+                    <span className="dashboard-action-icon h-9 w-9 rounded-xl bg-surface-subtle flex items-center justify-center text-text-secondary group-hover:text-primary group-hover:scale-105 transition-transform">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <span className="dashboard-action-copy">
-                      <strong>
+                      <strong className="text-xs font-semibold text-text-primary block">
                         {role === "viewer" && module === "payments"
                           ? "View payments"
                           : label}
@@ -379,89 +497,119 @@ export default function CommandCenter() {
             )}
           </div>
         </section>
-        <div className="dashboard-work-grid">
-          <div className="page-content">
+
+        {/* Operations Split: Activity & Goals */}
+        <div className="dashboard-work-grid grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Recent Documents + Workspace Summary */}
+          <div className="lg:col-span-7 space-y-6">
             {(modules.includes("quotes") || invoicesEnabled) && (
               <section
                 aria-label="Recent activity"
-                className="detail-panel dashboard-activity"
+                className="detail-panel dashboard-activity bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4"
               >
-                <div className="dashboard-panel-heading">
-                  <h2>Recent activity</h2>
-                  <span className="text-muted">Latest documents</span>
+                <div className="dashboard-panel-heading flex items-center justify-between pb-2 border-b border-border/60">
+                  <div>
+                    <h2 className="text-sm font-semibold text-text-primary">
+                      Recent Activity
+                    </h2>
+                    <span className="text-xs text-text-tertiary">
+                      Latest commercial documents and estimates
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-medium text-text-tertiary bg-surface-subtle px-2 py-0.5 rounded-full border border-border/60">
+                    Live Feed
+                  </span>
                 </div>
+
                 {recent.length === 0 ? (
                   <EmptyState
                     title="No recent documents"
                     description="Create an invoice or quote to see activity here."
                   />
                 ) : (
-                  <ul className="dashboard-activity-list">
+                  <ul className="dashboard-activity-list divide-y divide-border/60">
                     {recent.map((row) => (
-                      <li key={row.id} className="dashboard-activity-row">
-                        <span className="dashboard-document-icon">
-                          <FileText aria-hidden="true" />
-                        </span>
-                        <div className="dashboard-activity-reference">
-                          <Link
-                            to={`${base}/${row.kind === "quote" ? "quotes" : "invoices"}/${row.id}`}
-                          >
-                            {row.reference || `Draft ${row.kind}`}
-                          </Link>
-                          <span className="dashboard-activity-date">
-                            {row.kind === "quote" ? "Quote" : "Invoice"} ·{" "}
-                            <DateText value={row.issue_date} />
+                      <li
+                        key={row.id}
+                        className="dashboard-activity-row py-3 flex items-center justify-between gap-3 group hover:bg-surface-subtle/50 px-2 rounded-xl transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="dashboard-document-icon h-8 w-8 rounded-lg bg-surface-subtle flex items-center justify-center text-text-tertiary group-hover:text-primary shrink-0 transition-colors">
+                            <FileText className="h-4 w-4" aria-hidden="true" />
                           </span>
+                          <div className="dashboard-activity-reference min-w-0">
+                            <Link
+                              className="font-semibold text-xs text-text-primary hover:text-primary transition-colors block truncate"
+                              to={`${base}/${row.kind === "quote" ? "quotes" : "invoices"}/${row.id}`}
+                            >
+                              {row.reference || `Draft ${row.kind}`}
+                            </Link>
+                            <span className="dashboard-activity-date text-[11px] text-text-tertiary block">
+                              {row.kind === "quote" ? "Quote" : "Invoice"} ·{" "}
+                              <DateText value={row.issue_date} />
+                            </span>
+                          </div>
                         </div>
-                        <div className="dashboard-activity-total">
-                          <MoneyText
-                            currency={effectiveCurrency(row, orgCurrency)}
-                            minor={savedMinor(
-                              row.total_minor,
-                              row.total,
-                              effectiveCurrency(row, orgCurrency),
-                            )}
-                          />
+
+                        <div className="dashboard-activity-total flex items-center gap-2.5 shrink-0">
+                          <span className="text-xs font-semibold text-text-primary">
+                            <MoneyText
+                              currency={effectiveCurrency(row, orgCurrency)}
+                              minor={savedMinor(
+                                row.total_minor,
+                                row.total,
+                                effectiveCurrency(row, orgCurrency),
+                              )}
+                            />
+                          </span>
                           <StatusBadge domain={row.kind} value={row.status} />
                         </div>
                       </li>
                     ))}
                   </ul>
                 )}
-                <div className="dashboard-panel-footer">
+
+                <div className="dashboard-panel-footer flex items-center gap-4 pt-2 border-t border-border/60">
                   {invoicesEnabled && (
                     <Link
-                      className={buttonVariants({ variant: "ghost" })}
+                      className={cn(buttonVariants({ variant: "ghost" }), "text-xs gap-1")}
                       to={`${base}/invoices`}
                     >
-                      View all invoices <ArrowUpRight aria-hidden="true" />
+                      <span>View all invoices</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   )}
                   {modules.includes("quotes") && (
                     <Link
-                      className={buttonVariants({ variant: "ghost" })}
+                      className={cn(buttonVariants({ variant: "ghost" }), "text-xs gap-1")}
                       to={`${base}/quotes`}
                     >
-                      View all quotes <ArrowUpRight aria-hidden="true" />
+                      <span>View all quotes</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   )}
                 </div>
               </section>
             )}
-            <div className="dashboard-workspace">
+
+            {/* Workspace Summary */}
+            <div className="dashboard-workspace bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
               <FormSection title="Workspace summary">
-                <div className="dashboard-workspace-heading">
-                  <span className="dashboard-section-icon">
-                    <Building2 aria-hidden="true" />
+                <div className="dashboard-workspace-heading flex items-center gap-3 pb-3 border-b border-border/60">
+                  <span className="dashboard-section-icon h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                    <Building2 className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <div>
-                    <h3>{organization.name}</h3>
-                    <p className="text-secondary">
-                      {organization.business_type} · {orgCurrency}
+                    <h3 className="text-sm font-semibold text-text-primary">
+                      {organization.name}
+                    </h3>
+                    <p className="text-xs text-text-secondary">
+                      {organization.business_type} · Base Currency: {orgCurrency}
                     </p>
                   </div>
                 </div>
-                <dl className="dashboard-workspace-details">
+
+                <dl className="dashboard-workspace-details grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   {(
                     [
                       ["tagline", "Tagline"],
@@ -474,14 +622,19 @@ export default function CommandCenter() {
                     ([key, label]) =>
                       typeof organization[key] === "string" &&
                       organization[key].trim() && (
-                        <div key={key}>
-                          <dt>{label}</dt>
-                          <dd>{String(organization[key])}</dd>
+                        <div key={key} className="p-2 rounded-lg bg-surface-subtle/50 border border-border/40">
+                          <dt className="text-[10px] uppercase font-bold text-text-tertiary">
+                            {label}
+                          </dt>
+                          <dd className="font-medium text-text-primary truncate mt-0.5">
+                            {String(organization[key])}
+                          </dd>
                         </div>
                       ),
                   )}
                 </dl>
-                <div className="dashboard-workspace-counts">
+
+                <div className="dashboard-workspace-counts flex flex-wrap items-center gap-2 pt-3 border-t border-border/60">
                   {(
                     [
                       ["employees", "Employees"],
@@ -492,40 +645,52 @@ export default function CommandCenter() {
                     ([key, label]) =>
                       modules.includes(key) && (
                         <Link
-                          className={buttonVariants({ variant: "ghost" })}
+                          className={cn(buttonVariants({ variant: "secondary" }), "text-xs h-7 px-2.5")}
                           key={key}
                           to={`${base}/${key}`}
                         >
-                          {label}: <strong>{data.stats[key]}</strong>
+                          {label}: <strong className="ml-1 text-primary">{data.stats[key]}</strong>
                         </Link>
                       ),
                   )}
                   <Link
-                    className={buttonVariants({ variant: "ghost" })}
+                    className={cn(buttonVariants({ variant: "ghost" }), "text-xs h-7 px-2.5 ml-auto gap-1")}
                     to={`${base}/team`}
                   >
-                    Team &amp; Accounts <ArrowUpRight aria-hidden="true" />
+                    <span>Team &amp; Accounts</span>
+                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                   </Link>
                 </div>
               </FormSection>
             </div>
           </div>
-          <div className="page-content">
+
+          {/* Right Column: Monthly Goal & Target Runway */}
+          <div className="lg:col-span-5 space-y-6">
             {invoicesEnabled && (
               <section
                 aria-label="Monthly billing goal"
-                className="detail-panel dashboard-goal"
+                className="detail-panel dashboard-goal bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4"
               >
-                <div className="dashboard-panel-heading">
-                  <span className="dashboard-section-icon">
-                    <Target aria-hidden="true" />
+                <div className="dashboard-panel-heading flex items-center gap-2.5 pb-2 border-b border-border/60">
+                  <span className="dashboard-section-icon h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                    <Target className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <h2>Monthly billing goal</h2>
+                  <div>
+                    <h2 className="text-sm font-semibold text-text-primary">
+                      Monthly billing goal
+                    </h2>
+                    <p className="text-xs text-text-tertiary">
+                      Target pace for {orgCurrency} billings in the current UTC month
+                    </p>
+                  </div>
                 </div>
-                <p className="text-secondary">
+
+                <p className="text-xs text-text-secondary leading-relaxed">
                   Current UTC month, including drafts and excluding voids. The
                   target applies to {orgCurrency} only.
                 </p>
+
                 {invoices.isPending ? (
                   <LoadingState />
                 ) : invoices.isError ? (
@@ -537,49 +702,65 @@ export default function CommandCenter() {
                   <InlineAlert tone="error">{metricError}</InlineAlert>
                 ) : (
                   groups.map((g) => (
-                    <div key={g.currency} className="dashboard-goal-currency">
-                      <p className="dashboard-goal-amount">
-                        <span>Month billing: {g.currency}</span>{" "}
-                        <strong>
+                    <div
+                      key={g.currency}
+                      className="dashboard-goal-currency p-4 rounded-xl bg-surface-subtle/50 border border-border/60 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-text-secondary">
+                          Month billing: {g.currency}
+                        </span>
+                        <strong className="text-base font-bold text-text-primary">
                           <MoneyText currency={g.currency} minor={g.month} />
                         </strong>
-                      </p>
+                      </div>
+
                       {g.currency === orgCurrency && (
                         <>
-                          <p className="dashboard-goal-target">
-                            <span>Target</span>{" "}
-                            <MoneyText
-                              currency={orgCurrency}
-                              minor={toMinor(
-                                500000,
-                                exponentForCurrency(orgCurrency),
+                          <div className="flex items-center justify-between text-xs text-text-tertiary pt-1">
+                            <span>Target</span>
+                            <span className="font-semibold text-text-primary">
+                              <MoneyText
+                                currency={orgCurrency}
+                                minor={toMinor(
+                                  500000,
+                                  exponentForCurrency(orgCurrency),
+                                )}
+                              />
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <progress
+                              className="w-full h-2 rounded-full overflow-hidden bg-surface border border-border/40 accent-primary"
+                              aria-label={`Monthly billing progress ${orgCurrency}`}
+                              max={500000}
+                              value={Math.max(
+                                0,
+                                Math.min(
+                                  500000,
+                                  g.month /
+                                    10 ** exponentForCurrency(orgCurrency),
+                                ),
                               )}
                             />
-                          </p>
-                          <progress
-                            aria-label={`Monthly billing progress ${orgCurrency}`}
-                            max={500000}
-                            value={Math.max(
-                              0,
-                              Math.min(
-                                500000,
-                                g.month /
-                                  10 ** exponentForCurrency(orgCurrency),
-                              ),
-                            )}
-                          />
-                          <p className="dashboard-goal-percentage">
-                            {Math.max(
-                              0,
-                              (g.month /
-                                10 ** exponentForCurrency(orgCurrency) /
-                                500000) *
-                                100,
-                            ).toLocaleString(undefined, {
-                              maximumFractionDigits: 1,
-                            })}
-                            % Goal Met
-                          </p>
+                            <div className="flex items-center justify-between text-[11px] font-medium">
+                              <span className="text-text-tertiary">0%</span>
+                              <p className="dashboard-goal-percentage text-primary font-bold">
+                                {Math.max(
+                                  0,
+                                  (g.month /
+                                    10 ** exponentForCurrency(orgCurrency) /
+                                    500000) *
+                                    100,
+                                ).toLocaleString(undefined, {
+                                  maximumFractionDigits: 1,
+                                })}
+                                % Goal Met
+                              </p>
+                              <span className="text-text-tertiary">100%</span>
+                            </div>
+                          </div>
                         </>
                       )}
                     </div>
@@ -589,31 +770,36 @@ export default function CommandCenter() {
             )}
           </div>
         </div>
+
+        {/* Project Performance Matrix */}
         {modules.includes("projects") && (
-          <FormSection
-            title="Project Performance Matrix"
-            description={`Revenue and costs in ${orgCurrency}. Foreign currency invoices excluded.`}
-          >
-            <DataTable
-              mode="client"
-              label="Dashboard projects"
-              data={data.projects_profitability.slice(0, 5)}
-              columns={projectColumns}
-              getRowId={(r) => String(r.id)}
-            />
-            <div className="page-actions">
-              <span>
-                Showing {Math.min(5, data.projects_profitability.length)} of{" "}
-                {data.projects_profitability.length} projects
-              </span>
-              <Link
-                className={buttonVariants({ variant: "ghost" })}
-                to={`${base}/projects`}
-              >
-                View all projects
-              </Link>
-            </div>
-          </FormSection>
+          <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
+            <FormSection
+              title="Project Performance Matrix"
+              description={`Revenue and costs in ${orgCurrency}. Foreign currency invoices excluded.`}
+            >
+              <DataTable
+                mode="client"
+                label="Dashboard projects"
+                data={data.projects_profitability.slice(0, 5)}
+                columns={projectColumns}
+                getRowId={(r) => String(r.id)}
+              />
+              <div className="page-actions flex items-center justify-between pt-3 border-t border-border/60 text-xs text-text-tertiary">
+                <span>
+                  Showing {Math.min(5, data.projects_profitability.length)} of{" "}
+                  {data.projects_profitability.length} projects
+                </span>
+                <Link
+                  className={cn(buttonVariants({ variant: "ghost" }), "text-xs font-semibold gap-1")}
+                  to={`${base}/projects`}
+                >
+                  <span>View all projects</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+            </FormSection>
+          </section>
         )}
       </DashboardPage>
     </div>

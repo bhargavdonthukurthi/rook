@@ -9,6 +9,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { X } from "lucide-react";
 import { Button, IconButton } from "./controls";
+import { cn } from "./utils";
 export type DialogProps = {
   trigger?: ReactElement;
   title: string;
@@ -18,6 +19,8 @@ export type DialogProps = {
   onOpenChange?: (open: boolean) => void;
   footer?: ReactNode;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  className?: string;
+  icon?: ReactNode;
 };
 export function Dialog({
   trigger,
@@ -28,6 +31,8 @@ export function Dialog({
   onOpenChange,
   footer,
   initialFocusRef,
+  className,
+  icon,
 }: DialogProps) {
   const returnFocus = useRef<HTMLElement | null>(null);
   return (
@@ -38,7 +43,7 @@ export function Dialog({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="dialog-overlay" />
         <DialogPrimitive.Content
-          className="dialog-content"
+          className={cn("dialog-content", className)}
           onOpenAutoFocus={(event) => {
             returnFocus.current =
               document.activeElement instanceof HTMLElement
@@ -56,12 +61,28 @@ export function Dialog({
             }
           }}
         >
-          <DialogPrimitive.Title className="dialog-title">
-            {title}
-          </DialogPrimitive.Title>
-          <DialogPrimitive.Description className="text-secondary">
-            {description}
-          </DialogPrimitive.Description>
+          {icon ? (
+            <div className="flex items-start gap-3">
+              {icon}
+              <div className="min-w-0 flex-1">
+                <DialogPrimitive.Title className="dialog-title">
+                  {title}
+                </DialogPrimitive.Title>
+                <DialogPrimitive.Description className="text-secondary">
+                  {description}
+                </DialogPrimitive.Description>
+              </div>
+            </div>
+          ) : (
+            <>
+              <DialogPrimitive.Title className="dialog-title">
+                {title}
+              </DialogPrimitive.Title>
+              <DialogPrimitive.Description className="text-secondary">
+                {description}
+              </DialogPrimitive.Description>
+            </>
+          )}
           <div className="dialog-body">{children}</div>
           {footer && <div className="dialog-footer">{footer}</div>}
           <DialogPrimitive.Close asChild>

@@ -10,7 +10,12 @@ import {
   InlineAlert,
   StatusBadge,
   MoneyText,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
 } from "../../design-system";
+import { MoreHorizontal, Trash2, Plus } from "lucide-react";
 import { ListPage } from "../../layouts";
 import { useProjects, useResourceAction } from "../../api/resource-hooks";
 import { projectsApi } from "../../api/projects";
@@ -74,16 +79,39 @@ export default function ProjectsPage() {
         header: "Actions",
         enableSorting: false,
         cell: ({ row }) => (
-          <div className="page-actions">
+          <div className="flex items-center justify-end gap-1">
             {role !== "viewer" && (
-              <Button variant="ghost" onClick={() => setEditing(row.original)}>
-                Edit project
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setEditing(row.original)}
+              >
+                Edit
               </Button>
             )}
             {canManage(role) && (
-              <Button variant="ghost" onClick={() => setDeleting(row.original)}>
-                Delete project
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-7 p-0 text-text-secondary hover:text-text-primary"
+                    aria-label={`Actions for ${row.original.name}`}
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setDeleting(row.original)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete project
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         ),
@@ -101,9 +129,13 @@ export default function ProjectsPage() {
   return (
     <ListPage
       title="Projects"
+      description="Track active contracts, scope deliverables, milestones, and site expenses."
       actions={
         role !== "viewer" && (
-          <Button onClick={() => setEditing("new")}>Create project</Button>
+          <Button onClick={() => setEditing("new")} className="gap-2">
+            <Plus className="h-4 w-4" />
+            Create project
+          </Button>
         )
       }
     >

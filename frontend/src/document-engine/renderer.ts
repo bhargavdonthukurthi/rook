@@ -429,11 +429,13 @@ export async function renderPdfBytes(
       for (let r = cell.row; r < cell.row + cell.rowSpan; r++)
         heights[r] = heights[r]! + extra;
     }
-    const headerHeight =
-      Math.max(...layout.headerLines.map((lines) => lines.length)) *
-        lineHeight +
-      2 * vPadding;
+    const headerHeight = table.hideHeaders
+      ? 0
+      : Math.max(...layout.headerLines.map((lines) => lines.length)) *
+          lineHeight +
+        2 * vPadding;
     const header = () => {
+      if (table.hideHeaders) return;
       ensure(headerHeight);
       for (let c = 0; c < widths.length; c++) {
         const x = margin + prefix(widths, c),

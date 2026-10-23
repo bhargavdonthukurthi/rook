@@ -15,19 +15,159 @@ export const integer = (min: number, max = Number.MAX_SAFE_INTEGER) =>
       Number.isSafeInteger(Number(v)) && Number(v) >= min && Number(v) <= max,
     `Enter a whole number from ${min} to ${max}`,
   );
-export const profileSchema = z.object({
+export const PROFILE_PHONE_COUNTRY_CODES = [
+  "+971",
+  "+91",
+  "+1",
+  "+44",
+  "+966",
+  "+974",
+  "+968",
+  "+973",
+  "+965",
+  "+61",
+  "+65",
+  "+49",
+  "+33",
+  "+27",
+  "+92",
+  "+880",
+  "+94",
+  "+977",
+] as const;
+
+/** Currency is deliberately not used to infer jurisdiction. Unknown legacy labels remain editable. */
+export function normalizeProfileCountry(value: string): string {
+  const text = value.trim();
+  if (
+    ["ae", "uae", "united arab emirates", "u.a.e."].includes(text.toLowerCase())
+  )
+    return "AE";
+  return /^[a-z]{2}$/i.test(text) ? text.toUpperCase() : text;
+}
+const optionalEmail = z
+  .string()
+  .trim()
+  .refine(
+    (value) => !value || z.email().safeParse(value).success,
+    "Enter a valid email address",
+  );
+const profileFields = {
   name: requiredText.max(255),
+  display_name: z.string().trim().max(255).optional(),
   tagline: z.string(),
   industry: z.string(),
   address: z.string(),
-  phone: z.string(),
-  email: z.string(),
-  website: z.string(),
-  tax_id: z.string(),
+  address_line1: z.string().trim().optional(),
+  address_line2: z.string().trim().optional(),
+  city: z.string().trim().optional(),
+  emirate: z.string().trim().optional(),
+  postal_code: z.string().trim().optional(),
+  phone: z.string().trim(),
+  phone_country_code: z
+    .union([z.literal(""), z.enum(PROFILE_PHONE_COUNTRY_CODES)])
+    .optional(),
+  email: optionalEmail,
+  website: z
+    .string()
+    .trim()
+    .refine((value) => {
+      if (!value) return true;
+      if (!/^https?:\/\//i.test(value)) return false;
+      try {
+        const url = new URL(value);
+        return ["http:", "https:"].includes(url.protocol) && !!url.hostname;
+      } catch {
+        return false;
+      }
+    }, "Enter a website starting with http:// or https://"),
+  tax_id: z.string().trim().max(100),
+  vat_registered: z.boolean().optional(),
   registration_number: z.string(),
-  founded_year: z.string(),
+  founded_year: z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        !value ||
+        (/^\d{4}$/.test(value) &&
+          Number(value) >= 1800 &&
+          Number(value) <= new Date().getFullYear()),
+      "Enter a whole year from 1800 to the current year",
+    ),
   company_size: z.string(),
-});
+  legal_entity_type: z.string().optional(),
+  billing_email: optionalEmail.optional(),
+  country: z.string().transform(normalizeProfileCountry).optional(),
+  date_format: z.string().optional(),
+  timezone: z.string().optional(),
+};
+export function createProfileSchema({
+  vatEnabled = false,
+}: { vatEnabled?: boolean } = {}) {
+  return z.object(profileFields).superRefine((value, context) => {
+    if ((value.vat_registered || vatEnabled) && !value.country?.trim()) {
+      context.addIssue({
+        code: "custom",
+        path: ["country"],
+        message: "Choose the country for tax registration",
+      });
+    }
+    if (
+      !value.address_line1?.trim() &&
+      [value.address_line2, value.city, value.emirate, value.postal_code].some(
+        (part) => part?.trim(),
+      )
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["address_line1"],
+        message:
+          "Enter the first address line to complete the structured address, or clear the structured fields to keep the existing printable address",
+      });
+    }
+    if (
+      normalizeProfileCountry(value.country ?? "") === "AE" &&
+      (value.vat_registered || vatEnabled) &&
+      !/^\d{15}$/.test(value.tax_id)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["tax_id"],
+        message: "Enter the 15-digit UAE TRN for a VAT-registered organization",
+      });
+    }
+    const phone = value.phone.trim();
+    if (!phone) return;
+    const code = value.phone_country_code ?? "";
+    const international = phone.startsWith("+") ? phone : `${code}${phone}`;
+    const digits = international.replace(/\D/g, "");
+    if (
+      !/^\+?[\d\s().-]+$/.test(phone) ||
+      !international.startsWith("+") ||
+      !/^[1-9]\d{6,14}$/.test(digits)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["phone"],
+        message:
+          "Choose a country code and enter a phone number with 7–15 total digits, or enter an international number starting with +",
+      });
+    } else if (
+      code &&
+      phone.startsWith("+") &&
+      !phone.replace(/[\s().-]/g, "").startsWith(code)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["phone"],
+        message:
+          "The international phone prefix must match the selected country code",
+      });
+    }
+  });
+}
+export const profileSchema = createProfileSchema();
 export const preferencesSchema = z.object({
   currency: requiredText,
   bank_details: z.string(),
@@ -40,6 +180,12 @@ export const preferencesSchema = z.object({
   fiscal_year_start_month: integer(1, 12),
   standard_hours_per_day: decimal,
   standard_hours_per_week: decimal,
+  work_week_schedule: z.string().optional(),
+  overtime_multiplier: z.string().optional(),
+  auto_reminders: z.boolean().optional(),
+  terms_conditions: z.string().optional(),
+  invoice_notes_template: z.string().optional(),
+  round_off_policy: z.string().optional(),
 });
 export const brandingSchema = z.object({
   name_arabic: z.string(),
@@ -47,7 +193,14 @@ export const brandingSchema = z.object({
     .string()
     .trim()
     .refine((v) => /^#?[0-9a-f]{6}$/i.test(v), "Enter a six-digit hex color"),
-  default_pdf_template: z.enum(["letterhead", "modern"]),
+  default_pdf_template: z.enum([
+    "letterhead",
+    "modern",
+    "classic_corporate",
+    "construction_subcontractor",
+    "creative_studio",
+    "compact_clean",
+  ]),
 });
 export const taxFormSchema = z.object({
   name: requiredText.max(100),
@@ -117,15 +270,164 @@ export function organizationPayload(
     ? org.business_type
     : "custom";
   body.default_pdf_template =
-    org.default_pdf_template === "modern" ? "modern" : "letterhead";
+    typeof org.default_pdf_template === "string" &&
+    [
+      "letterhead",
+      "modern",
+      "classic_corporate",
+      "construction_subcontractor",
+      "creative_studio",
+      "compact_clean",
+    ].includes(org.default_pdf_template)
+      ? org.default_pdf_template
+      : "letterhead";
   return {
     ...body,
     ...patch,
     meta_json: { ...org.meta_json, ...patch.meta_json },
   } as OrganizationPayload;
 }
+function profileMetadataText(
+  meta: Record<string, unknown>,
+  key: string,
+  fallback = "",
+): string {
+  return typeof meta[key] === "string" ? meta[key] : fallback;
+}
+function profileAddressComponents(
+  meta: Record<string, unknown>,
+): Record<string, unknown> {
+  const value = meta.address_components;
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
 export function profileDefaults(org: Organization): ProfileForm {
-  return profileSchema.parse(organizationPayload(org));
+  const base = organizationPayload(org);
+  const meta = org.meta_json ?? {};
+  const address = profileAddressComponents(meta);
+  const rawPhone = base.phone ?? "";
+  const compactPhone = rawPhone.trim().replace(/[\s().-]/g, "");
+  const prefix = /^\+[1-9]\d{6,14}$/.test(compactPhone)
+    ? [...PROFILE_PHONE_COUNTRY_CODES]
+        .sort((a, b) => b.length - a.length)
+        .find((code) => compactPhone.startsWith(code))
+    : undefined;
+  // Persisted values are editable inputs; validation runs only on submission.
+  return {
+    name: base.name,
+    tagline: base.tagline ?? "",
+    industry: base.industry ?? "",
+    address: base.address ?? "",
+    phone: prefix ? compactPhone.slice(prefix.length) : rawPhone,
+    phone_country_code: prefix ?? "",
+    email: base.email ?? "",
+    website: base.website ?? "",
+    tax_id: base.tax_id ?? "",
+    registration_number: base.registration_number ?? "",
+    founded_year: base.founded_year ?? "",
+    company_size: base.company_size ?? "",
+    display_name: profileMetadataText(meta, "display_name"),
+    address_line1: profileMetadataText(
+      address,
+      "address_line1",
+      profileMetadataText(address, "line1"),
+    ),
+    address_line2: profileMetadataText(
+      address,
+      "address_line2",
+      profileMetadataText(address, "line2"),
+    ),
+    city: profileMetadataText(address, "city"),
+    emirate: profileMetadataText(address, "emirate"),
+    postal_code: profileMetadataText(address, "postal_code"),
+    vat_registered: meta.vat_registered === true,
+    legal_entity_type: profileMetadataText(meta, "legal_entity_type", "LLC"),
+    billing_email: profileMetadataText(meta, "billing_email"),
+    country: normalizeProfileCountry(
+      profileMetadataText(
+        meta,
+        "country",
+        profileMetadataText(address, "country"),
+      ),
+    ),
+    date_format: profileMetadataText(meta, "date_format", "DD/MM/YYYY"),
+    timezone: profileMetadataText(meta, "timezone", "UTC"),
+  };
+}
+export function profilePatch(
+  v: ProfileForm,
+  existingMeta: Record<string, unknown> = {},
+): Partial<OrganizationPayload> {
+  const {
+    legal_entity_type,
+    billing_email,
+    country,
+    date_format,
+    timezone,
+    display_name,
+    vat_registered,
+    address_line1,
+    address_line2,
+    city,
+    emirate,
+    postal_code,
+    phone_country_code,
+    ...rest
+  } = v;
+  const metadata: Record<string, unknown> = { ...existingMeta };
+  for (const [key, value] of Object.entries({
+    legal_entity_type,
+    billing_email,
+    date_format,
+    timezone,
+    display_name,
+    vat_registered,
+  })) {
+    if (value !== undefined)
+      metadata[key] = typeof value === "string" ? value.trim() : value;
+  }
+  const normalizedCountry = normalizeProfileCountry(country ?? "");
+  if (country !== undefined) metadata.country = normalizedCountry;
+  const components = {
+    address_line1,
+    address_line2,
+    city,
+    emirate,
+    postal_code,
+  };
+  const hasStructuredAddress = Object.values(components).some((value) =>
+    value?.trim(),
+  );
+  if (Object.values(components).some((value) => value !== undefined)) {
+    const stored = { ...profileAddressComponents(existingMeta) };
+    for (const [key, value] of Object.entries(components))
+      if (value !== undefined) stored[key] = value.trim();
+    if (country !== undefined) stored.country = normalizedCountry;
+    metadata.address_components = stored;
+  }
+  const printableAddress = hasStructuredAddress
+    ? [
+        address_line1,
+        address_line2,
+        city,
+        emirate,
+        postal_code,
+        normalizedCountry,
+      ]
+        .map((value) => value?.trim() ?? "")
+        .filter((value, index, all) => value && all.indexOf(value) === index)
+        .join(", ")
+    : v.address;
+  const rawPhone = v.phone.trim();
+  const phone =
+    rawPhone && phone_country_code
+      ? (rawPhone.startsWith("+")
+          ? rawPhone
+          : `${phone_country_code}${rawPhone}`
+        ).replace(/[^\d+]/g, "")
+      : rawPhone;
+  return { ...rest, address: printableAddress, phone, meta_json: metadata };
 }
 export function preferencesDefaults(org: Organization): PreferencesForm {
   const body = organizationPayload(org);
@@ -144,6 +446,12 @@ export function preferencesDefaults(org: Organization): PreferencesForm {
     standard_hours_per_week: String(
       org.meta_json.standard_hours_per_week ?? 40,
     ),
+    work_week_schedule: String(org.meta_json?.work_week_schedule ?? "mon_fri"),
+    overtime_multiplier: String(org.meta_json?.overtime_multiplier ?? "1.5"),
+    auto_reminders: Boolean(org.meta_json?.auto_reminders ?? true),
+    terms_conditions: String(org.meta_json?.terms_conditions ?? ""),
+    invoice_notes_template: String(org.meta_json?.invoice_notes_template ?? ""),
+    round_off_policy: String(org.meta_json?.round_off_policy ?? "exact"),
   };
 }
 export function preferencesPatch(
@@ -162,6 +470,12 @@ export function preferencesPatch(
     meta_json: {
       standard_hours_per_day: Number(v.standard_hours_per_day),
       standard_hours_per_week: Number(v.standard_hours_per_week),
+      work_week_schedule: v.work_week_schedule ?? "mon_fri",
+      overtime_multiplier: v.overtime_multiplier ?? "1.5",
+      auto_reminders: v.auto_reminders ?? true,
+      terms_conditions: v.terms_conditions ?? "",
+      invoice_notes_template: v.invoice_notes_template ?? "",
+      round_off_policy: v.round_off_policy ?? "exact",
     },
   };
 }

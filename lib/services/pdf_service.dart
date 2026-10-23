@@ -67,6 +67,7 @@ class PdfService {
       retentionReleaseDate: q.retentionReleaseDate,
       standardTableLabel: q.tableLabel,
       showSubtotal: q.showSubtotal,
+      hideTableHeaders: (q.metaJson['hide_table_headers'] == true) || (q.customTable?.hideHeaders == true),
       pageFormat: pageFormat,
       extraFields: extraFields,
     );
@@ -122,6 +123,7 @@ class PdfService {
       retentionReleaseDate: inv.retentionReleaseDate,
       standardTableLabel: inv.tableLabel,
       showSubtotal: showSubtotal ?? true,
+      hideTableHeaders: (inv.metaJson['hide_table_headers'] == true) || (inv.customTable?.hideHeaders == true),
       pageFormat: pageFormat,
     );
   }
@@ -423,6 +425,7 @@ class PdfService {
     DateTime? retentionReleaseDate,
     String standardTableLabel = '',
     bool showSubtotal = true,
+    bool hideTableHeaders = false,
     String currency = '',
     PdfPageFormat? pageFormat,
   }) async {
@@ -673,6 +676,7 @@ class PdfService {
           discountValue: discountValue,
           discountIsPercent: discountIsPercent,
           discountAmount: discountAmount,
+          hideTableHeaders: hideTableHeaders,
           shippingCharges: shippingCharges,
           adjustment: adjustment,
           roundOff: roundOff,
@@ -1588,6 +1592,7 @@ class PdfService {
     double roundOff = 0,
     String standardTableLabel = '',
     bool showSubtotal = true,
+    bool hideTableHeaders = false,
   }) {
     final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
     if (isCustomTable && customTable != null) {
@@ -1848,8 +1853,10 @@ class PdfService {
                 style: pw.TextStyle(font: fontBold, fontSize: 11)));
             blockWidgets.add(pw.SizedBox(height: 6));
           }
-          blockWidgets.add(pw.Table(columnWidths: columnWidths,
-              children: [makeHeaderRow()]));
+          if (!currentTable.hideHeaders && !hideTableHeaders) {
+            blockWidgets.add(pw.Table(columnWidths: columnWidths,
+                children: [makeHeaderRow()]));
+          }
           String rawAt(int r, int c) => c < effectiveRows[r].length
               ? effectiveRows[r][c] : '';
           bool bannerAt(int r) => effectiveRows[r].length > 1 &&
@@ -1935,7 +1942,7 @@ class PdfService {
             columnWidths: columnWidths,
             defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
             children: [
-              makeHeaderRow(),
+              if (!currentTable.hideHeaders && !hideTableHeaders) makeHeaderRow(),
               for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++)
                 makeDataRow(rowIdx),
               ...summaryRows,
@@ -1943,8 +1950,9 @@ class PdfService {
           );
         } else {
           final segments = <pw.Widget>[];
-          var currentTableRows = <pw.TableRow>[makeHeaderRow()];
-          bool tableHeaderAdded = true;
+          final bool showHeaders = !currentTable.hideHeaders && !hideTableHeaders;
+          var currentTableRows = <pw.TableRow>[if (showHeaders) makeHeaderRow()];
+          bool tableHeaderAdded = showHeaders;
 
           for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++) {
             final isHeaderRow = effectiveRows[rowIdx].length > 1 && effectiveRows[rowIdx].sublist(1).every((c) => c == '<<');
@@ -2053,9 +2061,10 @@ class PdfService {
         },
         border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
         children: [
-          pw.TableRow(
-            children: [
-              for (final headerText in ['S.No', 'Scope of Job', 'Quantity', 'Rate per\nunit price', 'Total'])
+          if (!hideTableHeaders)
+            pw.TableRow(
+              children: [
+                for (final headerText in ['S.No', 'Scope of Job', 'Quantity', 'Rate per\nunit price', 'Total'])
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
                   alignment: pw.Alignment.center,
@@ -2125,10 +2134,11 @@ class PdfService {
         },
         border: pw.TableBorder.all(color: PdfColors.grey, width: 0.8),
         children: [
-          pw.TableRow(
-            decoration: const pw.BoxDecoration(color: PdfColors.black),
-            children: [
-              for (final headerText in ['#', 'Description', 'Qty', 'Rate', 'Amount'])
+          if (!hideTableHeaders)
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: PdfColors.black),
+              children: [
+                for (final headerText in ['#', 'Description', 'Qty', 'Rate', 'Amount'])
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
                   alignment: pw.Alignment.center,

@@ -6,6 +6,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  Calendar,
+  Building2,
+  Plus,
+} from "lucide-react";
+import {
   Button,
   DataTable,
   ConfirmDialog,
@@ -15,7 +20,7 @@ import {
   LoadingState,
   ErrorState,
 } from "../../design-system";
-import { DetailPage, FormSection } from "../../layouts";
+import { DetailPage } from "../../layouts";
 import { useResourceAction } from "../../api/resource-hooks";
 import { projectsApi } from "../../api/projects";
 import type { Milestone, Expense } from "../../api/resource-schemas";
@@ -293,66 +298,141 @@ export default function ProjectPage() {
         </>
       }
     >
-      <FormSection title="Overview">
-        <StatusBadge domain="project" value={p.status} />
-        <p>
-          Contract value:{" "}
-          <MoneyText
-            currency={currency!}
-            minor={savedMinor(
-              p.contract_value_minor,
-              p.contract_value,
-              currency!,
+      <div className="space-y-6 w-full">
+        {/* Project Overview Card */}
+        <div className="p-6 rounded-2xl bg-surface border border-border shadow-xs">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-border/80">
+            <div>
+              <div className="flex items-center gap-3">
+                <StatusBadge domain="project" value={p.status} />
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-surface-subtle border border-border/70 text-text-secondary font-medium">
+                  Priority: {String(p.meta_json.priority ?? "Medium")}
+                </span>
+                {Boolean(p.meta_json.po_number) && (
+                  <span className="text-xs font-mono text-text-tertiary">
+                    PO #{String(p.meta_json.po_number)}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-text-secondary">
+              <Calendar className="h-3.5 w-3.5 text-text-tertiary" />
+              <span>
+                <DateText value={p.start_date} /> – <DateText value={p.end_date} />
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 pt-5">
+            <div>
+              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+                Contract Value
+              </span>
+              <div className="text-2xl font-bold text-text-primary tabular-nums">
+                <MoneyText
+                  currency={currency!}
+                  minor={savedMinor(
+                    p.contract_value_minor,
+                    p.contract_value,
+                    currency!,
+                  )}
+                />
+              </div>
+            </div>
+
+            <div>
+              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+                Client Organization
+              </span>
+              {p.client_id ? (
+                <Link
+                  to={`/org/${context.orgId}/clients/${p.client_id}`}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline mt-1"
+                >
+                  <Building2 className="h-4 w-4" />
+                  View Client Profile
+                </Link>
+              ) : (
+                <span className="text-sm text-text-tertiary">Internal Workspace</span>
+              )}
+            </div>
+
+            <div>
+              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+                Scope & Deliverables
+              </span>
+              <p className="text-xs text-text-secondary leading-relaxed line-clamp-2 mt-0.5">
+                {p.tagline || "Standard contract scope"}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Milestones Card */}
+        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
+          <div className="flex items-center justify-between p-5 border-b border-border">
+            <div>
+              <h3 className="text-base font-semibold text-text-primary">
+                Contract Milestones
+              </h3>
+              <p className="text-xs text-text-secondary">
+                Track deliverables, completion sign-offs, and generate progress invoices.
+              </p>
+            </div>
+            {editable && (
+              <Button onClick={() => setMilestone("new")} className="gap-2">
+                <Plus className="h-4 w-4" />
+                Add Milestone
+              </Button>
             )}
+          </div>
+          <DataTable
+            mode="client"
+            label="Milestones"
+            data={milestones.data ?? []}
+            columns={milestoneColumns}
+            getRowId={(r) => String(r.id)}
+            loading={milestones.isPending}
+            error={milestones.isError ? safeMessage(milestones.error) : undefined}
+            onRetry={() => void milestones.refetch()}
           />
-        </p>
-        <p>
-          Priority: {String(p.meta_json.priority ?? "Medium")} · PO:{" "}
-          {String(p.meta_json.po_number ?? "—")}
-        </p>
-        <p>
-          Start: <DateText value={p.start_date} /> · Target:{" "}
-          <DateText value={p.end_date} />
-        </p>
-        {p.client_id && (
-          <Link to={`/org/${context.orgId}/clients/${p.client_id}`}>
-            Client profile
-          </Link>
-        )}
-      </FormSection>
-      <FormSection title="Milestones">
-        {editable && (
-          <Button onClick={() => setMilestone("new")}>Add milestone</Button>
-        )}
-        <DataTable
-          mode="client"
-          label="Milestones"
-          data={milestones.data ?? []}
-          columns={milestoneColumns}
-          getRowId={(r) => String(r.id)}
-          loading={milestones.isPending}
-          error={milestones.isError ? safeMessage(milestones.error) : undefined}
-          onRetry={() => void milestones.refetch()}
-        />
-      </FormSection>
-      <FormSection title="Expenses">
-        {editable && (
-          <Button onClick={() => setExpense("new")}>Log expense</Button>
-        )}
-        <DataTable
-          mode="client"
-          label="Expenses"
-          data={expenses.data ?? []}
-          columns={expenseColumns}
-          getRowId={(r) => String(r.id)}
-          loading={expenses.isPending}
-          error={expenses.isError ? safeMessage(expenses.error) : undefined}
-          onRetry={() => void expenses.refetch()}
-        />
-      </FormSection>
-      <ContractsPanel projectId={id} />
-      <ProjectFinancials projectId={id} />
-      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        </div>
+
+        {/* Expenses Card */}
+        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
+          <div className="flex items-center justify-between p-5 border-b border-border">
+            <div>
+              <h3 className="text-base font-semibold text-text-primary">
+                Site & Operational Expenses
+              </h3>
+              <p className="text-xs text-text-secondary">
+                Direct material costs, vendor disbursements, and logged project charges.
+              </p>
+            </div>
+            {editable && (
+              <Button onClick={() => setExpense("new")} className="gap-2">
+                <Plus className="h-4 w-4" />
+                Log Expense
+              </Button>
+            )}
+          </div>
+          <DataTable
+            mode="client"
+            label="Expenses"
+            data={expenses.data ?? []}
+            columns={expenseColumns}
+            getRowId={(r) => String(r.id)}
+            loading={expenses.isPending}
+            error={expenses.isError ? safeMessage(expenses.error) : undefined}
+            onRetry={() => void expenses.refetch()}
+          />
+        </div>
+
+        <ContractsPanel projectId={id} />
+        <ProjectFinancials projectId={id} />
+        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+      </div>
       {edit && <ProjectDialog current={p} close={() => setEdit(false)} />}{" "}
       {milestone && (
         <MilestoneDialog

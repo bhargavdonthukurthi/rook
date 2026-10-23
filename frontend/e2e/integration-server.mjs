@@ -138,6 +138,18 @@ createServer(async (req, res) => {
           "letters",
           "doc_stamper",
         ];
+  else if (path.endsWith("/notification-drafts"))
+    value = [
+      {
+        id: 41,
+        kind: "invoice_follow_up",
+        title: "Review invoice follow-up",
+        body: "Review this saved draft before contacting the client.",
+        recipient: "client@example.test",
+        channel: "email",
+        status: "pending",
+      },
+    ];
   else if (path.endsWith("/dashboard")) value = dashboard;
   else if (path.endsWith("/documents")) value = [invoice];
   else if (

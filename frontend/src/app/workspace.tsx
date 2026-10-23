@@ -9,7 +9,6 @@ import {
   useParams,
 } from "react-router-dom";
 import {
-  Button,
   ErrorState,
   FormField,
   LoadingState,
@@ -94,6 +93,10 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
       }
     >
       <AppShell
+        compactSidebar={
+          location.pathname === `/org/${context.orgId}/settings` ||
+          location.pathname.startsWith(`/org/${context.orgId}/settings/`)
+        }
         navigation={items}
         workspace={
           <FormField label="Organization">
@@ -108,24 +111,34 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
             >
               {session.organizations.map((org) => (
                 <option key={org.id} value={org.id}>
-                  {org.name}
+                  {org.id === context.orgId &&
+                  typeof profile.data?.meta_json?.display_name === "string" &&
+                  profile.data.meta_json.display_name.trim()
+                    ? profile.data.meta_json.display_name.trim()
+                    : org.name}
                 </option>
               ))}
             </Select>
           </FormField>
         }
-        headerActions={
-          <Button variant="ghost" onClick={() => void store.logout()}>
-            Sign out
-          </Button>
+        settingsHref={`/org/${context.orgId}/settings/profile`}
+        notificationsHref={
+          role !== "viewer"
+            ? `/org/${context.orgId}/settings/notifications`
+            : undefined
         }
-        sidebarFooter={
-          <div className="sidebar-account">
-            <p>{session.user?.display_name || session.user?.username}</p>
-            <p className="text-secondary">{role}</p>
-            <Link to="/organizations">All organizations</Link>
-          </div>
+        notificationsDisabledReason={
+          role === "viewer"
+            ? "Draft review notifications are unavailable for viewer accounts."
+            : undefined
         }
+        account={{
+          name:
+            session.user?.display_name || session.user?.username || "Account",
+          role,
+          organizationsHref: "/organizations",
+          onSignOut: () => void store.logout(),
+        }}
       >
         {profile.isPending || modules.isPending ? (
           <DashboardPage title="Loading workspace">

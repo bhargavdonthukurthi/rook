@@ -3,10 +3,22 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useSearchParams } from "react-router-dom";
 import {
+  MoreVertical,
+  Shield,
+  KeyRound,
+  UserX,
+  UserPlus,
+} from "lucide-react";
+import {
   InlineAlert,
   Button,
   ConfirmDialog,
   DataTable,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   readTableState,
   writeTableState,
 } from "../../design-system";
@@ -63,7 +75,15 @@ export default function TeamPage() {
       header: "Email",
       cell: ({ getValue }) => String(getValue() ?? "Not provided"),
     },
-    { accessorKey: "role", header: "Role" },
+    {
+      accessorKey: "role",
+      header: "Role",
+      cell: ({ getValue }) => (
+        <span className="capitalize px-2 py-0.5 rounded text-xs font-medium bg-surface-subtle border border-border/60">
+          {String(getValue() ?? "member")}
+        </span>
+      ),
+    },
     {
       accessorKey: "joined_at",
       header: "Joined",
@@ -85,50 +105,53 @@ export default function TeamPage() {
         const allowed = canManageMember(role, member);
         const protectedOwner = lastOwner(member, query.data ?? []);
         return (
-          <div className="page-actions">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!allowed || protectedOwner}
-              title={
-                protectedOwner
-                  ? "An organization must keep at least one owner"
-                  : undefined
-              }
-              onClick={() => {
-                setError("");
-                setEditing({ kind: "role", member });
-              }}
-            >
-              Change role
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!allowed}
-              onClick={() => {
-                setError("");
-                setEditing({ kind: "password", member });
-              }}
-            >
-              Reset password
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!allowed || protectedOwner}
-              title={
-                protectedOwner
-                  ? "An organization must keep at least one owner"
-                  : undefined
-              }
-              onClick={() => {
-                setError("");
-                setEditing({ kind: "remove", member });
-              }}
-            >
-              Remove member
-            </Button>
+          <div className="flex items-center justify-end">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-8 p-0 text-text-secondary hover:text-text-primary"
+                  title="Member actions"
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  disabled={!allowed || protectedOwner}
+                  onClick={() => {
+                    setError("");
+                    setEditing({ kind: "role", member });
+                  }}
+                >
+                  <Shield className="h-3.5 w-3.5 mr-2 text-text-secondary" />
+                  Change role
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!allowed}
+                  onClick={() => {
+                    setError("");
+                    setEditing({ kind: "password", member });
+                  }}
+                >
+                  <KeyRound className="h-3.5 w-3.5 mr-2 text-text-secondary" />
+                  Reset password
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={!allowed || protectedOwner}
+                  onClick={() => {
+                    setError("");
+                    setEditing({ kind: "remove", member });
+                  }}
+                >
+                  <UserX className="h-3.5 w-3.5 mr-2" />
+                  Remove member
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         );
       },
@@ -139,7 +162,10 @@ export default function TeamPage() {
       description="Organization logins and roles. HR employee records are separate."
       actions={
         canManage(role) ? (
-          <Button onClick={() => setAdd(true)}>Add member</Button>
+          <Button onClick={() => setAdd(true)} className="gap-2">
+            <UserPlus className="h-4 w-4" />
+            Add member
+          </Button>
         ) : undefined
       }
     >

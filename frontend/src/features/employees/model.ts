@@ -139,6 +139,12 @@ export const employeeDisplayName = (r: Employee) =>
       ? `${r.first_name} (${r.preferred_name}) ${r.last_name}`
       : r.preferred_name
     : r.name;
+export function employeeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length || !parts[0]) return "E";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0]! + parts[parts.length - 1]![0]!).toUpperCase();
+}
 export function employeeCurrency(r: Employee, fallback: string) {
   return (
     normalizeCurrency(r.active_compensation?.currency) ||
@@ -467,6 +473,11 @@ export function compensationPayload(
   const meta = { ...r?.meta_json };
   if (v.pay_type.toLowerCase() === "monthly_with_lop")
     meta.lop_divisor = v.lop_divisor;
+  else if (
+    v.pay_type.toLowerCase() === "monthly_timesheet_hours" ||
+    v.pay_type.toLowerCase() === "monthly_hourly_prorated"
+  )
+    meta.prorate_by_hours = true;
   else if (v.pay_type.toLowerCase() === "daily")
     Object.assign(meta, {
       daily_method: v.daily_method,

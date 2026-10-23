@@ -25,6 +25,7 @@ import {
   ErrorState,
   LoadingState,
   DataTable,
+  selectionColumn,
   DetailPanel,
   StatCard,
   type DataTableState,
@@ -268,6 +269,53 @@ export const List: Story = {
     </AppShell>
   ),
 };
+// Functional shell composition; all data and destinations here are Storybook-only.
+export const WorkspaceHeader: Story = {
+  render: function HeaderExample() {
+    const [workspace, setWorkspace] = useState("alpha");
+    const [signedOut, setSignedOut] = useState(false);
+    return (
+      <AppShell
+        workspace={
+          <FormField label="Organization">
+            <Select
+              value={workspace}
+              onChange={(event) => setWorkspace(event.target.value)}
+            >
+              <option value="alpha">Alpha workspace</option>
+              <option value="beta">Beta workspace</option>
+            </Select>
+          </FormField>
+        }
+        navigation={[
+          {
+            label: "Dashboard",
+            href: "#dashboard",
+            icon: Settings,
+            current: true,
+          },
+        ]}
+        settingsHref="#settings"
+        notificationsHref="#notifications"
+        account={{
+          name: "Storybook Owner",
+          role: "owner",
+          organizationsHref: "#organizations",
+          onSignOut: () => setSignedOut(true),
+        }}
+      >
+        <div className="page">
+          <h1>Workspace header</h1>
+          <p>
+            Resize to inspect switcher placement. Open Account menu to inspect
+            theme controls, keyboard dismissal and sign out.
+          </p>
+          {signedOut && <p role="status">Story sign-out callback invoked.</p>}
+        </div>
+      </AppShell>
+    );
+  },
+};
 export const ServerTable: Story = {
   render: function ServerExample() {
     const [state, setState] = useState<DataTableState>({
@@ -383,4 +431,46 @@ export const NavigationActions: Story = {
       </p>
     </div>
   ),
+};
+
+// Controlled selection is shared infrastructure; off-page selections survive navigation.
+function SelectionTableExample({
+  partial = false,
+  loading = false,
+}: {
+  partial?: boolean;
+  loading?: boolean;
+}) {
+  const [selected, setSelected] = useState<Record<string, boolean>>(
+    partial ? { "1": true } : { "1": true, "2": true },
+  );
+  return (
+    <DataTable
+      mode="client"
+      label="selectable employees"
+      loading={loading}
+      data={[
+        { id: "1", name: "Alex" },
+        { id: "2", name: "Blair" },
+        { id: "3", name: "Casey" },
+      ]}
+      pageSize={2}
+      getRowId={(row) => row.id}
+      columns={[
+        selectionColumn<{ id: string; name: string }>((row) => row.name),
+        { accessorKey: "name", header: "Employee" },
+      ]}
+      rowSelection={selected}
+      onRowSelectionChange={setSelected}
+    />
+  );
+}
+export const SelectedTablePage: Story = {
+  render: () => <SelectionTableExample />,
+};
+export const PartiallySelectedTablePage: Story = {
+  render: () => <SelectionTableExample partial />,
+};
+export const LoadingSelectedTable: Story = {
+  render: () => <SelectionTableExample loading />,
 };

@@ -13,6 +13,7 @@ export function PageHeader({
   breadcrumbs,
   actions,
 }: PageHeaderProps) {
+  if (!title && !description && !breadcrumbs && !actions) return null;
   return (
     <div className="page-header">
       <div className="page-heading">

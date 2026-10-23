@@ -1,9 +1,23 @@
-import { beforeAll, afterAll, afterEach, expect, test } from "vitest";
+import {
+  beforeAll,
+  afterAll,
+  afterEach,
+  beforeEach,
+  expect,
+  test,
+} from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreOrg } from "../../test/core-fixtures";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+beforeEach(() =>
+  server.use(
+    http.get(`${base}/organizations/:id/tax-rates`, () =>
+      HttpResponse.json([]),
+    ),
+  ),
+);
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 test("profile save posts complete payload and preserves arbitrary metadata/branding and prefs", async () => {
@@ -15,11 +29,11 @@ test("profile save posts complete payload and preserves arbitrary metadata/brand
       return HttpResponse.json({ ...coreOrg, ...body });
     }),
   );
-  const name = await screen.findByLabelText(/^Company name/);
+  const name = await screen.findByLabelText(/^Legal company name/);
   await user.clear(name);
   await user.type(name, "Renamed");
   await user.click(screen.getByRole("button", { name: "Save changes" }));
-  await screen.findByText("Changes saved.");
+  await screen.findByText("Saved ✓");
   expect(body).toMatchObject({
     name: "Renamed",
     logo_url: "logo-kept",
@@ -86,7 +100,7 @@ test("API key is shown once and never retained in caches/storage; close and iden
 });
 test("viewer cannot mutate settings, request keys/events/notifications, or owner-only data export", async () => {
   const { router } = await coreSetup("/org/21/settings/profile", "viewer");
-  await screen.findByLabelText(/^Company name/);
+  await screen.findByLabelText(/^Legal company name/);
   expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   for (const section of ["api", "security", "notifications", "data"]) {
     await act(() => router.navigate(`/org/21/settings/${section}`));
@@ -119,7 +133,7 @@ test("branding stored preview reads capability without bearer and disappears on 
   expect(await screen.findByAltText("logo preview")).toBeVisible();
   expect(token).toBeNull();
   await act(() => router.navigate("/org/22/settings/profile"));
-  await screen.findByLabelText(/^Company name/);
+  await screen.findByLabelText(/^Legal company name/);
   expect(screen.queryByAltText("logo preview")).toBeNull();
 });
 

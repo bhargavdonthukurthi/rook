@@ -93,6 +93,8 @@ class CustomTable {
   // Whether merged cells (horizontal << and vertical ^^) visually center their
   // content horizontally and vertically. Defaults to true.
   bool centerMergedCells;
+  // Whether table headers are hidden in the rendered PDF. Defaults to false.
+  bool hideHeaders;
 
   CustomTable({
     required this.headers,
@@ -110,9 +112,10 @@ class CustomTable {
     this.cellPadding,
     this.orientation,
     this.centerMergedCells = true,
+    this.hideHeaders = false,
   });
 
-  factory CustomTable.defaultTable({bool boxedTotal = true, bool centerMergedCells = true}) => CustomTable(
+  factory CustomTable.defaultTable({bool boxedTotal = true, bool centerMergedCells = true, bool hideHeaders = false}) => CustomTable(
         headers: ['#', 'Item description', 'Quantity', 'Rate', 'Amount'],
         rows: [['', '', '', '', '']],
         amountColumnIndex: 4,
@@ -120,6 +123,7 @@ class CustomTable {
         rateColumnIndex: 3,
         boxedTotal: boxedTotal,
         centerMergedCells: centerMergedCells,
+        hideHeaders: hideHeaders,
       );
 
   // True only when Quantity and Rate are both configured and point at two
@@ -2145,6 +2149,7 @@ class Document {
         'cellPadding': t.cellPadding,
         'orientation': t.orientation,
         'centerMergedCells': t.centerMergedCells,
+        'hideHeaders': t.hideHeaders,
       };
 
   static CustomTable _tableFromMap(Map map) => CustomTable(
@@ -2165,6 +2170,7 @@ class Document {
         cellPadding: (map['cellPadding'] as num?)?.toDouble(),
         orientation: map['orientation'] as String?,
         centerMergedCells: (map['centerMergedCells'] as bool?) ?? true,
+        hideHeaders: (map['hideHeaders'] as bool?) ?? false,
       );
 
   String get itemsJson {

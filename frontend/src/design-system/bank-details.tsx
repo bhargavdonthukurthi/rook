@@ -58,18 +58,19 @@ export function BankDetails({
         <button
           type="button"
           disabled={disabled}
+          aria-label={revealed ? "Mask bank details" : "Show bank details"}
           onClick={() => setRevealed((v) => !v)}
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
         >
           {revealed ? (
             <>
               <EyeOff className="h-3.5 w-3.5" />
-              <span>Mask values</span>
+              <span>Mask bank details</span>
             </>
           ) : (
             <>
               <Eye className="h-3.5 w-3.5" />
-              <span>Show values</span>
+              <span>Show bank details</span>
             </>
           )}
         </button>
@@ -99,7 +100,7 @@ export function BankDetails({
                 placeholder="e.g. IBAN or Number"
                 type={revealed ? "text" : "password"}
                 autoComplete="off"
-                aria-label={`Bank field ${i + 1} value`}
+                aria-label={`Bank value ${i + 1}`}
                 value={row.value}
                 onChange={(e) =>
                   update(

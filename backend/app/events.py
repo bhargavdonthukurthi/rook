@@ -180,16 +180,16 @@ class UnitOfWork:
         self._events.append({"event_type": event_type, "entity_type": entity_type, "entity_id": entity_id, "payload": payload,
                              "guarded": only_if_last_step_changed})
 
-    async def commit(self) -> list[ExecuteResult]:
+    async def commit(self, *, atomic: bool = False) -> list[ExecuteResult]:
         """Write every step, then every event. Returns one result per ``add()``ed step."""
         actor = current_actor()
-        if getattr(self.db, "transactional_batches", False):
+        if atomic or getattr(self.db, "transactional_batches", False):
             statements = [_bind(sql, args, subselect=True, last_id=None) for sql, args in self._steps]
             for ev in self._events:
                 fields = {k: v for k, v in ev.items() if k != "guarded"}
                 sql, args = event_statement(self.org_id, actor=actor, subselect=True, **fields)
                 statements.append((_only_if_rows_changed(sql) if ev.get("guarded") else sql, args))
-            results = await self.db.batch(statements)
+            results = await (self.db.atomic_batch(statements) if atomic else self.db.batch(statements))
             return list(results)[: len(self._steps)]
 
         results: list[ExecuteResult] = []

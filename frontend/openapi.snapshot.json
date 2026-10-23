@@ -10760,6 +10760,53 @@
           }
         }
       }
+    },
+    "/api/v1/organizations/{org_id}/payroll-runs/capabilities": {
+      "get": {
+        "tags": [
+          "payroll"
+        ],
+        "summary": "Get Payroll Capabilities",
+        "operationId": "get_payroll_capabilities",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayrollCapabilities"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13566,6 +13613,21 @@
             "type": "string",
             "title": "Notes",
             "default": ""
+          },
+          "employee_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0.0
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Ids"
           }
         },
         "additionalProperties": false,
@@ -14353,6 +14415,19 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "PayrollCapabilities": {
+        "properties": {
+          "employee_scope": {
+            "type": "boolean",
+            "const": true,
+            "title": "Employee Scope",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PayrollCapabilities"
       }
     },
     "securitySchemes": {

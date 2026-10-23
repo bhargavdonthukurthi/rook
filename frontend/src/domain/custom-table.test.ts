@@ -62,6 +62,7 @@ it("restores sizing and styles without losing merge sentinels", () => {
     ...raw,
     quantityColumnIndex: null,
     rateColumnIndex: null,
+    hideHeaders: false,
   });
   const t = customTable(raw);
   expect(horizontalMergeSpan(t, 1, 1)).toEqual([0, 1]);

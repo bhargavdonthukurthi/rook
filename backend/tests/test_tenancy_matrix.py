@@ -130,6 +130,7 @@ _ROUTES: list[R] = [
     # ---- payroll & payslips ----
     R("GET", "/payroll-runs", "viewer", ("employees",)),
     R("POST", "/payroll-runs", "member", ("employees",), body="payroll_run"),
+    R("GET", "/payroll-runs/capabilities", "viewer", ("employees",)),
     R("GET", "/payroll-runs/{run_id}", "viewer", ("employees",)),
     R("PUT", "/payroll-runs/{run_id}", "member", ("employees",), body="payroll_run"),
     R("DELETE", "/payroll-runs/{run_id}", "admin", ("employees",)),

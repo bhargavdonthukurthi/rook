@@ -20,6 +20,7 @@ import {
   DraftStore,
   type DraftRecovery,
 } from "../../domain/draft-store";
+import { readFlutterDraft } from "../../domain/legacy-draft";
 import { documentBreakdown, type DocumentDraft } from "../../domain/document";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
 import type { TaxRate } from "../../api/resource-schemas";
@@ -33,6 +34,7 @@ import {
   toDraft,
   documentPayload,
   preIssue,
+  duplicateDocument,
   type DocumentRow,
 } from "./model";
 import { DocumentWorkflow, type SaveResult } from "./workflow";
@@ -41,16 +43,9 @@ import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
 import { EditorFields } from "./editor-fields";
 import { TableImportDialog } from "./table-import-dialog";
-import { InvoiceSummaryPanel } from "./invoice-summary-panel";
+import { DocumentMetadata, InvoiceSummaryPanel } from "./invoice-summary-panel";
 import { formatMoney } from "../../domain/money";
-import {
-  Lock,
-  Cloud,
-  ArrowLeft,
-  Eye,
-  Check,
-  ChevronDown,
-} from "lucide-react";
+import { Lock, Cloud, ArrowLeft, Eye, Copy, Check, ChevronDown } from "lucide-react";
 
 export function DocumentEditor({
   initial,
@@ -87,6 +82,7 @@ export function DocumentEditor({
   const [confirm, setConfirm] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftWarning, setDraftWarning] = useState("");
+  const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -330,7 +326,8 @@ export function DocumentEditor({
     : `${activeCurrency} 0.00`;
 
   const docTitle = saved
-    ? saved.reference || `${base.kind === "invoice" ? "Invoice" : "Quote"} INV-${saved.id}`
+    ? saved.reference ||
+      `${base.kind === "invoice" ? "Invoice" : "Quote"} INV-${saved.id}`
     : `New ${base.kind === "invoice" ? "Invoice" : "Quote"}`;
 
   return (
@@ -342,11 +339,11 @@ export function DocumentEditor({
       onSubmit={form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))}
       actions={null}
     >
-      <div className="w-full min-w-0 max-w-full space-y-6">
-        {/* TOP APP BAR (Exact Match to Image 2) */}
-        <div className="flex items-center justify-between flex-wrap gap-4 py-2 border-b border-border/80">
+      <div className="document-editor-page">
+        {/* Document commands stay within reach while editing long tables. */}
+        <div className="document-editor-commandbar">
           {/* Left: Back Link & Document Title */}
-          <div className="flex items-center gap-3">
+          <div className="document-editor-command-title">
             <Link
               to={`/org/${context.orgId}/${base.kind === "quote" ? "quotes" : "invoices"}`}
               className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-surface-subtle transition-colors cursor-pointer"
@@ -360,54 +357,110 @@ export function DocumentEditor({
                 ? `${base.kind === "invoice" ? "Invoice" : "Quote"} ${values.reference}`
                 : docTitle}
             </h1>
-          </div>
-
-          {/* Right: Live Total, Status Dropdown, Preview, Save Draft, Save & Issue */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm font-bold text-foreground font-mono tabular-nums">
-              Total: {formattedTotal}
-            </span>
-
             {/* Status Dropdown Pill (Image 2 style) */}
             {saved && canManage(role) ? (
               <div className="relative">
                 <select
                   value={saved.status}
+                  aria-label="Document status"
                   disabled={pending || dirty || unfinished || !transitions.data}
                   onChange={(e) => {
-                    if (e.target.value !== saved.status) setStatusTarget(e.target.value);
+                    if (e.target.value !== saved.status)
+                      setStatusTarget(e.target.value);
                   }}
-                  className="text-xs font-bold uppercase tracking-wider h-8 pl-3 pr-7 rounded-lg border border-border bg-surface text-secondary hover:text-foreground focus:ring-1 focus:ring-brand cursor-pointer appearance-none"
+                  className="document-editor-status-select"
                 >
                   {[
                     saved.status,
-                    ...(transitions.data?.allowed.filter((v) => v !== saved.status) ?? []),
+                    ...(transitions.data?.allowed.filter(
+                      (v) => v !== saved.status,
+                    ) ?? []),
                   ].map((s) => (
                     <option key={s} value={s}>
-                      {s.replace(/_/g, " ").toUpperCase()}
+                      {s}
                     </option>
                   ))}
                 </select>
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground absolute right-2 top-2.5 pointer-events-none" />
               </div>
             ) : (
-              <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg border border-border bg-surface-subtle text-secondary">
+              <span className="document-editor-status">
                 {saved?.status ?? base.status}
               </span>
             )}
+          </div>
+
+          {/* Right: Live Total, Status Dropdown, Preview, Save Draft, Save & Issue */}
+          <div className="document-editor-command-actions">
+            <div className="document-editor-command-total">
+              <span className="document-editor-total-label">Total</span>
+              <span className="document-editor-total-value">
+                {formattedTotal}
+              </span>
+            </div>
 
             {/* Preview Button */}
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
               size="sm"
               pending={pending}
               onClick={() => void previewPdf()}
               className="gap-1.5 h-8 text-xs font-medium"
             >
               <Eye className="h-3.5 w-3.5" />
-              <span>Preview</span>
+              <span>Preview PDF</span>
             </Button>
+
+            {!draftSourceKey && !locked && role !== "viewer" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending || dirty}
+                onClick={() => setLegacyImport(true)}
+                className="gap-1.5 h-8 text-xs font-medium"
+              >
+                Import Flutter draft
+              </Button>
+            )}
+
+            {saved && role !== "viewer" && !finishAction && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={pending}
+                onClick={() => {
+                  try {
+                    const fresh = duplicateDocument(
+                      toDraft(saved, organization.currency),
+                    );
+                    setBase(fresh);
+                    setSaved(null);
+                    setVersion(null);
+                    setTables([
+                      fresh.customTable ?? defaultTable(),
+                      ...(fresh.additionalTables ?? []),
+                    ]);
+                    const currentNotes = form.getValues("notes");
+                    const currentTerms = form.getValues("paymentTerms");
+                    form.reset({
+                      ...formDefaults(fresh),
+                      notes: currentNotes,
+                      paymentTerms: currentTerms,
+                    });
+                    setRecovery({ status: "missing" });
+                  } catch (error) {
+                    setFailure({ step: "save", error });
+                  }
+                }}
+                className="gap-1.5 h-8 text-xs font-medium"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Duplicate as new draft</span>
+              </Button>
+            )}
 
             {/* Save Draft Button */}
             {role !== "viewer" && (
@@ -447,7 +500,7 @@ export function DocumentEditor({
                 pending={pending}
                 disabled={unfinished}
                 onClick={form.handleSubmit(() => setConfirm(true))}
-                className="gap-1.5 h-8 text-xs font-semibold bg-[#1b4d89] hover:bg-[#153e6e] text-white"
+                className="gap-1.5 h-8 text-xs font-semibold"
               >
                 <Check className="h-3.5 w-3.5" />
                 <span>
@@ -464,12 +517,13 @@ export function DocumentEditor({
 
         {/* Locked Status Banner */}
         {locked && (
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300">
-            <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <InlineAlert tone="warning">
+            <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              Issued invoice financial amounts are locked. Notes, payment terms and PDF options remain editable.
+              Issued invoice financial amounts are locked. Notes, payment terms
+              and PDF options remain editable.
             </span>
-          </div>
+          </InlineAlert>
         )}
 
         {/* Local Draft Recovery Notification */}
@@ -517,15 +571,47 @@ export function DocumentEditor({
             </InlineAlert>
           )}
 
-        {/* MAIN WORKSPACE 2-COLUMN LAYOUT (Image 2 Match) */}
-        <div className="flex flex-col xl:flex-row gap-6 items-start w-full min-w-0 max-w-full">
-          {/* LEFT COLUMN: Document Body (Client + Line Items Table + Notes) */}
+        {recovery?.status === "unavailable" && (
+          <InlineAlert tone="warning">
+            Local recovery and autosave are unavailable in this browser. Server
+            saving is still available.
+          </InlineAlert>
+        )}
+        {recovery?.status === "corrupt" && (
+          <InlineAlert tone="warning">
+            The local draft could not be read. Server data remains available.
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                draftStore.clear();
+                setRecovery({ status: "missing" });
+              }}
+            >
+              Discard unreadable draft
+            </Button>
+          </InlineAlert>
+        )}
+
+        {/* Full-width editor: recipient/details, line items, then financial settings. */}
+        <div className="document-editor-workspace">
+          {/* Document body */}
           <div className="flex-1 min-w-0 max-w-full space-y-6 w-full">
             <fieldset
               disabled={pending || role === "viewer" || unfinished}
               className="space-y-6 w-full min-w-0 max-w-full [min-inline-size:0]"
             >
               <EditorFields
+                documentDetails={
+                  <DocumentMetadata
+                    form={form}
+                    locked={
+                      locked || pending || role === "viewer" || unfinished
+                    }
+                    kind={initial.kind}
+                  />
+                }
                 form={form}
                 locked={locked || pending || role === "viewer" || unfinished}
                 taxes={taxes}
@@ -533,19 +619,21 @@ export function DocumentEditor({
                 initialClientId={initialClientId}
                 tables={tables}
                 onTablesChange={setTables}
-                currencyCode={values.currencyCode || organization.currency || "USD"}
+                currencyCode={
+                  values.currencyCode || organization.currency || "USD"
+                }
               />
             </fieldset>
 
             {/* Oracle Storage Badge */}
             {saved?.storage_key && (
               <div className="bg-surface rounded-xl border border-border p-3 flex items-center gap-2.5 shadow-xs">
-                <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <Cloud className="h-4 w-4 text-brand shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <p className="text-xs font-semibold text-secondary">
                     Archived in Oracle Cloud Object Storage
                   </p>
-                  <p className="text-[11px] text-muted-foreground font-mono truncate">
+                  <p className="text-xs text-muted-foreground font-mono truncate">
                     {saved.storage_key}
                   </p>
                 </div>
@@ -553,17 +641,20 @@ export function DocumentEditor({
             )}
           </div>
 
-          {/* RIGHT COLUMN: Inspector Card (Exact Match to Image 2) */}
-          <div className="w-full xl:w-[350px] shrink-0 xl:sticky xl:top-4">
+          {/* Financial controls follow the table and never reduce its available width. */}
+          <fieldset
+            disabled={pending || role === "viewer" || unfinished}
+            className="document-editor-financials"
+          >
             <InvoiceSummaryPanel
               form={form}
-              locked={locked}
+              locked={locked || pending || role === "viewer" || unfinished}
               taxes={taxes}
               organization={organization}
               kind={initial.kind}
               breakdown={breakdown}
             />
-          </div>
+          </fieldset>
         </div>
       </div>
 
@@ -574,6 +665,59 @@ export function DocumentEditor({
           {failure.error instanceof ApiError && failure.error.status === 409
             ? "This document was changed by someone else. Reload it and compare before saving."
             : safeMessage(failure.error)}
+          {unfinished && (
+            <Button
+              type="button"
+              pending={pending}
+              onClick={async () => {
+                setPending(true);
+                try {
+                  await adopt(await workflow.retry());
+                } finally {
+                  if (active()) setPending(false);
+                }
+              }}
+            >
+              {failure.step === "pdf"
+                ? "Retry PDF creation and upload"
+                : "Retry status change"}
+            </Button>
+          )}
+          {failure.error instanceof ApiError &&
+            failure.error.status === 409 && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={async () => {
+                  if (!saved) return;
+                  setPending(true);
+                  try {
+                    const row = await documentsApi.get(
+                      store.api,
+                      context,
+                      saved.id,
+                    );
+                    if (!active()) return;
+                    const d = toDraft(row, organization.currency);
+                    setSaved(row);
+                    setBase(d);
+                    setVersion(row.updated_at || row.created_at || null);
+                    form.reset(formDefaults(d));
+                    setTables([
+                      d.customTable ?? defaultTable(),
+                      ...(d.additionalTables ?? []),
+                    ]);
+                    setFailure(null);
+                  } catch (e) {
+                    if (active()) setFailure({ step: "save", error: e });
+                  } finally {
+                    if (active()) setPending(false);
+                  }
+                }}
+              >
+                Reload latest document
+              </Button>
+            )}
         </InlineAlert>
       )}
 
@@ -598,7 +742,9 @@ export function DocumentEditor({
       {/* Confirmation Dialog for Status Change */}
       <ConfirmDialog
         open={!!statusTarget}
-        title={statusTarget === "void" ? "Void invoice" : "Change document status"}
+        title={
+          statusTarget === "void" ? "Void invoice" : "Change document status"
+        }
         description={`Move document to ${statusTarget.replace(/_/g, " ")}? The server verifies this transition.`}
         destructive={statusTarget === "void"}
         confirmLabel="Confirm change"
@@ -628,6 +774,59 @@ export function DocumentEditor({
           }
         }}
       />
+
+      {/* Legacy Import Confirmation Modal */}
+      {legacyImport && (
+        <ConfirmDialog
+          open
+          destructive={false}
+          title="Import Flutter draft from this device"
+          description="Flutter drafts have no account identity. Continue only if this organization and document draft belongs to you. Import replaces any React local draft for this document with a copy under your current account; it does not save to the server. The Flutter original is retained."
+          confirmLabel="This draft belongs to me — import"
+          onOpenChange={setLegacyImport}
+          onConfirm={() => {
+            if (!active()) return;
+            const result = readFlutterDraft(
+              browserDraftStorage(),
+              {
+                userId: context.userId!,
+                orgId: context.orgId!,
+                kind: initial.kind,
+                documentId: saved?.id ?? null,
+              },
+              true,
+              active,
+            );
+            if (result.status === "ready") {
+              if (
+                draftStore.save(
+                  result.entry.draft,
+                  result.entry.baseUpdatedAt,
+                  new Date(result.entry.savedAt),
+                )
+              ) {
+                setRecovery({
+                  status:
+                    result.entry.baseUpdatedAt === version
+                      ? "ready"
+                      : "stale",
+                  entry: result.entry,
+                });
+                setDraftWarning("");
+              } else
+                setDraftWarning(
+                  "The Flutter draft could not be copied to local storage. Its original is unchanged.",
+                );
+            } else if (result.status !== "inactive")
+              setDraftWarning(
+                result.status === "missing"
+                  ? "No matching Flutter draft was found on this device."
+                  : "The Flutter draft could not be imported. Its identity, format or storage is unavailable; the original is unchanged.",
+              );
+            setLegacyImport(false);
+          }}
+        />
+      )}
 
       {/* Table Import Dialog */}
       {importing && (

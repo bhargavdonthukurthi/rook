@@ -392,6 +392,7 @@ test("built viewer/module denial and late payroll response after organization sw
   await expect(
     page.getByText("This page is unavailable in your workspace."),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await login(page, request, "owner", { status: "APPROVED", holdPay: true });
   await page.goto("/org/21/payroll/1");

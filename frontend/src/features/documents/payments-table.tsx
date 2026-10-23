@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
+import { Trash2 } from "lucide-react";
 import {
   Button,
   DataTable,
@@ -91,12 +92,17 @@ export function PaymentsTable({
               header: "Actions",
               enableSorting: false,
               cell: ({ row }: { row: { original: PaymentRow } }) => (
-                <Button
-                  variant="ghost"
-                  onClick={() => setRemoval(row.original)}
-                >
-                  Remove payment
-                </Button>
+                <div className="flex items-center justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-8 p-0 text-text-tertiary hover:text-destructive hover:bg-destructive/10"
+                    title="Remove payment"
+                    onClick={() => setRemoval(row.original)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
               ),
             },
           ]

@@ -79,26 +79,45 @@ describe("ClientCard", () => {
     render(<TestWrapper initialClientId="10" />);
 
     expect(screen.getAllByText("Acme Corp").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("billing@acme.com").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByLabelText(/client name/i)).toHaveValue("Acme Corp");
-    expect(screen.getByLabelText(/client email/i)).toHaveValue("billing@acme.com");
-    expect(screen.getByLabelText(/client address/i)).toHaveValue("123 Main St");
+    expect(
+      screen.getAllByText("billing@acme.com").length,
+    ).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    expect(screen.getByLabelText(/client \/ business name/i)).toHaveValue(
+      "Acme Corp",
+    );
+    expect(screen.getByLabelText(/client email/i)).toHaveValue(
+      "billing@acme.com",
+    );
+    expect(screen.getByLabelText(/billing address/i)).toHaveValue(
+      "123 Main St",
+    );
 
-    const revertBtn = screen.getByRole("button", {
-      name: /use saved client details/i,
+    fireEvent.change(screen.getByLabelText(/client \/ business name/i), {
+      target: { value: "Document-specific customer" },
     });
-    expect(revertBtn).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done / Collapse" }));
+    expect(screen.getByText("Document-specific customer")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove selected client" }),
+    );
+    expect(screen.getByLabelText(/client \/ business name/i)).toHaveValue(
+      "Document-specific customer",
+    );
+    expect(screen.getByRole("combobox")).toHaveValue("");
   });
 
   it("adds PO number and custom fields via action chips", () => {
     render(<TestWrapper />);
 
-    const addPoBtn = screen.getByRole("button", { name: /\+ add po number/i });
+    const addPoBtn = screen.getByRole("button", { name: /add po # \/ field/i });
     fireEvent.click(addPoBtn);
 
-    expect(screen.getByDisplayValue("PO number")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("PO Number")).toBeInTheDocument();
 
-    const addFieldBtn = screen.getByRole("button", { name: /\+ add field/i });
+    const addFieldBtn = screen.getByRole("button", {
+      name: /add po # \/ field/i,
+    });
     fireEvent.click(addFieldBtn);
 
     const removeBtns = screen.getAllByRole("button", { name: /remove field/i });

@@ -46,6 +46,7 @@ export const documentFormSchema = z.object({
   adjustment: decimal,
   roundOff: decimal,
   showSubtotal: z.boolean(),
+  hideTableHeaders: z.boolean(),
   isCustomTable: z.boolean(),
   items: z.array(
     z.object({
@@ -77,6 +78,9 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
     shippingCharges: String(d.shippingCharges),
     adjustment: String(d.adjustment),
     roundOff: String(d.roundOff),
+    hideTableHeaders: Boolean(
+      d.hideTableHeaders || d.metaJson.hide_table_headers,
+    ),
     items: (d.items.length
       ? d.items
       : [
@@ -134,6 +138,7 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
       table_label: v.tableLabel,
       client_display_name: v.clientDisplayName,
       custom_fields: v.customFields,
+      hide_table_headers: v.hideTableHeaders,
     },
   });
 }

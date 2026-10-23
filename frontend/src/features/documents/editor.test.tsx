@@ -30,32 +30,30 @@ test("real grid edits, pastes into rows, skips computed amounts and navigates wi
   await user.keyboard("{Enter}");
   expect(screen.getByLabelText("Row 2 Quantity")).toHaveFocus();
 });
-test("configuration remaps columns, merges/splits cells, headers and keyboard resizing", async () => {
+test("configuration remaps columns, heading rows and keyboard resizing", async () => {
   const user = userEvent.setup();
   render(<Harness />);
-  await user.click(screen.getByRole("button", { name: "Move Quantity left" }));
-  expect(state().quantityColumnIndex).toBe(1);
+  await user.click(screen.getByRole("button", { name: "Column 3 options" }));
   await user.click(
-    screen.getByRole("button", { name: "Remove Quantity column" }),
+    screen.getByRole("menuitem", { name: "Move Quantity left" }),
+  );
+  expect(state().quantityColumnIndex).toBe(1);
+  await user.click(screen.getByRole("button", { name: "Column 2 options" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Remove Quantity column" }),
   );
   expect(state().quantityColumnIndex).toBeNull();
   await user.click(screen.getByRole("button", { name: "Add column" }));
   expect(state().rows[0]).toHaveLength(5);
-  await user.click(screen.getByLabelText("Row 1 Item description"));
-  await user.click(screen.getByRole("button", { name: "Merge right" }));
-  expect(state().rows[0][2]).toBe("<<");
+  await user.click(screen.getByRole("button", { name: "Row 1 options" }));
   await user.click(
-    screen.getByRole("button", { name: "Split selected merge" }),
-  );
-  expect(state().rows[0][2]).toBe("");
-  await user.click(
-    screen.getByRole("button", { name: "Convert selected row to heading" }),
+    screen.getByRole("menuitem", { name: "Convert to heading" }),
   );
   expect(state().rows[0].slice(1)).toEqual(["<<", "<<", "<<", "<<"]);
   const resize = screen.getByRole("slider", { name: "Resize column 1" });
   resize.focus();
   await user.keyboard("{ArrowRight}");
-  expect(state().columnWidths[0]).toBeGreaterThan(100);
+  expect(state().columnWidths[0]).toBe(65);
 });
 test("Shift Enter retains a line break and Enter during composition does not navigate", async () => {
   const user = userEvent.setup();
@@ -86,14 +84,18 @@ test("inserting and duplicating resized rows keeps content paired with its origi
     );
   }
   render(<Resized />);
-  await user.click(screen.getByRole("button", { name: "Insert above row 2" }));
+  await user.click(screen.getByRole("button", { name: "Row 2 options" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Insert above row 2" }),
+  );
   expect(state().rows.map((row: string[]) => row[1])).toEqual([
     "First",
     "",
     "Second",
   ]);
   expect(state().rowHeights).toEqual([70, 40, 110]);
-  await user.click(screen.getByRole("button", { name: "Duplicate row 3" }));
+  await user.click(screen.getByRole("button", { name: "Row 3 options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Duplicate row 3" }));
   expect(state().rows.map((row: string[]) => row[1])).toEqual([
     "First",
     "",

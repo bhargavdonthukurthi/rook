@@ -79,6 +79,10 @@ class TursoPipelineClient:
         results = await self._post(requests)
         return [self._execute_result((item.get("response") or {}).get("result")) for item in results]
 
+    async def atomic_batch(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[ExecuteResult]:
+        """Run statements in one transaction regardless of the default batch mode."""
+        return await self._transactional_batch(list(statements))
+
     async def query_all(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[list[dict[str, Any]]]:
         """Run several SELECTs inside one read transaction (one round trip), so they all see the same moment of the database.
         Returns the rows of each statement, in order."""

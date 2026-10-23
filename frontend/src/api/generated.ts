@@ -386,7 +386,13 @@ export type OrganizationPayload = {
   letterhead_url?: string;
   name_arabic?: string;
   brand_color?: string;
-  default_pdf_template?: "letterhead" | "modern";
+  default_pdf_template?:
+    | "letterhead"
+    | "modern"
+    | "classic_corporate"
+    | "construction_subcontractor"
+    | "creative_studio"
+    | "compact_clean";
   quote_number_prefix?: string;
   invoice_number_prefix?: string;
   next_quote_number?: number;
@@ -444,6 +450,7 @@ export type PayrollRunPayload = {
   pay_date: string;
   currency?: string;
   notes?: string;
+  employee_ids?: number[] | null;
 };
 export type PayslipLineItem = {
   category: "EARNING" | "DEDUCTION" | "REIMBURSEMENT";
@@ -572,3 +579,4 @@ export type ValidationError = {
   input?: unknown;
   ctx?: Record<string, unknown>;
 };
+export type PayrollCapabilities = { employee_scope?: boolean };

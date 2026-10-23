@@ -395,3 +395,18 @@ it("normalizes malformed merge source into a recoverable engine error", async ()
     code: "invalid-layout",
   });
 });
+it("omits table headers when hideHeaders is enabled", async () => {
+  const spec = fixture();
+  const tableBlock = spec.blocks.find((b) => b.type === "table") as {
+    type: "table";
+    table: ReturnType<typeof customTable>;
+    currency: string;
+  };
+  tableBlock.table.hideHeaders = true;
+  const blob = await renderPdf(spec);
+  const { text } = await inspect(blob);
+  expect(text).not.toContain("Description");
+  expect(text).not.toContain("Detail");
+  expect(text).toContain("Centered rectangle");
+  expect(text).toContain("Horizontal only");
+});

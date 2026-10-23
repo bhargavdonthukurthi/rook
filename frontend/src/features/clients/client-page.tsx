@@ -5,7 +5,16 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  Mail,
+  Phone,
+  MapPin,
+  Globe,
+  FileDown,
+  Plus,
+} from "lucide-react";
+import {
   Button,
+  buttonVariants,
   DataTable,
   InlineAlert,
   MoneyText,
@@ -14,7 +23,8 @@ import {
   Dialog,
   StatusBadge,
 } from "../../design-system";
-import { DetailPage, FormSection } from "../../layouts";
+import { DetailPage } from "../../layouts";
+import { cn } from "../../design-system/utils";
 import {
   useClients,
   useProjects,
@@ -222,142 +232,197 @@ function ClientDetail({ id }: { id: number }) {
       actions={
         <>
           {role !== "viewer" && (
-            <Button onClick={() => setEdit(true)}>Edit client</Button>
+            <Button variant="secondary" onClick={() => setEdit(true)}>
+              Edit client
+            </Button>
           )}
           {role !== "viewer" && modules.includes("invoices") && (
-            <Link to={`${base}/invoices/new?clientId=${id}`}>New invoice</Link>
+            <Link
+              to={`${base}/invoices/new?clientId=${id}`}
+              className={cn(buttonVariants(), "gap-2")}
+            >
+              <Plus className="h-4 w-4" />
+              New Invoice
+            </Link>
           )}
         </>
       }
     >
-      <FormSection title="Profile">
-        <p>Legal name: {client.name}</p>
-        <p>
-          {client.contact_name} · {client.email} · {client.phone}
-        </p>
-        <p>{client.address}</p>
-        <p>
-          {client.industry} · {client.website}
-        </p>
-        <p>{client.notes}</p>
-        <StatusBadge domain="client" value={client.status} />
-      </FormSection>
-      <FormSection title="Projects">
-        {modules.includes("projects") ? (
-          <DataTable
-            mode="client"
-            label="Client projects"
-            data={projects.data ?? []}
-            columns={projectColumns}
-            getRowId={(r) => String(r.id)}
-            loading={projects.isPending}
-            error={projects.isError ? safeMessage(projects.error) : undefined}
-            onRetry={() => void projects.refetch()}
-          />
-        ) : (
-          <InlineAlert tone="info">Projects module is disabled.</InlineAlert>
-        )}
-      </FormSection>
-      <FormSection title="Quotes">
-        {modules.includes("quotes") ? (
-          <>
-            <DataTable
-              mode="client"
-              label="Client quotes"
-              data={quotes.data ?? []}
-              columns={documentColumns}
-              getRowId={(r) => String(r.id)}
-              loading={quotes.isPending}
-              error={quotes.isError ? safeMessage(quotes.error) : undefined}
-              onRetry={() => void quotes.refetch()}
-            />
-            {quoteError ? (
-              <InlineAlert tone="error">{quoteError}</InlineAlert>
-            ) : (
-              quotes.isSuccess &&
-              [...quoteGroups].map(([currency, total]) => (
-                <p key={currency}>
-                  Quoted ({currency}):{" "}
-                  <MoneyText currency={currency} minor={total} />
+      <div className="space-y-6 w-full">
+        {/* Client Profile Card */}
+        <div className="p-6 rounded-2xl bg-surface border border-border shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-border/80">
+            <div>
+              <div className="flex items-center gap-3">
+                <StatusBadge domain="client" value={client.status} />
+                <span className="text-xs font-semibold text-text-primary">
+                  Legal Name: {client.name}
+                </span>
+                {client.industry && (
+                  <span className="text-xs px-2 py-0.5 rounded bg-surface-subtle border border-border/70 text-text-secondary">
+                    {client.industry}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 text-xs text-text-secondary">
+              {client.email && (
+                <a
+                  href={`mailto:${client.email}`}
+                  className="flex items-center gap-1.5 hover:text-primary transition-colors"
+                >
+                  <Mail className="h-3.5 w-3.5 text-text-tertiary" />
+                  {client.email}
+                </a>
+              )}
+              {client.phone && (
+                <span className="flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-text-tertiary" />
+                  {client.phone}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 pt-5">
+            <div>
+              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+                Primary Contact
+              </span>
+              <p className="text-sm font-semibold text-text-primary">
+                {client.contact_name || "—"}
+              </p>
+            </div>
+
+            <div>
+              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+                Billing Address
+              </span>
+              <p className="text-xs text-text-secondary leading-relaxed flex items-start gap-1.5 mt-0.5">
+                <MapPin className="h-3.5 w-3.5 text-text-tertiary shrink-0 mt-0.5" />
+                <span>{client.address || "No address on file"}</span>
+              </p>
+            </div>
+
+            <div>
+              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+                Website & Notes
+              </span>
+              {client.website ? (
+                <a
+                  href={client.website.startsWith("http") ? client.website : `https://${client.website}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-primary hover:underline flex items-center gap-1"
+                >
+                  <Globe className="h-3 w-3" />
+                  {client.website}
+                </a>
+              ) : (
+                <span className="text-xs text-text-tertiary">No website</span>
+              )}
+              {client.notes && (
+                <p className="text-[11px] text-text-tertiary italic mt-1 line-clamp-1">
+                  {client.notes}
                 </p>
-              ))
-            )}
-          </>
-        ) : (
-          <InlineAlert tone="info">Quotes module is disabled.</InlineAlert>
-        )}
-      </FormSection>
-      <FormSection title="Statement of account">
-        {!modules.includes("invoices") ? (
-          <InlineAlert tone="info">
-            Invoices module is disabled. Financial history is unavailable.
-          </InlineAlert>
-        ) : (
-          <>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Projects Section */}
+        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-border">
+            <h3 className="text-base font-semibold text-text-primary">
+              Client Projects
+            </h3>
+            <p className="text-xs text-text-secondary">
+              Active and completed contracts assigned to this client.
+            </p>
+          </div>
+          {modules.includes("projects") ? (
             <DataTable
               mode="client"
-              label="Client invoices"
-              data={invoices.data ?? []}
-              columns={documentColumns}
+              label="Client projects"
+              data={projects.data ?? []}
+              columns={projectColumns}
               getRowId={(r) => String(r.id)}
-              loading={invoices.isPending}
-              error={invoices.isError ? safeMessage(invoices.error) : undefined}
-              onRetry={() => void invoices.refetch()}
+              loading={projects.isPending}
+              error={projects.isError ? safeMessage(projects.error) : undefined}
+              onRetry={() => void projects.refetch()}
             />
-            {!ready && (
-              <InlineAlert tone="warning">
-                Statement totals require the projects and invoices modules and
-                successful history reads.
-              </InlineAlert>
-            )}
-            {moneyError && <InlineAlert tone="error">{moneyError}</InlineAlert>}
-            {(model?.currencyConflict ||
-              (quotes.data ?? []).some(
-                (d) =>
-                  !!(d.currency || d.currency_code) &&
-                  typeof d.meta_json.currency === "string" &&
-                  !!d.meta_json.currency.trim() &&
-                  normalizeCurrency(d.meta_json.currency) !==
-                    normalizeCurrency(d.currency || d.currency_code),
-              )) && (
-              <InlineAlert tone="warning">
-                {statementCurrencyWarning}
-              </InlineAlert>
-            )}
-            {model?.groups.map((g) => (
-              <section
-                className="detail-panel"
-                aria-label={`${g.currency} summary`}
-                key={g.currency}
-              >
-                <h3>{g.currency}</h3>
-                {(
-                  [
-                    "contract",
-                    "billed",
-                    "held",
-                    "released",
-                    "outstanding",
-                  ] as const
-                ).map((key) => (
-                  <p key={key}>
-                    {
-                      {
-                        contract: "Total Contracted",
-                        billed: "Total Gross Billed",
-                        held: "Retention Held",
-                        released: "Retention Released",
-                        outstanding: "Net Outstanding",
-                      }[key]
-                    }
-                    : <MoneyText currency={g.currency} minor={g[key]} />
-                  </p>
-                ))}
-              </section>
-            ))}
+          ) : (
+            <div className="p-5">
+              <InlineAlert tone="info">Projects module is disabled.</InlineAlert>
+            </div>
+          )}
+        </div>
+
+        {/* Quotes Section */}
+        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-border">
+            <h3 className="text-base font-semibold text-text-primary">
+              Proposals & Cost Estimates
+            </h3>
+            <p className="text-xs text-text-secondary">
+              Historical quotes submitted to this client.
+            </p>
+          </div>
+          {modules.includes("quotes") ? (
+            <>
+              <DataTable
+                mode="client"
+                label="Client quotes"
+                data={quotes.data ?? []}
+                columns={documentColumns}
+                getRowId={(r) => String(r.id)}
+                loading={quotes.isPending}
+                error={quotes.isError ? safeMessage(quotes.error) : undefined}
+                onRetry={() => void quotes.refetch()}
+              />
+              {quoteError ? (
+                <div className="p-4 border-t border-border">
+                  <InlineAlert tone="error">{quoteError}</InlineAlert>
+                </div>
+              ) : (
+                quotes.isSuccess && (
+                  <div className="p-4 bg-surface-subtle/50 border-t border-border flex flex-wrap gap-4 text-xs">
+                    {[...quoteGroups].map(([currency, total]) => (
+                      <span key={currency} className="text-text-secondary font-medium">
+                        Total Quoted ({currency}):{" "}
+                        <strong className="text-text-primary tabular-nums">
+                          <MoneyText currency={currency} minor={total} />
+                        </strong>
+                      </span>
+                    ))}
+                  </div>
+                )
+              )}
+            </>
+          ) : (
+            <div className="p-5">
+              <InlineAlert tone="info">Quotes module is disabled.</InlineAlert>
+            </div>
+          )}
+        </div>
+
+        {/* Statement of Account Section */}
+        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-text-primary">
+                Statement of Account
+              </h3>
+              <p className="text-xs text-text-secondary">
+                Consolidated financial ledger, billed invoices, and retention tracking.
+              </p>
+            </div>
+
             <Button
               disabled={!model || action.pending}
               pending={action.pending}
+              className="gap-2 shrink-0"
               onClick={() =>
                 void action.run(async () => {
                   if (!model) return;
@@ -382,11 +447,103 @@ function ClientDetail({ id }: { id: number }) {
                 })
               }
             >
-              View Statement of Account PDF
+              <FileDown className="h-4 w-4" />
+              Generate Statement PDF
             </Button>
-          </>
-        )}
-      </FormSection>
+          </div>
+
+          {!modules.includes("invoices") ? (
+            <div className="p-5">
+              <InlineAlert tone="info">
+                Invoices module is disabled. Financial history is unavailable.
+              </InlineAlert>
+            </div>
+          ) : (
+            <div>
+              <DataTable
+                mode="client"
+                label="Client invoices"
+                data={invoices.data ?? []}
+                columns={documentColumns}
+                getRowId={(r) => String(r.id)}
+                loading={invoices.isPending}
+                error={invoices.isError ? safeMessage(invoices.error) : undefined}
+                onRetry={() => void invoices.refetch()}
+              />
+
+              {!ready && (
+                <div className="p-4 border-t border-border">
+                  <InlineAlert tone="warning">
+                    Statement totals require the projects and invoices modules and
+                    successful history reads.
+                  </InlineAlert>
+                </div>
+              )}
+              {moneyError && (
+                <div className="p-4 border-t border-border">
+                  <InlineAlert tone="error">{moneyError}</InlineAlert>
+                </div>
+              )}
+              {(model?.currencyConflict ||
+                (quotes.data ?? []).some(
+                  (d) =>
+                    !!(d.currency || d.currency_code) &&
+                    typeof d.meta_json.currency === "string" &&
+                    !!d.meta_json.currency.trim() &&
+                    normalizeCurrency(d.meta_json.currency) !==
+                      normalizeCurrency(d.currency || d.currency_code),
+                )) && (
+                <div className="p-4 border-t border-border">
+                  <InlineAlert tone="warning">
+                    {statementCurrencyWarning}
+                  </InlineAlert>
+                </div>
+              )}
+
+              {/* Currency Breakdown Cards */}
+              {model?.groups.map((g) => (
+                <div
+                  key={g.currency}
+                  className="p-5 bg-surface-subtle/40 border-t border-border space-y-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary">
+                      {g.currency} Currency Ledger
+                    </span>
+                    <span className="text-[11px] text-text-tertiary">
+                      Separated transaction summary (no cross-currency mixing)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    {(
+                      [
+                        ["contract", "Contracted"],
+                        ["billed", "Gross Billed"],
+                        ["held", "Retention Held"],
+                        ["released", "Retention Released"],
+                        ["outstanding", "Net Outstanding"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div
+                        key={key}
+                        className="p-3 rounded-xl bg-surface border border-border/80 shadow-xs"
+                      >
+                        <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider block mb-0.5">
+                          {label}
+                        </span>
+                        <div className="text-sm font-bold tabular-nums text-text-primary">
+                          <MoneyText currency={g.currency} minor={g[key]} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {edit && (
         <ClientDialog current={client} close={() => setEdit(false)} />

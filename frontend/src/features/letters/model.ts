@@ -29,6 +29,15 @@ export const subjects: Record<LetterType, string> = {
   salaryRevision: "Salary Revision",
   undertaking: "Undertaking Letter",
 };
+export const letterLayouts = [
+  "letterhead",
+  "modern",
+  "formal_seal",
+  "compact",
+  "compliance_tabular",
+] as const;
+export type LetterLayout = (typeof letterLayouts)[number];
+
 export const letterSchema = z.object({
   id: idSchema,
   org_id: idSchema,
@@ -55,7 +64,7 @@ export const letterFormSchema = z
     hr_name: z.string(),
     details: z.string(),
     issue_date: dateOnlySchema,
-    pdf_layout: z.enum(["letterhead", "modern"]),
+    pdf_layout: z.enum(letterLayouts),
     joining_date: z.string(),
     last_working_day: z.string(),
     new_role: z.string(),
@@ -283,6 +292,81 @@ const text = (s: string, bold = false): PdfBlock => ({
   size: 11.5,
 });
 export function letterSpec(org: Org, v: LetterForm): PdfDocumentSpec {
+  if (v.pdf_layout === "compact") {
+    const spec = baseLetterSpec(org, `MEMORANDUM: ${subjects[v.type]}`, [
+      text(`TO: ${v.employee_name}`, true),
+      text(`FROM: ${v.hr_name || "Human Resources"} (${org.name})`),
+      text(`DATE: ${date(v.issue_date)}`),
+      text(`SUBJECT: ${subjects[v.type]}`, true),
+      text(
+        "--------------------------------------------------------------------------------",
+      ),
+      ...letterParagraphs(v.type, org.name, org.currency, letterData(v)).map(
+        (s) => text(s),
+      ),
+      text("Authorized Department Sign-off:"),
+      text(v.hr_name, true),
+      text(org.name),
+    ]);
+    spec.page = { margin: 36, top: 80, bottom: 40 };
+    return spec;
+  }
+
+  if (v.pdf_layout === "formal_seal") {
+    const ref = `REF/${org.name.slice(0, 3).toUpperCase()}/${v.type.toUpperCase()}/${v.issue_date.slice(0, 7)}/${v.employee_id || "DIR"}`;
+    const spec = baseLetterSpec(org, subjects[v.type], [
+      text(`DOCUMENT REFERENCE: ${ref}`, true),
+      text(`ISSUANCE DATE: ${date(v.issue_date)}`),
+      text("TO WHOMSOEVER IT MAY CONCERN", true),
+      text(`SUBJECT: OFFICIAL ${subjects[v.type].toUpperCase()}`, true),
+      ...letterParagraphs(v.type, org.name, org.currency, letterData(v)).map(
+        (s) => text(s),
+      ),
+      text(`For and on behalf of ${org.name}:`),
+      text(v.hr_name, true),
+      text("Authorized Signatory & Official Seal"),
+      text("[ OFFICIAL CORPORATE SEAL ]", true),
+    ]);
+    spec.page = { margin: 45, top: 110, bottom: 50 };
+    return spec;
+  }
+
+  if (v.pdf_layout === "compliance_tabular") {
+    const spec = baseLetterSpec(
+      org,
+      `${subjects[v.type]} - Compliance Schedule`,
+      [
+        text(`Date: ${date(v.issue_date)}`),
+        text(`Subject: Statutory Verification & ${subjects[v.type]}`, true),
+        text(`Candidate / Employee: ${v.employee_name}`, true),
+        {
+          type: "table",
+          currency: org.currency,
+          table: customTable({
+            headers: ["Verification Record", "Authorized Value"],
+            rows: [
+              ["Employee Full Name", v.employee_name],
+              ["Designation / Position", v.position || "—"],
+              ["Issuing Organization", org.name],
+              ["Reference Issue Date", date(v.issue_date)],
+              ["Record Status", "VERIFIED & AUDITED"],
+            ],
+            showSubtotal: false,
+            showTotal: false,
+          }),
+        },
+        ...letterParagraphs(v.type, org.name, org.currency, letterData(v)).map(
+          (s) => text(s),
+        ),
+        text("Attested by:"),
+        text(v.hr_name, true),
+        text("Human Resources Department"),
+      ],
+    );
+    spec.page = { margin: 40, top: 100, bottom: 45 };
+    return spec;
+  }
+
   return baseLetterSpec(org, subjects[v.type], [
     text(date(v.issue_date)),
     text(v.employee_name, true),

@@ -384,3 +384,88 @@ for (const role of ["owner", "viewer"] as const) {
     }
   });
 }
+
+test("workspace header keeps switching, settings, notifications and account controls functional", async ({
+  page,
+}) => {
+  const notificationRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/notification-drafts"))
+      notificationRequests.push(request.url());
+  });
+  await page.goto("/org/21/dashboard");
+  await page.getByLabel("Email or username").fill("owner");
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Command Center" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Organization", { exact: true })).toHaveCount(1);
+  await expect(page.getByLabel("Organization", { exact: true })).toHaveValue(
+    "21",
+  );
+  const settings = page.getByRole("link", {
+    name: "Workspace settings",
+    exact: true,
+  });
+  await expect(settings).toHaveAttribute("href", "/org/21/settings/profile");
+  await expect(
+    page.getByRole("link", { name: "Notifications", exact: true }),
+  ).toHaveAttribute("href", "/org/21/settings/notifications");
+  expect(notificationRequests).toHaveLength(0);
+  await page.getByRole("link", { name: "Notifications", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Notifications", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Review invoice follow-up", { exact: true }),
+  ).toBeVisible();
+  expect(
+    notificationRequests.every((url) =>
+      url.includes("/organizations/21/notification-drafts"),
+    ),
+  ).toBe(true);
+  expect(notificationRequests.length).toBeGreaterThan(0);
+  await settings.click();
+  await expect(page.getByLabel("Company name")).toHaveValue("Alpha Workspace");
+  const account = page.getByRole("button", {
+    name: "Account menu",
+    exact: true,
+  });
+  await account.click();
+  await expect(
+    page.getByRole("button", { name: "Sign out", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Theme", { exact: true }).selectOption("light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Sign out", exact: true }),
+  ).not.toBeVisible();
+  await expect(account).toBeFocused();
+  await account.click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in to SoloHQ" }),
+  ).toBeVisible();
+  await page.goto("/org/21/dashboard");
+  await page.getByLabel("Email or username").fill("viewer");
+  await page.getByLabel(/^Password/).fill("password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Command Center" }),
+  ).toBeVisible();
+  const afterOwner = notificationRequests.length;
+  await expect(
+    page.getByRole("link", { name: "Notifications", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Notifications", exact: true }),
+  ).toBeDisabled();
+  expect(notificationRequests).toHaveLength(afterOwner);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

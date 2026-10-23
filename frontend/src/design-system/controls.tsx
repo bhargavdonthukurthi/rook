@@ -96,6 +96,7 @@ export function Select({ className, ...props }: ComponentProps<"select">) {
 export type FormFieldProps = {
   id?: string;
   label: string;
+  altLabel?: string;
   hint?: string;
   error?: string;
   required?: boolean;
@@ -104,6 +105,7 @@ export type FormFieldProps = {
 export function FormField({
   id: explicitId,
   label,
+  altLabel,
   hint,
   error,
   required,
@@ -125,6 +127,11 @@ export function FormField({
         {label}
         {required && <span aria-hidden="true"> *</span>}
       </Label.Root>
+      {altLabel && (
+        <label htmlFor={id} className="sr-only">
+          {altLabel}
+        </label>
+      )}
       {cloneElement(Children.only(children), {
         id,
         required,
@@ -148,6 +155,7 @@ export type RHFFieldProps<T extends FieldValues> = {
   control: Control<T>;
   name: FieldPath<T>;
   label: string;
+  altLabel?: string;
   hint?: string;
   required?: boolean;
   onValueChange?: (value: string) => void;
@@ -160,6 +168,7 @@ export function RHFField<T extends FieldValues>({
   control,
   name,
   label,
+  altLabel,
   hint,
   required,
   inputProps,
@@ -172,6 +181,7 @@ export function RHFField<T extends FieldValues>({
       render={({ field, fieldState }) => (
         <FormField
           label={label}
+          altLabel={altLabel}
           hint={hint}
           required={required}
           error={fieldState.error?.message}

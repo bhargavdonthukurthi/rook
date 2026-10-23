@@ -34,9 +34,15 @@ export function documentPdfSpec(
         b[key] = savedMinor(null, saved[major]!, currency);
     }
   }
+  const docHideHeaders = Boolean(
+    d.hideTableHeaders || d.metaJson.hide_table_headers,
+  );
   const tables =
     d.isCustomTable && d.customTable
-      ? [d.customTable, ...(d.additionalTables ?? [])]
+      ? [d.customTable, ...(d.additionalTables ?? [])].map((t) => ({
+          ...t,
+          hideHeaders: Boolean(t.hideHeaders ?? docHideHeaders),
+        }))
       : [
           customTable({
             label:
@@ -79,6 +85,7 @@ export function documentPdfSpec(
               ]),
             showSubtotal: false,
             showTotal: false,
+            hideHeaders: docHideHeaders,
           }),
         ];
   const blocks: PdfBlock[] = [
@@ -114,30 +121,40 @@ export function documentPdfSpec(
       },
     })),
   ];
+  const layout = d.pdfLayout || "letterhead";
+  const isCorporate = layout === "classic_corporate";
+  const isSubcontractor = layout === "construction_subcontractor";
+  const isCreative = layout === "creative_studio";
+  const isCompact = layout === "compact_clean";
+
   const showTotal = !d.isCustomTable || tables.at(-1)?.showTotal;
+  const boxTotal =
+    isCorporate || isSubcontractor || !!tables.at(-1)?.boxedTotal;
   const money = (label: string, minor: number, boxed = false) =>
     blocks.push({ type: "money", label, minor, currency, boxed });
+
   if (
     d.showSubtotal &&
     (!d.isCustomTable || (tables.at(-1)?.showSubtotal && showTotal))
   )
-    money("Subtotal", b.subtotal);
+    money("Subtotal", b.subtotal, isCorporate);
   if (showTotal) {
     if (b.discount) money("Discount", -b.discount);
     if (d.taxPercent) money(`Tax (${d.taxPercent}%)`, b.tax);
     if (b.shipping) money("Shipping charges", b.shipping);
     if (b.adjustment) money("Adjustment", b.adjustment);
     if (b.roundOff) money("Round off", b.roundOff);
-    if (showTotal) money("Total", b.total, !!tables.at(-1)?.boxedTotal);
+    if (showTotal) money("Total", b.total, boxTotal);
     if (d.retentionPercent) {
-      money(`Retention (${d.retentionPercent}%)`, b.retention);
+      money(`Retention (${d.retentionPercent}%)`, b.retention, isSubcontractor);
       if (d.retentionReleaseDate)
         blocks.push({
           type: "text",
           text: `Retention release: ${d.retentionReleaseDate}`,
         });
     }
-    if (d.kind === "invoice" && showTotal) money("Balance due", b.balance);
+    if (d.kind === "invoice" && showTotal)
+      money("Balance due", b.balance, isCorporate || isSubcontractor);
   }
   for (const [label, text] of [
     ["Notes", d.notes],
@@ -149,6 +166,17 @@ export function documentPdfSpec(
         { type: "text", text: label!, bold: true },
         { type: "text", text: text! },
       );
+
+  const pageMargins = isCompact
+    ? { margin: 20, top: 25, bottom: 25 }
+    : isCreative
+      ? { margin: 26, top: 32, bottom: 32 }
+      : isCorporate
+        ? { margin: 34, top: 40, bottom: 40 }
+        : isSubcontractor
+          ? { margin: 28, top: 34, bottom: 34 }
+          : { margin: 30, top: 35, bottom: 35 };
+
   return {
     orgId: org.id,
     title: d.kind === "invoice" ? "INVOICE" : "QUOTATION",
@@ -166,10 +194,20 @@ export function documentPdfSpec(
         org.email,
         org.phone,
         org.tagline,
+        typeof org.tax_id === "string" && org.tax_id.trim()
+          ? `TRN: ${org.tax_id.trim()}`
+          : null,
+        typeof org.registration_number === "string" &&
+        org.registration_number.trim()
+          ? `CR: ${org.registration_number.trim()}`
+          : null,
       ].filter((v): v is string => typeof v === "string" && !!v),
     },
     blocks,
-    page: { orientation: d.customTable?.orientation ?? "portrait" },
+    page: {
+      ...pageMargins,
+      orientation: d.customTable?.orientation ?? "portrait",
+    },
   };
 }
 /** Captures the organization capability and immutable request identity; engine gets bytes only. */

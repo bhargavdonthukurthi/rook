@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "./document-detail.css";
+@import "./document-editor.css";
+@import "./table-editor.css";
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
@@ -513,6 +515,21 @@ th {
 .data-table td {
   transition: background-color var(--motion-fast) ease-out;
 }
+.data-table-selection-target {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.data-table-selection-target input {
+  margin: 0;
+}
+@media (pointer: coarse) {
+  .data-table-selection-target {
+    min-width: var(--space-48);
+    min-height: var(--space-48);
+  }
+}
 .data-table tbody tr:hover td,
 .data-table tbody tr:focus-within td {
   background: var(--surface-subtle);
@@ -979,8 +996,10 @@ th {
     justify-content: center;
   }
 }
-.app-shell.sidebar-collapsed {
-  grid-template-columns: var(--sidebar-collapsed) minmax(0, 1fr) !important;
+@media (min-width: 840px) {
+  .app-shell.sidebar-collapsed {
+    grid-template-columns: var(--sidebar-collapsed) minmax(0, 1fr) !important;
+  }
 }
 .app-shell.sidebar-collapsed .sidebar-wordmark,
 .app-shell.sidebar-collapsed .sidebar-workspace,

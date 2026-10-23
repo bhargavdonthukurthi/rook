@@ -106,11 +106,11 @@ test("invoice keeps saved money, dates, populated notes and custom field content
   expect(screen.getByText("First phase Check measurements")).toBeVisible();
   expect(screen.getByText("Payment within 15 days")).toBeVisible();
   expect(screen.getByText("Account 008")).toBeVisible();
-  expect(screen.getByText("Oct 25, 2026")).toHaveAttribute(
+  expect(screen.getByText(/Oct 25, 2026|25 Oct 2026/)).toHaveAttribute(
     "datetime",
     "2026-10-25",
   );
-  expect(screen.getByText("Oct 10, 2027")).toHaveAttribute(
+  expect(screen.getByText(/Oct 10, 2027|10 Oct 2027/)).toHaveAttribute(
     "datetime",
     "2027-10-10",
   );

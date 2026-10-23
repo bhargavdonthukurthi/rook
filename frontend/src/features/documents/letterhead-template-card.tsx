@@ -1,7 +1,15 @@
 import type { UseFormReturn } from "react-hook-form";
 import type { Organization } from "../../api/contracts";
 import type { DocumentForm } from "./schemas";
-import { CheckCircle2, FileText, Image as ImageIcon } from "lucide-react";
+import {
+  CheckCircle2,
+  FileText,
+  Image as ImageIcon,
+  Building2,
+  HardHat,
+  Palette,
+  FileCheck,
+} from "lucide-react";
 
 export function LetterheadTemplateCard({
   form,
@@ -12,6 +20,7 @@ export function LetterheadTemplateCard({
 }) {
   const currentLayout = form.watch("pdfLayout") || "letterhead";
   const showSubtotal = form.watch("showSubtotal");
+  const hideTableHeaders = form.watch("hideTableHeaders");
   const hasUploadedLetterhead =
     typeof organization.letterhead_url === "string" &&
     organization.letterhead_url.trim().length > 0;
@@ -42,6 +51,18 @@ export function LetterheadTemplateCard({
           >
             <option value="letterhead">Official Letterhead (image-based)</option>
             <option value="modern">Clean Modern (data-driven)</option>
+            <option value="classic_corporate">
+              Classic Corporate (formal & boxed)
+            </option>
+            <option value="construction_subcontractor">
+              Construction & Subcontractor (retention & site)
+            </option>
+            <option value="creative_studio">
+              Creative Studio (agency & consulting)
+            </option>
+            <option value="compact_clean">
+              Compact Clean (1-page high-density)
+            </option>
           </select>
         </div>
 
@@ -51,7 +72,7 @@ export function LetterheadTemplateCard({
             {hasUploadedLetterhead ? (
               <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Active company letterhead attached</span>
+                <span>Using official company letterhead</span>
               </div>
             ) : (
               <div className="flex items-center gap-1.5 text-muted-foreground font-medium">
@@ -62,14 +83,61 @@ export function LetterheadTemplateCard({
             <p className="text-[11px] text-muted-foreground leading-relaxed">
               {hasUploadedLetterhead
                 ? "Your high-resolution letterhead graphic is applied as the full-bleed background for all PDF pages."
-                : "Falls back to the clean Modern layout. Upload an official PDF letterhead in Settings → Branding."}
+                : "Falls back to the modern layout until one is uploaded. Upload an official PDF letterhead in Settings → Branding."}
+            </p>
+          </div>
+        ) : currentLayout === "classic_corporate" ? (
+          <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
+              <Building2 className="h-3.5 w-3.5 text-primary" />
+              <span>Classic Corporate Template</span>
+            </div>
+            <p className="text-[11px] leading-relaxed">
+              Features a structured enterprise header, formal boxed totals, and
+              traditional contract presentation for corporate B2B clients.
+            </p>
+          </div>
+        ) : currentLayout === "construction_subcontractor" ? (
+          <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
+              <HardHat className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              <span>Construction & Subcontractor Template</span>
+            </div>
+            <p className="text-[11px] leading-relaxed">
+              Emphasizes project and site references, interim milestone stages,
+              and explicit retention held and release lines for AEC trades.
+            </p>
+          </div>
+        ) : currentLayout === "creative_studio" ? (
+          <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
+              <Palette className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
+              <span>Creative Studio Template</span>
+            </div>
+            <p className="text-[11px] leading-relaxed">
+              Presents an asymmetric modern agency layout with sleek margins and
+              contemporary typography for digital studios and consultancies.
+            </p>
+          </div>
+        ) : currentLayout === "compact_clean" ? (
+          <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
+              <FileCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Compact Clean Template</span>
+            </div>
+            <p className="text-[11px] leading-relaxed">
+              Uses high information density optimized for 1-page printing,
+              direct retail sales, and quick field service tickets.
             </p>
           </div>
         ) : (
           <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
-            <p className="font-semibold text-foreground text-xs">Clean Modern Template</p>
+            <p className="font-semibold text-foreground text-xs">
+              Clean Modern Template
+            </p>
             <p className="text-[11px] leading-relaxed">
-              Generates vector typography, crisp tables, and company details without requiring a background image.
+              Renders your name, logo, and contact details directly without
+              requiring a background image.
             </p>
           </div>
         )}
@@ -79,11 +147,32 @@ export function LetterheadTemplateCard({
           <input
             type="checkbox"
             checked={!!showSubtotal}
-            onChange={(e) => form.setValue("showSubtotal", e.target.checked, { shouldDirty: true })}
+            onChange={(e) =>
+              form.setValue("showSubtotal", e.target.checked, {
+                shouldDirty: true,
+              })
+            }
             className="h-4 w-4 rounded border-border text-brand focus:ring-1 focus:ring-brand cursor-pointer"
           />
           <span className="text-xs font-medium text-foreground">
             Show subtotal row on document
+          </span>
+        </label>
+
+        {/* Hide Table Headers Toggle */}
+        <label className="flex items-center gap-2 cursor-pointer pt-1 select-none">
+          <input
+            type="checkbox"
+            checked={!!hideTableHeaders}
+            onChange={(e) =>
+              form.setValue("hideTableHeaders", e.target.checked, {
+                shouldDirty: true,
+              })
+            }
+            className="h-4 w-4 rounded border-border text-brand focus:ring-1 focus:ring-brand cursor-pointer"
+          />
+          <span className="text-xs font-medium text-foreground">
+            Hide table headers in PDF
           </span>
         </label>
       </div>

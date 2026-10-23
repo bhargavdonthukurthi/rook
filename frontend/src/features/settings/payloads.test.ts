@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import { orgSchema } from "../../api/contracts";
 import {
   organizationPayload,
+  profileDefaults,
+  profilePatch,
   preferencesSchema,
   apiKeyFormSchema,
 } from "./schemas";
@@ -116,4 +118,62 @@ test("project metadata survives edit and milestone retains linked invoice and au
       100,
     ),
   ).toMatchObject({ amount: 25, invoice_id: null });
+});
+
+test("profile metadata does not replace legal identity, document assets, preferences or unknown address keys", () => {
+  const existing = {
+    ...org,
+    address: "Legacy address",
+    meta_json: { ...org.meta_json, address_components: { geocode: "keep" } },
+  };
+  const body = organizationPayload(
+    existing,
+    profilePatch(
+      {
+        ...profileDefaults(existing),
+        name: "Legal Registered LLC",
+        display_name: "Workspace label",
+        address_line1: "Office 4",
+        city: "Dubai",
+        country: "UAE",
+        phone_country_code: "+971",
+        phone: "501234567",
+        vat_registered: true,
+        tax_id: "123456789012345",
+      },
+      existing.meta_json,
+    ),
+  );
+  expect(body).toMatchObject({
+    name: "Legal Registered LLC",
+    phone: "+971501234567",
+    tax_id: "123456789012345",
+    currency: "KWD",
+    logo_url: "stored-logo",
+    signature_url: "stored-sign",
+    next_quote_number: 18,
+    meta_json: {
+      unknown: { keep: 1 },
+      standard_hours_per_day: 7,
+      display_name: "Workspace label",
+      vat_registered: true,
+      country: "AE",
+      address_components: {
+        geocode: "keep",
+        address_line1: "Office 4",
+        city: "Dubai",
+        country: "AE",
+      },
+    },
+  });
+  for (const key of [
+    "id",
+    "slug",
+    "plan_id",
+    "display_name",
+    "address_line1",
+    "phone_country_code",
+    "vat_registered",
+  ])
+    expect(body).not.toHaveProperty(key);
 });

@@ -264,17 +264,59 @@ test("sidebar can be collapsed and expanded with persistent preference", async (
     </MemoryRouter>,
   );
 
-  const collapseBtns = screen.getAllByRole("button", { name: "Collapse sidebar" });
+  const collapseBtns = screen.getAllByRole("button", {
+    name: "Collapse sidebar",
+  });
   expect(collapseBtns.length).toBeGreaterThanOrEqual(1);
 
   await user.click(collapseBtns[0]!);
 
   expect(localStorage.getItem("solohq_sidebar_collapsed")).toBe("true");
 
-  const expandBtn = screen.getByRole("button", { name: "Expand sidebar" });
+  const expandBtn = screen.getAllByRole("button", {
+    name: "Expand sidebar",
+  })[0]!;
   expect(expandBtn).toBeVisible();
 
   await user.click(expandBtn);
 
   expect(localStorage.getItem("solohq_sidebar_collapsed")).toBe("false");
 });
+
+test.each([false, true])(
+  "settings rail temporarily collapses without overwriting saved preference %s",
+  async (preference) => {
+    localStorage.setItem("solohq_sidebar_collapsed", String(preference));
+    const user = userEvent.setup();
+    const shell = (compactSidebar: boolean) => (
+      <MemoryRouter>
+        <AppShell
+          compactSidebar={compactSidebar}
+          navigation={items}
+          workspace="Alpha"
+        >
+          <p>Page</p>
+        </AppShell>
+      </MemoryRouter>
+    );
+    const view = render(shell(false));
+    const rail = () => view.container.querySelector(".app-shell")!;
+    expect(rail().classList.contains("sidebar-collapsed")).toBe(preference);
+    view.rerender(shell(true));
+    expect(rail()).toHaveClass("sidebar-collapsed");
+    expect(localStorage.getItem("solohq_sidebar_collapsed")).toBe(
+      String(preference),
+    );
+    await user.click(
+      screen.getAllByRole("button", { name: "Expand sidebar" })[0]!,
+    );
+    expect(rail()).not.toHaveClass("sidebar-collapsed");
+    expect(localStorage.getItem("solohq_sidebar_collapsed")).toBe(
+      String(preference),
+    );
+    view.rerender(shell(false));
+    expect(rail().classList.contains("sidebar-collapsed")).toBe(preference);
+    view.rerender(shell(true));
+    expect(rail()).toHaveClass("sidebar-collapsed");
+  },
+);

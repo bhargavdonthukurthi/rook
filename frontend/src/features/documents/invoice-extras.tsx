@@ -1,9 +1,6 @@
 import { useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import {
-  RHFField,
-  cn,
-} from "../../design-system";
+import { RHFField, cn } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
@@ -23,29 +20,33 @@ export const QUOTE_VALIDITY_PRESETS = [
   { label: "60 days", days: 60 },
 ] as const;
 
-type ExtraKey = "retention" | "discount" | "shipping" | "adjustment" | "roundOff";
+type ExtraKey =
+  "retention" | "discount" | "shipping" | "adjustment" | "roundOff";
 
 export function InvoiceExtras({
   form,
   locked,
   taxes,
-  currencyCode: _currencyCode,
   kind,
+  includeDates = true,
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
   taxes: TaxRate[];
   currencyCode: string;
   kind: "quote" | "invoice";
+  includeDates?: boolean;
 }) {
   const issueDate = form.watch("issueDate");
   const dueDate = form.watch("dueDate");
-  const retentionPercentStr = form.watch("retentionPercent");
   const currentTaxStr = form.watch("taxPercent");
   const discountIsPercent = form.watch("discountIsPercent");
 
   const diffDays =
-    dueDate && issueDate && Number.isFinite(Date.parse(dueDate)) && Number.isFinite(Date.parse(issueDate))
+    dueDate &&
+    issueDate &&
+    Number.isFinite(Date.parse(dueDate)) &&
+    Number.isFinite(Date.parse(issueDate))
       ? Math.round((Date.parse(dueDate) - Date.parse(issueDate)) / 86400000)
       : null;
 
@@ -56,23 +57,14 @@ export function InvoiceExtras({
 
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
-    if (Number(form.getValues("retentionPercent")) > 0) s.add("retention");
+    if (kind === "quote" || Number(form.getValues("retentionPercent")) > 0)
+      s.add("retention");
     if (Number(form.getValues("discountValue")) > 0) s.add("discount");
     if (Number(form.getValues("shippingCharges")) > 0) s.add("shipping");
     if (Number(form.getValues("adjustment")) !== 0) s.add("adjustment");
     if (Number(form.getValues("roundOff")) !== 0) s.add("roundOff");
     return s;
   });
-
-  function applyPreset(days: number) {
-    if (!Number.isFinite(Date.parse(issueDate))) return;
-    const nextDue = addDays(issueDate, days);
-    form.setValue("dueDate", nextDue, { shouldDirty: true });
-    if (kind === "invoice") {
-      const terms = suggestedTerms(days, Number(retentionPercentStr) || 0);
-      form.setValue("paymentTerms", terms, { shouldDirty: true });
-    }
-  }
 
   function handleTaxSelect(val: string) {
     if (val === "0") {
@@ -132,79 +124,23 @@ export function InvoiceExtras({
     }
   }
 
-  const presets = kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS;
-  const isCustomPreset = diffDays !== null && !presets.some((p) => p.days === diffDays);
-
   return (
     <div className="space-y-4 text-xs">
-      {/* Issue Date & Due Date */}
-      <div className="grid grid-cols-2 gap-3">
-        <RHFField
-          control={form.control}
-          name="issueDate"
-          label="Issue date"
-          inputProps={{ type: "date" }}
-          onValueChange={(val) => {
-            if (diffDays !== null && Number.isFinite(Date.parse(val))) {
-              form.setValue("dueDate", addDays(val, diffDays), {
-                shouldDirty: true,
-              });
-            }
-          }}
-        />
-        <RHFField
-          control={form.control}
-          name="dueDate"
-          label={kind === "invoice" ? "Due date" : "Valid until"}
-          inputProps={{ type: "date" }}
-        />
-      </div>
-
-      {/* Terms Presets Pills */}
-      <div className="space-y-1.5">
-        <label className="text-[11px] font-semibold text-muted-foreground block">
-          Terms
-        </label>
-        <div className="flex flex-wrap gap-1.5">
-          {presets.map((p) => {
-            const isSelected = diffDays === p.days;
-            return (
-              <button
-                key={p.days}
-                type="button"
-                className={cn(
-                  "text-xs h-7 rounded-lg px-2.5 transition-all font-medium border cursor-pointer select-none",
-                  isSelected
-                    ? "bg-slate-800 text-white dark:bg-white dark:text-slate-900 border-slate-800 dark:border-white shadow-xs font-semibold"
-                    : "bg-surface text-secondary border-border/80 hover:bg-surface-subtle hover:text-foreground",
-                )}
-                onClick={() => applyPreset(p.days)}
-              >
-                {p.label}
-              </button>
-            );
-          })}
-          <span
-            className={cn(
-              "text-xs h-7 rounded-lg px-2.5 inline-flex items-center font-medium border select-none",
-              isCustomPreset
-                ? "bg-slate-800 text-white dark:bg-white dark:text-slate-900 border-slate-800 dark:border-white font-semibold"
-                : "bg-surface-subtle text-muted-foreground border-border/60",
-            )}
-          >
-            Custom
-          </span>
-        </div>
-      </div>
+      {includeDates && (
+        <DocumentDateFields form={form} locked={locked} kind={kind} />
+      )}
 
       {/* Tax Select Dropdown */}
       <fieldset disabled={locked} className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <label htmlFor="tax-select-field" className="text-[11px] font-semibold text-muted-foreground block">
+          <label
+            htmlFor="tax-select-field"
+            className="text-xs font-semibold text-muted-foreground block"
+          >
             Tax
           </label>
           {!isNoTax && (
-            <span className="text-[11px] font-mono text-muted-foreground">
+            <span className="text-xs font-mono text-muted-foreground">
               Rate: {currentTaxStr}%
             </span>
           )}
@@ -212,7 +148,9 @@ export function InvoiceExtras({
         <select
           id="tax-select-field"
           aria-label="Tax rate preset"
-          value={isNoTax ? "0" : matchedTax ? String(matchedTax.percent) : "custom"}
+          value={
+            isNoTax ? "0" : matchedTax ? String(matchedTax.percent) : "custom"
+          }
           onChange={(e) => handleTaxSelect(e.target.value)}
           disabled={locked}
           className="w-full text-xs h-9 px-3 rounded-lg border border-border bg-surface text-foreground focus:ring-1 focus:ring-brand cursor-pointer"
@@ -223,7 +161,9 @@ export function InvoiceExtras({
               {t.name} ({t.percent}%)
             </option>
           ))}
-          {!isNoTax && !matchedTax && <option value="custom">Custom tax ({currentTaxStr}%)</option>}
+          {!isNoTax && !matchedTax && (
+            <option value="custom">Custom tax ({currentTaxStr}%)</option>
+          )}
         </select>
       </fieldset>
 
@@ -242,7 +182,9 @@ export function InvoiceExtras({
           ) : (
             <div className="col-span-2 bg-surface-subtle/50 rounded-xl p-3 border border-border/80 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-foreground text-xs">Retention Withholding</span>
+                <span className="font-semibold text-foreground text-xs">
+                  Retention Withholding
+                </span>
                 <button
                   type="button"
                   aria-label="Remove retention"
@@ -257,13 +199,39 @@ export function InvoiceExtras({
                   control={form.control}
                   name="retentionPercent"
                   label="Withheld %"
-                  inputProps={{ type: "number", step: "any" }}
+                  inputProps={{
+                    type: "number",
+                    step: "any",
+                    "aria-label": "Retention percent",
+                  }}
+                  onValueChange={(value) => {
+                    const percent = Number(value);
+                    if (!Number.isFinite(percent) || value.trim() === "") return;
+                    if (percent > 0 && !form.getValues("retentionReleaseDate")) {
+                      const baseDate = issueDate || new Date().toISOString().slice(0, 10);
+                      form.setValue(
+                        "retentionReleaseDate",
+                        addDays(baseDate, 365),
+                        { shouldDirty: true },
+                      );
+                    }
+                    if (kind === "invoice" && diffDays !== null) {
+                      form.setValue(
+                        "paymentTerms",
+                        suggestedTerms(diffDays, percent),
+                        { shouldDirty: true },
+                      );
+                    }
+                  }}
                 />
                 <RHFField
                   control={form.control}
                   name="retentionReleaseDate"
                   label="Release date"
-                  inputProps={{ type: "date" }}
+                  inputProps={{
+                    type: "date",
+                    "aria-label": "Retention release date",
+                  }}
                 />
               </div>
             </div>
@@ -281,7 +249,9 @@ export function InvoiceExtras({
           ) : (
             <div className="col-span-2 bg-surface-subtle/50 rounded-xl p-3 border border-border/80 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-foreground text-xs">Discount</span>
+                <span className="font-semibold text-foreground text-xs">
+                  Discount
+                </span>
                 <button
                   type="button"
                   aria-label="Remove discount"
@@ -303,20 +273,32 @@ export function InvoiceExtras({
                 <div className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-xs mb-0.5">
                   <button
                     type="button"
-                    onClick={() => form.setValue("discountIsPercent", true, { shouldDirty: true })}
+                    onClick={() =>
+                      form.setValue("discountIsPercent", true, {
+                        shouldDirty: true,
+                      })
+                    }
                     className={cn(
                       "px-2 py-1 rounded text-xs font-semibold cursor-pointer",
-                      discountIsPercent ? "bg-brand text-on-brand" : "text-muted-foreground",
+                      discountIsPercent
+                        ? "bg-brand text-on-brand"
+                        : "text-muted-foreground",
                     )}
                   >
                     %
                   </button>
                   <button
                     type="button"
-                    onClick={() => form.setValue("discountIsPercent", false, { shouldDirty: true })}
+                    onClick={() =>
+                      form.setValue("discountIsPercent", false, {
+                        shouldDirty: true,
+                      })
+                    }
                     className={cn(
                       "px-2 py-1 rounded text-xs font-semibold cursor-pointer",
-                      !discountIsPercent ? "bg-brand text-on-brand" : "text-muted-foreground",
+                      !discountIsPercent
+                        ? "bg-brand text-on-brand"
+                        : "text-muted-foreground",
                     )}
                   >
                     Flat
@@ -426,6 +408,107 @@ export function InvoiceExtras({
           </div>
         )}
       </fieldset>
+    </div>
+  );
+}
+
+/** Dates and term presets share the same form as the financial adjustments below the grid. */
+export function DocumentDateFields({
+  form,
+  locked,
+  kind,
+}: {
+  form: UseFormReturn<DocumentForm>;
+  locked: boolean;
+  kind: "quote" | "invoice";
+}) {
+  const issueDate = form.watch("issueDate");
+  const dueDate = form.watch("dueDate");
+  const retentionPercentStr = form.watch("retentionPercent");
+  const diffDays =
+    dueDate &&
+    issueDate &&
+    Number.isFinite(Date.parse(dueDate)) &&
+    Number.isFinite(Date.parse(issueDate))
+      ? Math.round((Date.parse(dueDate) - Date.parse(issueDate)) / 86400000)
+      : null;
+  function applyPreset(days: number) {
+    if (!Number.isFinite(Date.parse(issueDate))) return;
+    const nextDue = addDays(issueDate, days);
+    form.setValue("dueDate", nextDue, { shouldDirty: true });
+    if (kind === "invoice") {
+      const terms = suggestedTerms(days, Number(retentionPercentStr) || 0);
+      form.setValue("paymentTerms", terms, { shouldDirty: true });
+    }
+  }
+
+  const presets =
+    kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS;
+  const isCustomPreset =
+    diffDays !== null && !presets.some((p) => p.days === diffDays);
+
+  return (
+    <div className="document-editor-dates">
+      {/* Issue Date & Due Date */}
+      <div className="grid grid-cols-2 gap-3">
+        <RHFField
+          control={form.control}
+          name="issueDate"
+          label="Issue date"
+          inputProps={{ type: "date", disabled: locked }}
+          onValueChange={(val) => {
+            if (diffDays !== null && Number.isFinite(Date.parse(val))) {
+              form.setValue("dueDate", addDays(val, diffDays), {
+                shouldDirty: true,
+              });
+            }
+          }}
+        />
+        <RHFField
+          control={form.control}
+          name="dueDate"
+          label={kind === "invoice" ? "Due date" : "Valid until"}
+          inputProps={{ type: "date" }}
+        />
+      </div>
+
+      {/* Terms Presets Pills */}
+      <div className="document-editor-term-presets">
+        <p className="text-xs font-semibold text-muted-foreground block">
+          Terms
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => {
+            const isSelected = diffDays === p.days;
+            return (
+              <button
+                key={p.days}
+                type="button"
+                aria-pressed={isSelected}
+                className={cn(
+                  "text-xs h-7 rounded-lg px-2.5 transition-all font-medium border cursor-pointer select-none",
+                  isSelected
+                    ? "bg-brand text-on-brand border-brand shadow-xs font-semibold"
+                    : "bg-surface text-secondary border-border/80 hover:bg-surface-subtle hover:text-foreground",
+                )}
+                onClick={() => applyPreset(p.days)}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+          <span
+            className={cn(
+              "text-xs h-7 rounded-lg px-2.5 inline-flex items-center font-medium border select-none",
+              isCustomPreset
+                ? "bg-brand text-on-brand border-brand font-semibold"
+                : "bg-surface-subtle text-muted-foreground border-border/60",
+            )}
+          >
+            Custom
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

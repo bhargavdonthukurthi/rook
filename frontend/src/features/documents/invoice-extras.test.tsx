@@ -58,10 +58,12 @@ describe("InvoiceExtras", () => {
   it("adds and removes optional extras (retention, discount, shipping)", () => {
     render(<TestWrapper />);
 
-    expect(screen.queryByLabelText(/shipping charges/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/shipping charges/i),
+    ).not.toBeInTheDocument();
 
     const addShippingBtn = screen.getByRole("button", {
-      name: /\+ add shipping/i,
+      name: /^add shipping$/i,
     });
     fireEvent.click(addShippingBtn);
 
@@ -72,27 +74,27 @@ describe("InvoiceExtras", () => {
     });
     fireEvent.click(removeShippingBtn);
 
-    expect(screen.queryByLabelText(/shipping charges/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/shipping charges/i),
+    ).not.toBeInTheDocument();
   });
 
-  it("handles tax preset dropdown and custom rate entry", () => {
+  it("applies a tax preset and initializes retention withholding", () => {
     render(<TestWrapper />);
 
     const taxSelect = screen.getByLabelText(/^tax$/i);
     expect(taxSelect).toBeInTheDocument();
 
     fireEvent.change(taxSelect, { target: { value: "15" } });
+    expect(taxSelect).toHaveValue("15");
 
     const addRetentionBtn = screen.getByRole("button", {
-      name: /\+ add retention/i,
+      name: /^add retention$/i,
     });
     fireEvent.click(addRetentionBtn);
 
-    const chip10 = screen.getByRole("button", { name: /^10%$/i });
-    fireEvent.click(chip10);
-
     const retentionInput = screen.getByLabelText(
-      /retention percent/i,
+      /withheld %/i,
     ) as HTMLInputElement;
     expect(retentionInput.value).toBe("10");
   });

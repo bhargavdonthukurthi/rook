@@ -26,7 +26,7 @@ from .schemas import (
     ExpensePayload, FirebaseExchangeRequest, GenerateContractInvoicePayload, LetterPayload,
     LoanDisbursePayload, LoanPayload, LoanRepayPayload, LoginRequest, LogoutRequest,
     MemberPayload, MilestonePayload, ModuleUpdatePayload,
-    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
+    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollCapabilities, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
     ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
     ResetPasswordPayload, StatusPayload, TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
     UpdateMemberRolePayload,
@@ -750,6 +750,15 @@ async def create_payroll_run(
     ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
 ) -> dict[str, Any]:
     return await domain.save_payroll_run(db_for(request), org_id, payload, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/payroll-runs/capabilities", tags=["payroll"], response_model=PayrollCapabilities)
+async def get_payroll_capabilities(
+    org_id: int,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> PayrollCapabilities:
+    return PayrollCapabilities()
 
 
 @app.get("/api/v1/organizations/{org_id}/payroll-runs/{run_id}", tags=["payroll"])

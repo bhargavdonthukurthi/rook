@@ -1593,6 +1593,14 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                 widget.onChanged();
               },
             ),
+            _buildToggleCheckbox(
+              label: 'Hide table headers in PDF',
+              value: widget.table.hideHeaders,
+              onChanged: (v) {
+                setState(() => widget.table.hideHeaders = v ?? false);
+                widget.onChanged();
+              },
+            ),
             if (widget.isLastTable) ...[
               _buildToggleCheckbox(
                 label: 'Show total (sums all tables)',

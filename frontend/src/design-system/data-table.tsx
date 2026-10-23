@@ -12,6 +12,8 @@ import {
   type PaginationState,
   type VisibilityState,
   type Updater,
+  type RowSelectionState,
+  type OnChangeFn,
 } from "@tanstack/react-table";
 import { Button, SearchBar, FilterBar, Select } from "./controls";
 import { EmptyState, ErrorState, LoadingState } from "./display";
@@ -41,6 +43,9 @@ type SharedProps<T> = {
   filters?: ReactNode;
   onResetFilters?: () => void;
   showColumnVisibility?: boolean;
+  rowSelection?: RowSelectionState;
+  onRowSelectionChange?: OnChangeFn<RowSelectionState>;
+  selectionDisabled?: boolean;
 };
 export type DataTableProps<T> = SharedProps<T> &
   (
@@ -71,6 +76,9 @@ export function DataTable<T>({
   filters,
   onResetFilters,
   showColumnVisibility = false,
+  rowSelection = {},
+  onRowSelectionChange,
+  selectionDisabled = false,
   ...mode
 }: DataTableProps<T>) {
   const [localState, setLocalState] = useState<DataTableState>({
@@ -101,7 +109,9 @@ export function DataTable<T>({
     data,
     columns,
     getRowId,
-    state,
+    state: { ...state, rowSelection },
+    onRowSelectionChange,
+    enableRowSelection: !loading && !error && !selectionDisabled,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: mode.mode === "client" ? getSortedRowModel() : undefined,
     getFilteredRowModel:
@@ -343,4 +353,59 @@ export function DataTable<T>({
       </div>
     </section>
   );
+}
+
+/** Selection targets TanStack's final displayed page, including sorting and filtering. */
+export function selectionColumn<T>(getName: (row: T) => string): ColumnDef<T> {
+  return {
+    id: "selection",
+    enableSorting: false,
+    enableHiding: false,
+    enableGlobalFilter: false,
+    header: ({ table }) => {
+      const rows = table.getRowModel().rows.filter((row) => row.getCanSelect());
+      const selected = rows.filter((row) => row.getIsSelected()).length;
+      return (
+        <label className="data-table-selection-target">
+          <span className="sr-only">Select current page</span>
+          <input
+            type="checkbox"
+            aria-label="Select current page"
+            ref={(node) => {
+              if (node)
+                node.indeterminate = selected > 0 && selected < rows.length;
+            }}
+            checked={rows.length > 0 && selected === rows.length}
+            disabled={!rows.length}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              table.setRowSelection((previous) => {
+                const next = { ...previous };
+                for (const row of rows) {
+                  if (checked) next[row.id] = true;
+                  else delete next[row.id];
+                }
+                return next;
+              });
+            }}
+          />
+        </label>
+      );
+    },
+    cell: ({ row }) => {
+      const label = `Select ${getName(row.original)}`;
+      return (
+        <label className="data-table-selection-target">
+          <span className="sr-only">{label}</span>
+          <input
+            type="checkbox"
+            aria-label={label}
+            checked={row.getIsSelected()}
+            disabled={!row.getCanSelect()}
+            onChange={row.getToggleSelectedHandler()}
+          />
+        </label>
+      );
+    },
+  };
 }

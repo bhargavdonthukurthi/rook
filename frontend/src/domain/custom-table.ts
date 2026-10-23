@@ -17,13 +17,18 @@ export const customTableSchema = z.object({
   cellPadding: z.number().finite().nullable().default(null),
   orientation: z.enum(["portrait", "landscape"]).nullable().optional(),
   centerMergedCells: z.boolean().default(true),
+  hideHeaders: z.boolean().default(false),
 });
 export type CustomTable = z.infer<typeof customTableSchema>;
 export function customTable(value: unknown): CustomTable {
   return customTableSchema.parse(value);
 }
 export function defaultTable(
-  options: { boxedTotal?: boolean; centerMergedCells?: boolean } = {},
+  options: {
+    boxedTotal?: boolean;
+    centerMergedCells?: boolean;
+    hideHeaders?: boolean;
+  } = {},
 ): CustomTable {
   return customTable({
     headers: ["#", "Item description", "Quantity", "Rate", "Amount"],
@@ -33,6 +38,7 @@ export function defaultTable(
     rateColumnIndex: 3,
     boxedTotal: options.boxedTotal ?? true,
     centerMergedCells: options.centerMergedCells ?? true,
+    hideHeaders: options.hideHeaders ?? false,
   });
 }
 export function hasAutoAmount(t: CustomTable): boolean {
