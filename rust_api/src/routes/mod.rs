@@ -1,5 +1,9 @@
+pub mod clients;
+pub mod expenses;
 pub mod health;
+pub mod milestones;
 pub mod organizations;
+pub mod projects;
 
 use crate::state::AppState;
 use axum::{Router, routing::get};
@@ -7,10 +11,25 @@ use axum::{Router, routing::get};
 pub fn create_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health::health_check))
-        // Map exactly to the FastAPI prefix
         .route(
             "/api/v1/organizations/{org_id}",
             get(organizations::get_organization),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/clients",
+            get(clients::list_clients),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects",
+            get(projects::list_projects),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/expenses",
+            get(expenses::list_expenses),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/milestones",
+            get(milestones::list_milestones),
         )
         .with_state(state)
 }

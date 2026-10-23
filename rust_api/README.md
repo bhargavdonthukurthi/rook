@@ -42,3 +42,13 @@ location /api/ {
     # ...
 }
 ```
+
+## Migrated Endpoints
+
+Currently, the following read-only endpoints are served by this Rust API:
+
+* `GET /api/v1/organizations/{org_id}`
+* `GET /api/v1/organizations/{org_id}/clients`
+* `GET /api/v1/organizations/{org_id}/projects`
+* `GET /api/v1/organizations/{org_id}/projects/{project_id}/expenses`
+* `GET /api/v1/organizations/{org_id}/projects/{project_id}/milestones`
