@@ -54,3 +54,11 @@ Currently, the following read-only endpoints are served by this Rust API:
 * `GET /api/v1/organizations/{org_id}/projects/{project_id}/milestones`
 
 * `POST /api/v1/organizations/{org_id}/clients` (Write endpoint with Domain Event emission)
+
+* `PUT /api/v1/organizations/{org_id}/clients/{client_id}` (Update client)
+* `DELETE /api/v1/organizations/{org_id}/clients/{client_id}` (Delete client)
+* `POST /api/v1/organizations/{org_id}/projects` (Create project)
+* `GET /api/v1/organizations/{org_id}/projects/{project_id}` (Get project)
+* `PUT /api/v1/organizations/{org_id}/projects/{project_id}` (Update project)
+* `DELETE /api/v1/organizations/{org_id}/projects/{project_id}` (Delete project)
+* `GET /api/v1/organizations/{org_id}/projects/profitability-summary` (Project profitability summary)

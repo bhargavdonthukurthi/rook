@@ -10,7 +10,7 @@ pub mod projects;
 use crate::state::AppState;
 use axum::{
     Router,
-    routing::get,
+    routing::{get, put},
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -25,8 +25,22 @@ pub fn create_router(state: AppState) -> Router {
             get(clients::list_clients).post(clients::create_client),
         )
         .route(
+            "/api/v1/organizations/{org_id}/clients/{client_id}",
+            put(clients::update_client).delete(clients::delete_client),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/projects",
-            get(projects::list_projects),
+            get(projects::list_projects).post(projects::create_project),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/profitability-summary",
+            get(projects::get_portfolio_profitability_summary),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}",
+            get(projects::get_project)
+                .put(projects::update_project)
+                .delete(projects::delete_project),
         )
         .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/expenses",

@@ -59,3 +59,23 @@ pub async fn create_client(
     let client = save_client(&state.db, org_id, payload, None, user._user_id).await?;
     Ok(Json(client))
 }
+
+pub async fn update_client(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((org_id, client_id)): Path<(i64, i64)>,
+    Json(payload): Json<ClientPayload>,
+) -> Result<Json<Value>, AppError> {
+    // Reuses save_client
+    let client = save_client(&state.db, org_id, payload, Some(client_id), user._user_id).await?;
+    Ok(Json(client))
+}
+
+pub async fn delete_client(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((org_id, client_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    crate::db::clients::delete_client(&state.db, org_id, client_id, user._user_id).await?;
+    Ok(Json(serde_json::json!({ "status": "deleted" })))
+}

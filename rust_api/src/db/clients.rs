@@ -212,3 +212,36 @@ pub async fn save_client(
         "Failed to read back saved client".to_string(),
     ))
 }
+
+pub async fn delete_client(
+    db: &Connection,
+    org_id: i64,
+    client_id: i64,
+    user_id: i64,
+) -> Result<(), AppError> {
+    // UoW steps
+    let stmt = db
+        .prepare("DELETE FROM clients WHERE org_id = ? AND id = ?")
+        .await?;
+    stmt.query([
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Integer(client_id),
+    ])
+    .await?;
+
+    // Domain event
+    let uuid = Uuid::new_v4().to_string();
+    let event_stmt = db.prepare("INSERT INTO events (id, org_id, created_by_user_id, event_type, entity_type, entity_id) VALUES (?, ?, ?, ?, ?, ?)").await?;
+    event_stmt
+        .query([
+            LibsqlValue::Text(uuid),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Text("client.deleted".to_string()),
+            LibsqlValue::Text("clients".to_string()),
+            LibsqlValue::Integer(client_id),
+        ])
+        .await?;
+
+    Ok(())
+}
