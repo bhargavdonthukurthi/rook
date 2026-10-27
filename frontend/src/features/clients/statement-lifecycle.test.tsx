@@ -1,7 +1,8 @@
 import { test, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { http, HttpResponse } from "msw";
 import { screen, waitFor, act, configure } from "@testing-library/react";
 import { coreSetup, coreClient } from "../../test/core-fixtures";
-import { server, gate } from "../../test/identity-fixtures";
+import { server, gate, base } from "../../test/identity-fixtures";
 const pdf = vi.hoisted(() => ({ render: vi.fn() }));
 // Defer only native PDF work, retaining route, session, APIs and statement spec.
 vi.mock("../../document-engine", () => ({ renderPdf: pdf.render }));
@@ -40,6 +41,17 @@ test.each(["client", "exit", "tenant"])(
     const { user, router, queryClient, create, revoke, button } = await setup();
     await user.click(button);
     await waitFor(() => expect(pdf.render).toHaveBeenCalledTimes(1));
+    // The seeded second client must survive the refetch the new route triggers (otherwise a slow run
+    // races the refetch and the heading disappears).
+    if (destination === "client")
+      server.use(
+        http.get(`${base}/organizations/:id/clients`, () =>
+          HttpResponse.json([
+            coreClient,
+            { ...coreClient, id: 5, name: "Other legal client", meta_json: {} },
+          ]),
+        ),
+      );
     if (destination === "client")
       await act(async () => {
         queryClient.setQueriesData(

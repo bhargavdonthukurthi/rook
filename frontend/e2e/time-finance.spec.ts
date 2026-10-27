@@ -175,9 +175,8 @@ test("built advance and loan workflows retain authoritative precision, metadata,
     amount_minor: 12345,
     meta_json: { unknown: { keep: 1 }, purpose: "New travel" },
   });
-  await page
-    .getByRole("button", { name: "Disburse ADV-1", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Actions for ADV-1", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Disburse", exact: true }).click();
   dialog = page.getByRole("dialog");
   await expect(
     dialog.getByText(/A payment reference is not recorded/),
@@ -231,10 +230,11 @@ test("built advance and loan workflows retain authoritative precision, metadata,
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page
     .getByRole("button", {
-      name: `Disburse ${created.loan_number}`,
+      name: `Actions for ${created.loan_number}`,
       exact: true,
     })
     .click();
+  await page.getByRole("menuitem", { name: "Disburse", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm disburse", exact: true })
     .click();

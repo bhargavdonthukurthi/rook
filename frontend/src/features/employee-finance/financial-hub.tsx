@@ -5,6 +5,7 @@ import {
   DataTable,
   DateText,
   DetailGrid,
+  RowActions,
   DetailPanel,
   EmptyState,
   ErrorState,
@@ -45,7 +46,8 @@ type Section = (typeof SECTIONS)[number];
 const CLAIM_STATUSES = ["DRAFT", "SUBMITTED", "APPROVED", "PAID", "REJECTED"];
 const typeLabel = (value: string) =>
   value
-    ? value[0]!.toUpperCase() + value.slice(1).toLowerCase().replaceAll("_", " ")
+    ? value[0]!.toUpperCase() +
+      value.slice(1).toLowerCase().replaceAll("_", " ")
     : "";
 
 /** Minimal shape shared by the TanStack queries the hub reads. */
@@ -135,6 +137,49 @@ const actLabel: Record<FinanceAction, string> = {
   pay: "Pay",
 };
 
+/** Edit is the inline primary when allowed (like clients/projects); other actions sit in the kebab, destructive ones last. */
+type RecordAction = Exclude<FinanceAction, "create">;
+const primaryOrder: RecordAction[] = [
+  "edit",
+  "disburse",
+  "repay",
+  "approve",
+  "pay",
+  "submit",
+];
+const destructiveActions: RecordAction[] = ["delete", "reject"];
+function FinanceRowActions({
+  name,
+  actions,
+  onAction,
+}: {
+  name: string;
+  actions: FinanceAction[];
+  onAction: (action: RecordAction) => void;
+}) {
+  const usable = actions.filter((a): a is RecordAction => a !== "create");
+  if (usable.length === 0) return null;
+  const primary = primaryOrder.find((a) => usable.includes(a)) ?? usable[0]!;
+  const rest = usable
+    .filter((a) => a !== primary)
+    .sort(
+      (x, y) =>
+        Number(destructiveActions.includes(x)) -
+        Number(destructiveActions.includes(y)),
+    );
+  return (
+    <RowActions
+      subject={name}
+      primary={{ label: actLabel[primary], onSelect: () => onAction(primary) }}
+      items={rest.map((a) => ({
+        label: actLabel[a],
+        destructive: destructiveActions.includes(a),
+        onSelect: () => onAction(a),
+      }))}
+    />
+  );
+}
+
 const money = (minor: number, currency: string) => (
   <MoneyText minor={minor} currency={currency} />
 );
@@ -159,7 +204,10 @@ function recordDetails(r: FinanceRecord, currency: string): DetailGridItem[] {
       { label: "Notes", value: r.notes },
       { label: "Annual interest", value: `${r.interest_rate}%` },
       { label: "Term", value: `${r.term_months} months` },
-      { label: "Monthly installment", value: money(r.monthly_installment_minor, c) },
+      {
+        label: "Monthly installment",
+        value: money(r.monthly_installment_minor, c),
+      },
       {
         label: "Total repayable",
         value:
@@ -269,7 +317,9 @@ function FinancialHub({
       summary.data!,
     ];
     if (hasBadCurrency([...a, ...l, ...c]))
-      return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
+      return (
+        <ErrorState description={financeCurrencyError} onRetry={refresh} />
+      );
     const groupedRows = currencySummary(a, l, c, currency),
       allCurrencies = new Set(
         [...a, ...l, ...c].map((r) => financeCurrency(r, currency)),
@@ -300,9 +350,8 @@ function FinancialHub({
           </InlineAlert>
         )}
         <p>
-          {s.active_advances_count} active advances ·{" "}
-          {s.active_loans_count} active loans ·{" "}
-          {s.pending_reimbursements_count} approved claims ·{" "}
+          {s.active_advances_count} active advances · {s.active_loans_count}{" "}
+          active loans · {s.pending_reimbursements_count} approved claims ·{" "}
           {s.pending_requests_count} pending requests
         </p>
         {mixed && (
@@ -355,7 +404,9 @@ function FinancialHub({
   const renderLedger = () => {
     const rows = ledger.data!;
     if (rows.some((r) => !!r.currency && !normalizeCurrency(r.currency)))
-      return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
+      return (
+        <ErrorState description={financeCurrencyError} onRetry={refresh} />
+      );
     const balances = ledgerBalances(rows, currency);
     return (
       <>
@@ -427,7 +478,9 @@ function FinancialHub({
               cell: ({ row }) => (
                 <MoneyText
                   minor={row.original.amount_minor}
-                  currency={normalizeCurrency(row.original.currency) ?? currency}
+                  currency={
+                    normalizeCurrency(row.original.currency) ?? currency
+                  }
                 />
               ),
             },
@@ -464,7 +517,9 @@ function FinancialHub({
   const renderKind = (kind: FinanceKind) => {
     const all = kindQuery[kind].data!;
     if (hasBadCurrency(all))
-      return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
+      return (
+        <ErrorState description={financeCurrencyError} onRetry={refresh} />
+      );
     const filtered = (all as FinanceRecord[]).filter(
       (r) => !status || r.status === status,
     );
@@ -587,25 +642,18 @@ function FinancialHub({
               header: "Actions",
               enableSorting: false,
               cell: ({ row }) => (
-                <div className="row-actions">
-                  {financeActions(
+                <FinanceRowActions
+                  name={recordName(row.original)}
+                  actions={financeActions(
                     kind,
                     role,
                     row.original.status,
                     outstanding(row.original),
-                  ).map((a) => (
-                    <Button
-                      key={a}
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        setDialog({ kind, action: a, row: row.original })
-                      }
-                    >
-                      {actLabel[a]} {recordName(row.original)}
-                    </Button>
-                  ))}
-                </div>
+                  )}
+                  onAction={(a) =>
+                    setDialog({ kind, action: a, row: row.original })
+                  }
+                />
               ),
             },
           ]}

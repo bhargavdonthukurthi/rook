@@ -4,7 +4,22 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { BulkActionBar, Button, DateText, FilterField, FormDialog, FormField, IconButton, Input, Select, InlineAlert, RHFTextarea, TabsContent, statusLabel } from "../../design-system";
+import {
+  BulkActionBar,
+  Button,
+  DateText,
+  FilterField,
+  FormDialog,
+  FormField,
+  IconButton,
+  Input,
+  Select,
+  InlineAlert,
+  RHFTextarea,
+  StatCard,
+  TabsContent,
+  statusLabel,
+} from "../../design-system";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ListPage } from "../../layouts";
 import { formatHours } from "../../domain/number-format";
@@ -22,7 +37,12 @@ import { useMonthlyTimesheets, timesheetResources } from "./hooks";
 import { sumHours, weekDates, type Timesheet } from "./model";
 import { MONTH_PARAM, parseMonthParam, patchParams } from "./url-state";
 import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
-import { monthRange, buildMonthlyRoster, submittedEntryIds, type MonthlyEmployeeRow } from "./monthly-model";
+import {
+  monthRange,
+  buildMonthlyRoster,
+  submittedEntryIds,
+  type MonthlyEmployeeRow,
+} from "./monthly-model";
 import { MonthlyReviewTable } from "./monthly-review";
 import { MonthlyDetail } from "./monthly-detail";
 import { PreparePayrollDialog } from "../payroll/prepare-payroll";
@@ -34,19 +54,35 @@ function shiftMonth(month: string, amount: number) {
   return date.toISOString().slice(0, 7);
 }
 
-export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: ReactNode; onEditWeek: (request: WeeklyNavigation) => void }) {
+export function MonthlyTimesheets({
+  viewSwitch,
+  onEditWeek,
+}: {
+  viewSwitch: ReactNode;
+  onEditWeek: (request: WeeklyNavigation) => void;
+}) {
   const { role, modules, context } = useWorkspace();
   const { store } = useAuth();
   const [params, setParams] = useSearchParams();
   const today = localCalendarDate(new Date());
   const month = parseMonthParam(params.get(MONTH_PARAM), today);
   const setMonth = (next: string) =>
-    setParams((current) => patchParams(current, { [MONTH_PARAM]: next === today.slice(0, 7) ? null : next }), { replace: true });
+    setParams(
+      (current) =>
+        patchParams(current, {
+          [MONTH_PARAM]: next === today.slice(0, 7) ? null : next,
+        }),
+      { replace: true },
+    );
   const [project, setProject] = useState("");
   const [status, setStatus] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [detail, setDetail] = useState<MonthlyEmployeeRow>();
-  const [action, setAction] = useState<{ kind: "APPROVED" | "REJECTED"; entries: Timesheet[]; scopeEpoch: number }>();
+  const [action, setAction] = useState<{
+    kind: "APPROVED" | "REJECTED";
+    entries: Timesheet[];
+    scopeEpoch: number;
+  }>();
   const [payroll, setPayroll] = useState(false);
   const [notice, setNotice] = useState("");
   const [searchFiltered, setSearchFiltered] = useState(false);
@@ -56,7 +92,10 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
   useEffect(() => {
     const epoch = scopeEpoch;
     mounted.current = true;
-    return () => { mounted.current = false; epoch.current++; };
+    return () => {
+      mounted.current = false;
+      epoch.current++;
+    };
   }, []);
   const statusRecovery = useWriteRecovery(`monthly-status:${month}`);
   const range = monthRange(month);
@@ -70,18 +109,39 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
   const rosterEnabled = modules.includes("employees");
   const roster = useEmployees(rosterEnabled);
   const projects = useProjects(modules.includes("projects"));
-  const ready = !query.isPending && !query.isError && !query.isFetching && rosterEnabled && !roster.isPending && !roster.isError && !roster.isFetching && (!modules.includes("projects") || (!projects.isPending && !projects.isError));
+  const ready =
+    !query.isPending &&
+    !query.isError &&
+    !query.isFetching &&
+    rosterEnabled &&
+    !roster.isPending &&
+    !roster.isError &&
+    !roster.isFetching &&
+    (!modules.includes("projects") ||
+      (!projects.isPending && !projects.isError));
   const rows = buildMonthlyRoster(roster.data ?? [], query.data ?? []);
   const submittedIds = submittedEntryIds(rows, selectedIds);
   const submitted = new Set(submittedIds);
-  const selectedEntries = rows.filter((row) => selectedIds.includes(row.employeeId)).flatMap((row) => row.entries.filter((entry) => submitted.has(entry.id)));
-  const employeeMap = new Map((roster.data ?? []).map((employee) => [employee.id, employee]));
+  const selectedEntries = rows
+    .filter((row) => selectedIds.includes(row.employeeId))
+    .flatMap((row) => row.entries.filter((entry) => submitted.has(entry.id)));
+  const employeeMap = new Map(
+    (roster.data ?? []).map((employee) => [employee.id, employee]),
+  );
   const eligible = selectedIds.filter((id) => {
     const employee = employeeMap.get(id);
-    return employee?.worker_type === "employee" && employee.status === "Active" && !!employee.joining_date && employee.joining_date <= range.end && (!employee.leaving_date || employee.leaving_date >= range.start);
+    return (
+      employee?.worker_type === "employee" &&
+      employee.status === "Active" &&
+      !!employee.joining_date &&
+      employee.joining_date <= range.end &&
+      (!employee.leaving_date || employee.leaving_date >= range.start)
+    );
   });
   const ineligible = selectedIds.filter((id) => !eligible.includes(id));
-  const selectedNames = rows.filter((row) => eligible.includes(row.employeeId)).map((row) => row.name);
+  const selectedNames = rows
+    .filter((row) => eligible.includes(row.employeeId))
+    .map((row) => row.name);
   const resetScope = () => {
     scopeEpoch.current++;
     setSelectedIds([]);
@@ -91,85 +151,359 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
     setNotice("");
   };
   const startAction = (kind: "APPROVED" | "REJECTED") => {
-    if (ready && !statusRecovery.state.required && selectedEntries.length) setAction({ kind, entries: selectedEntries, scopeEpoch: scopeEpoch.current });
+    if (ready && !statusRecovery.state.required && selectedEntries.length)
+      setAction({
+        kind,
+        entries: selectedEntries,
+        scopeEpoch: scopeEpoch.current,
+      });
   };
   const reloadPersisted = async () => {
     const epoch = scopeEpoch.current;
     const version = statusRecovery.recovery.snapshot().version;
     try {
-      await timesheetsApi.list(store.api, context, { start_date: range.start, end_date: range.end });
-      if (!mounted.current || scopeEpoch.current !== epoch || !store.isCurrent(context)) return;
+      await timesheetsApi.list(store.api, context, {
+        start_date: range.start,
+        end_date: range.end,
+      });
+      if (
+        !mounted.current ||
+        scopeEpoch.current !== epoch ||
+        !store.isCurrent(context)
+      )
+        return;
       statusRecovery.recovery.accept(version);
       setRecoveryError("");
       setSelectedIds([]);
       await query.refetch();
     } catch (error) {
-      if (mounted.current && scopeEpoch.current === epoch && store.isCurrent(context)) setRecoveryError(`Persisted month could not reload: ${safeMessage(error)}`);
+      if (
+        mounted.current &&
+        scopeEpoch.current === epoch &&
+        store.isCurrent(context)
+      )
+        setRecoveryError(
+          `Persisted month could not reload: ${safeMessage(error)}`,
+        );
       throw error;
     }
   };
   const total = sumHours(rows.map((row) => row.total));
   const regular = sumHours(rows.map((row) => row.regular));
   const overtime = sumHours(rows.map((row) => row.overtime));
-  const submittedCount = rows.reduce((sum, row) => sum + (row.statusCounts.SUBMITTED ?? 0), 0);
+  const submittedCount = rows.reduce(
+    (sum, row) => sum + (row.statusCounts.SUBMITTED ?? 0),
+    0,
+  );
   return (
     <ListPage
       title="Workforce timesheets"
       description="Review recorded employee hours for the month."
-      actions={<div className="timesheets-actions">
-        {role !== "viewer" && <Button onClick={() => onEditWeek({ week: weekDates(localCalendarDate(new Date()))[0]! })}>Log week timesheet</Button>}
-        <Button variant="secondary" onClick={() => { void query.refetch(); void roster.refetch(); if (modules.includes("projects")) void projects.refetch(); }}>Refresh timesheets</Button>
-      </div>}
+      actions={
+        <div className="timesheets-actions">
+          {role !== "viewer" && (
+            <Button
+              onClick={() =>
+                onEditWeek({
+                  week: weekDates(localCalendarDate(new Date()))[0]!,
+                })
+              }
+            >
+              Log week timesheet
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void query.refetch();
+              void roster.refetch();
+              if (modules.includes("projects")) void projects.refetch();
+            }}
+          >
+            Refresh timesheets
+          </Button>
+        </div>
+      }
     >
       {viewSwitch}
       <TabsContent value="monthly" className="timesheets-view">
-      <div className="timesheets-toolbar">
-        <div className="timesheets-month-nav">
-          <IconButton label="Previous month" variant="secondary" onClick={() => { setMonth(shiftMonth(month, -1)); resetScope(); }}><ChevronLeft aria-hidden="true" /></IconButton>
-          <FormField label="Month"><Input type="month" value={month} onChange={(event) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) { setMonth(event.target.value); resetScope(); } }} /></FormField>
-          <IconButton label="Next month" variant="secondary" onClick={() => { setMonth(shiftMonth(month, 1)); resetScope(); }}><ChevronRight aria-hidden="true" /></IconButton>
-          <span className="timesheets-period"><DateText value={range.start} /> – <DateText value={range.end} /></span>
+        <div className="timesheets-toolbar">
+          <div className="timesheets-month-nav">
+            <IconButton
+              label="Previous month"
+              variant="secondary"
+              onClick={() => {
+                setMonth(shiftMonth(month, -1));
+                resetScope();
+              }}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </IconButton>
+            <FormField label="Month">
+              <Input
+                type="month"
+                value={month}
+                onChange={(event) => {
+                  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) {
+                    setMonth(event.target.value);
+                    resetScope();
+                  }
+                }}
+              />
+            </FormField>
+            <IconButton
+              label="Next month"
+              variant="secondary"
+              onClick={() => {
+                setMonth(shiftMonth(month, 1));
+                resetScope();
+              }}
+            >
+              <ChevronRight aria-hidden="true" />
+            </IconButton>
+            <span className="timesheets-period">
+              <DateText value={range.start} /> – <DateText value={range.end} />
+            </span>
+          </div>
+          <div className="timesheets-filters">
+            <FilterField label="Project">
+              <Select
+                value={project}
+                onChange={(event) => {
+                  setProject(event.target.value);
+                  resetScope();
+                }}
+              >
+                <option value="">All projects</option>
+                {(projects.data ?? []).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+            <FilterField label="Status">
+              <Select
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  resetScope();
+                }}
+              >
+                <option value="">All statuses</option>
+                {TIMESHEET_STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {statusLabel("timesheet", value)}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+          </div>
         </div>
-        <div className="timesheets-filters">
-          <FilterField label="Project"><Select value={project} onChange={(event) => { setProject(event.target.value); resetScope(); }}>
-            <option value="">All projects</option>
-            {(projects.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </Select></FilterField>
-          <FilterField label="Status"><Select value={status} onChange={(event) => { setStatus(event.target.value); resetScope(); }}>
-            <option value="">All statuses</option>
-            {TIMESHEET_STATUSES.map((value) => <option key={value} value={value}>{statusLabel("timesheet", value)}</option>)}
-          </Select></FilterField>
+        <div className="metric-grid" aria-label="Filtered monthly totals">
+          <StatCard
+            label="Recorded hours"
+            value={formatHours(total)}
+            scope="Totals reflect the current project and status filters"
+          />
+          <StatCard
+            label="Regular hours"
+            value={formatHours(regular)}
+            scope="Within standard hours"
+          />
+          <StatCard
+            label="Overtime hours"
+            value={formatHours(overtime)}
+            scope={overtime > 0 ? "Overtime logged" : "No overtime"}
+          />
+          <StatCard
+            label="Submitted entries"
+            value={String(submittedCount)}
+            scope="Awaiting review"
+          />
         </div>
-      </div>
-      <div className="timesheets-metrics" aria-label="Filtered monthly totals">
-        <span><strong>{formatHours(total)}</strong> recorded</span><span><strong>{formatHours(regular)}</strong> regular</span><span><strong>{formatHours(overtime)}</strong> overtime</span><span><strong>{submittedCount}</strong> submitted entries</span>
-        <small>Totals reflect the current project and status filters.</small>
-      </div>
-      {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
-      {!rosterEnabled && <InlineAlert tone="error">The Employees module is needed to review the full roster and use monthly bulk actions.</InlineAlert>}
-      {roster.isError && <InlineAlert tone="error">Employee roster could not load: {safeMessage(roster.error)}</InlineAlert>}
-      {projects.isError && <InlineAlert tone="error">Projects could not load: {safeMessage(projects.error)}</InlineAlert>}
-      <MonthlyReviewTable rows={rows} selectedEmployeeIds={selectedIds} onSelectedEmployeeIdsChange={setSelectedIds}
-        onReview={setDetail} loading={query.isPending || (rosterEnabled && roster.isPending)} error={query.isError ? safeMessage(query.error) : rosterEnabled && roster.isError ? `Employee roster: ${safeMessage(roster.error)}` : projects.isError ? `Projects: ${safeMessage(projects.error)}` : undefined}
-        onRetry={() => { void query.refetch(); void roster.refetch(); void projects.refetch(); }} selectionDisabled={!ready || role === "viewer"}
-        onFilterChange={() => { setSearchFiltered(true); resetScope(); }} />
-      {canManage(role) && (statusRecovery.state.required || recoveryError) && <InlineAlert tone="error" title="Reload the month before reviewing again"
-        action={statusRecovery.state.required ? <Button variant="secondary" onClick={() => { void reloadPersisted().catch(() => {}); }}>Reload persisted month</Button> : undefined}>
-        {statusRecovery.state.required && <>The last approval or rejection may not have been saved. Reload the saved month to see what changed before approving or rejecting again.</>}
-        {recoveryError && <p>{recoveryError}</p>}
-      </InlineAlert>}
-      {canManage(role) && (selectedIds.length > 0 ? <BulkActionBar count={selectedIds.length} label="Monthly selection" onClear={() => setSelectedIds([])}>
-        <span>{submittedIds.length} submitted {submittedIds.length === 1 ? "entry" : "entries"} ({formatHours(sumHours(selectedEntries.map((entry) => entry.total_hours)))}) ready to review</span>
-        <Button disabled={!ready || !submittedIds.length || statusRecovery.state.required} onClick={() => startAction("APPROVED")}>Approve submitted hours</Button>
-        <Button variant="secondary" disabled={!ready || !submittedIds.length || statusRecovery.state.required} onClick={() => startAction("REJECTED")}>Reject submitted hours</Button>
-        {modules.includes("employees") && <Button variant="secondary" disabled={!ready || !eligible.length || !!ineligible.length} onClick={() => setPayroll(true)}>Prepare payroll</Button>}
-        {ineligible.length > 0 && <p role="status">{ineligible.length} selected employees cannot be prepared for payroll. Only active direct employees whose employment overlaps this month are eligible. Deselect them before preparing payroll.</p>}
-        {eligible.length === 0 && ineligible.length === 0 && <p role="status">Select an eligible employee to prepare payroll.</p>}
-        <p>Payroll preparation covers all selected employees’ time for <DateText value={range.start} /> through <DateText value={range.end} />, including projects and statuses hidden by table filters. It creates a draft only.</p>
-      </BulkActionBar> : <p className="timesheets-selection-hint">Select employees to review submitted hours or prepare payroll.</p>)}
-      {detail && <MonthlyDetail row={detail} close={() => setDetail(undefined)} onEditWeek={(entry) => { setDetail(undefined); onEditWeek({ week: weekDates(entry.work_date)[0]!, employee: entry.employee_id, project: entry.project_id ?? undefined }); }} />}
-      {action && <MonthlyStatusAction key={`${month}:${action.kind}:${action.entries.map((entry) => entry.id).join(",")}`} selected={action} recovery={statusRecovery.recovery} reloadPersisted={reloadPersisted} isScopeCurrent={() => mounted.current && scopeEpoch.current === action.scopeEpoch && store.isCurrent(context)} onUpdated={(count, nextStatus) => setNotice(updatedNotice(count, nextStatus))} close={() => setAction(undefined)} />}
-      {payroll && <PreparePayrollDialog periodStart={range.start} periodEnd={range.end} employeeIds={eligible} employeeNames={selectedNames} filteredSource={!!project || !!status || searchFiltered} close={() => setPayroll(false)} />}
+        {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
+        {!rosterEnabled && (
+          <InlineAlert tone="error">
+            The Employees module is needed to review the full roster and use
+            monthly bulk actions.
+          </InlineAlert>
+        )}
+        {roster.isError && (
+          <InlineAlert tone="error">
+            Employee roster could not load: {safeMessage(roster.error)}
+          </InlineAlert>
+        )}
+        {projects.isError && (
+          <InlineAlert tone="error">
+            Projects could not load: {safeMessage(projects.error)}
+          </InlineAlert>
+        )}
+        <MonthlyReviewTable
+          rows={rows}
+          selectedEmployeeIds={selectedIds}
+          onSelectedEmployeeIdsChange={setSelectedIds}
+          onReview={setDetail}
+          loading={query.isPending || (rosterEnabled && roster.isPending)}
+          error={
+            query.isError
+              ? safeMessage(query.error)
+              : rosterEnabled && roster.isError
+                ? `Employee roster: ${safeMessage(roster.error)}`
+                : projects.isError
+                  ? `Projects: ${safeMessage(projects.error)}`
+                  : undefined
+          }
+          onRetry={() => {
+            void query.refetch();
+            void roster.refetch();
+            void projects.refetch();
+          }}
+          selectionDisabled={!ready || role === "viewer"}
+          onFilterChange={() => {
+            setSearchFiltered(true);
+            resetScope();
+          }}
+        />
+        {canManage(role) &&
+          (statusRecovery.state.required || recoveryError) && (
+            <InlineAlert
+              tone="error"
+              title="Reload the month before reviewing again"
+              action={
+                statusRecovery.state.required ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      void reloadPersisted().catch(() => {});
+                    }}
+                  >
+                    Reload persisted month
+                  </Button>
+                ) : undefined
+              }
+            >
+              {statusRecovery.state.required && (
+                <>
+                  The last approval or rejection may not have been saved. Reload
+                  the saved month to see what changed before approving or
+                  rejecting again.
+                </>
+              )}
+              {recoveryError && <p>{recoveryError}</p>}
+            </InlineAlert>
+          )}
+        {canManage(role) &&
+          (selectedIds.length > 0 ? (
+            <BulkActionBar
+              count={selectedIds.length}
+              label="Monthly selection"
+              onClear={() => setSelectedIds([])}
+            >
+              <span>
+                {submittedIds.length} submitted{" "}
+                {submittedIds.length === 1 ? "entry" : "entries"} (
+                {formatHours(
+                  sumHours(selectedEntries.map((entry) => entry.total_hours)),
+                )}
+                ) ready to review
+              </span>
+              <Button
+                disabled={
+                  !ready ||
+                  !submittedIds.length ||
+                  statusRecovery.state.required
+                }
+                onClick={() => startAction("APPROVED")}
+              >
+                Approve submitted hours
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={
+                  !ready ||
+                  !submittedIds.length ||
+                  statusRecovery.state.required
+                }
+                onClick={() => startAction("REJECTED")}
+              >
+                Reject submitted hours
+              </Button>
+              {modules.includes("employees") && (
+                <Button
+                  variant="secondary"
+                  disabled={!ready || !eligible.length || !!ineligible.length}
+                  onClick={() => setPayroll(true)}
+                >
+                  Prepare payroll
+                </Button>
+              )}
+              {ineligible.length > 0 && (
+                <p role="status">
+                  {ineligible.length} selected employees cannot be prepared for
+                  payroll. Only active direct employees whose employment
+                  overlaps this month are eligible. Deselect them before
+                  preparing payroll.
+                </p>
+              )}
+              {eligible.length === 0 && ineligible.length === 0 && (
+                <p role="status">
+                  Select an eligible employee to prepare payroll.
+                </p>
+              )}
+              <p>
+                Payroll preparation covers all selected employees’ time for{" "}
+                <DateText value={range.start} /> through{" "}
+                <DateText value={range.end} />, including projects and statuses
+                hidden by table filters. It creates a draft only.
+              </p>
+            </BulkActionBar>
+          ) : (
+            <p className="timesheets-selection-hint">
+              Select employees to review submitted hours or prepare payroll.
+            </p>
+          ))}
+        {detail && (
+          <MonthlyDetail
+            row={detail}
+            close={() => setDetail(undefined)}
+            onEditWeek={(entry) => {
+              setDetail(undefined);
+              onEditWeek({
+                week: weekDates(entry.work_date)[0]!,
+                employee: entry.employee_id,
+                project: entry.project_id ?? undefined,
+              });
+            }}
+          />
+        )}
+        {action && (
+          <MonthlyStatusAction
+            key={`${month}:${action.kind}:${action.entries.map((entry) => entry.id).join(",")}`}
+            selected={action}
+            recovery={statusRecovery.recovery}
+            reloadPersisted={reloadPersisted}
+            isScopeCurrent={() =>
+              mounted.current &&
+              scopeEpoch.current === action.scopeEpoch &&
+              store.isCurrent(context)
+            }
+            onUpdated={(count, nextStatus) =>
+              setNotice(updatedNotice(count, nextStatus))
+            }
+            close={() => setAction(undefined)}
+          />
+        )}
+        {payroll && (
+          <PreparePayrollDialog
+            periodStart={range.start}
+            periodEnd={range.end}
+            employeeIds={eligible}
+            employeeNames={selectedNames}
+            filteredSource={!!project || !!status || searchFiltered}
+            close={() => setPayroll(false)}
+          />
+        )}
       </TabsContent>
     </ListPage>
   );
@@ -177,7 +511,14 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
 
 const reasonSchema = z.object({ reason: z.string() });
 
-function MonthlyStatusAction({ selected, recovery, reloadPersisted, isScopeCurrent, onUpdated, close }: {
+function MonthlyStatusAction({
+  selected,
+  recovery,
+  reloadPersisted,
+  isScopeCurrent,
+  onUpdated,
+  close,
+}: {
   selected: { kind: "APPROVED" | "REJECTED"; entries: Timesheet[] };
   recovery: ReturnType<typeof useWriteRecovery>["recovery"];
   reloadPersisted: () => Promise<void>;
@@ -194,9 +535,14 @@ function MonthlyStatusAction({ selected, recovery, reloadPersisted, isScopeCurre
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
-  const form = useForm({ resolver: zodResolver(reasonSchema), defaultValues: { reason: "" } });
+  const form = useForm({
+    resolver: zodResolver(reasonSchema),
+    defaultValues: { reason: "" },
+  });
   const verb = selected.kind === "APPROVED" ? "approve" : "reject";
   // handleSubmit invokes this callback on submit; the scope refs are not read during render.
   // eslint-disable-next-line react-hooks/refs
@@ -205,7 +551,8 @@ function MonthlyStatusAction({ selected, recovery, reloadPersisted, isScopeCurre
       form.setError("reason", { message: "Rejection reason is required." });
       return;
     }
-    if (pending || sent || recovery.snapshot().required || !isScopeCurrent()) return;
+    if (pending || sent || recovery.snapshot().required || !isScopeCurrent())
+      return;
     setPending(true);
     setSent(true);
     setError("");
@@ -217,31 +564,57 @@ function MonthlyStatusAction({ selected, recovery, reloadPersisted, isScopeCurre
         rejection_reason: reason.trim(),
       });
       recovery.settled();
-      await Promise.all(timesheetResources.map((resource) =>
-        cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
-      ));
+      await Promise.all(
+        timesheetResources.map((resource) =>
+          cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
+        ),
+      );
       if (!mounted.current || !isScopeCurrent()) return;
       onUpdated(result.updated, result.status);
       try {
         await reloadPersisted();
         if (mounted.current && isScopeCurrent()) close();
       } catch {
-        if (mounted.current && isScopeCurrent()) setError("The status response was saved, but persisted rows could not reload. Reload the full month before another review action.");
+        if (mounted.current && isScopeCurrent())
+          setError(
+            "The status response was saved, but persisted rows could not reload. Reload the full month before another review action.",
+          );
       }
     } catch (cause) {
       recovery.settled();
-      if (mounted.current && isScopeCurrent()) setError(`The review outcome is uncertain: ${safeMessage(cause)}. Reload the persisted month before another approval or rejection.`);
+      if (mounted.current && isScopeCurrent())
+        setError(
+          `The review outcome is uncertain: ${safeMessage(cause)}. Reload the persisted month before another approval or rejection.`,
+        );
     } finally {
       if (mounted.current && isScopeCurrent()) setPending(false);
     }
   });
   const hours = sumHours(selected.entries.map((entry) => entry.total_hours));
-  return <FormDialog open title={`${verb[0]!.toUpperCase() + verb.slice(1)} submitted hours`}
-    description={`${verb[0]!.toUpperCase() + verb.slice(1)} ${entriesText(selected.entries.length, hours)}? The server enforces current status and permissions.`}
-    submitLabel={`Confirm ${verb}`} cancelLabel="Close" destructive={selected.kind === "REJECTED"}
-    pending={pending} submitDisabled={sent} error={error} dirty={form.formState.isDirty && !sent}
-    onOpenChange={(open) => { if (!open && !pending) close(); }} onSubmit={submit}>
-    {selected.kind === "REJECTED" && <RHFTextarea control={form.control} name="reason" label="Rejection reason" />}
-  </FormDialog>;
+  return (
+    <FormDialog
+      open
+      title={`${verb[0]!.toUpperCase() + verb.slice(1)} submitted hours`}
+      description={`${verb[0]!.toUpperCase() + verb.slice(1)} ${entriesText(selected.entries.length, hours)}? The server enforces current status and permissions.`}
+      submitLabel={`Confirm ${verb}`}
+      cancelLabel="Close"
+      destructive={selected.kind === "REJECTED"}
+      pending={pending}
+      submitDisabled={sent}
+      error={error}
+      dirty={form.formState.isDirty && !sent}
+      onOpenChange={(open) => {
+        if (!open && !pending) close();
+      }}
+      onSubmit={submit}
+    >
+      {selected.kind === "REJECTED" && (
+        <RHFTextarea
+          control={form.control}
+          name="reason"
+          label="Rejection reason"
+        />
+      )}
+    </FormDialog>
+  );
 }
-
