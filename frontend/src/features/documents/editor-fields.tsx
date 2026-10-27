@@ -1,7 +1,27 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  useFieldArray,
+  useFormState,
+  useWatch,
+  type UseFormReturn,
+} from "react-hook-form";
+import {
+  Button,
+  ButtonGroup,
+  FormField,
+  IconButton,
+  InlineAlert,
+  Input,
+  RHFTextarea,
+  Select,
+} from "../../design-system";
 import { documentPageMargins } from "../../document-engine/table-layout";
-import type { ReactNode } from "react";
-import { useFieldArray, type UseFormReturn } from "react-hook-form";
-import { Button, RHFTextarea, InlineAlert, cn } from "../../design-system";
 import { useClients, useProjects } from "../../api/resource-hooks";
 import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspace } from "../../app/workspace-context";
@@ -10,10 +30,12 @@ import { ClientCard } from "./client-card";
 import { DocumentTableEditor } from "./table-editor";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
 import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
   Plus,
   Trash2,
   TableProperties,
-  LayoutGrid,
   FileSpreadsheet,
   Rows,
 } from "lucide-react";
@@ -22,6 +44,26 @@ import {
   formatMoney,
   lineTotalMinor,
 } from "../../domain/money";
+
+type LineItem = DocumentForm["items"][number];
+type LineCell = "description" | "quantity" | "rate";
+
+/** How long a removed line item can be restored. State only: nothing is sent to the API. */
+export const LINE_UNDO_MS = 5000;
+const NEW_LINE: LineItem = {
+  description: "",
+  quantity: "1",
+  unitPrice: "0",
+  type: "standard",
+};
+
+function CellError({ id, message }: { id: string; message?: string }) {
+  return message ? (
+    <p id={id} className="document-editor-cell-error">
+      {message}
+    </p>
+  ) : null;
+}
 
 export function EditorFields({
   form,
@@ -52,6 +94,8 @@ export function EditorFields({
   const projects = useProjects(hasProjects);
 
   const items = useFieldArray({ control: form.control, name: "items" });
+  const watchedItems = useWatch({ control: form.control, name: "items" });
+  const { errors } = useFormState({ control: form.control, name: "items" });
   const isCustomTable = form.watch("isCustomTable");
   const pdfLayout = form.watch("pdfLayout") || "letterhead";
   const printWidth =
@@ -60,9 +104,119 @@ export function EditorFields({
   const ratesOnly =
     kind === "quote" && form.watch("quotePricingMode") === "rates_only";
 
+  const tableRef = useRef<HTMLTableElement>(null);
+  // Runs once after the next render so focus lands on rows that did not exist (or were re-ordered) yet.
+  const afterRender = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const run = afterRender.current;
+    afterRender.current = null;
+    run?.();
+  });
+  const [announcement, setAnnouncement] = useState("");
+  const [removed, setRemoved] = useState<{
+    key: number;
+    index: number;
+    number: number;
+    values: LineItem;
+  } | null>(null);
+  const undoKey = useRef(0);
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(null), LINE_UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [removed]);
+
+  const focusDescription = (index: number) => {
+    afterRender.current = () => form.setFocus(`items.${index}.description`);
+  };
+  const focusRowAction = (key: string, action: string, fallback: string) => {
+    afterRender.current = () => {
+      const row = tableRef.current?.querySelector(`[data-row-key="${key}"]`);
+      const button =
+        row?.querySelector<HTMLButtonElement>(
+          `button[data-action="${action}"]:not(:disabled)`,
+        ) ??
+        row?.querySelector<HTMLButtonElement>(
+          `button[data-action="${fallback}"]:not(:disabled)`,
+        );
+      button?.focus();
+    };
+  };
+
+  function appendLine() {
+    focusDescription(items.fields.length);
+    items.append({ ...NEW_LINE });
+    setAnnouncement(`Item ${items.fields.length + 1} added.`);
+  }
+  function duplicateLine(index: number) {
+    focusDescription(index + 1);
+    items.insert(index + 1, { ...form.getValues(`items.${index}`) });
+    setAnnouncement(`Item ${index + 1} duplicated as item ${index + 2}.`);
+  }
+  function moveLine(index: number, to: number, fieldKey: string) {
+    focusRowAction(fieldKey, to < index ? "up" : "down", "down");
+    items.move(index, to);
+    setAnnouncement(`Item ${index + 1} moved to position ${to + 1}.`);
+  }
+  function removeLine(index: number) {
+    const values = { ...form.getValues(`items.${index}`) };
+    undoKey.current += 1;
+    setRemoved({ key: undoKey.current, index, number: index + 1, values });
+    focusDescription(Math.max(0, index - 1));
+    items.remove(index);
+    setAnnouncement("");
+  }
+  function undoRemove() {
+    if (!removed) return;
+    const at = Math.min(removed.index, items.fields.length);
+    focusDescription(at);
+    items.insert(at, removed.values);
+    setRemoved(null);
+    setAnnouncement(`Item ${removed.number} restored.`);
+  }
+
+  /** Spreadsheet-style Enter: next row, same column; Enter in the very last cell appends a row. */
+  function onCellKeyDown(
+    event: KeyboardEvent<HTMLInputElement>,
+    index: number,
+    cell: LineCell,
+  ) {
+    if (
+      event.key !== "Enter" ||
+      event.shiftKey ||
+      event.nativeEvent.isComposing
+    )
+      return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    const cells = Array.from(
+      input
+        .closest("tr")
+        ?.querySelectorAll<HTMLInputElement>("input[data-line-cell]") ?? [],
+    );
+    const lastRow = index === items.fields.length - 1;
+    const position = cells.indexOf(input);
+    if (lastRow) {
+      if (position === cells.length - 1) appendLine();
+      else cells[position + 1]?.focus();
+      return;
+    }
+    const next =
+      tableRef.current?.querySelector<HTMLInputElement>(
+        `input[data-line-row="${index + 1}"][data-line-cell="${cell}"]`,
+      ) ??
+      tableRef.current?.querySelector<HTMLInputElement>(
+        `input[data-line-row="${index + 1}"][data-line-cell="description"]`,
+      );
+    next?.focus();
+  }
+
   return (
     <div className="document-editor-fields space-y-6">
       <div className="document-editor-top">
+        {/* Document details come first in reading and focus order, matching their place above Bill to. */}
+        {documentDetails}
+
         {/* 1. Recipient / Bill To Section */}
         <section className="document-editor-recipient">
           <ClientCard
@@ -83,8 +237,6 @@ export function EditorFields({
             </div>
           )}
         </section>
-
-        {documentDetails}
       </div>
 
       {/* 2. Line Items Section (Full Width Paper Canvas Table) */}
@@ -95,8 +247,8 @@ export function EditorFields({
         {/* Section Header with Segmented Mode Switcher */}
         <div className="document-editor-items-heading">
           <div className="flex items-center gap-2.5">
-            <div className="h-7 w-7 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0 border border-brand/20">
-              <TableProperties className="h-4 w-4" />
+            <div className="document-editor-section-icon" aria-hidden="true">
+              <TableProperties />
             </div>
             <div>
               <h3 className="text-sm font-bold text-foreground">
@@ -108,63 +260,35 @@ export function EditorFields({
             </div>
           </div>
 
-          {/* Mode Switcher: Segmented Tabs + PDF Options */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <label className="sr-only">
-              <input
-                type="checkbox"
-                checked={isCustomTable}
-                disabled={locked}
-                onChange={(e) =>
-                  form.setValue("isCustomTable", e.target.checked, {
-                    shouldDirty: true,
-                  })
-                }
-              />
-              Use custom tables
-            </label>
-            {/* Segmented Tab Pill */}
-            <div
-              className="inline-flex p-1 rounded-xl bg-surface-subtle border border-border/80 shadow-2xs"
-              role="group"
-              aria-label="Table format"
+          {/* Mode switcher; the second mode is the multi-column BOQ grid. */}
+          <ButtonGroup label="Table format">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-pressed={!isCustomTable}
+              disabled={locked}
+              onClick={() =>
+                form.setValue("isCustomTable", false, { shouldDirty: true })
+              }
             >
-              <button
-                type="button"
-                aria-pressed={!isCustomTable}
-                disabled={locked}
-                onClick={() =>
-                  form.setValue("isCustomTable", false, { shouldDirty: true })
-                }
-                className={cn(
-                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
-                  !isCustomTable
-                    ? "bg-surface text-foreground shadow-2xs border border-border/70"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Rows className="h-3.5 w-3.5" />
-                <span>Simple Items</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={isCustomTable}
-                disabled={locked}
-                onClick={() =>
-                  form.setValue("isCustomTable", true, { shouldDirty: true })
-                }
-                className={cn(
-                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
-                  isCustomTable
-                    ? "bg-surface text-foreground shadow-2xs border border-border/70"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>Multi-Column BOQ</span>
-              </button>
-            </div>
-          </div>
+              <Rows aria-hidden="true" />
+              <span>Simple Items</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-pressed={isCustomTable}
+              disabled={locked}
+              onClick={() =>
+                form.setValue("isCustomTable", true, { shouldDirty: true })
+              }
+            >
+              <FileSpreadsheet aria-hidden="true" />
+              <span>Multi-Column BOQ</span>
+            </Button>
+          </ButtonGroup>
         </div>
 
         {/* MODE A: Standard Line Items Table */}
@@ -173,57 +297,81 @@ export function EditorFields({
             disabled={locked}
             className="space-y-4 min-w-0 max-w-full [min-inline-size:0]"
           >
-            {/* Toolbar: Section / Title Input */}
-            <div className="relative w-full">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
-                <LayoutGrid className="h-4 w-4" />
-              </div>
-              <input
+            {/* Optional heading printed above the items */}
+            <FormField
+              label="Section title"
+              hint="Optional heading above the line items, e.g. Scope of Work, Deliverables or Phase 1."
+            >
+              <Input
                 {...form.register("tableLabel")}
                 disabled={locked}
                 type="text"
-                placeholder="Section title if required (e.g. Scope of Work, Deliverables, Phase #1)"
-                className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-border/80 bg-surface text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-brand focus:border-brand transition-colors h-9 font-medium"
+                placeholder="e.g. Scope of Work"
               />
-            </div>
+            </FormField>
 
-            {/* High-Density Spreadsheet Table (Crisp 1px Grid with smooth row interaction) */}
-            <div className="overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface">
-              <table className="document-editor-standard-table w-full text-left border-collapse border border-border/80 text-xs table-fixed">
+            {/* High-density line-item grid with per-row actions and visible errors. */}
+            <div className="document-editor-grid-scroll overflow-x-auto">
+              {/* design-standard §7 exemption: document line-item grid */}
+              <table
+                ref={tableRef}
+                className="document-editor-standard-table w-full text-left border-collapse border border-border/80 text-xs table-fixed"
+              >
+                <caption className="sr-only">Line items</caption>
                 <thead>
                   <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-xs font-semibold">
-                    <th className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-xs">
+                    <th
+                      scope="col"
+                      className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-xs"
+                    >
                       #
                     </th>
-                    <th className="py-2.5 px-3 border border-border/80">
+                    <th
+                      scope="col"
+                      className="py-2.5 px-3 border border-border/80"
+                    >
                       ITEM DESCRIPTION
                     </th>
-                    <th className="py-2.5 px-2 w-32 border border-border/80">
+                    <th
+                      scope="col"
+                      className="py-2.5 px-2 w-32 border border-border/80"
+                    >
                       TYPE
                     </th>
-                    <th className="py-2.5 px-2 w-20 text-right border border-border/80">
+                    <th
+                      scope="col"
+                      className="py-2.5 px-2 w-24 text-right border border-border/80"
+                    >
                       QUANTITY
                     </th>
-                    <th className="py-2.5 px-2 w-28 text-right border border-border/80">
+                    <th
+                      scope="col"
+                      className="py-2.5 px-2 w-28 text-right border border-border/80"
+                    >
                       RATE
                     </th>
                     {!ratesOnly && (
-                      <th className="py-2.5 px-2 w-28 text-right border border-border/80">
+                      <th
+                        scope="col"
+                        className="py-2.5 px-2 w-28 text-right border border-border/80"
+                      >
                         AMOUNT
                       </th>
                     )}
-                    <th className="py-2.5 px-2 w-16 text-center border border-border/80 uppercase">
-                      ACTION
+                    <th
+                      scope="col"
+                      className="document-editor-col-actions py-2.5 px-2 text-center border border-border/80 uppercase"
+                    >
+                      ACTIONS
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/80">
                   {items.fields.map((item, index) => {
-                    const itemType = form.watch(`items.${index}.type`);
-                    const qty =
-                      Number(form.watch(`items.${index}.quantity`)) || 0;
-                    const price =
-                      Number(form.watch(`items.${index}.unitPrice`)) || 0;
+                    const row = watchedItems?.[index];
+                    const itemType = row?.type ?? item.type;
+                    const qty = Number(row?.quantity) || 0;
+                    const price = Number(row?.unitPrice) || 0;
                     let lineAmount = "—";
                     if (itemType !== "descriptionOnly") {
                       try {
@@ -240,52 +388,91 @@ export function EditorFields({
                         lineAmount = "Amount unavailable";
                       }
                     }
+                    const rowErrors = errors.items?.[index];
+                    const number = index + 1;
+                    const errorId = (cell: string) =>
+                      `line-${item.id}-${cell}-error`;
+                    const invalid = (cell: keyof LineItem) =>
+                      rowErrors?.[cell]?.message ? true : undefined;
+                    const describedBy = (cell: keyof LineItem) =>
+                      rowErrors?.[cell]?.message ? errorId(cell) : undefined;
 
                     return (
                       <tr
                         key={item.id}
+                        data-row-key={item.id}
                         className="group hover:bg-surface-subtle/30 transition-colors"
                       >
                         {/* Index # */}
                         <td className="py-2 px-2 text-center text-muted-foreground font-mono text-xs border border-border/80 select-none">
-                          {index + 1}
+                          {number}
                         </td>
 
                         {/* Description */}
-                        <td className="py-1 px-1 border border-border/80">
-                          <input
+                        <td className="py-1 px-1 border border-border/80 align-top">
+                          <Input
                             {...form.register(`items.${index}.description`)}
                             disabled={locked}
-                            aria-label={`Item ${index + 1} description`}
+                            data-line-cell="description"
+                            data-line-row={index}
+                            aria-label={`Item ${number} description`}
+                            aria-invalid={invalid("description")}
+                            aria-describedby={describedBy("description")}
                             placeholder="Description of item or service..."
-                            className="w-full px-2.5 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs transition-colors outline-none placeholder:text-muted-foreground font-normal"
+                            className="document-editor-cell-input"
+                            onKeyDown={(event) =>
+                              onCellKeyDown(event, index, "description")
+                            }
+                          />
+                          <CellError
+                            id={errorId("description")}
+                            message={rowErrors?.description?.message}
                           />
                         </td>
 
                         {/* Type */}
-                        <td className="py-1 px-1 border border-border/80">
-                          <select
+                        <td className="py-1 px-1 border border-border/80 align-top">
+                          <Select
                             {...form.register(`items.${index}.type`)}
                             disabled={locked}
-                            aria-label={`Item ${index + 1} type`}
-                            className="w-full px-2 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs cursor-pointer outline-none"
+                            aria-label={`Item ${number} type`}
+                            aria-invalid={invalid("type")}
+                            aria-describedby={describedBy("type")}
+                            className="document-editor-cell-input"
                           >
                             <option value="standard">Qty × Rate</option>
                             <option value="flatFee">Flat fee</option>
                             <option value="descriptionOnly">Text only</option>
-                          </select>
+                          </Select>
+                          <CellError
+                            id={errorId("type")}
+                            message={rowErrors?.type?.message}
+                          />
                         </td>
 
                         {/* Quantity */}
-                        <td className="py-1 px-1 text-right border border-border/80">
+                        <td className="py-1 px-1 text-right border border-border/80 align-top">
                           {itemType === "standard" ? (
-                            <input
-                              {...form.register(`items.${index}.quantity`)}
-                              disabled={locked}
-                              inputMode="decimal"
-                              aria-label={`Item ${index + 1} quantity`}
-                              className="w-full text-right font-mono tabular-nums px-2 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs outline-none"
-                            />
+                            <>
+                              <Input
+                                {...form.register(`items.${index}.quantity`)}
+                                disabled={locked}
+                                inputMode="decimal"
+                                data-line-cell="quantity"
+                                data-line-row={index}
+                                aria-label={`Item ${number} quantity`}
+                                aria-invalid={invalid("quantity")}
+                                aria-describedby={describedBy("quantity")}
+                                className="document-editor-cell-input document-editor-cell-number"
+                                onKeyDown={(event) =>
+                                  onCellKeyDown(event, index, "quantity")
+                                }
+                              />
+                              <CellError
+                                id={errorId("quantity")}
+                                message={rowErrors?.quantity?.message}
+                              />
+                            </>
                           ) : (
                             <span className="text-muted-foreground font-mono pr-2">
                               —
@@ -294,15 +481,28 @@ export function EditorFields({
                         </td>
 
                         {/* Rate */}
-                        <td className="py-1 px-1 text-right border border-border/80">
+                        <td className="py-1 px-1 text-right border border-border/80 align-top">
                           {itemType !== "descriptionOnly" ? (
-                            <input
-                              {...form.register(`items.${index}.unitPrice`)}
-                              disabled={locked}
-                              inputMode="decimal"
-                              aria-label={`Item ${index + 1} rate`}
-                              className="w-full text-right font-mono tabular-nums px-2 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs outline-none"
-                            />
+                            <>
+                              <Input
+                                {...form.register(`items.${index}.unitPrice`)}
+                                disabled={locked}
+                                inputMode="decimal"
+                                data-line-cell="rate"
+                                data-line-row={index}
+                                aria-label={`Item ${number} rate`}
+                                aria-invalid={invalid("unitPrice")}
+                                aria-describedby={describedBy("unitPrice")}
+                                className="document-editor-cell-input document-editor-cell-number"
+                                onKeyDown={(event) =>
+                                  onCellKeyDown(event, index, "rate")
+                                }
+                              />
+                              <CellError
+                                id={errorId("unitPrice")}
+                                message={rowErrors?.unitPrice?.message}
+                              />
+                            </>
                           ) : (
                             <span className="text-muted-foreground font-mono pr-2">
                               —
@@ -312,22 +512,63 @@ export function EditorFields({
 
                         {/* Amount */}
                         {!ratesOnly && (
-                          <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80">
+                          <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80 align-top">
                             {lineAmount}
                           </td>
                         )}
 
-                        {/* Remove Action */}
-                        <td className="py-1 px-1 text-center border border-border/80">
-                          <button
-                            type="button"
-                            disabled={locked || items.fields.length <= 1}
-                            aria-label={`Remove item ${index + 1}`}
-                            onClick={() => items.remove(index)}
-                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-20 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                        {/* Row actions: reorder, duplicate, remove */}
+                        <td className="py-1 px-1 border border-border/80 align-top">
+                          <div className="document-editor-row-actions">
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              data-action="up"
+                              label={`Move item ${number} up`}
+                              disabled={locked || index === 0}
+                              onClick={() =>
+                                moveLine(index, index - 1, item.id)
+                              }
+                            >
+                              <ArrowUp aria-hidden="true" />
+                            </IconButton>
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              data-action="down"
+                              label={`Move item ${number} down`}
+                              disabled={
+                                locked || index === items.fields.length - 1
+                              }
+                              onClick={() =>
+                                moveLine(index, index + 1, item.id)
+                              }
+                            >
+                              <ArrowDown aria-hidden="true" />
+                            </IconButton>
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              label={`Duplicate item ${number}`}
+                              disabled={locked}
+                              onClick={() => duplicateLine(index)}
+                            >
+                              <Copy aria-hidden="true" />
+                            </IconButton>
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              label={`Remove item ${number}`}
+                              disabled={locked || items.fields.length <= 1}
+                              onClick={() => removeLine(index)}
+                            >
+                              <Trash2 aria-hidden="true" />
+                            </IconButton>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -336,25 +577,39 @@ export function EditorFields({
               </table>
             </div>
 
-            {/* Add Item Trigger */}
-            <div className="flex items-center justify-between pt-1">
+            {/* Add Item Trigger + undo for the last removal */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                className="gap-1.5 text-xs h-8 cursor-pointer shadow-2xs"
-                onClick={() =>
-                  items.append({
-                    description: "",
-                    quantity: "1",
-                    unitPrice: "0",
-                    type: "standard",
-                  })
-                }
+                onClick={appendLine}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus aria-hidden="true" />
                 <span>Add line item</span>
               </Button>
+              <div
+                role="status"
+                aria-live="polite"
+                className="document-editor-undo"
+              >
+                {removed && (
+                  <>
+                    <span>Item {removed.number} removed.</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={undoRemove}
+                    >
+                      Undo
+                    </Button>
+                  </>
+                )}
+              </div>
+              <div role="status" aria-live="polite" className="sr-only">
+                {announcement}
+              </div>
             </div>
           </fieldset>
         )}
@@ -390,7 +645,7 @@ export function EditorFields({
                     onClick={() =>
                       onTablesChange?.(tables.filter((_, n) => n !== i))
                     }
-                    className="text-xs text-destructive hover:bg-destructive/10"
+                    className="text-destructive"
                   >
                     Remove table {i + 1}
                   </Button>
@@ -406,9 +661,8 @@ export function EditorFields({
                   size="sm"
                   disabled={locked}
                   onClick={() => onTablesChange([...tables, defaultTable()])}
-                  className="gap-1.5 text-xs h-8 cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus aria-hidden="true" />
                   <span>Add another table</span>
                 </Button>
               </div>

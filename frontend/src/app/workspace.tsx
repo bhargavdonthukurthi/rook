@@ -1,21 +1,23 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Link,
   Navigate,
   Outlet,
   useLocation,
   useNavigate,
   useParams,
 } from "react-router-dom";
+import { Building2, LogIn } from "lucide-react";
+import { ErrorState, LoadingState, ThemeProvider } from "../design-system";
 import {
-  ErrorState,
-  FormField,
-  LoadingState,
-  Select,
-  ThemeProvider,
-} from "../design-system";
-import { AppShell, DashboardPage } from "../layouts";
+  AppShell,
+  DashboardPage,
+  ForbiddenPage,
+  NotFoundPage,
+  OrganizationSwitcher,
+  RouteCrashPage,
+  UnavailablePage,
+} from "../layouts";
 import { useAuth } from "../auth/provider";
 import { queryKey } from "../auth/session";
 import { organizationsApi } from "../api/organizations";
@@ -24,6 +26,46 @@ import type { RequestContext } from "../api/client";
 import { effectiveRole } from "../auth/permissions";
 import { moduleRegistry, moduleVisible, navigation } from "./module-registry";
 import { useWorkspace, WorkspaceContext } from "./workspace-context";
+import { useWorkspaceSearch } from "./workspace-search";
+const noModules: readonly string[] = [];
+/**
+ * Shell for pages that exist outside an organization (unknown address, route crash, foreign
+ * organization). It keeps the skip link, the single main landmark and the account menu, so error
+ * pages never drop people out of the app chrome.
+ */
+export function StandaloneShell({ children }: { children: ReactNode }) {
+  const { session, store } = useAuth();
+  const user = session.status === "authenticated" ? session.user : null;
+  return (
+    <ThemeProvider>
+      <AppShell
+        workspace={null}
+        navigation={
+          user
+            ? [
+                {
+                  label: "Organizations",
+                  href: "/organizations",
+                  icon: Building2,
+                },
+              ]
+            : [{ label: "Sign in", href: "/login", icon: LogIn }]
+        }
+        account={
+          user
+            ? {
+                name: user.display_name || user.username || "Account",
+                organizationsHref: "/organizations",
+                onSignOut: () => void store.logout(),
+              }
+            : undefined
+        }
+      >
+        {children}
+      </AppShell>
+    </ThemeProvider>
+  );
+}
 export function OrganizationBoundary() {
   const { orgId: raw } = useParams();
   const { store, session } = useAuth();
@@ -38,14 +80,12 @@ export function OrganizationBoundary() {
   }, [valid, id, store, session.orgId]);
   if (!valid)
     return (
-      <main id="main-content">
-        <DashboardPage title="Organization unavailable">
-          <ErrorState
-            description="This organization is unavailable to your account."
-            action={<Link to="/organizations">Choose an organization</Link>}
-          />
-        </DashboardPage>
-      </main>
+      <StandaloneShell>
+        <ForbiddenPage
+          description="This organization is unavailable to your account."
+          returnTo={{ to: "/organizations", label: "Choose an organization" }}
+        />
+      </StandaloneShell>
     );
   if (session.orgId !== id)
     return (
@@ -84,6 +124,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     modules.data ?? [],
     location.pathname,
   );
+  const search = useWorkspaceSearch(context, modules.data ?? noModules);
   return (
     <ThemeProvider
       brandSeed={
@@ -98,28 +139,25 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
           location.pathname.startsWith(`/org/${context.orgId}/settings/`)
         }
         navigation={items}
+        search={search}
         workspace={
-          <FormField label="Organization">
-            <Select
-              value={String(context.orgId)}
-              onChange={(event) => {
-                const id = Number(event.target.value);
-                // Let dirty-form blockers decide before replacing the session owner.
-                // OrganizationBoundary adopts the organization from the accepted URL.
-                void navigate(`/org/${id}`);
-              }}
-            >
-              {session.organizations.map((org) => (
-                <option key={org.id} value={org.id}>
-                  {org.id === context.orgId &&
-                  typeof profile.data?.meta_json?.display_name === "string" &&
-                  profile.data.meta_json.display_name.trim()
-                    ? profile.data.meta_json.display_name.trim()
-                    : org.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
+          <OrganizationSwitcher
+            currentId={context.orgId!}
+            organizations={session.organizations.map((org) => ({
+              id: org.id,
+              name:
+                org.id === context.orgId &&
+                typeof profile.data?.meta_json?.display_name === "string" &&
+                profile.data.meta_json.display_name.trim()
+                  ? profile.data.meta_json.display_name.trim()
+                  : org.name,
+              role: effectiveRole(session.user, org.role),
+            }))}
+            // Let dirty-form blockers decide before replacing the session owner.
+            // OrganizationBoundary adopts the organization from the accepted URL.
+            onSwitch={(id) => void navigate(`/org/${id}`)}
+            onCreate={() => void navigate("/organizations/new")}
+          />
         }
         settingsHref={`/org/${context.orgId}/settings/profile`}
         notificationsHref={
@@ -173,7 +211,11 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
 /** Soft-toggle visibility is enforced before an owning feature mounts, including shadow-mode APIs. */
 export function ModuleBoundary({ module }: { module: string }) {
   const { modules } = useWorkspace();
-  return moduleVisible(module, modules) ? <Outlet /> : <PendingFeature />;
+  return moduleVisible(module, modules) ? (
+    <Outlet />
+  ) : (
+    <PendingFeature reason="disabled" />
+  );
 }
 /** Resolve the default only after the captured workspace entitlements have loaded. */
 export function WorkspaceLanding() {
@@ -183,22 +225,44 @@ export function WorkspaceLanding() {
   );
   return <Navigate replace to={first?.id ?? "team"} />;
 }
-export function PendingFeature() {
-  const location = useLocation();
-  const { modules, context } = useWorkspace();
-  const id = location.pathname.split("/")[3] ?? "";
-  const module = moduleRegistry.find((module) => module.id === id);
+/**
+ * One explicit reason per state, so a switched-off module, a denied role and an unknown address
+ * are never conflated. The `*` route renders the default (not found).
+ */
+export function PendingFeature({
+  reason = "not-found",
+}: {
+  reason?: "disabled" | "forbidden" | "not-found";
+}) {
+  const { context } = useWorkspace();
+  const returnTo = {
+    to: `/org/${context.orgId}`,
+    label: "Return to workspace",
+  };
+  if (reason === "disabled")
+    return (
+      <UnavailablePage
+        // Wording kept: existing unit and browser specs assert this exact sentence.
+        description="This page is unavailable in your workspace."
+        returnTo={returnTo}
+      >
+        <p className="text-secondary">
+          This module is turned off for your organization. An owner or admin can
+          turn it on in Settings.
+        </p>
+      </UnavailablePage>
+    );
+  if (reason === "forbidden") return <ForbiddenPage returnTo={returnTo} />;
+  return <NotFoundPage returnTo={returnTo} />;
+}
+/** Route-level crash inside an organization: keeps the shell, navigation and focus target. */
+export function WorkspaceRouteError() {
+  const { context } = useWorkspace();
   return (
-    <DashboardPage title="Page unavailable">
-      <ErrorState
-        description={
-          !module || !moduleVisible(id, modules)
-            ? "This page is unavailable in your workspace."
-            : "This page could not be found."
-        }
-        action={<Link to={`/org/${context.orgId}`}>Return to workspace</Link>}
-      />
-    </DashboardPage>
+    <RouteCrashPage
+      returnTo={{ to: `/org/${context.orgId}`, label: "Return to workspace" }}
+      onRetry={() => window.location.reload()}
+    />
   );
 }
 export function Landing() {

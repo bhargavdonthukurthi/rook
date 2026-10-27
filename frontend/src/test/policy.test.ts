@@ -1,8 +1,13 @@
 import { it, expect } from "vitest";
 import { Linter } from "eslint";
 // @ts-expect-error local JavaScript rule module has no declaration
-import policy from "../../eslint/policy.mjs";
-const check = (code: string, filename = "src/features/clients/page.tsx") =>
+import policy, { STRICT_FEATURE_DIRS } from "../../eslint/policy.mjs";
+const check = (
+  code: string,
+  // documents is not on the strict allowlist (it keeps the documented grid exemptions).
+  filename = "src/features/documents/page.tsx",
+  options: { strictFeatureDirs?: string[] } = {},
+) =>
   new Linter()
     .verify(
       code,
@@ -15,7 +20,7 @@ const check = (code: string, filename = "src/features/clients/page.tsx") =>
             parserOptions: { ecmaFeatures: { jsx: true } },
           },
           plugins: { local: policy },
-          rules: { "local/feature-policy": "error" },
+          rules: { "local/feature-policy": ["error", options] },
         },
       ],
       { filename },
@@ -40,6 +45,113 @@ it("rejects copied feature boundaries and two-decimal money shortcuts", () => {
   ).toContain("boundary");
   expect(check("amount.toFixed(2)")).toContain("money");
   expect(check('import axios from "axios"')).toContain("transport");
+});
+const strict = { strictFeatureDirs: ["clients"] };
+const strictCheck = (
+  code: string,
+  filename = "src/features/clients/page.tsx",
+) => check(code, filename, strict);
+it("lists migrated folders only; unlisted folders keep the pre-ratchet behaviour", () => {
+  expect(STRICT_FEATURE_DIRS).toEqual(
+    expect.arrayContaining(["clients", "payroll", "timesheets"]),
+  );
+  expect(STRICT_FEATURE_DIRS).not.toContain("documents");
+  expect(
+    check(
+      `const view = <div className="rounded-xl shadow-xs z-10 bg-primary"><button/><table/></div>`,
+    ),
+  ).toEqual([]);
+});
+it("limits strict rules to allowlisted feature folders", () => {
+  const code = "const view = <button />";
+  expect(strictCheck(code)).toEqual(["rawElement"]);
+  expect(strictCheck(code, "src/features/billing/page.tsx")).toEqual([]);
+  expect(strictCheck(code, "src/design-system/controls.tsx")).toEqual([]);
+  expect(strictCheck(code, "src/features/clients-archive/page.tsx")).toEqual(
+    [],
+  );
+});
+it("strict folders reject raw interactive and table elements", () => {
+  for (const element of ["button", "input", "select", "textarea", "table"])
+    expect(strictCheck(`const view = <${element} />`)).toEqual(["rawElement"]);
+  expect(strictCheck("const view = <Button />")).toEqual([]);
+  expect(strictCheck("const view = <DataTable />")).toEqual([]);
+});
+it("strict folders reject arbitrary type sizes, shape utilities and variable colours", () => {
+  expect(strictCheck(`const v = <p className="text-[11px]" />`)).toContain(
+    "arbitraryType",
+  );
+  expect(strictCheck(`const v = <p className="text-[0.7rem]" />`)).toContain(
+    "arbitraryType",
+  );
+  for (const cls of [
+    "rounded-xl",
+    "rounded",
+    "hover:rounded-lg",
+    "shadow-xs",
+    "shadow",
+    "z-10",
+    "z-[999]",
+    "rounded-[10px]",
+  ])
+    expect(strictCheck(`const v = <div className="flex ${cls}" />`)).toContain(
+      "shape",
+    );
+  expect(
+    strictCheck(`const v = <div className={cn("flex", on && "rounded-lg")} />`),
+  ).toContain("shape");
+  expect(strictCheck(`const base = "rounded-lg border"`)).toContain("shape");
+  for (const cls of ["bg-(--surface)", "text-(--brand)", "border-(--border)"])
+    expect(strictCheck(`const v = <div className="${cls}" />`)).toContain(
+      "variableColor",
+    );
+  // Allowed: tokens, *-none and ordinary strings.
+  expect(
+    strictCheck(
+      `const v = <div className="bg-surface text-secondary border-border shadow-none rounded-none gap-2" title="Rounded corners z-index shadow" />`,
+    ),
+  ).toEqual([]);
+  expect(strictCheck(`const label = "rounded"`)).toEqual([]);
+});
+it("strict folders reject legacy background utilities that resolve to text colours", () => {
+  for (const cls of [
+    "bg-primary",
+    "bg-primary/10",
+    "bg-muted",
+    "hover:bg-primary/90",
+    "border-primary",
+    "border-primary/20",
+  ])
+    expect(strictCheck(`const v = <div className="${cls}" />`)).toContain(
+      "legacyBackground",
+    );
+  expect(
+    strictCheck(
+      `const v = <div className="text-primary bg-brand-subtle bg-surface-muted text-muted border-border bg-muted-foreground" />`,
+    ),
+  ).toEqual([]);
+  // Outside the allowlist the legacy classes are tolerated until the folder migrates.
+  expect(
+    check(`const v = <div className="bg-primary/10 border-primary" />`),
+  ).toEqual([]);
+});
+it("strict folders reject toLocale*String, any toFixed and role=dialog markup", () => {
+  expect(strictCheck("date.toLocaleDateString()")).toEqual(["localeDate"]);
+  expect(strictCheck('date.toLocaleString("en-US")')).toEqual(["localeDate"]);
+  expect(strictCheck("value.toFixed(1)")).toEqual(["toFixed"]);
+  expect(strictCheck("value.toFixed(2)")).toEqual(["money"]);
+  expect(strictCheck("value.toFixed()")).toEqual(["toFixed"]);
+  expect(strictCheck(`const v = <div role="dialog" />`)).toEqual([
+    "roleDialog",
+  ]);
+  expect(strictCheck(`const v = <div role="alertdialog" />`)).toEqual([
+    "roleDialog",
+  ]);
+  expect(strictCheck(`const v = <div role="status" />`)).toEqual([]);
+  // Not strict: only the pre-existing two-decimal money shortcut is reported.
+  expect(check("date.toLocaleDateString()")).toEqual([]);
+  expect(check("value.toFixed(1)")).toEqual([]);
+  expect(check(`const v = <div role="dialog" />`)).toEqual([]);
 });
 it("executes the installed jsx-a11y rule under ESLint 10", async () => {
   const a11y = (await import("eslint-plugin-jsx-a11y")).default;

@@ -1,0 +1,271 @@
+/* inputs components (design-standard.md). Tokens only; no raw colours or sizes. */
+
+/* Combobox: searchable select. The listbox is positioned under the input. */
+.combobox {
+  position: relative;
+  width: 100%;
+}
+.combobox-input {
+  padding-inline-end: var(--space-32);
+  text-overflow: ellipsis;
+}
+.combobox[data-invalid] .combobox-input {
+  border-color: var(--danger-fg);
+}
+.combobox-chevron {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-8);
+  margin-block: auto;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.combobox-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-32);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  margin-block: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.combobox-clear:hover {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.combobox:has(.combobox-clear) .combobox-input {
+  padding-inline-end: calc(var(--space-32) + var(--control-sm));
+}
+.combobox-popup {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + var(--space-4));
+  z-index: var(--z-header-menu);
+  max-height: calc(var(--row-height) * 7);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-overlay);
+}
+.combobox-list {
+  margin: 0;
+  padding: var(--space-4) 0;
+  list-style: none;
+}
+.combobox-option {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  min-height: var(--row-height);
+  padding: var(--space-8) var(--space-12);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.combobox-option[data-active] {
+  background: var(--surface-subtle);
+}
+.combobox-option[aria-selected="true"] .combobox-option-label {
+  font-weight: 600;
+}
+.combobox-option[aria-selected="true"]::after {
+  content: "\2713";
+  position: absolute;
+  inset-block-start: var(--space-8);
+  inset-inline-end: var(--space-12);
+}
+.combobox-option[data-create] {
+  border-top: 1px solid var(--border);
+  color: var(--link);
+  font-weight: 500;
+}
+.combobox-option[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+.combobox-option-description {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.combobox-empty {
+  padding: var(--space-12);
+  color: var(--text-secondary);
+}
+@media (pointer: coarse) {
+  .combobox-option {
+    min-height: var(--touch-target);
+  }
+  .combobox-clear {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+}
+
+/* MoneyInput: text field with a currency code label. */
+.money-input {
+  position: relative;
+  width: 100%;
+}
+.money-input-field {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.money-input[data-currency-position="suffix"] .money-input-field {
+  padding-inline-end: var(--space-48);
+}
+.money-input[data-currency-position="prefix"] .money-input-field {
+  padding-inline-start: var(--space-48);
+}
+.money-input[data-invalid] .money-input-field {
+  border-color: var(--danger-fg);
+}
+.money-input-currency {
+  position: absolute;
+  inset-block: 0;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-weight: 500;
+  pointer-events: none;
+}
+.money-input[data-currency-position="suffix"] .money-input-currency {
+  inset-inline-end: var(--space-12);
+}
+.money-input[data-currency-position="prefix"] .money-input-currency {
+  inset-inline-start: var(--space-12);
+}
+
+/* FileUpload: dropzone, hidden-but-focusable input, selected list. */
+.file-upload {
+  display: grid;
+  gap: var(--space-8);
+}
+.file-upload-zone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-24) var(--space-16);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  text-align: center;
+}
+.file-upload-zone[data-dragging] {
+  border-style: solid;
+  border-color: var(--focus-ring);
+  background: var(--brand-subtle);
+}
+.file-upload[data-invalid] .file-upload-zone {
+  border-color: var(--danger-fg);
+}
+.file-upload[data-disabled] .file-upload-zone {
+  opacity: 0.6;
+}
+.file-upload-icon {
+  color: var(--text-secondary);
+}
+.file-upload-title {
+  font-weight: 600;
+}
+.file-upload-prompt {
+  color: var(--text-secondary);
+}
+/* Visually hidden but still focusable: it is the real keyboard and screen-reader control. */
+.file-upload-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.file-upload-trigger {
+  margin-top: var(--space-4);
+}
+.file-upload-input:focus-visible + .file-upload-trigger {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.file-upload-input:disabled + .file-upload-trigger {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.file-upload-errors {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-upload-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.file-upload-progress-track {
+  flex: 1;
+  height: var(--space-8);
+  overflow: hidden;
+  border-radius: var(--radius-badge);
+  background: var(--surface-subtle);
+}
+.file-upload-progress-bar {
+  height: 100%;
+  background: var(--brand);
+  transition: width var(--motion-normal) ease-out;
+}
+.file-upload-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.file-upload-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--row-height);
+  padding: var(--space-4) var(--space-12);
+}
+.file-upload-item + .file-upload-item {
+  border-top: 1px solid var(--border);
+}
+.file-upload-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-upload-size {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .file-upload-item {
+    min-height: var(--touch-target);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-upload-progress-bar {
+    transition: none;
+  }
+}

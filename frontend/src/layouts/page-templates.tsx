@@ -6,12 +6,15 @@ export type PageHeaderProps = {
   description?: string;
   breadcrumbs?: ReactNode;
   actions?: ReactNode;
+  /** 1 for the page title. 2 only when the page already has its own h1 (e.g. a form inside a tab). */
+  headingLevel?: 1 | 2;
 };
 export function PageHeader({
   title,
   description,
   breadcrumbs,
   actions,
+  headingLevel = 1,
 }: PageHeaderProps) {
   if (!title && !description && !breadcrumbs && !actions) return null;
   return (
@@ -22,7 +25,11 @@ export function PageHeader({
             {breadcrumbs}
           </nav>
         )}
-        <h1>{title}</h1>
+        {headingLevel === 1 ? (
+          <h1>{title}</h1>
+        ) : (
+          <h2 className="page-subheading">{title}</h2>
+        )}
         {description && <p className="text-secondary">{description}</p>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}
@@ -50,10 +57,16 @@ export function DetailPage({
   summary,
   tabs,
   aside,
+  className,
   ...header
-}: PageProps & { summary?: ReactNode; tabs?: ReactNode; aside?: ReactNode }) {
+}: PageProps & {
+  summary?: ReactNode;
+  tabs?: ReactNode;
+  aside?: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="page page-detail">
+    <div className={cn("page page-detail", className)}>
       <PageHeader {...header} />
       {summary}
       {tabs}
@@ -62,6 +75,45 @@ export function DetailPage({
         {aside}
       </div>
     </div>
+  );
+}
+/**
+ * Record template (design-standard 4.2): breadcrumbs, highlights panel (renders the h1),
+ * optional Path, tabs, content and optional aside. Max width 1200 via `.page-detail`.
+ */
+export function RecordPage({
+  children,
+  highlights,
+  path,
+  tabs,
+  aside,
+  breadcrumbs,
+}: {
+  children: ReactNode;
+  highlights: ReactNode;
+  path?: ReactNode;
+  tabs?: ReactNode;
+  aside?: ReactNode;
+  breadcrumbs: ReactNode;
+}) {
+  return (
+    <DetailPage
+      title=""
+      className="page-record"
+      tabs={tabs}
+      aside={aside}
+      summary={
+        <>
+          <nav className="breadcrumbs" aria-label="Breadcrumb">
+            {breadcrumbs}
+          </nav>
+          {highlights}
+          {path}
+        </>
+      }
+    >
+      {children}
+    </DetailPage>
   );
 }
 export function DashboardPage({
@@ -80,6 +132,7 @@ export function DashboardPage({
 export function FormPage({
   children,
   summary,
+  errorSummary,
   saveActions,
   onSubmit,
   unsaved = false,
@@ -88,6 +141,8 @@ export function FormPage({
   ...header
 }: PageProps & {
   summary?: ReactNode;
+  /** Typically a `FormErrorSummary`; rendered above the first section. */
+  errorSummary?: ReactNode;
   saveActions: ReactNode;
   unsaved?: boolean;
   noValidate?: boolean;
@@ -95,10 +150,21 @@ export function FormPage({
   onSubmit: React.ComponentProps<"form">["onSubmit"];
 }) {
   return (
-    <div className={cn("page page-form", wide && "page-wide")}>
+    <div
+      className={cn(
+        "page page-form",
+        wide && "page-wide",
+        header.headingLevel === 2 && "page-embedded",
+      )}
+    >
       <PageHeader {...header} />
       <UnsavedChangesGuard unsaved={unsaved} />
-      <form onSubmit={onSubmit} noValidate={noValidate} className="page-content min-w-0 max-w-full pb-28">
+      <form
+        onSubmit={onSubmit}
+        noValidate={noValidate}
+        className="page-content form-page-body"
+      >
+        {errorSummary}
         {summary}
         {children}
         {saveActions ? <div className="form-actions">{saveActions}</div> : null}

@@ -27,9 +27,10 @@ it("presents mixed counts and sends stable identities and detail records", async
   const cells = within(
     screen.getByRole("row", { name: /Jordan/ }),
   ).getAllByRole("cell");
-  expect(cells[2]).toHaveTextContent(/^16.5$/);
-  expect(cells[3]).toHaveTextContent(/^2.25$/);
-  expect(cells[4]).toHaveTextContent(/^18.75$/);
+  // Hours go through formatHours (design standard 3): "16.5 h", and quarter hours stay exact (2.25, never 2.3).
+  expect(cells[2]).toHaveTextContent(/^16.5 h$/);
+  expect(cells[3]).toHaveTextContent(/^2.25 h$/);
+  expect(cells[4]).toHaveTextContent(/^18.75 h$/);
   expect(cells[5]).toHaveTextContent(/Submitted 2/);
   expect(cells[5]).toHaveTextContent(/Approved 1/);
   expect(screen.getByText("Submitted")).toBeVisible();

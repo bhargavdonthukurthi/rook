@@ -1,22 +1,67 @@
 import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate } from "react-router-dom";
 import {
   InlineAlert,
   Button,
-  FormField,
-  Input,
+  FormErrorSummary,
+  RHFCheckbox,
   RHFField,
-  Select,
+  RHFSelect,
+  buttonVariants,
 } from "../../design-system";
 import { FormPage, FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { mapFormError } from "../../auth/form-errors";
 import { isAbort, safeMessage } from "../../api/errors";
 import { organizationsApi } from "../../api/organizations";
-import { moduleLabels, orgFormSchema, presets, type OrgForm } from "./presets";
-import { DeletedOrganizations } from "./deleted-panel";
+import {
+  currencyCodes,
+  enabledModules,
+  lockedModules,
+  moduleLabels,
+  moduleSelection,
+  orgFormSchema,
+  presets,
+  type OrgForm,
+} from "./presets";
+
+const lockedHints: Record<string, string> = {
+  dashboard: "Always on. It is the landing page of every workspace.",
+  team: "Always on. You need it to manage who can sign in.",
+};
+const fieldLabels: Record<string, string> = {
+  name: "Company name",
+  business_type: "Business type",
+  tagline: "Tagline",
+  industry: "Industry",
+  currency: "Operational currency",
+  tax_id: "Tax ID / GST / VAT number",
+  phone: "Phone",
+  email: "Company email",
+};
+const currencyNames =
+  typeof Intl.DisplayNames === "function"
+    ? new Intl.DisplayNames("en", { type: "currency" })
+    : null;
+function currencyLabel(code: string): string {
+  try {
+    const name = currencyNames?.of(code);
+    return name && name !== code ? `${code} · ${name}` : code;
+  } catch {
+    return code;
+  }
+}
+const currencyOptions = currencyCodes.map((code) => ({
+  value: code,
+  label: currencyLabel(code),
+}));
+const businessTypeOptions = Object.entries(presets).map(([id, preset]) => ({
+  value: id,
+  label: preset.label,
+}));
+
 export default function CreateOrganization() {
   const { store } = useAuth();
   const context = store.capture();
@@ -27,21 +72,23 @@ export default function CreateOrganization() {
     defaultValues: {
       name: "",
       business_type: "subcontractor",
-      enabled_modules: [...presets.subcontractor.modules],
+      modules: moduleSelection(presets.subcontractor.modules),
       tagline: "",
       industry: "",
       phone: "",
       email: "",
       tax_id: "",
-      currency: "INR",
+      currency: presets.subcontractor.currency,
     },
   });
   async function create(values: OrgForm) {
     setError("");
     try {
       const preset = presets[values.business_type];
+      const { modules, ...details } = values;
       const result = await organizationsApi.create(store.api, context, {
-        ...values,
+        ...details,
+        enabled_modules: enabledModules(modules),
         default_due_days: preset.dueDays,
         default_payment_terms: preset.terms,
         meta_json: { default_retention_percent: preset.retention },
@@ -54,7 +101,6 @@ export default function CreateOrganization() {
         mapFormError(error, form.setError, [
           "name",
           "business_type",
-          "enabled_modules",
           "tagline",
           "industry",
           "phone",
@@ -71,9 +117,24 @@ export default function CreateOrganization() {
       <FormPage
         title="Create organization"
         description="Choose a preset, review modules, and enter company details."
-        actions={<Link to="/organizations">Back to organizations</Link>}
+        actions={
+          <Link
+            to="/organizations"
+            className={buttonVariants({ variant: "ghost" })}
+          >
+            Back to organizations
+          </Link>
+        }
+        noValidate
         onSubmit={form.handleSubmit(create)}
         unsaved={form.formState.isDirty && !form.formState.isSubmitSuccessful}
+        errorSummary={
+          <FormErrorSummary
+            errors={form.formState.errors}
+            getLabel={(path) => fieldLabels[path] ?? path}
+          />
+        }
+        summary={error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
         saveActions={
           <Button type="submit" pending={form.formState.isSubmitting}>
             Create organization
@@ -85,72 +146,39 @@ export default function CreateOrganization() {
           className="field-stack"
         >
           <FormSection title="Business type">
-            <Controller
+            <RHFSelect
               control={form.control}
               name="business_type"
-              render={({ field, fieldState }) => (
-                <FormField
-                  label="Business type"
-                  error={fieldState.error?.message}
-                >
-                  <Select
-                    {...field}
-                    onChange={(event) => {
-                      const value = event.target
-                        .value as OrgForm["business_type"];
-                      field.onChange(value);
-                      form.setValue(
-                        "enabled_modules",
-                        [...presets[value].modules],
-                        { shouldDirty: true },
-                      );
-                      form.setValue("currency", presets[value].currency, {
-                        shouldDirty: true,
-                      });
-                    }}
-                  >
-                    {Object.entries(presets).map(([id, preset]) => (
-                      <option key={id} value={id}>
-                        {preset.label}
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
-              )}
+              label="Business type"
+              hint="The preset picks the default modules, payment terms and currency. You can change modules and currency below."
+              options={businessTypeOptions}
+              onValueChange={(value) => {
+                const preset = presets[value as OrgForm["business_type"]];
+                form.setValue("modules", moduleSelection(preset.modules), {
+                  shouldDirty: true,
+                });
+                form.setValue("currency", preset.currency, {
+                  shouldDirty: true,
+                });
+              }}
             />
           </FormSection>
           <FormSection
             title="Modules"
-            description="Team access stays available. You can change optional modules later without deleting data."
+            description="Dashboard and Team & Accounts are always on. You can change the other modules later without deleting data."
           >
-            <Controller
-              control={form.control}
-              name="enabled_modules"
-              render={({ field, fieldState }) => (
-                <div className="field-stack">
-                  {Object.entries(moduleLabels).map(([id, label]) => (
-                    <FormField key={id} label={label}>
-                      <Input
-                        className="module-checkbox"
-                        type="checkbox"
-                        checked={field.value.includes(id)}
-                        disabled={id === "team" || id === "dashboard"}
-                        onChange={(event) =>
-                          field.onChange(
-                            event.target.checked
-                              ? [...field.value, id]
-                              : field.value.filter((module) => module !== id),
-                          )
-                        }
-                      />
-                    </FormField>
-                  ))}
-                  {fieldState.error && (
-                    <p className="field-error">{fieldState.error.message}</p>
-                  )}
-                </div>
-              )}
-            />
+            <div className="field-stack">
+              {Object.entries(moduleLabels).map(([id, label]) => (
+                <RHFCheckbox
+                  key={id}
+                  control={form.control}
+                  name={`modules.${id}`}
+                  label={label}
+                  disabled={lockedModules.includes(id)}
+                  hint={lockedHints[id]}
+                />
+              ))}
+            </div>
           </FormSection>
           <FormSection title="Company details">
             <div className="field-stack">
@@ -166,25 +194,12 @@ export default function CreateOrganization() {
                 name="industry"
                 label="Industry"
               />
-              <Controller
+              <RHFSelect
                 control={form.control}
                 name="currency"
-                render={({ field, fieldState }) => (
-                  <FormField
-                    label="Operational currency"
-                    error={fieldState.error?.message}
-                  >
-                    <Select {...field}>
-                      {["INR", "USD", "EUR", "GBP", "AED", "SAR"].map(
-                        (code) => (
-                          <option key={code} value={code}>
-                            {code}
-                          </option>
-                        ),
-                      )}
-                    </Select>
-                  </FormField>
-                )}
+                label="Operational currency"
+                hint="New documents default to this currency. The business type suggests one; change it here if needed."
+                options={currencyOptions}
               />
               <RHFField
                 control={form.control}
@@ -205,10 +220,12 @@ export default function CreateOrganization() {
             </div>
           </FormSection>
         </fieldset>
-        {error && <InlineAlert tone="error">{error}</InlineAlert>}
       </FormPage>
       <div className="page page-form">
-        <DeletedOrganizations />
+        <p className="text-secondary">
+          Looking for an organization you deleted?{" "}
+          <Link to="/organizations">Restore it from your organizations</Link>.
+        </p>
       </div>
     </main>
   );

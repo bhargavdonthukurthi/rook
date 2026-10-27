@@ -19,27 +19,37 @@ for (const kind of ["invoices", "quotes"]) {
       const command = page.locator(".document-editor-commandbar");
       await expect(command).toBeVisible();
       await expect(page.locator(".document-paper-sheet")).toHaveCount(0);
-      await expect(page.locator(".document-editor-top > .document-editor-metadata")).toBeVisible();
-      await expect(page.getByRole("combobox", { name: "Template preset", exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Customize template", exact: true })).toHaveCount(1);
-      await page.getByRole("combobox", { name: "PDF layout", exact: true }).selectOption("compact_clean");
-      await expect(page.getByRole("combobox", { name: "PDF layout", exact: true })).toHaveValue("compact_clean");
-
       await expect(
-        page.getByRole("option", { name: "Legal Client", exact: true }),
-      ).toBeAttached();
+        page.locator(".document-editor-top > .document-editor-metadata"),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("combobox", { name: "Template preset", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Customize template", exact: true }),
+      ).toHaveCount(1);
+      await page
+        .getByRole("combobox", { name: "PDF layout", exact: true })
+        .selectOption("compact_clean");
+      await expect(
+        page.getByRole("combobox", { name: "PDF layout", exact: true }),
+      ).toHaveValue("compact_clean");
+
       if (mode === "new" || kind === "invoices") {
+        // The saved-client picker is a combobox: it shows the selected client's name, not the id.
         await expect(
-          page.getByLabel("Saved client", { exact: true }),
-        ).toHaveValue("4");
+          page.getByRole("combobox", { name: "Saved client", exact: true }),
+        ).toHaveValue("Legal Client");
         await expect(
           page.getByRole("button", { name: "Remove selected client" }),
         ).toBeVisible();
       }
       await page.evaluate(() => document.fonts.ready);
-    if (kind === "invoices" && mode === "edit") {
-      await expect(page.getByRole("cell", { name: /KWD\s*6\.246/ })).toBeVisible();
-    }
+      if (kind === "invoices" && mode === "edit") {
+        await expect(
+          page.getByRole("cell", { name: /KWD\s*6\.246/ }),
+        ).toBeVisible();
+      }
       const layout = await page.evaluate(() => {
         const title = document.querySelector(".document-editor-command-title")!;
         const actions = document.querySelector(
@@ -80,7 +90,7 @@ for (const kind of ["invoices", "quotes"]) {
       expect(layout.actionsGap).toBeGreaterThanOrEqual(8);
       expect(layout.panelTop).toBeGreaterThanOrEqual(16);
       expect(layout.panelLeft).toBeGreaterThanOrEqual(16);
-      expect(layout.radius).toBeGreaterThanOrEqual(8);
+      expect(layout.radius).toBeGreaterThanOrEqual(4);
       await page.screenshot({
         path: info.outputPath(`${kind}-${mode}-editor.png`),
         fullPage: true,

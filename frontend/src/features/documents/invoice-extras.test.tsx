@@ -46,10 +46,13 @@ describe("InvoiceExtras", () => {
   it("applies payment term presets and updates dueDate and paymentTerms", () => {
     render(<TestWrapper />);
 
-    const net30Btn = screen.getByRole("button", { name: /^net 30$/i });
-    expect(net30Btn).toBeInTheDocument();
+    // The Net 7/15/30 pills became a "Payment terms preset" select (document-editor redesign).
+    const preset = screen.getByRole("combobox", {
+      name: "Payment terms preset",
+    });
+    expect(screen.getByRole("option", { name: "Net 30" })).toBeInTheDocument();
 
-    fireEvent.click(net30Btn);
+    fireEvent.change(preset, { target: { value: "30" } });
 
     const dueInput = screen.getByLabelText(/due date/i) as HTMLInputElement;
     expect(dueInput.value).toBe("2026-10-31");

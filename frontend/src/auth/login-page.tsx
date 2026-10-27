@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { Eye, EyeOff } from "lucide-react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { InlineAlert, Button, RHFField } from "../design-system";
 import { AuthPage } from "../layouts";
@@ -38,6 +39,7 @@ export default function LoginPage() {
   const [search] = useSearchParams();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const form = useForm<LoginForm>({
     resolver: zodResolver(schema),
     defaultValues: { email: "", password: "" },
@@ -108,10 +110,24 @@ export default function LoginPage() {
             label="Password"
             required
             inputProps={{
-              type: "password",
+              type: showPassword ? "text" : "password",
               autoComplete: "current-password",
             }}
           />
+          {/* Fixed label + aria-pressed: the state is announced, the name never changes. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={showPassword}
+            onClick={() => setShowPassword((shown) => !shown)}
+          >
+            {showPassword ? (
+              <EyeOff aria-hidden="true" />
+            ) : (
+              <Eye aria-hidden="true" />
+            )}
+            Show password
+          </Button>
         </fieldset>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         <Button

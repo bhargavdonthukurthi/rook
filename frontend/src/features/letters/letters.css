@@ -1,0 +1,20 @@
+/* Text-only letter preview: a paper-like reading surface made from tokens. */
+.letter-preview {
+  display: grid;
+  gap: var(--space-12);
+  max-height: 60vh;
+  overflow: auto;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+.letter-preview-title {
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+}
+.letter-preview p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -170,7 +170,7 @@ async function open(
     organization,
   );
   await app.user.click(
-    await screen.findByRole("button", { name: "Financial Hub" }),
+    await screen.findByRole("tab", { name: "Financial Hub" }),
   );
   await screen.findByRole("heading", { name: "Employee financials" });
   return app;
@@ -178,7 +178,7 @@ async function open(
 test("finance edit preserves metadata and currency precision without copying revealed PII", async () => {
   setup();
   const { user, queryClient } = await open();
-  await user.click(screen.getByRole("button", { name: "Advances" }));
+  await user.click(screen.getByRole("tab", { name: "Advances" }));
   await user.click(await screen.findByRole("button", { name: "Edit ADV-1" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByLabelText("Amount (KWD)")).toHaveValue("12.345");
@@ -198,7 +198,7 @@ test("finance edit preserves metadata and currency precision without copying rev
 test("loan repayment defaults to capped authoritative EMI, rejects overpayment, uses supported date and notes without automatic retries", async () => {
   setup();
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByLabelText("Repayment amount (USD)")).toHaveValue(
@@ -236,14 +236,14 @@ test("loan repayment defaults to capped authoritative EMI, rejects overpayment, 
 test("member/viewer source actions obey actual manage-only loan and repayment floors", async () => {
   setup();
   const { user } = await open("member");
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   expect(
     screen.queryByRole("button", { name: "New loan" }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Repay LN-2" }),
   ).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Reimbursements" }));
+  await user.click(screen.getByRole("tab", { name: "Reimbursements" }));
   expect(
     await screen.findByRole("button", { name: "Edit EXP-3" }),
   ).toBeVisible();
@@ -255,7 +255,7 @@ test("reimbursement submit approve reject pay use actual actions and payment fie
   setup();
   claims = [{ ...claim, status: "APPROVED" }];
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Reimbursements" }));
+  await user.click(screen.getByRole("tab", { name: "Reimbursements" }));
   await user.click(await screen.findByRole("button", { name: "Pay EXP-3" }));
   const dialog = screen.getByRole("dialog");
   await user.selectOptions(
@@ -288,7 +288,7 @@ test("late repayment cannot close replacement employee finance dialog", async ()
     }),
   );
   const { user, router } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -319,7 +319,7 @@ test("uncertain repayment blocks retry until persisted reload, then refuses an a
     }),
   );
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
@@ -347,7 +347,7 @@ test("loan principal stays read-only while absurd preview amounts do not crash t
   setup();
   loans = [{ ...loan, status: "REQUESTED" }];
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Edit LN-2" }));
   let dialog = screen.getByRole("dialog");
   expect(
@@ -375,7 +375,7 @@ test.each([
     setup();
     loans = [{ ...loan, currency: "" }];
     const { user } = await open("owner", { ...coreOrg, currency });
-    await user.click(screen.getByRole("button", { name: "Loans" }));
+    await user.click(screen.getByRole("tab", { name: "Loans" }));
     await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
     const dialog = screen.getByRole("dialog"),
       input = within(dialog).getByLabelText(`Repayment amount (${currency})`);
@@ -410,7 +410,7 @@ test("currency reconciliation formats fresh server balance using the fresh expon
     ),
   );
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
@@ -438,7 +438,7 @@ test("unknown employee and organization currency remains explicit instead of sil
   expect(
     screen.queryByRole("button", { name: "New loan" }),
   ).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /^Overview$/ }));
+  await user.click(screen.getByRole("tab", { name: /^Overview$/ }));
 });
 
 test("lost response after a partial loan repayment stays gated after route change and reopen until persisted review", async () => {
@@ -473,7 +473,7 @@ test("lost response after a partial loan repayment stays gated after route chang
     ),
   );
   const { user, router } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   await user.click(screen.getByRole("button", { name: "Repay LN-2" }));
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -489,9 +489,9 @@ test("lost response after a partial loan repayment stays gated after route chang
   await act(() => router.navigate("/org/21/team"));
   await act(() => router.navigate("/org/21/employees/7"));
   await user.click(
-    await screen.findByRole("button", { name: "Financial Hub" }),
+    await screen.findByRole("tab", { name: "Financial Hub" }),
   );
-  await user.click(await screen.findByRole("button", { name: "Loans" }));
+  await user.click(await screen.findByRole("tab", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));
   expect(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -538,7 +538,7 @@ test("lost response after creating an advance survives close and reopen until th
     ),
   );
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Advances" }));
+  await user.click(screen.getByRole("tab", { name: "Advances" }));
   await user.click(screen.getByRole("button", { name: "Request advance" }));
   await user.type(screen.getByLabelText("Amount (KWD)"), "2");
   await user.type(screen.getByLabelText(/^Purpose/), "Lost tools");
@@ -602,7 +602,7 @@ test("an older financial GET completing after a lost write cannot clear the newe
     ),
   );
   const { user } = await open();
-  await user.click(screen.getByRole("button", { name: "Loans" }));
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
   hold = true;
   await user.click(screen.getByRole("button", { name: "Refresh financials" }));
   await waitFor(() => expect(release).toBeTypeOf("function"));
@@ -627,4 +627,57 @@ test("an older financial GET completing after a lost write cannot clear the newe
     }),
   ).toBeDisabled();
   expect(writes).toHaveLength(1);
+});
+
+test("a failed ledger query only affects the ledger; other tabs and balances stay usable", async () => {
+  setup();
+  server.use(
+    http.get(`${base}/organizations/:org/employees/:id/ledger`, () =>
+      HttpResponse.json({ detail: "Ledger unavailable" }, { status: 503 }),
+    ),
+  );
+  const { user } = await open();
+  expect(
+    await screen.findByText(/Could not load the financial ledger/),
+  ).toBeVisible();
+  expect(await screen.findByText(/active advances/)).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Advances" }));
+  expect(await screen.findByRole("button", { name: "Edit ADV-1" })).toBeVisible();
+});
+
+test("a failed loans query shows a retry on that tab only and the section is URL-addressable", async () => {
+  setup();
+  let fail = true;
+  server.use(
+    http.get(`${base}/organizations/:org/loans`, () =>
+      fail
+        ? HttpResponse.json({ detail: "Loans unavailable" }, { status: 503 })
+        : HttpResponse.json(loans),
+    ),
+  );
+  const { user, router } = await open();
+  await user.click(screen.getByRole("tab", { name: "Advances" }));
+  expect(await screen.findByRole("button", { name: "Edit ADV-1" })).toBeVisible();
+  expect(router.state.location.search).toBe("?tab=finance&section=advances");
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
+  expect(await screen.findByText(/Could not load employee loans/)).toBeVisible();
+  fail = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Repay LN-2" })).toBeVisible();
+});
+
+test("financial details use plain language and claim filters use registry labels", async () => {
+  setup();
+  const { user } = await open();
+  await user.click(screen.getByRole("tab", { name: "Loans" }));
+  await user.click(await screen.findByText("View details LN-2"));
+  expect(screen.getByText("Monthly installment")).toBeVisible();
+  expect(screen.queryByText(/Server monthly EMI|backend/i)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Reimbursements" }));
+  expect(
+    // The claim filter is a FilterField: its visible label "Status" is the accessible name.
+    within(await screen.findByLabelText("Status")).getByRole("option", {
+      name: "Draft",
+    }),
+  ).toBeInTheDocument();
 });

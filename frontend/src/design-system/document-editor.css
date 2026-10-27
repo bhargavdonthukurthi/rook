@@ -3,14 +3,17 @@
   --document-label-size: 0.8125rem;
   color: var(--text-primary);
   min-width: 0;
-  display: grid;
-  gap: var(--space-24);
+}
+/* Block flow with sibling margins (not grid gap): the zero-height save-strip anchor adds no extra gap. */
+.document-editor-page > * + * {
+  margin-block-start: var(--space-24);
+}
+.document-editor-page > .document-editor-savestrip-anchor {
+  margin-block-start: 0;
 }
 
+/* Static command bar (design-standard section 9, decision 2); the save strip below follows it on scroll. */
 .document-editor-commandbar {
-  position: sticky;
-  top: var(--header-height);
-  z-index: 35;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -18,12 +21,8 @@
   gap: var(--space-12);
   min-height: 3.5rem;
   padding: var(--space-8) var(--space-16);
-  margin-inline: calc(var(--space-16) * -1);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.03);
+  background: var(--surface);
 }
 
 .document-editor-command-title,
@@ -60,7 +59,7 @@
 
 .document-editor-total-label {
   color: var(--text-secondary);
-  font-size: 0.6875rem;
+  font-size: var(--font-small);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -400,7 +399,7 @@
   min-height: 1.75rem;
   padding: 0.125rem 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-badge);
   background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -693,17 +692,7 @@
   }
 }
 
-/* Linear document editor: static commands and the entire content width for tables. */
-.document-editor-page .document-editor-commandbar {
-  position: static;
-  top: auto;
-  z-index: auto;
-  margin-inline: 0;
-  background: var(--surface);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
+/* Linear document editor: the entire content width is available for tables. */
 .document-editor-linear {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -779,4 +768,292 @@
     .document-editor-metadata-fields[data-kind="invoice"] {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
+}
+
+/* Save strip: compact total + save actions that follow the reader once the command bar scrolls away.
+   A zero-height sticky anchor keeps the strip out of flow, so showing or hiding it never shifts content. */
+.document-editor-savestrip-anchor {
+  position: sticky;
+  top: var(--header-height);
+  z-index: var(--z-sticky);
+  block-size: 0;
+}
+.document-editor-savestrip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-8) var(--space-16);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.document-editor-savestrip-summary,
+.document-editor-savestrip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+/* Document status control and the reason it can be disabled. */
+.document-editor-status-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+}
+.document-editor-status-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.document-editor-status-chevron {
+  position: absolute;
+  inset-inline-end: var(--space-8);
+  inset-block: 0;
+  margin-block: auto;
+  inline-size: var(--space-16);
+  block-size: var(--space-16);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.document-editor-status-hint {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-editor-page .document-editor-status-select.input {
+  inline-size: auto;
+  min-block-size: var(--control-sm);
+  padding: var(--space-2) var(--space-32) var(--space-2) var(--space-12);
+  border-color: var(--border);
+}
+
+/* Template controls: preset, PDF layout and the builder entry share one row. */
+.document-editor-template-inline {
+  align-items: flex-end;
+}
+.document-editor-template-inline > .form-field {
+  flex: 0 1 18rem;
+  min-inline-size: 12rem;
+}
+
+/* Optional adjustments (retention, discount, shipping, ...). */
+.document-editor-extra-chip {
+  justify-content: center;
+}
+.document-editor-extra-panel {
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+
+/* Totals summary as a description list. */
+.document-editor-totals-box {
+  display: grid;
+  gap: var(--space-8);
+  inline-size: 100%;
+  max-inline-size: 24rem;
+  margin: 0 0 0 auto;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  font-size: var(--font-small);
+}
+.document-editor-totals-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin: 0;
+}
+.document-editor-totals-row dt {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.document-editor-totals-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.document-editor-totals-row[data-tone="danger"] dt,
+.document-editor-totals-row[data-tone="danger"] dd {
+  color: var(--danger-fg);
+}
+.document-editor-totals-row[data-tone="warning"] dt,
+.document-editor-totals-row[data-tone="warning"] dd {
+  color: var(--warning-fg);
+}
+.document-editor-totals-grand {
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.document-editor-totals-grand dt,
+.document-editor-totals-grand dd {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.document-editor-totals-grand dd {
+  color: var(--brand);
+  font-size: var(--font-form);
+}
+.document-editor-totals-payable {
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-control);
+  background: var(--success-bg);
+}
+.document-editor-totals-payable dt,
+.document-editor-totals-payable dd {
+  color: var(--success-fg);
+  font-weight: 700;
+}
+
+/* PDF layout guidance under the layout select. */
+.document-editor-guidance {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-editor-guidance p {
+  margin: 0;
+}
+.document-editor-guidance-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.document-editor-guidance-title svg {
+  inline-size: var(--space-16);
+  block-size: var(--space-16);
+  flex-shrink: 0;
+}
+
+/* Saved client identity. */
+.document-editor-client-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: var(--space-32);
+  block-size: var(--space-32);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--brand-subtle);
+  color: var(--brand);
+  font-size: var(--font-small);
+  font-weight: 600;
+}
+.document-editor-client-picker.document-editor-client-search {
+  grid-template-columns: minmax(0, 1fr);
+  max-inline-size: 28rem;
+}
+
+/* Line items grid (documented exemption: design-standard section 7). */
+.document-editor-section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: var(--space-32);
+  block-size: var(--space-32);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--brand-subtle);
+  color: var(--brand);
+}
+.document-editor-section-icon svg {
+  inline-size: var(--space-16);
+  block-size: var(--space-16);
+}
+.document-editor-grid-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.document-editor-standard-table .document-editor-cell-input.input {
+  min-block-size: var(--control-sm);
+  padding: var(--space-4) var(--space-8);
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--font-small);
+}
+.document-editor-standard-table
+  .document-editor-cell-input.input:not(:disabled):not(
+    [aria-invalid="true"]
+  ):hover {
+  border-color: var(--border);
+}
+.document-editor-standard-table
+  .document-editor-cell-input.input:not(:disabled):not(
+    [aria-invalid="true"]
+  ):focus-visible {
+  border-color: var(--focus-ring);
+  background: var(--surface);
+}
+.document-editor-standard-table
+  .document-editor-cell-input.input[aria-invalid="true"] {
+  border-color: var(--danger-fg);
+}
+.document-editor-cell-number.input {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.document-editor-cell-error {
+  margin: var(--space-2) 0 0;
+  color: var(--danger-fg);
+  font-size: var(--font-small);
+  text-align: start;
+}
+.document-editor-col-actions {
+  inline-size: calc(var(--control-md) * 4 + var(--space-24));
+}
+.document-editor-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.document-editor-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+@media (max-width: 40rem) {
+  .document-editor-standard-table {
+    min-inline-size: 56rem;
+  }
+}
+
+/* PDF preview dialog. */
+.document-editor-preview-frame {
+  inline-size: 100%;
+  block-size: 70vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+/* The command-bar title is the page h1: same size token as every other page title. */
+.document-editor-command-title h1 {
+  margin: 0;
+  font-size: var(--font-h1);
+  line-height: var(--line-h1);
+  font-weight: 600;
 }

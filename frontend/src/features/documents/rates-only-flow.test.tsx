@@ -48,9 +48,11 @@ test("rates-only detail suppresses total, retains rates and requires invoice rev
   handlers();
   const { user } = await coreSetup("/org/21/quotes/8");
   await screen.findByRole("heading", { name: "Q-RATES" });
-  const summary = screen.getByRole("region", { name: "Document summary" });
+  const summary = screen.getByRole("region", { name: "Q-RATES summary" });
   expect(within(summary).getByText("Rates only")).toBeVisible();
   expect(within(summary).queryByText("AED 0.00")).toBeNull();
+  // Line items moved to the Related tab of the record page.
+  await user.click(screen.getByRole("tab", { name: "Related" }));
   expect(screen.getByText("Cable tray")).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "Amount" })).toBeNull();
   expect(
@@ -71,7 +73,7 @@ test("zero-priced quotes still display their saved monetary total", async () => 
   handlers({ ...quote, meta_json: { quote_pricing_mode: "priced" } });
   await coreSetup("/org/21/quotes/8");
   await screen.findByRole("heading", { name: "Q-RATES" });
-  const summary = screen.getByRole("region", { name: "Document summary" });
+  const summary = screen.getByRole("region", { name: "Q-RATES summary" });
   expect(within(summary).getByText("AED 0.00")).toBeVisible();
   expect(within(summary).queryByText("Rates only")).toBeNull();
 });
@@ -111,7 +113,13 @@ test("editing an existing quote explicitly persists pricing intent and keeps ref
     await screen.findByRole("combobox", { name: "Quote pricing" }),
     "rates_only",
   );
-  expect(screen.getByText("Rates only", { exact: true })).toBeVisible();
+  // "Rates only" is now also an option label of the Quote pricing select, so scope to the live total.
+  expect(
+    within(screen.getByRole("group", { name: "Document total" })).getByText(
+      "Rates only",
+      { exact: true },
+    ),
+  ).toBeVisible();
   expect(screen.queryByRole("region", { name: "Document totals" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() =>

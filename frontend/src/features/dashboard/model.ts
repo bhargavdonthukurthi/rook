@@ -57,3 +57,130 @@ export function maturedRetentions(rows: readonly DocumentRow[], now: Date) {
       new Date(row.retention_release_date).getTime() < now.getTime(),
   );
 }
+
+/*
+ * Dashboard period filter. Dates are document issue dates (calendar days, no time zone), compared as
+ * YYYY-MM-DD strings against the caller's local calendar day, so no instant is ever converted.
+ */
+export const PERIODS = ["month", "quarter", "year", "all"] as const;
+export type Period = (typeof PERIODS)[number];
+export const DEFAULT_PERIOD: Period = "month";
+export const PERIOD_LABELS: Readonly<Record<Period, string>> = {
+  month: "This month",
+  quarter: "This quarter",
+  year: "This year",
+  all: "All time",
+};
+const monthStart = (key: number) =>
+  `${String(Math.floor(key / 12)).padStart(4, "0")}-${String((key % 12) + 1).padStart(2, "0")}-01`;
+const monthKey = (day: string) =>
+  Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+
+/** Half-open [start, end) calendar range containing `today`; null for all time. */
+export function periodRange(period: Period, today: string) {
+  if (period === "all") return null;
+  const key = monthKey(today);
+  const month = key % 12;
+  const first =
+    period === "month"
+      ? key
+      : period === "quarter"
+        ? key - (month % 3)
+        : key - month;
+  const span = period === "month" ? 1 : period === "quarter" ? 3 : 12;
+  return { start: monthStart(first), end: monthStart(first + span) };
+}
+export function inPeriod(
+  date: string | null | undefined,
+  period: Period,
+  today: string,
+) {
+  const range = periodRange(period, today);
+  if (!range) return true;
+  if (!date || !DAY.test(date)) return false;
+  const day = date.slice(0, 10);
+  return day >= range.start && day < range.end;
+}
+
+export type PeriodTotals = {
+  currency: string;
+  /** Issued invoices: everything except drafts and voids (matches the server's all-time total). */
+  invoiced: number;
+  count: number;
+  /** Draft invoices, shown separately and never added to `invoiced`. */
+  draft: number;
+  draftCount: number;
+};
+/** Per-currency invoiced totals for invoices issued in the period. Currencies are never combined. */
+export function periodInvoiced(
+  rows: readonly DocumentRow[],
+  fallback: string,
+  period: Period,
+  today: string,
+): PeriodTotals[] {
+  const groups = new Map<string, { invoiced: number[]; draft: number[] }>();
+  const group = (currency: string) => {
+    const found = groups.get(currency) ?? { invoiced: [], draft: [] };
+    groups.set(currency, found);
+    return found;
+  };
+  for (const row of rows) {
+    if (row.kind !== "invoice" || row.status === "void") continue;
+    if (!inPeriod(row.issue_date, period, today)) continue;
+    const currency = effectiveCurrency(row, fallback);
+    const minor = savedMinor(row.total_minor, row.total, currency);
+    group(currency)[row.status === "draft" ? "draft" : "invoiced"].push(minor);
+  }
+  group(fallback);
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, g]) => ({
+      currency,
+      invoiced: sumMinor(g.invoiced),
+      count: g.invoiced.length,
+      draft: sumMinor(g.draft),
+      draftCount: g.draft.length,
+    }));
+}
+
+export type MonthlyPoint = { month: string; minor: number };
+export type MonthlySeries = { currency: string; points: MonthlyPoint[] };
+/** Issued invoices per calendar month for the last `count` months, one series per currency that has any. */
+export function monthlyInvoiced(
+  rows: readonly DocumentRow[],
+  fallback: string,
+  today: string,
+  count = 6,
+): MonthlySeries[] {
+  const last = monthKey(today);
+  const keys = Array.from({ length: count }, (_, i) => last - count + 1 + i);
+  const months = keys.map((key) => monthStart(key).slice(0, 7));
+  const buckets = new Map<string, Map<string, number[]>>();
+  for (const row of rows) {
+    if (
+      row.kind !== "invoice" ||
+      row.status === "void" ||
+      row.status === "draft" ||
+      !DAY.test(row.issue_date)
+    )
+      continue;
+    const month = row.issue_date.slice(0, 7);
+    if (!months.includes(month)) continue;
+    const currency = effectiveCurrency(row, fallback);
+    const byMonth = buckets.get(currency) ?? new Map<string, number[]>();
+    const list = byMonth.get(month) ?? [];
+    list.push(savedMinor(row.total_minor, row.total, currency));
+    byMonth.set(month, list);
+    buckets.set(currency, byMonth);
+  }
+  return [...buckets.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, byMonth]) => ({
+      currency,
+      points: months.map((month) => ({
+        month,
+        minor: sumMinor(byMonth.get(month) ?? []),
+      })),
+    }));
+}

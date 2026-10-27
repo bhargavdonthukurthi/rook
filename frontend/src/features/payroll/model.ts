@@ -3,6 +3,8 @@ import { idSchema, type Role } from "../../api/contracts";
 import { metadataSchema, rowText } from "../../api/resource-schemas";
 import { dateOnlySchema, localCalendarDate } from "../../domain/dates";
 import { canManage } from "../../auth/permissions";
+import { sumMinor } from "../../domain/money";
+import { formatHours, formatNumber } from "../../domain/number-format";
 const money = z.number().int().safe();
 export const exceptionSchema = z
   .object({
@@ -167,4 +169,136 @@ export function overridePayload(
     override_entry_ids: [...new Set(ids)],
     override_reason: reason.trim(),
   };
+}
+
+/** Display names for the exception types the payroll engine emits; unknown types read as sentence case. */
+const EXCEPTION_LABELS: Readonly<Record<string, string>> = {
+  UNAPPROVED_HOURS: "Unapproved hours",
+  PENDING_OVERTIME: "Overtime awaiting approval",
+  MISSING_TIMESHEET_HOURS: "Missing timesheet hours",
+};
+export function exceptionLabel(type: string): string {
+  if (Object.hasOwn(EXCEPTION_LABELS, type)) return EXCEPTION_LABELS[type]!;
+  const words = type.replaceAll("_", " ").trim().toLowerCase();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Exception";
+}
+/** Count of exceptions per readable type, in first-seen order. */
+export function exceptionCounts(
+  exceptions: readonly { type: string }[],
+): { label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const e of exceptions) {
+    const label = exceptionLabel(e.type);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].map(([label, count]) => ({ label, count }));
+}
+const PAYSLIP_CATEGORY_LABELS = {
+  EARNING: "Earning",
+  DEDUCTION: "Deduction",
+  REIMBURSEMENT: "Reimbursement",
+} as const;
+export function payslipCategoryLabel(
+  category: keyof typeof PAYSLIP_CATEGORY_LABELS,
+): string {
+  return PAYSLIP_CATEGORY_LABELS[category];
+}
+
+type TimesheetEntry = {
+  id: number;
+  employee_name: string;
+  work_date: string;
+  total_hours: number;
+  regular_hours: number;
+  overtime_hours: number;
+};
+export type EntryRef = {
+  id: number;
+  employee: string;
+  /** Null while timesheets are unavailable; the id then stays as secondary text. */
+  date: string | null;
+  hours: number | null;
+};
+/**
+ * Joins timesheet entry ids from an exception/override with the loaded timesheets so rows can show
+ * employee, date and hours. Unknown ids keep the exception's employee name and no date/hours.
+ */
+export function resolveEntries(
+  ids: readonly number[],
+  fallbackEmployee: string,
+  timesheets: readonly TimesheetEntry[] | undefined,
+): EntryRef[] {
+  const byId = new Map((timesheets ?? []).map((t) => [t.id, t] as const));
+  return [...new Set(ids)].map((id) => {
+    const entry = byId.get(id);
+    return entry
+      ? {
+          id,
+          employee: entry.employee_name || fallbackEmployee,
+          date: entry.work_date,
+          hours: entry.total_hours || entry.regular_hours + entry.overtime_hours,
+        }
+      : { id, employee: fallbackEmployee, date: null, hours: null };
+  });
+}
+
+/**
+ * Calendar year in which a paid run was disbursed: the recorded paid date, else the scheduled pay
+ * date. Null when neither is a usable date.
+ */
+export function disbursementYear(
+  run: Pick<PayrollRun, "paid_date" | "pay_date">,
+): number | null {
+  const text = run.paid_date?.trim() || run.pay_date;
+  const match = /^(\d{4})-\d{2}-\d{2}/.exec(text);
+  return match ? Number(match[1]) : null;
+}
+export type DisbursedTotal = { currency: string; minor: number | null };
+/** Net pay of PAID runs disbursed in `year`, summed per currency (currencies are never mixed). */
+export function disbursedNetForYear(
+  runs: readonly PayrollRun[],
+  year: number,
+): DisbursedTotal[] {
+  const byCurrency = new Map<string, number[]>();
+  for (const run of runs) {
+    if (run.status !== "PAID" || disbursementYear(run) !== year) continue;
+    byCurrency.set(run.currency, [
+      ...(byCurrency.get(run.currency) ?? []),
+      run.total_net_minor,
+    ]);
+  }
+  return [...byCurrency].map(([currency, values]) => {
+    try {
+      return { currency, minor: sumMinor(values) };
+    } catch {
+      return { currency, minor: null };
+    }
+  });
+}
+
+/** Calendar date for employee-facing PDF text (stored ISO dates never reach a document unformatted). */
+export function formatDateOnly(value: string | null | undefined): string {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value ?? "");
+  if (!match) return value ?? "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(`${match[1]}T12:00:00Z`));
+  } catch {
+    return value ?? "";
+  }
+}
+
+/** "8 h" for hour-based lines, "3 days" for other units; empty when the line has no meaningful quantity. */
+export function lineQuantityText(item: {
+  quantity: number;
+  unit: string;
+}): string {
+  const unit = item.unit.trim();
+  if (/^(h|hr|hrs|hour|hours)$/i.test(unit)) return formatHours(item.quantity);
+  if (!unit) return item.quantity === 1 ? "" : formatNumber(item.quantity);
+  return `${formatNumber(item.quantity)} ${unit}`;
 }

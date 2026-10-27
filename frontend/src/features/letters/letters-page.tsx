@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Download, Eye, FileText, RefreshCw, Trash2 } from "lucide-react";
 import {
   Button,
   DataTable,
@@ -14,6 +15,15 @@ import {
   FormField,
   Input,
   DateText,
+  ListHeader,
+  RowActions,
+  StatusBadge,
+  statusLabel,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  useTabParam,
 } from "../../design-system";
 import { ListPage, FormPage, FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
@@ -22,11 +32,13 @@ import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { lettersApi } from "../../api/letters";
 import { employeesApi } from "../../api/employees";
+import { useResourceAction } from "../../api/resource-hooks";
 import { useEmployees } from "../employees/hooks";
 import { piiHidden, type Employee } from "../employees/model";
 import { useOwnedAction } from "../employee-finance/hooks";
 import { useWriteRecovery } from "../employee-finance/recovery";
 import { safeMessage, ApiError } from "../../api/errors";
+import type { PdfDocumentSpec } from "../../document-engine";
 import {
   letterTypes,
   subjects,
@@ -39,6 +51,8 @@ import {
   type LetterRecord,
 } from "./model";
 import { LetterWorkflow } from "./workflow";
+import { LetterPreviewDialog } from "./letter-preview";
+const VIEWS = ["generator", "history"] as const;
 export default function LettersPage() {
   const { context } = useWorkspace();
   return (
@@ -48,80 +62,106 @@ export default function LettersPage() {
   );
 }
 function LettersOwner() {
-  const [history, setHistory] = useState(false),
-    [generatorDirty, setGeneratorDirty] = useState(false),
-    [discard, setDiscard] = useState(false);
   const { role } = useWorkspace();
+  const viewer = role === "viewer";
+  // Viewers cannot generate, so History is their default and the only reachable tab.
+  const [requested, setRequested] = useTabParam(
+    VIEWS,
+    viewer ? "history" : "generator",
+  );
+  const view = viewer ? "history" : requested;
   return (
     <ListPage
       title="Letters"
       description="Generate and archive business letters, or retrieve their authenticated PDFs."
-      actions={
-        <>
-          <Button
-            variant={history ? "secondary" : "primary"}
-            onClick={() => setHistory(false)}
-          >
-            Generator
-          </Button>
-          <Button
-            variant={history ? "primary" : "secondary"}
-            onClick={() =>
-              generatorDirty ? setDiscard(true) : setHistory(true)
-            }
-          >
-            History
-          </Button>
-        </>
-      }
     >
-      {history ? (
-        <History />
-      ) : role === "viewer" ? (
-        <InlineAlert>Your role can read letter history.</InlineAlert>
-      ) : (
-        <Generator onDirtyChange={setGeneratorDirty} />
-      )}
-      <ConfirmDialog
-        open={discard}
-        onOpenChange={setDiscard}
-        title="Discard unfinished letter?"
-        description="Your unfinished inputs and local document state will be discarded when opening History."
-        confirmLabel="Discard letter"
-        onConfirm={() => {
-          setGeneratorDirty(false);
-          setHistory(true);
-        }}
-      />
+      {/* A dirty letter is protected by the generator form's unsaved-changes guard, which blocks the
+          tab change like any navigation. Manual activation stops focus returning to the History tab
+          after "Stay" from re-triggering that prompt. */}
+      <Tabs
+        activationMode="manual"
+        value={view}
+        onValueChange={(next) => setRequested(next as (typeof VIEWS)[number])}
+      >
+        <TabsList label="Letters views">
+          <TabsTrigger value="generator" disabled={viewer}>
+            Generator
+          </TabsTrigger>
+          <TabsTrigger value="history">History</TabsTrigger>
+        </TabsList>
+        <TabsContent value="generator">
+          <Generator />
+        </TabsContent>
+        <TabsContent value="history">
+          {viewer && (
+            <InlineAlert>
+              Your role can read letter history. Generating letters is not
+              available for your role.
+            </InlineAlert>
+          )}
+          <History />
+        </TabsContent>
+      </Tabs>
     </ListPage>
   );
 }
 function History() {
-  const { store } = useAuth(),
-    { context, role } = useWorkspace(),
-    action = useOwnedAction("letter-history", ["letters"]),
-    recovery = useWriteRecovery("letters:archive"),
-    q = useQuery({
-      queryKey: queryKey(context, "letters"),
-      queryFn: async ({ signal }) => {
-        const snapshot = recovery.recovery.snapshot();
-        const version =
-          snapshot.required && !snapshot.pending ? snapshot.version : undefined;
-        const rows = await lettersApi.list(store.api, context, signal);
-        if (version !== undefined) recovery.recovery.accept(version);
-        return rows;
-      },
-      retry: false,
-    });
+  const { store } = useAuth();
+  const { context, role } = useWorkspace();
+  const download = useOwnedAction("letter-history", []);
+  const [removing, setRemoving] = useState<LetterRecord | null>(null);
+  const recovery = useWriteRecovery("letters:archive");
+  // Failures are re-thrown into the ConfirmDialog so it shows the server message.
+  const failure = useRef<unknown>(null);
+  const removal = useResourceAction((error) => {
+    failure.current = error;
+  });
+  const q = useQuery({
+    queryKey: queryKey(context, "letters"),
+    queryFn: async ({ signal }) => {
+      const snapshot = recovery.recovery.snapshot();
+      const version =
+        snapshot.required && !snapshot.pending ? snapshot.version : undefined;
+      const rows = await lettersApi.list(store.api, context, signal);
+      if (version !== undefined) recovery.recovery.accept(version);
+      return rows;
+    },
+    retry: false,
+  });
+  async function remove(letter: LetterRecord) {
+    failure.current = null;
+    const ok = await removal.run(
+      () => lettersApi.remove(store.api, context, letter.id),
+      ["letters"],
+      "Letter deleted.",
+    );
+    if (!ok)
+      throw failure.current instanceof Error
+        ? failure.current
+        : new Error("The letter could not be deleted. Try again.");
+  }
   return (
     <>
-      <Button
-        variant="secondary"
-        disabled={q.isFetching || recovery.state.pending}
-        onClick={() => void q.refetch()}
-      >
-        Refresh letter history
-      </Button>
+      <ListHeader
+        icon={<FileText />}
+        objectLabel="Letters"
+        title="Letter history"
+        actions={
+          <Button
+            variant="secondary"
+            disabled={q.isFetching || recovery.state.pending}
+            onClick={() => void q.refetch()}
+          >
+            <RefreshCw aria-hidden="true" />
+            Refresh letter history
+          </Button>
+        }
+        resultCount={
+          q.isLoading || q.isError
+            ? undefined
+            : `${q.data?.length ?? 0} archived ${q.data?.length === 1 ? "letter" : "letters"}`
+        }
+      />
       {recovery.state.required && (
         <InlineAlert tone="warning">
           Review persisted letter records before starting another letter.
@@ -134,12 +174,23 @@ function History() {
         data={q.data ?? []}
         getRowId={(r) => String(r.id)}
         loading={q.isLoading}
-        error={q.isError ? "Unable to load letter history." : undefined}
+        error={q.isError ? safeMessage(q.error) : undefined}
         onRetry={() => void q.refetch()}
+        emptyTitle="No letters archived yet"
+        emptyDescription="Generated letters are archived here with their PDFs."
         columns={[
           { accessorKey: "candidate_name", header: "Recipient" },
           { accessorKey: "subject", header: "Subject" },
-          { accessorKey: "letter_type", header: "Type" },
+          {
+            accessorKey: "letter_type",
+            header: "Type",
+            cell: ({ row }) => (
+              <StatusBadge
+                domain="letter_type"
+                value={row.original.letter_type}
+              />
+            ),
+          },
           {
             accessorKey: "issue_date",
             header: "Issued",
@@ -149,69 +200,75 @@ function History() {
           {
             id: "actions",
             header: "Actions",
-            cell: ({ row }) => (
-              <>
-                {row.original.storage_key && (
-                  <Button
-                    variant="secondary"
-                    disabled={action.pending}
-                    aria-label={`Download letter ${row.original.id}`}
-                    onClick={() =>
-                      void action.run(async () => {
-                        const blob = await lettersApi.download(
-                          store.api,
-                          context,
-                          row.original.id,
-                        );
-                        if (action.current()) {
-                          const { saveLocalPdf } =
-                            await import("../../api/render-branded");
-                          if (action.current())
-                            await saveLocalPdf(
-                              blob,
-                              `${row.original.letter_type}_${row.original.id}.pdf`,
-                            );
+            enableSorting: false,
+            cell: ({ row }) => {
+              const letter = row.original;
+              return (
+                <RowActions
+                  subject={`${statusLabel("letter_type", letter.letter_type)} for ${letter.candidate_name || "recipient"} (letter ${letter.id})`}
+                  primary={
+                    letter.storage_key
+                      ? {
+                          label: "Download PDF",
+                          icon: <Download />,
+                          disabled: download.pending || removal.pending,
+                          onSelect: () =>
+                            void download.run(async () => {
+                              const blob = await lettersApi.download(
+                                store.api,
+                                context,
+                                letter.id,
+                              );
+                              if (download.current()) {
+                                const { saveLocalPdf } =
+                                  await import("../../api/render-branded");
+                                if (download.current())
+                                  await saveLocalPdf(
+                                    blob,
+                                    `${letter.letter_type}_${letter.id}.pdf`,
+                                  );
+                              }
+                            }),
                         }
-                      })
-                    }
-                  >
-                    Download PDF
-                  </Button>
-                )}
-                {canManage(role) && (
-                  <ConfirmDialog
-                    trigger={
-                      <Button
-                        variant="destructive"
-                        aria-label={`Delete letter ${row.original.id}`}
-                      >
-                        Delete
-                      </Button>
-                    }
-                    title="Delete letter?"
-                    description="Deletes the archived letter and its stored PDF."
-                    confirmLabel="Delete letter"
-                    onConfirm={async () => {
-                      await action.run(() =>
-                        lettersApi.remove(store.api, context, row.original.id),
-                      );
-                    }}
-                  />
-                )}
-              </>
-            ),
+                      : undefined
+                  }
+                  items={
+                    canManage(role)
+                      ? [
+                          {
+                            label: "Delete",
+                            icon: <Trash2 />,
+                            destructive: true,
+                            onSelect: () => setRemoving(letter),
+                          },
+                        ]
+                      : []
+                  }
+                />
+              );
+            },
           },
         ]}
       />
-      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+      {download.error && (
+        <InlineAlert tone="error">{download.error}</InlineAlert>
+      )}
+      {removing && (
+        <ConfirmDialog
+          open
+          title="Delete letter?"
+          description="Deletes the archived letter and its stored PDF."
+          confirmLabel="Delete letter"
+          onOpenChange={(open) => {
+            if (!open) setRemoving(null);
+          }}
+          onConfirm={() => remove(removing)}
+        />
+      )}
     </>
   );
 }
-function Generator({
-  onDirtyChange,
-}: {
-  onDirtyChange: (dirty: boolean) => void;
-}) {
+function Generator() {
   const { store } = useAuth(),
     { context, organization, role, modules } = useWorkspace(),
     cache = useQueryClient(),
@@ -232,9 +289,12 @@ function Generator({
     [error, setError] = useState(""),
     [hidden, setHidden] = useState(0),
     [stage, setStage] = useState("editing"),
-    [receipt, setReceipt] = useState<number>();
+    [receipt, setReceipt] = useState<number>(),
+    [preview, setPreview] = useState<{
+      spec: PdfDocumentSpec;
+      values: LetterForm;
+    }>();
   const dirty = form.formState.isDirty && stage === "editing";
-  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   const owner = useRef({ active: true }),
     controller = useRef<AbortController | undefined>(undefined),
     printable = useRef<Employee[]>([]),
@@ -345,6 +405,24 @@ function Generator({
     }
     submitted.current = undefined;
   };
+  // Text preview of the same spec the PDF uses. Nothing is rendered to PDF, uploaded or revealed here.
+  const openPreview = (values: LetterForm) => {
+    try {
+      const selected = (employees.data ?? []).filter((e) =>
+        values.worker_ids.includes(e.id),
+      );
+      setError("");
+      setPreview({
+        spec:
+          values.type === "undertaking"
+            ? undertakingSpec(organization, values, selected)
+            : letterSpec(organization, values),
+        values: structuredClone(values),
+      });
+    } catch (e) {
+      setError(safeMessage(e));
+    }
+  };
   const generate = async (values: LetterForm) => {
     if (busy || recovery.recovery.snapshot().required || stage !== "editing")
       return;
@@ -401,11 +479,20 @@ function Generator({
       <FormPage
         noValidate
         title="Letter generator"
+        headingLevel={2}
         description="All rendered letters are archived before local download."
         unsaved={dirty}
         onSubmit={form.handleSubmit(generate)}
         saveActions={
           <>
+            <Button
+              variant="secondary"
+              disabled={busy || recovery.state.required || stage !== "editing"}
+              onClick={() => void form.handleSubmit(openPreview)()}
+            >
+              <Eye aria-hidden="true" />
+              Preview letter
+            </Button>
             <Button
               type="submit"
               pending={busy}
@@ -698,6 +785,19 @@ function Generator({
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
       </FormPage>
+      {preview && (
+        <LetterPreviewDialog
+          spec={preview.spec}
+          undertaking={preview.values.type === "undertaking"}
+          busy={busy}
+          onBack={() => setPreview(undefined)}
+          onGenerate={() => {
+            const values = preview.values;
+            setPreview(undefined);
+            void generate(values);
+          }}
+        />
+      )}
       {hidden > 0 && (
         <Dialog
           open

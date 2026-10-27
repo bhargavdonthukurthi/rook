@@ -2,19 +2,37 @@ import { PDFDocument, type PDFImage } from "pdf-lib";
 import type { PdfImage } from "../../document-engine";
 import { markRect, type Placement } from "./model";
 export type RasterPage = { image: PdfImage; width: number; height: number };
+/** Which pages receive the marks: the previewed page (default), every page, or only the last. */
+export type StampScope = "selected" | "all" | "last";
+/** Zero-based indexes of the pages a scope stamps. Used by export and by the UI summary. */
+export function stampedPages(
+  pageCount: number,
+  pageIndex: number,
+  scope: StampScope,
+): number[] {
+  if (scope === "all") return Array.from({ length: pageCount }, (_, i) => i);
+  if (scope === "last") return pageCount > 0 ? [pageCount - 1] : [];
+  return pageIndex >= 0 && pageIndex < pageCount ? [pageIndex] : [];
+}
 /** Source-compatible raster export: pixel dimensions become PDF page units at 150 DPI. */
 export async function stampRasterPages(
   pages: RasterPage[],
   placement: Placement,
   marks: { stamp?: PdfImage; signature?: PdfImage },
+  scope: StampScope = "selected",
 ): Promise<Blob> {
+  // Only the "selected" scope depends on pageIndex, so only it is validated against the page count.
   if (
     !pages.length ||
-    !Number.isInteger(placement.pageIndex) ||
-    placement.pageIndex < 0 ||
-    placement.pageIndex >= pages.length
+    (scope === "selected" &&
+      (!Number.isInteger(placement.pageIndex) ||
+        placement.pageIndex < 0 ||
+        placement.pageIndex >= pages.length))
   )
     throw Error("Select a valid page.");
+  const stamped = new Set(
+    stampedPages(pages.length, placement.pageIndex, scope),
+  );
   if (
     pages.length > 100 ||
     pages.reduce((n, p) => n + p.width * p.height, 0) > 60_000_000
@@ -50,7 +68,7 @@ export async function stampRasterPages(
       width: source.width,
       height: source.height,
     });
-    if (index !== placement.pageIndex) continue;
+    if (!stamped.has(index)) continue;
     for (const key of ["stamp", "signature"] as const) {
       const mark = placement[key],
         image = marks[key];

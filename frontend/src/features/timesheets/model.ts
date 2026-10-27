@@ -81,6 +81,10 @@ export function workingDays(s: Standards) {
     ? 5
     : Math.max(1, Math.min(7, Math.floor(s.weekly / s.daily + 0.5)));
 }
+/** Weekdays are 0-based from Monday. Days at or after the working-day count are the organization's rest days. */
+export function isRestDay(index: number, s: Standards): boolean {
+  return index >= workingDays(s);
+}
 export function shiftDate(date: string, days: number): string {
   dateOnlySchema.parse(date);
   const d = new Date(`${date}T00:00:00Z`);
@@ -101,6 +105,55 @@ export const dayNames = [
   "Sat",
   "Sun",
 ] as const;
+const monthNames = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+/** "12 Oct": locale-free so grid headings and dialog subtitles read the same everywhere. */
+export function formatShortDate(date: string): string {
+  dateOnlySchema.parse(date);
+  return `${Number(date.slice(8, 10))} ${monthNames[Number(date.slice(5, 7)) - 1]}`;
+}
+/** Column heading for one weekday of a week, e.g. "Mon 12 Oct". */
+export function formatDayHeading(date: string, index: number): string {
+  return `${dayNames[index]} ${formatShortDate(date)}`;
+}
+const HOURS_SCALE = 10_000;
+/**
+ * Hours are summed as integers of 1/10,000 h so float noise (0.1 + 0.2) never reaches the screen
+ * and quarter hours stay exact.
+ */
+export function sumHours(values: readonly number[]): number {
+  return (
+    values.reduce((n, v) => n + Math.round(v * HOURS_SCALE), 0) / HOURS_SCALE
+  );
+}
+/**
+ * Parses one grid cell. Blank is 0 hours; `7.5` and `7:30` (HH:MM) are accepted; anything else is
+ * invalid (null). The 0-24 range check stays with the callers.
+ */
+export function parseHours(text: string | undefined): number | null {
+  const value = (text ?? "").trim();
+  if (value === "") return 0;
+  if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return Number(value);
+  const clock = /^(\d{1,2}):([0-5]\d)$/.exec(value);
+  if (clock)
+    return (
+      Math.round((Number(clock[1]) + Number(clock[2]) / 60) * HOURS_SCALE) /
+      HOURS_SCALE
+    );
+  return null;
+}
 export type WeekRow = {
   key: string;
   projectId: number | null;
@@ -135,19 +188,21 @@ export function buildRows(
   }
   return groups.size ? [...groups.values()] : [emptyRow(projectId)];
 }
-const hours = (v: string | undefined) => Number(v?.trim() || 0) || 0;
+/** Cell value for arithmetic: blank or invalid cells count as 0 (the form schema blocks invalid ones on save). */
+export const hours = (v: string | undefined) => parseHours(v) ?? 0;
 export function previewWeek(rows: readonly WeekRow[], s: Standards) {
   const days = Array.from({ length: 7 }, (_, i) =>
-    rows.reduce((n, r) => n + hours(r.hours[i]), 0),
+    sumHours(rows.map((r) => hours(r.hours[i]))),
   );
-  const total = days.reduce((a, b) => a + b, 0);
-  const dailyOt = days.reduce(
-    (n, v, i) => n + (i >= workingDays(s) ? v : Math.max(0, v - s.daily)),
-    0,
+  const total = sumHours(days);
+  const dailyOt = sumHours(
+    days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
   );
-  const overtime =
-    dailyOt + (s.weekly > 0 ? Math.max(0, total - dailyOt - s.weekly) : 0);
-  return { days, total, overtime, regular: total - overtime };
+  const overtime = sumHours([
+    dailyOt,
+    s.weekly > 0 ? Math.max(0, sumHours([total, -dailyOt]) - s.weekly) : 0,
+  ]);
+  return { days, total, overtime, regular: sumHours([total, -overtime]) };
 }
 export type WeekOperation =
   | { kind: "delete"; id: number; label: string }
@@ -175,7 +230,7 @@ export function weekOperations(
   }));
   let remainingWeekly = s.weekly;
   for (const [i, date] of weekDates(week).entries()) {
-    let remainingDaily = i >= workingDays(s) ? 0 : s.daily;
+    let remainingDaily = isRestDay(i, s) ? 0 : s.daily;
     for (const [r, row] of rows.entries()) {
       const h = hours(row.hours[i]),
         existing = row.existing[i],
@@ -229,14 +284,10 @@ export const weekFormSchema = z.object({
           .array(
             z
               .string()
-              .refine(
-                (v) =>
-                  v.trim() === "" ||
-                  (Number.isFinite(Number(v)) &&
-                    Number(v) >= 0 &&
-                    Number(v) <= 24),
-                "Use hours from 0 to 24.",
-              ),
+              .refine((v) => {
+                const parsed = parseHours(v);
+                return parsed !== null && parsed >= 0 && parsed <= 24;
+              }, "Use hours from 0 to 24."),
           )
           .length(7),
       }),

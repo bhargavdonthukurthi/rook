@@ -53,9 +53,9 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
   );
   await screen.findByText("GST");
   expect(bodies[0]).toEqual({ name: "GST", percent: 7.5, is_default: true });
-  await user.click(
-    screen.getAllByRole("button", { name: "Delete tax rate" })[0]!,
-  );
+  // Row actions moved into the shared RowActions kebab (design standard): Edit inline, Delete in the menu.
+  await user.click(screen.getByRole("button", { name: "Actions for VAT" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete tax rate" }));
   await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(screen.queryByText("VAT")).toBeNull());
   expect(removed).toBe(true);
@@ -64,6 +64,13 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
     await screen.findByRole("button", {
       name: "Apply preset: Direct Sales & Quick Retail",
     }),
+  );
+  // This preset hides Projects and Quotes, so it asks first and explains the data is kept.
+  const confirm = await screen.findByRole("alertdialog");
+  expect(confirm).toHaveTextContent(/hides Projects, Quotes/);
+  expect(confirm).toHaveTextContent(/Nothing is deleted/);
+  await user.click(
+    within(confirm).getByRole("button", { name: "Apply preset" }),
   );
   await screen.findByText("Modules updated.");
   expect(bodies[1]).toEqual({
@@ -98,7 +105,8 @@ test("notification approval records decision and handoff stays explicit; member 
   expect(link.getAttribute("href")).toContain(
     "mailto:client%40example.test?subject=Reminder",
   );
-  await user.click(screen.getByRole("button", { name: "Approve" }));
+  // The row action is named for its draft ("Approve Reminder") by the shared RowActions pattern.
+  await user.click(screen.getByRole("button", { name: "Approve Reminder" }));
   await screen.findByText("Approval recorded.");
   expect(approved).toBe(1);
 });
@@ -134,13 +142,19 @@ test("owner export includes files and revokes URL; offboarding requires exact sl
   expect(click).toHaveBeenCalledOnce();
   expect(revoke).toHaveBeenCalledWith("blob:export");
   await user.click(screen.getByRole("button", { name: "Delete organization" }));
-  await user.type(screen.getByLabelText(/^Organization slug/), "wrong");
-  await user.click(screen.getByRole("button", { name: "Confirm offboarding" }));
-  await screen.findByText("Enter the organization slug exactly.");
+  // Offboarding uses the shared typed confirmation: the button stays disabled until the slug matches exactly.
+  const confirmInput = screen.getByLabelText('Type "alpha" to confirm');
+  const confirmButton = screen.getByRole("button", {
+    name: "Confirm offboarding",
+  });
+  expect(confirmButton).toBeDisabled();
+  await user.type(confirmInput, "wrong");
+  expect(confirmButton).toBeDisabled();
   expect(deleted).toBe(false);
-  await user.clear(screen.getByLabelText(/^Organization slug/));
-  await user.type(screen.getByLabelText(/^Organization slug/), "alpha");
-  await user.click(screen.getByRole("button", { name: "Confirm offboarding" }));
+  await user.clear(confirmInput);
+  await user.type(confirmInput, "alpha");
+  expect(confirmButton).toBeEnabled();
+  await user.click(confirmButton);
   await waitFor(() => expect(deleted).toBe(true));
   await screen.findByRole("heading", { name: "Choose an organization" });
 });

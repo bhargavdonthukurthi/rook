@@ -48,6 +48,9 @@ test("compact sign-in keeps keyboard order, password-manager hints and inline va
   expect(email).toHaveFocus();
   await user.tab();
   expect(password).toHaveFocus();
+  // The show/hide password control sits between the password field and the submit button.
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Show password" })).toHaveFocus();
   await user.tab();
   expect(submit).toHaveFocus();
   await user.keyboard("{Enter}");
@@ -143,4 +146,30 @@ test("Google pending prevents credential submit and cancellation restores the sa
   expect(
     screen.getByRole("heading", { name: "Sign in to SoloHQ" }),
   ).toBeVisible();
+});
+
+test("show password toggles the field type, exposes pressed state and keeps the value", async () => {
+  const { user } = await setup();
+  const password = screen.getByLabelText(/^Password/);
+  const toggle = screen.getByRole("button", { name: "Show password" });
+  expect(password).toHaveAttribute("type", "password");
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await user.type(password, "secret-value");
+  await user.click(toggle);
+  expect(password).toHaveAttribute("type", "text");
+  expect(password).toHaveValue("secret-value");
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await user.click(toggle);
+  expect(password).toHaveAttribute("type", "password");
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a network failure is reported differently from invalid credentials", async () => {
+  server.use(http.post(`${base}/auth/login`, () => HttpResponse.error()));
+  const { user } = await setup();
+  await user.type(screen.getByLabelText(/^Email or username/), "owner");
+  await user.type(screen.getByLabelText(/^Password/), "password{Enter}");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Unable to connect.");
+  expect(alert).not.toHaveTextContent("Invalid email or password");
 });

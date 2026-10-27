@@ -3,6 +3,7 @@ import { act, fireEvent, screen, within, waitFor } from "@testing-library/react"
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+// The selection bar is now the shared BulkActionBar ("N selected"), and success copy uses registry labels ("Rejected").
 
 const employee = (id: number, name: string) => ({ id, name, status: "Active", worker_type: "employee", joining_date: "2026-01-01" });
 const entry = (id: number, employeeId: number, projectId: number, status: string) => ({
@@ -57,14 +58,14 @@ test("monthly rejection requires nonblank reason and sends the trimmed reason wi
   await user.type(dialog.getByLabelText("Rejection reason"), "  Please correct hours  ");
   await user.click(dialog.getByRole("button", { name: "Confirm reject" }));
   await waitFor(() => expect(submitted).toEqual([{ timesheet_ids: [1, 2], status: "REJECTED", rejection_reason: "Please correct hours" }]));
-  expect(await screen.findByText("1 entries updated to REJECTED.")).toBeVisible();
+  expect(await screen.findByText("1 entry updated to Rejected.")).toBeVisible();
 });
 
 test.each(["project", "status", "search", "month", "view"] as const)("monthly selection is cleared on %s change", async (scope) => {
   setup();
   const { user } = await monthly();
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
-  expect(screen.getByRole("region", { name: "Monthly selection" })).toHaveTextContent("1 employees selected");
+  expect(screen.getByRole("region", { name: "Monthly selection" })).toHaveTextContent("1 selected");
   if (scope === "project") await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "5");
   if (scope === "status") await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "SUBMITTED");
   if (scope === "search") await user.type(screen.getByRole("searchbox", { name: "Search monthly employees" }), "Ada");
@@ -73,8 +74,8 @@ test.each(["project", "status", "search", "month", "view"] as const)("monthly se
     fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
   }
   if (scope === "view") {
-    await user.click(screen.getByRole("button", { name: "Weekly entry" }));
-    await user.click(screen.getByRole("button", { name: "Monthly review" }));
+    await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+    await user.click(screen.getByRole("tab", { name: "Monthly review" }));
   }
   expect(await screen.findByRole("checkbox", { name: "Select Ada Worker" })).not.toBeChecked();
   expect(screen.queryByRole("region", { name: "Monthly selection" })).not.toBeInTheDocument();
@@ -103,12 +104,12 @@ test.each(["month", "view", "tenant"] as const)("late persisted-month response a
   await waitFor(() => expect(requested).toBe(true));
   try {
     if (scope === "month") fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-09" } });
-    if (scope === "view") await user.click(screen.getByRole("button", { name: "Weekly entry" }));
+    if (scope === "view") await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
     if (scope === "tenant") {
       server.use(http.get(`${base}/organizations/22/employees`, () => HttpResponse.json([employee(9, "Tenant Beta Worker")])));
       await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets"); });
       await screen.findByRole("heading", { name: "Workforce timesheets" });
-      await user.click(screen.getByRole("button", { name: "Monthly review" }));
+      await user.click(screen.getByRole("tab", { name: "Monthly review" }));
       expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Tenant Beta Worker")).toBeVisible();
     }
     const currentOwner = scope === "tenant" ? writeRecovery(store, store.capture(22), "monthly-status:2026-10") : oldOwner;
@@ -124,7 +125,7 @@ test.each(["month", "view", "tenant"] as const)("late persisted-month response a
       expect(screen.queryByRole("region", { name: "Monthly selection" })).not.toBeInTheDocument();
     }
     if (scope === "month") fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
-    if (scope === "view") await user.click(screen.getByRole("button", { name: "Monthly review" }));
+    if (scope === "view") await user.click(screen.getByRole("tab", { name: "Monthly review" }));
     if (scope !== "tenant") expect(await screen.findByRole("button", { name: "Reload persisted month" })).toBeVisible();
   } finally { release(); }
 });
@@ -164,7 +165,7 @@ test("repeated monthly handoffs after a saved weekly edit open fresh requests wi
   const { user } = await monthly();
   async function handoff(save = false) {
     await user.click(screen.getByRole("button", { name: "Review Ada Worker" }));
-    await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "Open week of 2026-10-12" })[0]!);
+    await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: /Open week of/ })[0]!);
     const dialog = within(await screen.findByRole("dialog", { name: "Weekly Timesheet" }));
     expect(dialog.getByLabelText("Worker *")).toHaveValue("7");
     expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -182,11 +183,11 @@ test("repeated monthly handoffs after a saved weekly edit open fresh requests wi
   }
   await handoff(true);
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-05" } });
-  await user.click(screen.getByRole("button", { name: "Monthly review" }));
+  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
   await handoff();
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-26" } });
-  await user.click(screen.getByRole("button", { name: "Monthly review" }));
-  await user.click(screen.getByRole("button", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-26");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -196,13 +197,13 @@ test("tenant replacement clears selected employee identities and monthly bulk co
   setup();
   const { user, store, router } = await monthly();
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
-  expect(screen.getByRole("region", { name: "Monthly selection" })).toHaveTextContent("1 employees selected");
+  expect(screen.getByRole("region", { name: "Monthly selection" })).toHaveTextContent("1 selected");
   server.use(
     http.get(`${base}/organizations/22/employees`, () => HttpResponse.json([employee(9, "Tenant Beta Worker")])),
     http.get(`${base}/organizations/22/timesheets`, () => HttpResponse.json([])),
   );
   await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets"); });
-  await user.click(await screen.findByRole("button", { name: "Monthly review" }));
+  await user.click(await screen.findByRole("tab", { name: "Monthly review" }));
   expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Tenant Beta Worker")).toBeVisible();
   expect(screen.queryByText("Ada Worker")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Monthly selection" })).not.toBeInTheDocument();

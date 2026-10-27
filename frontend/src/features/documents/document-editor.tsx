@@ -1,15 +1,32 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "react-router-dom";
 import {
+  Badge,
   Button,
   IconButton,
   ConfirmDialog,
-  InlineAlert,
   DateText,
   Dialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  FormErrorSummary,
+  FormField,
+  InlineAlert,
+  Select,
   StatusBadge,
+  buttonVariants,
+  cn,
 } from "../../design-system";
 import { FormPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
@@ -44,6 +61,7 @@ import { createDocumentPdf } from "./pdf";
 import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
 import { EditorFields } from "./editor-fields";
+import { PDF_LAYOUT_OPTIONS } from "./letterhead-template-card";
 import { TableImportDialog } from "./table-import-dialog";
 import {
   DocumentMetadata,
@@ -54,14 +72,59 @@ import { formatMoney } from "../../domain/money";
 import {
   Lock,
   ArrowLeft,
+  CircleDot,
   Eye,
   Copy,
   Check,
   ChevronDown,
   LayoutTemplate,
+  Ellipsis,
 } from "lucide-react";
 import { TemplateBuilderDialog } from "./template-builder-dialog";
 import { TEMPLATE_PRESETS, getTemplateConfig } from "./template-customization";
+
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  reference: "Reference",
+  clientId: "Saved client",
+  projectId: "Linked project",
+  project: "Project name",
+  clientName: "Client name",
+  clientDisplayName: "Display name",
+  clientEmail: "Client email",
+  clientAddress: "Billing address",
+  salutation: "Attention / salutation",
+  subject: "Subject",
+  issueDate: "Issue date",
+  retentionReleaseDate: "Retention release date",
+  retentionPercent: "Retention percent",
+  currencyCode: "Currency",
+  taxPercent: "Tax rate",
+  discountValue: "Discount",
+  shippingCharges: "Shipping charges",
+  adjustment: "Adjustment",
+  roundOff: "Round off",
+  paymentTerms: "Payment terms",
+  bankDetails: "Bank details",
+  notes: "Notes",
+  pdfLayout: "PDF layout",
+  tableLabel: "Section title",
+};
+const ITEM_FIELD_LABELS: Readonly<Record<string, string>> = {
+  description: "description",
+  quantity: "quantity",
+  unitPrice: "rate",
+  type: "type",
+};
+
+/** Human label for a form error path, used by the error summary. */
+function errorLabel(path: string, kind: "quote" | "invoice"): string {
+  const item = /^items\.(\d+)\.(\w+)$/.exec(path);
+  if (item)
+    return `Item ${Number(item[1]) + 1} ${ITEM_FIELD_LABELS[item[2]!] ?? item[2]}`;
+  if (path === "dueDate")
+    return kind === "invoice" ? "Due date" : "Valid until";
+  return FIELD_LABELS[path] ?? path;
+}
 
 export function DocumentEditor({
   initial,
@@ -102,6 +165,9 @@ export function DocumentEditor({
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [showTemplateBuilder, setShowTemplateBuilder] = useState(false);
+  const statusHintId = useId();
+  const [barInView, setBarInView] = useState(true);
+  const commandBarRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
   const active = useCallback(
@@ -325,6 +391,26 @@ export function DocumentEditor({
   const pre = preIssue(saved?.status ?? base.status);
   const unfinished = failure?.step === "status" || failure?.step === "pdf";
 
+  // The command bar stays static (documented decision); a compact save strip takes over once it scrolls
+  // out of view. Without IntersectionObserver (jsdom, very old browsers) the strip simply stays hidden.
+  useEffect(() => {
+    const bar = commandBarRef.current;
+    if (!bar || typeof IntersectionObserver === "undefined") return;
+    const header = Number.parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue(
+        "--header-height",
+      ),
+    );
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry) setBarInView(entry.isIntersecting);
+      },
+      { rootMargin: `-${Number.isFinite(header) ? header : 0}px 0px 0px 0px` },
+    );
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
@@ -340,11 +426,15 @@ export function DocumentEditor({
   const activeCurrency = values.currencyCode || organization.currency || "USD";
   const ratesOnly =
     base.kind === "quote" && values.quotePricingMode === "rates_only";
-  const formattedTotal = ratesOnly
-    ? "Rates only"
-    : breakdown
-      ? formatMoney(breakdown.total, activeCurrency)
-      : `${activeCurrency} 0.00`;
+  // Incomplete input has no breakdown yet: show a zero amount in the document currency and its exponent.
+  let formattedTotal = "Rates only";
+  if (!ratesOnly) {
+    try {
+      formattedTotal = formatMoney(breakdown?.total ?? 0, activeCurrency);
+    } catch {
+      formattedTotal = "Amount unavailable";
+    }
+  }
 
   const docTitle = saved
     ? saved.reference ||
@@ -410,6 +500,64 @@ export function DocumentEditor({
     }
   }
 
+  const viewer = role === "viewer";
+  const controlsDisabled = pending || viewer || unfinished;
+  const fieldsLocked = locked || controlsDisabled;
+  const statusHint = dirty
+    ? "Save your changes before changing the status."
+    : unfinished
+      ? "Finish the failed step before changing the status."
+      : "";
+  const currentPdfLayout = values.pdfLayout || "letterhead";
+
+  /** Save, finish and issue actions; rendered in the command bar and again in the save strip. */
+  const saveActions = (
+    <>
+      {!viewer && (
+        <Button
+          type="submit"
+          variant="secondary"
+          size="sm"
+          pending={pending}
+          disabled={unfinished}
+        >
+          {pre ? "Save draft" : "Save changes"}
+        </Button>
+      )}
+      {finishAction && (
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          disabled={!saved || dirty || unfinished || pending}
+          pending={finishAction.pending}
+          onClick={finishAction.onFinish}
+        >
+          {finishAction.label}
+        </Button>
+      )}
+      {!viewer && pre && (
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          pending={pending}
+          disabled={unfinished}
+          onClick={form.handleSubmit(() => setConfirm(true))}
+        >
+          <Check aria-hidden="true" />
+          <span>
+            {canManage(role)
+              ? base.kind === "invoice"
+                ? "Save & issue"
+                : "Approve quote"
+              : "Submit for approval"}
+          </span>
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <FormPage
       title=""
@@ -420,49 +568,68 @@ export function DocumentEditor({
       actions={null}
     >
       <div className="document-editor-page">
-        {/* Document commands stay within reach while editing long tables. */}
-        <div className="document-editor-commandbar">
+        {/* The command bar stays static (design-standard section 9, decision 2). */}
+        <div ref={commandBarRef} className="document-editor-commandbar">
           {/* Left: Back Link & Document Title */}
           <div className="document-editor-command-title">
             <Link
               to={`/org/${context.orgId}/${base.kind === "quote" ? "quotes" : "invoices"}`}
-              className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-surface-subtle transition-colors cursor-pointer"
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                "icon-button",
+              )}
               title="Back to list"
               aria-label="Back to list"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft aria-hidden="true" />
             </Link>
-            <h1 className="text-lg font-bold text-foreground tracking-tight">
+            <h1>
               {values.reference
                 ? `${base.kind === "invoice" ? "Invoice" : "Quote"} ${values.reference}`
                 : docTitle}
             </h1>
-            {/* Status Dropdown Pill */}
+            {/* Status: server-validated transitions for managers, a badge for everyone else */}
             {saved && canManage(role) ? (
-              <div className="relative">
-                <select
-                  value={saved.status}
-                  data-status={saved.status.toLowerCase()}
-                  aria-label="Document status"
-                  disabled={pending || dirty || unfinished || !transitions.data}
-                  onChange={(e) => {
-                    if (e.target.value !== saved.status)
-                      setStatusTarget(e.target.value);
-                  }}
-                  className="document-editor-status-select"
-                >
-                  {[
-                    saved.status,
-                    ...(transitions.data?.allowed.filter(
-                      (v) => v !== saved.status,
-                    ) ?? []),
-                  ].map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground absolute right-2 top-2.5 pointer-events-none" />
+              <div className="document-editor-status-field">
+                <div className="document-editor-status-wrap">
+                  <Select
+                    value={saved.status}
+                    data-status={saved.status.toLowerCase()}
+                    aria-label="Document status"
+                    aria-describedby={statusHint ? statusHintId : undefined}
+                    disabled={
+                      pending || dirty || unfinished || !transitions.data
+                    }
+                    onChange={(e) => {
+                      if (e.target.value !== saved.status)
+                        setStatusTarget(e.target.value);
+                    }}
+                    className="document-editor-status-select"
+                  >
+                    {[
+                      saved.status,
+                      ...(transitions.data?.allowed.filter(
+                        (v) => v !== saved.status,
+                      ) ?? []),
+                    ].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </Select>
+                  <ChevronDown
+                    className="document-editor-status-chevron"
+                    aria-hidden="true"
+                  />
+                </div>
+                {statusHint && (
+                  <span
+                    id={statusHintId}
+                    className="document-editor-status-hint"
+                  >
+                    {statusHint}
+                  </span>
+                )}
               </div>
             ) : (
               <StatusBadge
@@ -472,9 +639,13 @@ export function DocumentEditor({
             )}
           </div>
 
-          {/* Right: Live Total, Template Selector, Preview, Duplicate, Save Draft, Save & Issue */}
+          {/* Right: Live total, Preview, More, Duplicate, Save and the primary action */}
           <div className="document-editor-command-actions">
-            <div className="document-editor-command-total">
+            <div
+              role="group"
+              aria-label="Document total"
+              className="document-editor-command-total"
+            >
               <span className="document-editor-total-label">
                 {ratesOnly ? "Pricing" : "Total"}
               </span>
@@ -483,34 +654,46 @@ export function DocumentEditor({
               </span>
             </div>
 
-            {/* Preview Button */}
             <Button
               type="button"
               variant="ghost"
               size="sm"
               pending={pending}
               onClick={() => void previewPdf()}
-              className="gap-1.5 h-8 text-xs font-medium cursor-pointer"
             >
-              <Eye className="h-3.5 w-3.5" />
+              <Eye aria-hidden="true" />
               <span>Preview PDF</span>
             </Button>
 
-            {!draftSourceKey && !locked && role !== "viewer" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={pending || dirty}
-                onClick={() => setLegacyImport(true)}
-                className="sr-only"
-                aria-label="Import Flutter draft"
-              >
-                Import Flutter draft
-              </Button>
+            {!draftSourceKey && !locked && !viewer && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    label="More document actions"
+                  >
+                    <Ellipsis aria-hidden="true" />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    disabled={pending || dirty}
+                    description={
+                      dirty
+                        ? "Save or discard your current changes first."
+                        : "Recover a draft left on this device by the Flutter app."
+                    }
+                    onSelect={() => setLegacyImport(true)}
+                  >
+                    Import Flutter draft
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
 
-            {saved && role !== "viewer" && !finishAction && (
+            {saved && !viewer && !finishAction && (
               <IconButton
                 label="Duplicate as new draft"
                 type="button"
@@ -546,57 +729,37 @@ export function DocumentEditor({
               </IconButton>
             )}
 
-            {/* Save Draft Button */}
-            {role !== "viewer" && (
-              <Button
-                type="submit"
-                variant="secondary"
-                size="sm"
-                pending={pending}
-                disabled={unfinished}
-                className="h-8 text-xs font-medium"
-              >
-                {pre ? "Save draft" : "Save changes"}
-              </Button>
-            )}
-
-            {/* Finish Action (if provided) */}
-            {finishAction && (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                disabled={!saved || dirty || unfinished || pending}
-                pending={finishAction.pending}
-                onClick={finishAction.onFinish}
-                className="gap-1.5 h-8 text-xs font-semibold"
-              >
-                {finishAction.label}
-              </Button>
-            )}
-
-            {/* Save & Issue Primary Button (Solid Blue) */}
-            {role !== "viewer" && pre && (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                pending={pending}
-                disabled={unfinished}
-                onClick={form.handleSubmit(() => setConfirm(true))}
-                className="gap-1.5 h-8 text-xs font-semibold"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>
-                  {canManage(role)
-                    ? base.kind === "invoice"
-                      ? "Save & issue"
-                      : "Approve quote"
-                    : "Submit for approval"}
-                </span>
-              </Button>
-            )}
+            {saveActions}
           </div>
+        </div>
+
+        {/* Zero-height sticky anchor: the save strip appears here once the command bar is out of view. */}
+        <div className="document-editor-savestrip-anchor">
+          {!barInView && (
+            <div
+              className="document-editor-savestrip"
+              role="region"
+              aria-label="Save strip"
+            >
+              <div className="document-editor-savestrip-summary">
+                <span className="document-editor-total-label">
+                  {ratesOnly ? "Pricing" : "Total"}
+                </span>
+                <span className="document-editor-total-value">
+                  {formattedTotal}
+                </span>
+                {dirty && (
+                  <Badge tone="warning">
+                    <CircleDot aria-hidden="true" />
+                    Unsaved changes
+                  </Badge>
+                )}
+              </div>
+              <div className="document-editor-savestrip-actions">
+                {saveActions}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Locked Status Banner */}
@@ -607,6 +770,78 @@ export function DocumentEditor({
               Issued invoice financial amounts are locked. Notes, payment terms
               and PDF options remain editable.
             </span>
+          </InlineAlert>
+        )}
+
+        {/* After a failed save: every problem with a jump link, plus the field-level messages below. */}
+        <FormErrorSummary
+          errors={form.formState.errors}
+          getLabel={(path) => errorLabel(path, base.kind)}
+        />
+
+        {/* Save outcome and recovery banners sit under the command bar, not at the end of a long page. */}
+        {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
+        {draftWarning && (
+          <InlineAlert tone="warning">{draftWarning}</InlineAlert>
+        )}
+        {failure && (
+          <InlineAlert tone="error">
+            {failure.error instanceof ApiError && failure.error.status === 409
+              ? "This document was changed by someone else. Reload it and compare before saving."
+              : safeMessage(failure.error)}
+            {unfinished && (
+              <Button
+                type="button"
+                pending={pending}
+                onClick={async () => {
+                  setPending(true);
+                  try {
+                    await adopt(await workflow.retry());
+                  } finally {
+                    if (active()) setPending(false);
+                  }
+                }}
+              >
+                {failure.step === "pdf"
+                  ? "Retry PDF creation and upload"
+                  : "Retry status change"}
+              </Button>
+            )}
+            {failure.error instanceof ApiError &&
+              failure.error.status === 409 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={async () => {
+                    if (!saved) return;
+                    setPending(true);
+                    try {
+                      const row = await documentsApi.get(
+                        store.api,
+                        context,
+                        saved.id,
+                      );
+                      if (!active()) return;
+                      const d = toDraft(row, organization.currency);
+                      setSaved(row);
+                      setBase(d);
+                      setVersion(row.updated_at || row.created_at || null);
+                      form.reset(formDefaults(d));
+                      setTables([
+                        d.customTable ?? defaultTable(),
+                        ...(d.additionalTables ?? []),
+                      ]);
+                      setFailure(null);
+                    } catch (e) {
+                      if (active()) setFailure({ step: "save", error: e });
+                    } finally {
+                      if (active()) setPending(false);
+                    }
+                  }}
+                >
+                  Reload latest document
+                </Button>
+              )}
           </InlineAlert>
         )}
 
@@ -694,84 +929,97 @@ export function DocumentEditor({
             className="document-editor-template-controls"
             aria-label="Document template"
           >
-            {/* Template Selector & Customizer */}
             <div className="document-editor-template-inline">
-              <label
-                htmlFor="top-template-select"
-                className="text-xs text-muted-foreground font-medium hidden sm:inline"
-              >
-                Template
-              </label>
-              <div className="relative">
-                <select
-                  id="top-template-select"
+              <FormField label="Template preset">
+                <Select
                   value={activePreset.id}
+                  disabled={controlsDisabled}
                   onChange={(e) => applyPresetToForm(e.target.value)}
-                  aria-label="Document template"
-                  className="h-8 pl-2.5 pr-7 text-xs font-semibold rounded-lg border border-border bg-surface text-foreground shadow-2xs hover:border-brand/40 focus:ring-1 focus:ring-brand cursor-pointer appearance-none"
                 >
                   {TEMPLATE_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
                   ))}
-                </select>
-                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground absolute right-2 top-2.5 pointer-events-none" />
-              </div>
+                </Select>
+              </FormField>
+              <FormField
+                label="PDF layout"
+                error={form.formState.errors.pdfLayout?.message}
+              >
+                <Select
+                  name="pdfLayout"
+                  value={currentPdfLayout}
+                  disabled={controlsDisabled}
+                  onChange={(e) =>
+                    form.setValue("pdfLayout", e.target.value, {
+                      shouldDirty: true,
+                    })
+                  }
+                >
+                  {PDF_LAYOUT_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                  {!PDF_LAYOUT_OPTIONS.some(
+                    (option) => option.value === currentPdfLayout,
+                  ) && (
+                    <option value={currentPdfLayout}>{currentPdfLayout}</option>
+                  )}
+                </Select>
+              </FormField>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                disabled={pending}
+                disabled={controlsDisabled}
                 onClick={() => setShowTemplateBuilder(true)}
-                className="gap-1.5 h-8 text-xs font-medium cursor-pointer"
-                title="Customize template appearance"
+                aria-label="Customize template"
               >
-                <LayoutTemplate className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="hidden md:inline">Customize</span>
+                <LayoutTemplate aria-hidden="true" />
+                <span>Customize</span>
               </Button>
             </div>
           </section>
           <fieldset
-            disabled={pending || role === "viewer" || unfinished}
+            disabled={controlsDisabled}
             className="document-editor-linear-fields"
           >
-            <DocumentMetadata
-              form={form}
-              locked={locked || pending || role === "viewer" || unfinished}
-              kind={initial.kind}
-            />
             <EditorFields
               form={form}
-              locked={locked || pending || role === "viewer" || unfinished}
+              locked={fieldsLocked}
               taxes={taxes}
               kind={initial.kind}
               initialClientId={initialClientId}
               tables={tables}
               onTablesChange={setTables}
-              currencyCode={
-                values.currencyCode || organization.currency || "USD"
-              }
+              currencyCode={activeCurrency}
               includeNotes={false}
+              documentDetails={
+                <DocumentMetadata
+                  form={form}
+                  locked={fieldsLocked}
+                  kind={initial.kind}
+                />
+              }
             />
           </fieldset>
           <fieldset
-            disabled={pending || role === "viewer" || unfinished}
+            disabled={controlsDisabled}
             className="document-editor-linear-fields"
           >
             <DocumentFinancials
               form={form}
-              locked={locked || pending || role === "viewer" || unfinished}
+              locked={fieldsLocked}
               taxes={taxes}
-              currencyCode={
-                values.currencyCode || organization.currency || "USD"
-              }
+              currencyCode={activeCurrency}
               kind={initial.kind}
               breakdown={breakdown}
             />
             <DocumentTermsAndNotes
               form={form}
-              locked={locked || pending || role === "viewer" || unfinished}
+              locked={fieldsLocked}
               organization={organization}
               kind={initial.kind}
               showTemplateOptions={false}
@@ -785,69 +1033,6 @@ export function DocumentEditor({
           )}
         </div>
       </div>
-
-      {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
-      {draftWarning && <InlineAlert tone="warning">{draftWarning}</InlineAlert>}
-      {failure && (
-        <InlineAlert tone="error">
-          {failure.error instanceof ApiError && failure.error.status === 409
-            ? "This document was changed by someone else. Reload it and compare before saving."
-            : safeMessage(failure.error)}
-          {unfinished && (
-            <Button
-              type="button"
-              pending={pending}
-              onClick={async () => {
-                setPending(true);
-                try {
-                  await adopt(await workflow.retry());
-                } finally {
-                  if (active()) setPending(false);
-                }
-              }}
-            >
-              {failure.step === "pdf"
-                ? "Retry PDF creation and upload"
-                : "Retry status change"}
-            </Button>
-          )}
-          {failure.error instanceof ApiError &&
-            failure.error.status === 409 && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={async () => {
-                  if (!saved) return;
-                  setPending(true);
-                  try {
-                    const row = await documentsApi.get(
-                      store.api,
-                      context,
-                      saved.id,
-                    );
-                    if (!active()) return;
-                    const d = toDraft(row, organization.currency);
-                    setSaved(row);
-                    setBase(d);
-                    setVersion(row.updated_at || row.created_at || null);
-                    form.reset(formDefaults(d));
-                    setTables([
-                      d.customTable ?? defaultTable(),
-                      ...(d.additionalTables ?? []),
-                    ]);
-                    setFailure(null);
-                  } catch (e) {
-                    if (active()) setFailure({ step: "save", error: e });
-                  } finally {
-                    if (active()) setPending(false);
-                  }
-                }}
-              >
-                Reload latest document
-              </Button>
-            )}
-        </InlineAlert>
-      )}
 
       {/* Confirmation Dialog for Issuing Document */}
       <ConfirmDialog
@@ -981,14 +1166,14 @@ export function DocumentEditor({
               <a
                 href={preview}
                 download={`${saved?.reference || base.kind}.pdf`}
-                className="button button-primary control-sm text-xs inline-flex items-center gap-1.5"
+                className={buttonVariants({ variant: "primary", size: "sm" })}
               >
-                <Check className="h-3.5 w-3.5" />
+                <Check aria-hidden="true" />
                 <span>Download PDF</span>
               </a>
             </div>
             <iframe
-              className="w-full h-[650px] rounded-lg border border-border"
+              className="document-editor-preview-frame"
               src={preview}
               title="Document PDF"
             />

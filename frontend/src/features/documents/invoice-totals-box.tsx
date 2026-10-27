@@ -1,5 +1,25 @@
+import type { ReactNode } from "react";
 import { formatMoney } from "../../domain/money";
 import type { MoneyBreakdown } from "../../domain/document";
+
+type Tone = "danger" | "warning";
+
+function Row({
+  label,
+  value,
+  tone,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  tone?: Tone;
+}) {
+  return (
+    <div className="document-editor-totals-row" data-tone={tone}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
 
 export function InvoiceTotalsBox({
   breakdown,
@@ -40,105 +60,86 @@ export function InvoiceTotalsBox({
   const hasRetention = breakdown.retention > 0 || retentionPercent > 0;
 
   return (
-    <div className="w-full max-w-sm ml-auto bg-surface-subtle/50 rounded-xl border border-border/80 p-4 space-y-2.5 text-xs shadow-xs">
-      {/* Subtotal */}
-      <div className="flex items-center justify-between">
-        <span className="text-secondary font-medium">Subtotal</span>
-        <span className="font-mono tabular-nums font-semibold text-primary">
-          {money(breakdown.subtotal)}
-        </span>
-      </div>
+    <dl className="document-editor-totals-box">
+      <Row label="Subtotal" value={money(breakdown.subtotal)} />
 
-      {/* Discount */}
       {hasDiscount && (
-        <div className="flex items-center justify-between text-danger">
-          <span className="font-medium">
-            Discount (
-            {discountIsPercent
-              ? `${discountValue}%`
-              : money(breakdown.discount)}
-            )
-          </span>
-          <span className="font-mono tabular-nums font-semibold">
-            -{money(breakdown.discount)}
-          </span>
-        </div>
+        <Row
+          tone="danger"
+          label={
+            <>
+              Discount (
+              {discountIsPercent
+                ? `${discountValue}%`
+                : money(breakdown.discount)}
+              )
+            </>
+          }
+          value={<>-{money(breakdown.discount)}</>}
+        />
       )}
 
-      {/* Tax */}
       {hasTax && (
-        <div className="flex items-center justify-between text-secondary">
-          <span className="font-medium">
-            Tax {taxPercent > 0 ? `(${taxPercent}%)` : ""}
-          </span>
-          <span className="font-mono tabular-nums font-semibold text-primary">
-            +{money(breakdown.tax)}
-          </span>
-        </div>
+        <Row
+          label={<>Tax {taxPercent > 0 ? `(${taxPercent}%)` : ""}</>}
+          value={<>+{money(breakdown.tax)}</>}
+        />
       )}
 
-      {/* Shipping charges */}
       {hasShipping && (
-        <div className="flex items-center justify-between text-secondary">
-          <span className="font-medium">Shipping charges</span>
-          <span className="font-mono tabular-nums font-semibold text-primary">
-            +{money(breakdown.shipping)}
-          </span>
-        </div>
+        <Row
+          label="Shipping charges"
+          value={<>+{money(breakdown.shipping)}</>}
+        />
       )}
 
-      {/* Adjustment */}
       {hasAdjustment && (
-        <div className="flex items-center justify-between text-secondary">
-          <span className="font-medium">Adjustment</span>
-          <span className="font-mono tabular-nums font-semibold text-primary">
-            {breakdown.adjustment > 0 ? "+" : ""}
-            {money(breakdown.adjustment)}
-          </span>
-        </div>
+        <Row
+          label="Adjustment"
+          value={
+            <>
+              {breakdown.adjustment > 0 ? "+" : ""}
+              {money(breakdown.adjustment)}
+            </>
+          }
+        />
       )}
 
-      {/* Round off */}
       {hasRoundOff && (
-        <div className="flex items-center justify-between text-secondary">
-          <span className="font-medium">Round off</span>
-          <span className="font-mono tabular-nums font-semibold text-primary">
-            {breakdown.roundOff > 0 ? "+" : ""}
-            {money(breakdown.roundOff)}
-          </span>
-        </div>
+        <Row
+          label="Round off"
+          value={
+            <>
+              {breakdown.roundOff > 0 ? "+" : ""}
+              {money(breakdown.roundOff)}
+            </>
+          }
+        />
       )}
 
-      <div className="border-t border-border/70 my-2" />
-
-      {/* Grand total */}
-      <div className="flex items-center justify-between p-2.5 rounded-lg bg-surface-subtle border border-border/80 text-sm font-bold text-foreground">
-        <span>Grand total</span>
-        <span className="font-mono tabular-nums text-base text-brand">
-          {money(breakdown.total)}
-        </span>
+      <div className="document-editor-totals-row document-editor-totals-grand">
+        <dt>Grand total</dt>
+        <dd>{money(breakdown.total)}</dd>
       </div>
 
-      {/* Retention and Payable Now */}
       {hasRetention && (
-        <div className="pt-2 border-t border-border/60 space-y-1.5">
-          <div className="flex items-center justify-between text-warning font-medium">
-            <span>
-              Retention held {retentionPercent > 0 ? `(${retentionPercent}%)` : ""}
-            </span>
-            <span className="font-mono tabular-nums font-semibold">
-              -{money(breakdown.retention)}
-            </span>
+        <>
+          <Row
+            tone="warning"
+            label={
+              <>
+                Retention held{" "}
+                {retentionPercent > 0 ? `(${retentionPercent}%)` : ""}
+              </>
+            }
+            value={<>-{money(breakdown.retention)}</>}
+          />
+          <div className="document-editor-totals-row document-editor-totals-payable">
+            <dt>Payable now</dt>
+            <dd>{money(breakdown.balance)}</dd>
           </div>
-
-          <div className="flex items-center justify-between p-2 rounded-lg bg-success/10 border border-success/20 text-xs font-bold text-success ">
-            <span>Payable now</span>
-            <span className="font-mono tabular-nums text-sm">
-              {money(breakdown.balance)}
-            </span>
-          </div>
-        </div>
+        </>
       )}
-    </div>
+    </dl>
   );
 }

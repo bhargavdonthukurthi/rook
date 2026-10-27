@@ -3,6 +3,8 @@ import { screen, within, waitFor, act, fireEvent } from "@testing-library/react"
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+// Design-standard migration (phase 5): the view switch is a tablist; week-grid cells are named "<project> <day> hours";
+// row actions use RowActions ("Actions for <worker>"); bulk confirmations are ConfirmDialogs; hours use formatHours.
 const employee = {
   id: 7,
   name: "Ada Worker",
@@ -106,7 +108,7 @@ async function openWeek(
 ) {
   const app = await coreSetup("/org/21/timesheets", role, modules);
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await app.user.click(screen.getByRole("button", { name: "Weekly entry" }));
+  await app.user.click(screen.getByRole("tab", { name: "Weekly entry" }));
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
 
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -135,8 +137,8 @@ test("source any-module route mounts timesheets with projects alone but never re
 test("projects-only manager keeps weekly entry and can inspect historical monthly records", async () => {
   setup();
   const { user } = await coreSetup("/org/21/timesheets", "owner", ["projects"]);
-  expect(await screen.findByRole("button", { name: "Weekly entry" })).toHaveAttribute("aria-pressed", "true");
-  await user.click(screen.getByRole("button", { name: "Monthly review" }));
+  expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
+  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
   expect(await screen.findByText(/Employees module is needed to review the full roster/)).toBeVisible();
   expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Ada Worker")).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeDisabled();
@@ -161,7 +163,7 @@ test("no feature reads with all source modules disabled", async () => {
 test("employee and project deep links open the existing weekly workflow", async () => {
   setup();
   await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects"]);
-  expect(await screen.findByRole("button", { name: "Weekly entry" })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(screen.getByLabelText("Worker")).toHaveValue("7"));
   await waitFor(() => expect(screen.getByLabelText("Project")).toHaveValue("5"));
 });
@@ -173,12 +175,12 @@ test("weekly editor quick fill honors compensation, clear deletes existing, mult
   );
   const dialog = screen.getByRole("dialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "8h Mon–Sat" }),
+    within(dialog).getByRole("button", { name: /Fill first row: 8 h Mon–Sat/ }),
   );
-  expect(within(dialog).getByLabelText("Row 1 Sat hours")).toHaveValue("8");
-  expect(within(dialog).getByLabelText("Row 1 Sun hours")).toHaveValue("");
-  await user.click(within(dialog).getByRole("button", { name: "Clear" }));
-  await user.type(within(dialog).getByLabelText("Row 1 Sun hours"), "4");
+  expect(within(dialog).getByLabelText("Site Sat hours")).toHaveValue("8");
+  expect(within(dialog).getByLabelText("Site Sun hours")).toHaveValue("");
+  await user.click(within(dialog).getByRole("button", { name: "Clear all hours" }));
+  await user.type(within(dialog).getByLabelText("Site Sun hours"), "4");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
@@ -198,8 +200,8 @@ test("partial save keeps exact receipts, refetches persisted rows and does not d
     await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   const dialog = screen.getByRole("dialog");
-  await user.type(within(dialog).getByLabelText("Row 1 Tue hours"), "4");
-  await user.type(within(dialog).getByLabelText("Row 1 Wed hours"), "5");
+  await user.type(within(dialog).getByLabelText("Site Tue hours"), "4");
+  await user.type(within(dialog).getByLabelText("Site Wed hours"), "5");
   const prior = reads;
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
@@ -209,10 +211,10 @@ test("partial save keeps exact receipts, refetches persisted rows and does not d
     await within(dialog).findByText(/2026-10-14.*Saved.*#43/),
   ).toBeVisible();
   await waitFor(() => expect(reads).toBeGreaterThan(prior));
-  expect(within(dialog).getByLabelText("Row 1 Wed hours")).toHaveValue("5");
-  expect(within(dialog).getByLabelText("Row 1 Tue hours")).toHaveValue("");
+  expect(within(dialog).getByLabelText("Site Wed hours")).toHaveValue("5");
+  expect(within(dialog).getByLabelText("Site Tue hours")).toHaveValue("");
   failDay = "";
-  await user.type(within(dialog).getByLabelText("Row 1 Tue hours"), "4");
+  await user.type(within(dialog).getByLabelText("Site Tue hours"), "4");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
@@ -237,7 +239,7 @@ test("reject requires trimmed reason, approved locking uses status endpoint and 
     ),
   );
   const { user } = await openWeek();
-  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
   await user.click(await screen.findByRole("menuitem", { name: "Reject week" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
@@ -260,7 +262,8 @@ test("reject requires trimmed reason, approved locking uses status endpoint and 
   );
   rows = [{ ...entry, status: "LOCKED" }];
   await user.click(screen.getByRole("button", { name: "Refresh" }));
-  await screen.findByText("Locked");
+  // The status select also lists "Locked" (registry label), so look inside the table.
+  await within(screen.getByRole("table", { name: "Weekly timesheets" })).findByText("Locked");
   expect(
     screen.queryByRole("button", { name: "Edit Ada Worker" }),
   ).not.toBeInTheDocument();
@@ -316,7 +319,7 @@ test("confirmed saves retain receipts after failed refresh without replaying wri
     await screen.findByRole("button", { name: /log week timesheet/i }),
   );
   const dialog = screen.getByRole("dialog");
-  await user.type(within(dialog).getByLabelText("Row 1 Tue hours"), "4");
+  await user.type(within(dialog).getByLabelText("Site Tue hours"), "4");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
@@ -360,7 +363,7 @@ test("weekly delete partial receipts match persisted leftovers and never replay 
     }),
   );
   const { user } = await openWeek();
-  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
@@ -385,13 +388,13 @@ test.each(["-1", "not-hours"])(
       await screen.findByRole("button", { name: /log week timesheet/i }),
     );
     const dialog = screen.getByRole("dialog");
-    await user.clear(within(dialog).getByLabelText("Row 1 Mon hours"));
-    await user.type(within(dialog).getByLabelText("Row 1 Mon hours"), value);
+    await user.clear(within(dialog).getByLabelText("Site Mon hours"));
+    await user.type(within(dialog).getByLabelText("Site Mon hours"), value);
     await user.click(
       within(dialog).getByRole("button", { name: "Save Timesheet" }),
     );
     expect(
-      await within(dialog).findByText("Use hours from 0 to 24."),
+      await within(dialog).findByText(/Use hours from 0 to 24./),
     ).toBeVisible();
     expect(writes).toHaveLength(0);
     expect(deletes).toHaveLength(0);
@@ -409,13 +412,12 @@ test("status feedback uses authoritative updated count rather than submitted IDs
   await user.click(
     await screen.findByRole("button", { name: /Submit Drafts/ }),
   );
-  await user.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Confirm submit",
-    }),
-  );
+  // Bulk submit now goes through ConfirmDialog (alertdialog) and states the count and total hours.
+  const confirm = screen.getByRole("alertdialog");
+  expect(confirm).toHaveTextContent("1 entry (8 h)");
+  await user.click(within(confirm).getByRole("button", { name: "Confirm submit" }));
   expect(
-    await screen.findByText("0 entries updated to SUBMITTED."),
+    await screen.findByText("0 entries updated to Submitted."),
   ).toBeVisible();
 });
 
@@ -436,7 +438,7 @@ test("unknown organization currency keeps hours readable and does not invent USD
     },
   );
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await user.click(screen.getByRole("button", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
 
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -461,16 +463,17 @@ test.each([
     ];
     const { user } = await openWeek(role);
     await user.click(
-      await screen.findByRole("button", { name: "Edit Ada Worker" }),
+      // Two project rows for one worker: row actions are named "<worker> – <project>"; the unlocked one is "Other".
+      await screen.findByRole("button", { name: "Edit Ada Worker – Other" }),
     );
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByLabelText("Row 1 Mon hours")).toBeDisabled();
-    expect(within(dialog).getByLabelText("Row 2 Mon hours")).toBeEnabled();
+    expect(within(dialog).getByLabelText("Site Mon hours")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Other Mon hours")).toBeEnabled();
     await user.click(
-      within(dialog).getByRole("button", { name: "Clear" }),
+      within(dialog).getByRole("button", { name: "Clear all hours" }),
     );
-    expect(within(dialog).getByLabelText("Row 1 Mon hours")).toHaveValue("8");
-    await user.type(within(dialog).getByLabelText("Row 2 Mon hours"), "4");
+    expect(within(dialog).getByLabelText("Site Mon hours")).toHaveValue("8");
+    await user.type(within(dialog).getByLabelText("Other Mon hours"), "4");
     await user.click(
       within(dialog).getByRole("button", { name: "Save Timesheet" }),
     );
@@ -521,9 +524,9 @@ test("newly denied sibling retains accepted project identity and retry never dup
   );
   const dialog = screen.getByRole("dialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "Add Project Row" }),
+    within(dialog).getByRole("button", { name: "Add project row" }),
   );
-  await user.type(within(dialog).getByLabelText("Row 2 Tue hours"), "3");
+  await user.type(within(dialog).getByLabelText("General / Overhead Tue hours"), "3");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
@@ -534,11 +537,11 @@ test("newly denied sibling retains accepted project identity and retry never dup
     await within(dialog).findByText(/2026-10-13.*Saved.*#42/),
   ).toBeVisible();
   await waitFor(() =>
-    expect(within(dialog).getByLabelText("Row 1 Mon hours")).toBeDisabled(),
+    expect(within(dialog).getByLabelText("Site Mon hours")).toBeDisabled(),
   );
-  expect(within(dialog).getByLabelText("Row 2 Tue hours")).toHaveValue("3");
+  expect(within(dialog).getByLabelText("General / Overhead Tue hours")).toHaveValue("3");
   deny = false;
-  await user.type(within(dialog).getByLabelText("Row 2 Wed hours"), "2");
+  await user.type(within(dialog).getByLabelText("General / Overhead Wed hours"), "2");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
@@ -560,8 +563,8 @@ test("a mixed-status project row exposes editing of its unlocked day", async () 
     await screen.findByRole("button", { name: "Edit Ada Worker" }),
   );
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByLabelText("Row 1 Mon hours")).toBeDisabled();
-  expect(within(dialog).getByLabelText("Row 1 Tue hours")).toBeEnabled();
+  expect(within(dialog).getByLabelText("Site Mon hours")).toBeDisabled();
+  expect(within(dialog).getByLabelText("Site Tue hours")).toBeEnabled();
 });
 
 test.each(["close", "worker", "week", "route"] as const)(
@@ -586,7 +589,7 @@ test.each(["close", "worker", "week", "route"] as const)(
     await user.click(
       screen.getByRole("button", { name: /log week timesheet/i }),
     );
-    await user.type(screen.getByLabelText("Row 1 Tue hours"), "4");
+    await user.type(screen.getByLabelText("Site Tue hours"), "4");
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Save Timesheet",
@@ -613,7 +616,7 @@ test.each(["close", "worker", "week", "route"] as const)(
         await act(() => router.navigate("/org/21/team"));
         await act(() => router.navigate("/org/21/timesheets"));
         await screen.findByRole("heading", { name: "Workforce timesheets" });
-        await user.click(screen.getByRole("button", { name: "Weekly entry" }));
+        await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
       }
       if (change === "week") {
         fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-19" } });
@@ -647,10 +650,10 @@ test.each(["close", "worker", "week", "route"] as const)(
         name: "Reload persisted rows",
       }),
     );
-    expect(await within(dialog).findByLabelText("Row 1 Tue hours")).toHaveValue(
+    expect(await within(dialog).findByLabelText("Site Tue hours")).toHaveValue(
       "4",
     );
-    await user.type(within(dialog).getByLabelText("Row 1 Wed hours"), "3");
+    await user.type(within(dialog).getByLabelText("Site Wed hours"), "3");
     await user.click(
       within(dialog).getByRole("button", { name: "Save Timesheet" }),
     );
@@ -687,7 +690,7 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
     }),
   );
   const { user } = await openWeek();
-  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -708,10 +711,10 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
   failSecond = false;
   failReload = false;
   await user.click(screen.getByRole("button", { name: /Try again|Retry/i }));
-  await user.click(await screen.findByRole("button", { name: "More actions for Ada Worker" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
   expect(screen.getByRole("dialog")).toHaveTextContent(
-    "1 entries will be processed",
+    "1 entry (8 h)",
   );
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {

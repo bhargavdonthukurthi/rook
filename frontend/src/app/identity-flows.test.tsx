@@ -7,6 +7,7 @@ import { http, HttpResponse } from "msw";
 import { SessionStore } from "../auth/session";
 import { AuthProvider } from "../auth/provider";
 import { createAppRoutes } from "./router";
+import { chooseOrganization } from "../test/org-switcher";
 import {
   base,
   gate,
@@ -267,9 +268,7 @@ test("team can add, change role, reset password once, and remove with real API a
     create_hr_employee: false,
   });
   const row = () => screen.getByRole("row", { name: /New Member/ });
-  await user.click(
-    within(row()).getByRole("button", { name: "Member actions" }),
-  );
+  await user.click(within(row()).getByRole("button", { name: /^Actions for/ }));
   await user.click(screen.getByRole("menuitem", { name: "Change role" }));
   const role = screen.getByRole("dialog");
   await user.selectOptions(
@@ -279,9 +278,7 @@ test("team can add, change role, reset password once, and remove with real API a
   await user.click(within(role).getByRole("button", { name: "Save role" }));
   await waitFor(() => expect(changed).toEqual({ role: "viewer" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await user.click(
-    within(row()).getByRole("button", { name: "Member actions" }),
-  );
+  await user.click(within(row()).getByRole("button", { name: /^Actions for/ }));
   await user.click(screen.getByRole("menuitem", { name: "Reset password" }));
   const pass = screen.getByRole("dialog");
   await user.click(
@@ -291,9 +288,7 @@ test("team can add, change role, reset password once, and remove with real API a
   expect(reset).toEqual({ password: "" });
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByText("generated-once")).toBeNull();
-  await user.click(
-    within(row()).getByRole("button", { name: "Member actions" }),
-  );
+  await user.click(within(row()).getByRole("button", { name: /^Actions for/ }));
   await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
   await user.click(screen.getByRole("button", { name: "Confirm removal" }));
   await waitFor(() => expect(removed).toBe(1));
@@ -302,7 +297,7 @@ test("team can add, change role, reset password once, and remove with real API a
 test("viewer has no mutation controls; owner cannot demote or remove last owner", async () => {
   const { user, router } = await setup("/org/21/team");
   const row = await screen.findByRole("row", { name: /A User/ });
-  await user.click(within(row).getByRole("button", { name: "Member actions" }));
+  await user.click(within(row).getByRole("button", { name: /^Actions for/ }));
   expect(screen.getByRole("menuitem", { name: "Change role" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -311,20 +306,23 @@ test("viewer has no mutation controls; owner cannot demote or remove last owner"
     screen.getByRole("menuitem", { name: "Remove member" }),
   ).toHaveAttribute("aria-disabled", "true");
   await user.keyboard("{ArrowDown}");
-  expect(screen.getByRole("menuitem", { name: "Reset password" })).toHaveFocus();
+  expect(
+    screen.getByRole("menuitem", { name: "Reset password" }),
+  ).toHaveFocus();
   await user.click(screen.getByRole("menuitem", { name: "Change role" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.keyboard("{Escape}");
-  await user.selectOptions(screen.getByLabelText("Organization"), "22");
+  // The organization switcher is a searchable combobox now, not a native select.
+  await chooseOrganization(user, "Beta");
   await screen.findByRole("heading", { name: "Command Center" });
   await act(() => router.navigate("/org/22/team"));
   await screen.findByRole("heading", { name: "Team & Accounts" });
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Add member" })).toBeNull(),
   );
-  expect(screen.queryByRole("button", { name: "Member actions" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Reset password" })).toBeNull();
 });
 test("team denial remains in dialog and never echoes PII; org switching destroys password/form state", async () => {
@@ -411,10 +409,13 @@ test("422 member validation remains inline and failed password reset preserves s
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(screen.queryByText(/PRIVATE/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Cancel" }));
+  // The form is dirty, so FormDialog asks before discarding the typed values.
+  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(
     within(screen.getByRole("row", { name: /Member One/ })).getByRole(
       "button",
-      { name: "Member actions" },
+      { name: /^Actions for/ },
     ),
   );
   await user.click(screen.getByRole("menuitem", { name: "Reset password" }));
@@ -453,7 +454,7 @@ test("self demotion refreshes authoritative role and removes management controls
     ),
   );
   const row = await screen.findByRole("row", { name: /A User/ });
-  await user.click(within(row).getByRole("button", { name: "Member actions" }));
+  await user.click(within(row).getByRole("button", { name: /^Actions for/ }));
   await user.click(screen.getByRole("menuitem", { name: "Change role" }));
   await user.selectOptions(
     screen.getByLabelText("Organization role"),
@@ -468,4 +469,126 @@ test("self demotion refreshes authoritative role and removes management controls
   await screen.findByRole("heading", { name: "Team & Accounts" });
   expect(screen.queryByRole("button", { name: "Add member" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+test("team rows show role badges and formatted dates; the kebab is named after the member and disabled items explain why", async () => {
+  const { user } = await setup("/org/21/team");
+  const ownerRow = await screen.findByRole("row", { name: /A User/ });
+  expect(within(ownerRow).getByText("Owner")).toBeVisible();
+  // Locale-independent: DateText renders a <time> carrying the stored calendar date.
+  expect(ownerRow.querySelector("time")).toHaveAttribute(
+    "datetime",
+    "2026-01-01",
+  );
+  await user.click(
+    within(ownerRow).getByRole("button", { name: "Actions for A User" }),
+  );
+  // A sole owner can neither be demoted nor removed; the reason is visible text, not only a tooltip.
+  const reason = "An organization must keep at least one owner.";
+  expect(screen.getAllByText(reason)).toHaveLength(2);
+  expect(
+    screen.getByRole("menuitem", { name: "Change role" }),
+  ).toHaveAccessibleDescription(reason);
+  expect(
+    screen.getByRole("menuitem", { name: "Reset password" }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+});
+test("an admin cannot manage an owner and sees why", async () => {
+  const asAdmin = {
+    ...identity,
+    organizations: identity.organizations.map((org) =>
+      org.id === 21 ? { ...org, role: "admin" } : org,
+    ),
+  };
+  server.use(
+    http.post(`${base}/auth/login`, () =>
+      HttpResponse.json({ ...asAdmin, tokens }),
+    ),
+    http.get(`${base}/auth/me`, () => HttpResponse.json(asAdmin)),
+  );
+  const { user } = await setup("/org/21/team");
+  const row = await screen.findByRole("row", { name: /A User/ });
+  await user.click(
+    within(row).getByRole("button", { name: "Actions for A User" }),
+  );
+  expect(
+    screen.getByRole("menuitem", { name: "Reset password" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  expect(
+    screen.getAllByText(
+      "You can only manage members whose role is lower than yours.",
+    ),
+  ).toHaveLength(3);
+});
+test("role filter narrows the team list, shows a chip and a filtered empty state", async () => {
+  const { user, router } = await setup("/org/21/team");
+  await screen.findByRole("row", { name: /Member One/ });
+  await user.selectOptions(screen.getByLabelText("Role"), "viewer");
+  expect(await screen.findByText("No matching results")).toBeVisible();
+  expect(
+    screen.getByRole("list", { name: "Active filters" }),
+  ).toHaveTextContent("Role: Viewer");
+  expect(router.state.location.search).toContain("role=viewer");
+  await user.click(
+    screen.getByRole("button", { name: "Remove filter Role: Viewer" }),
+  );
+  expect(await screen.findByRole("row", { name: /Member One/ })).toBeVisible();
+  expect(router.state.location.search).not.toContain("role=");
+});
+test("viewers get an explanation instead of silent missing actions", async () => {
+  await setup("/org/22/team");
+  expect(
+    await screen.findByText(/Only owners and admins can add members/),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add member" })).toBeNull();
+});
+test("organization picker shows human role labels, a create button and search", async () => {
+  const { user } = await setup("/organizations");
+  await screen.findByRole("heading", { name: "Choose an organization" });
+  expect(
+    screen.getByRole("link", { name: "Create organization" }),
+  ).toHaveAttribute("href", "/organizations/new");
+  expect(screen.getByText("Owner")).toBeVisible();
+  expect(screen.getByText("Viewer")).toBeVisible();
+  expect(screen.queryByText("owner")).toBeNull();
+  await user.type(
+    screen.getByRole("searchbox", { name: "Search organizations" }),
+    "zzz",
+  );
+  expect(await screen.findByText("No matching organizations")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(
+    await screen.findByRole("button", { name: "Open Alpha" }),
+  ).toBeVisible();
+  await user.type(
+    screen.getByRole("searchbox", { name: "Search organizations" }),
+    "bet",
+  );
+  expect(screen.queryByRole("button", { name: "Open Alpha" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open Beta" })).toBeVisible();
+});
+test("create organization lists every supported currency, locks Dashboard and Team and keeps restore out of the form", async () => {
+  const { user } = await setup("/organizations/new");
+  const currency = await screen.findByLabelText("Operational currency");
+  expect(within(currency).getAllByRole("option").length).toBeGreaterThan(6);
+  expect(
+    within(currency).getByRole("option", { name: /^KWD/ }),
+  ).toBeInTheDocument();
+  const dashboard = screen.getByRole("checkbox", { name: "Dashboard" });
+  const team = screen.getByRole("checkbox", { name: "Team & Accounts" });
+  expect(dashboard).toBeChecked();
+  expect(dashboard).toBeDisabled();
+  expect(team).toBeDisabled();
+  expect(screen.getByText(/Always on. It is the landing page/)).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Payroll" })).not.toBeChecked();
+  await user.click(screen.getByRole("checkbox", { name: "Payroll" }));
+  expect(screen.getByRole("checkbox", { name: "Payroll" })).toBeChecked();
+  // The restore panel is a link below the form now, not an embedded panel.
+  expect(
+    screen.queryByRole("heading", { name: "Recently deleted" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Restore it from your organizations" }),
+  ).toHaveAttribute("href", "/organizations");
+  await user.click(screen.getByRole("button", { name: "Create organization" }));
+  expect(await screen.findByText("There is 1 problem to fix")).toBeVisible();
 });

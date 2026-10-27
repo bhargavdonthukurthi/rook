@@ -1,4 +1,7 @@
-import { useState, useEffect, type ReactNode } from "react";
+/* Below 600px the card layout changes table display types, which drops native table semantics in some
+   browsers; explicit table roles restore them (see .data-table-cards in components-data.css). */
+/* eslint-disable jsx-a11y/no-redundant-roles, jsx-a11y/no-interactive-element-to-noninteractive-role */
+import { useState, useEffect, type CSSProperties, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -6,6 +9,7 @@ import {
   getFilteredRowModel,
   getPaginationRowModel,
   useReactTable,
+  type Column,
   type ColumnDef,
   type RowData,
   type SortingState,
@@ -17,6 +21,8 @@ import {
 } from "@tanstack/react-table";
 import { Button, SearchBar, FilterBar, Select } from "./controls";
 import { EmptyState, ErrorState, LoadingState } from "./display";
+import { BulkActionBar } from "./bulk-action-bar";
+import { cn } from "./utils";
 declare module "@tanstack/react-table" {
   interface ColumnMeta<TData extends RowData, TValue> {
     align?: "left" | "right" | "center";
@@ -31,6 +37,7 @@ export type DataTableState = {
   pagination: PaginationState;
   columnVisibility?: VisibilityState;
 };
+export type TableDensity = "compact" | "comfortable";
 type SharedProps<T> = {
   data: T[];
   columns: ColumnDef<T>[];
@@ -46,6 +53,31 @@ type SharedProps<T> = {
   rowSelection?: RowSelectionState;
   onRowSelectionChange?: OnChangeFn<RowSelectionState>;
   selectionDisabled?: boolean;
+  /** `embedded`: no search, no rows-per-page, pager only with more than one page (<=10-row tables in record pages). */
+  variant?: "default" | "embedded";
+  /** Row density. Controlled when set, otherwise local state (see `showDensityToggle`). Default compact. */
+  density?: TableDensity;
+  onDensityChange?: (density: TableDensity) => void;
+  showDensityToggle?: boolean;
+  /** Sticky column headers inside the scroll container. Default: true for `default`, false for `embedded`. */
+  stickyHeader?: boolean;
+  /** Max height of the scroll container while the header is sticky (number = px). Default 70vh. */
+  maxBodyHeight?: number | string;
+  /** True when the consumer's filters are active; zero rows then shows the filtered empty state with "Clear filters". */
+  isFiltered?: boolean;
+  /** First-use empty state overrides; the filtered empty state keeps its own copy. */
+  emptyTitle?: string;
+  emptyDescription?: string;
+  /** Renders "42 items · Sorted by Date (descending)" as a polite live line. */
+  resultCount?: boolean;
+  /** [singular, plural] noun for the result count. Default ["item", "items"]. */
+  itemLabel?: readonly [string, string];
+  /** Rendered inside a BulkActionBar while rows are selected; receives every selected row id, including off-page ones. */
+  bulkActions?: (selectedIds: string[]) => ReactNode;
+  /** Initial column visibility when the table state does not carry one. */
+  defaultColumnVisibility?: VisibilityState;
+  /** Below 600px stack cells as label/value pairs (default true). False keeps a horizontally scrolling table. */
+  mobileCards?: boolean;
 };
 export type DataTableProps<T> = SharedProps<T> &
   (
@@ -64,6 +96,10 @@ export type DataTableProps<T> = SharedProps<T> &
   );
 const resolve = <T,>(update: Updater<T>, value: T) =>
   typeof update === "function" ? (update as (old: T) => T)(value) : update;
+const columnTitle = <T,>(column: Column<T, unknown>) =>
+  typeof column.columnDef.header === "string"
+    ? column.columnDef.header
+    : column.id;
 export function DataTable<T>({
   data,
   columns,
@@ -79,8 +115,26 @@ export function DataTable<T>({
   rowSelection = {},
   onRowSelectionChange,
   selectionDisabled = false,
+  variant = "default",
+  density,
+  onDensityChange,
+  showDensityToggle = false,
+  stickyHeader,
+  maxBodyHeight,
+  isFiltered,
+  emptyTitle,
+  emptyDescription,
+  resultCount = false,
+  itemLabel = ["item", "items"],
+  bulkActions,
+  defaultColumnVisibility,
+  mobileCards = true,
   ...mode
 }: DataTableProps<T>) {
+  const embedded = variant === "embedded";
+  const sticky = stickyHeader ?? !embedded;
+  const [localDensity, setLocalDensity] = useState<TableDensity>("compact");
+  const activeDensity = density ?? localDensity;
   const [localState, setLocalState] = useState<DataTableState>({
     sorting: [],
     globalFilter: "",
@@ -91,9 +145,13 @@ export function DataTable<T>({
           ? (mode.pageSize ?? 20)
           : mode.state.pagination.pageSize,
     },
-    columnVisibility: {},
+    columnVisibility: defaultColumnVisibility ?? {},
   });
-  const state = mode.state ?? localState;
+  const given = mode.state ?? localState;
+  const state: DataTableState = {
+    ...given,
+    columnVisibility: given.columnVisibility ?? defaultColumnVisibility,
+  };
   function change(next: DataTableState) {
     setLocalState(next);
     mode.onStateChange?.(next);
@@ -104,6 +162,16 @@ export function DataTable<T>({
       globalFilter: value,
       pagination: { ...state.pagination, pageIndex: 0 },
     });
+  }
+  function clearFilters() {
+    onResetFilters?.();
+    // Skip the second state write when the search box is already empty: URL-backed consumers
+    // (react-router setSearchParams is not queued) would otherwise overwrite their own reset.
+    if (state.globalFilter !== "") filter("");
+  }
+  function chooseDensity(next: TableDensity) {
+    setLocalDensity(next);
+    onDensityChange?.(next);
   }
   const table = useReactTable({
     data,
@@ -170,23 +238,79 @@ export function DataTable<T>({
     pageIndex * state.pagination.pageSize + data.length,
     pageIndex * state.pagination.pageSize + state.pagination.pageSize,
   );
+  const pageCount = Math.max(1, Math.ceil(total / state.pagination.pageSize));
+  const showPager = !embedded || pageCount > 1;
+  const showToolbar =
+    !embedded || !!filters || showDensityToggle || onResetFilters !== undefined;
+  const selectedIds = Object.keys(rowSelection).filter(
+    (id) => rowSelection[id],
+  );
+  const filtered = !!isFiltered || !!state.globalFilter;
+  const sortColumn = state.sorting[0]
+    ? table.getColumn(state.sorting[0].id)
+    : undefined;
+  const summary = [
+    `${total} ${total === 1 ? itemLabel[0] : itemLabel[1]}`,
+    sortColumn
+      ? `Sorted by ${columnTitle(sortColumn)} (${state.sorting[0]?.desc ? "descending" : "ascending"})`
+      : "",
+    state.globalFilter ? `Search: “${state.globalFilter}”` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const scrollStyle =
+    sticky && maxBodyHeight !== undefined
+      ? ({
+          "--table-body-max-height":
+            typeof maxBodyHeight === "number"
+              ? `${maxBodyHeight}px`
+              : maxBodyHeight,
+        } as CSSProperties)
+      : undefined;
   return (
-    <section className="data-table" aria-label={label}>
-      <FilterBar
-        onReset={() => {
-          onResetFilters?.();
-          filter("");
-        }}
-        disabled={loading}
-      >
-        <SearchBar
-          label={`Search ${label}`}
-          value={state.globalFilter}
-          onValueChange={filter}
+    <section
+      className={cn(
+        "data-table",
+        embedded && "data-table-embedded",
+        sticky && "data-table-sticky",
+        activeDensity === "comfortable" && "data-table-comfortable",
+        mobileCards && "data-table-cards",
+      )}
+      aria-label={label}
+    >
+      {showToolbar && (
+        <FilterBar
+          onReset={
+            (embedded && !filters) || (!isFiltered && state.globalFilter === "")
+              ? undefined
+              : clearFilters
+          }
           disabled={loading}
-        />
-        {filters}
-      </FilterBar>
+        >
+          {!embedded && (
+            <SearchBar
+              label={`Search ${label}`}
+              value={state.globalFilter}
+              onValueChange={filter}
+              disabled={loading}
+            />
+          )}
+          {filters}
+          {showDensityToggle && (
+            <Button
+              variant="secondary"
+              aria-pressed={activeDensity === "comfortable"}
+              onClick={() =>
+                chooseDensity(
+                  activeDensity === "comfortable" ? "compact" : "comfortable",
+                )
+              }
+            >
+              Comfortable rows
+            </Button>
+          )}
+        </FilterBar>
+      )}
       {showColumnVisibility && (
         <details className="column-visibility">
           <summary>Columns</summary>
@@ -200,12 +324,23 @@ export function DataTable<T>({
                   checked={column.getIsVisible()}
                   onChange={column.getToggleVisibilityHandler()}
                 />
-                {typeof column.columnDef.header === "string"
-                  ? column.columnDef.header
-                  : column.id}
+                {columnTitle(column)}
               </label>
             ))}
         </details>
+      )}
+      {resultCount && !loading && !error && (
+        <p className="data-table-result-count" aria-live="polite">
+          {summary}
+        </p>
+      )}
+      {bulkActions && !loading && !error && selectedIds.length > 0 && (
+        <BulkActionBar
+          count={selectedIds.length}
+          onClear={() => onRowSelectionChange?.({})}
+        >
+          {bulkActions(selectedIds)}
+        </BulkActionBar>
       )}
       {loading ? (
         <LoadingState
@@ -220,16 +355,17 @@ export function DataTable<T>({
         />
       ) : (
         <>
-          <div className="table-scroll">
-            <table>
+          <div className="table-scroll" style={scrollStyle}>
+            <table role="table">
               <caption className="sr-only">{label}</caption>
-              <thead>
+              <thead role="rowgroup">
                 {table.getHeaderGroups().map((group) => (
-                  <tr key={group.id}>
+                  <tr key={group.id} role="row">
                     {group.headers.map((header) => (
                       <th
                         key={header.id}
                         scope="col"
+                        role="columnheader"
                         className={`align-${header.column.columnDef.meta?.align ?? "left"}`}
                         aria-sort={
                           header.column.getCanSort()
@@ -245,7 +381,7 @@ export function DataTable<T>({
                           <button
                             className="sort-button"
                             onClick={header.column.getToggleSortingHandler()}
-                            aria-label={`Sort by ${typeof header.column.columnDef.header === "string" ? header.column.columnDef.header : header.column.id}`}
+                            aria-label={`Sort by ${columnTitle(header.column)}`}
                           >
                             {flexRender(
                               header.column.columnDef.header,
@@ -270,14 +406,20 @@ export function DataTable<T>({
                   </tr>
                 ))}
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {table.getRowModel().rows.map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.id} role="row">
                     {row.getVisibleCells().map((cell) => (
                       <td
                         key={cell.id}
+                        role="cell"
                         className={`align-${cell.column.columnDef.meta?.align ?? "left"}`}
-                        data-label={cell.column.columnDef.meta?.mobileLabel}
+                        data-label={
+                          cell.column.columnDef.meta?.mobileLabel ??
+                          (typeof cell.column.columnDef.header === "string"
+                            ? cell.column.columnDef.header
+                            : undefined)
+                        }
                       >
                         {flexRender(
                           cell.column.columnDef.cell,
@@ -290,67 +432,79 @@ export function DataTable<T>({
               </tbody>
             </table>
           </div>
-          {total === 0 && (
-            <EmptyState
-              title={
-                state.globalFilter ? "No matching results" : `No ${label} yet`
-              }
-              description={
-                state.globalFilter
-                  ? "Try changing or clearing your filters."
-                  : "Records will appear here when they are available."
-              }
-              filtered={!!state.globalFilter}
-              action={emptyAction}
-            />
-          )}
+          {total === 0 &&
+            (filtered ? (
+              <EmptyState
+                title="No matching results"
+                description="Try changing or clearing your filters."
+                filtered
+                action={
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title={emptyTitle ?? `No ${label} yet`}
+                description={
+                  emptyDescription ??
+                  "Records will appear here when they are available."
+                }
+                action={emptyAction}
+              />
+            ))}
         </>
       )}
-      <div className="pagination">
-        <span aria-live="polite">
-          {start}–{end} of {total}
-        </span>
-        <label>
-          Rows per page
-          <Select
-            value={state.pagination.pageSize}
-            onChange={(event) =>
-              change({
-                ...state,
-                pagination: {
-                  pageIndex: 0,
-                  pageSize: Number(event.target.value),
-                },
-              })
-            }
-            disabled={loading}
+      {showPager && (
+        <div className="pagination">
+          <span aria-live="polite">
+            {start}–{end} of {total}
+          </span>
+          {!embedded && (
+            <label>
+              Rows per page
+              <Select
+                value={state.pagination.pageSize}
+                onChange={(event) =>
+                  change({
+                    ...state,
+                    pagination: {
+                      pageIndex: 0,
+                      pageSize: Number(event.target.value),
+                    },
+                  })
+                }
+                disabled={loading}
+              >
+                {[...new Set([state.pagination.pageSize, 10, 20, 50])]
+                  .sort((a, b) => a - b)
+                  .map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+              </Select>
+            </label>
+          )}
+          <Button
+            variant="secondary"
+            onClick={() => table.previousPage()}
+            disabled={loading || !table.getCanPreviousPage()}
+            aria-label="Previous page"
           >
-            {[...new Set([state.pagination.pageSize, 10, 20, 50])]
-              .sort((a, b) => a - b)
-              .map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-          </Select>
-        </label>
-        <Button
-          variant="secondary"
-          onClick={() => table.previousPage()}
-          disabled={loading || !table.getCanPreviousPage()}
-          aria-label="Previous page"
-        >
-          Previous
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => table.nextPage()}
-          disabled={loading || !table.getCanNextPage()}
-          aria-label="Next page"
-        >
-          Next
-        </Button>
-      </div>
+            Previous
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => table.nextPage()}
+            disabled={loading || !table.getCanNextPage()}
+            aria-label="Next page"
+          >
+            Next
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

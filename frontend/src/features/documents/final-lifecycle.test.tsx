@@ -127,7 +127,10 @@ test.each(["getter", "methods"])(
       screen.getByText(/local recovery and autosave are unavailable/i),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("button", { name: "Import Flutter draft" }),
+      screen.getByRole("button", { name: "More document actions" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: /^Import Flutter draft/ }),
     );
     await user.click(
       screen.getByRole("button", { name: "This draft belongs to me — import" }),

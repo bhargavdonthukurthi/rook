@@ -50,18 +50,22 @@ function handlers(kind: "quote" | "invoice", fields: Record<string, unknown>) {
 
 test("sparse quote retains business controls and line items without empty contact or narrative fields", async () => {
   handlers("quote", {});
-  await coreSetup("/org/21/quotes/8");
+  const { user } = await coreSetup("/org/21/quotes/8");
   await screen.findByRole("heading", { name: "DOC-8" });
-  const summary = screen.getByRole("region", { name: "Document summary" });
+  // The record header (HighlightsPanel) replaced the old summary card.
+  const summary = screen.getByRole("region", { name: "DOC-8 summary" });
   expect(within(summary).getByText("KWD 12.345")).toBeVisible();
   expect(within(summary).getByText("Approved")).toBeVisible();
   expect(screen.getByRole("link", { name: "Edit quote" })).toHaveAttribute(
     "href",
     "/org/21/quotes/8/edit",
   );
+  // Duplicate moved from a header button into the overflow menu.
+  await user.click(screen.getByRole("button", { name: "Actions for DOC-8" }));
   expect(
-    screen.getByRole("link", { name: "Duplicate as draft" }),
+    screen.getByRole("menuitem", { name: "Duplicate as draft" }),
   ).toHaveAttribute("href", "/org/21/quotes/8/edit?duplicate=1");
+  await user.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "View PDF" })).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Convert to invoice" }),
@@ -69,11 +73,13 @@ test("sparse quote retains business controls and line items without empty contac
   expect(
     screen.getByRole("button", { name: "Create project from quote" }),
   ).toBeVisible();
-  expect(screen.getByText("Professional services")).toBeVisible();
   expect(screen.queryByText("Email")).toBeNull();
   expect(screen.queryByText("Address")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Payment terms" })).toBeNull();
+  // Line items live in the Related tab.
+  await user.click(screen.getByRole("tab", { name: "Related" }));
+  expect(screen.getByText("Professional services")).toBeVisible();
 });
 
 test("invoice keeps saved money, dates, populated notes and custom field content in semantic groups", async () => {
@@ -93,8 +99,8 @@ test("invoice keeps saved money, dates, populated notes and custom field content
   });
   await coreSetup("/org/21/invoices/8", "owner", ["invoices", "payments"]);
   await screen.findByRole("heading", { name: "DOC-8" });
-  const summary = screen.getByRole("region", { name: "Document summary" });
-  expect(within(summary).getByText("Balance due:")).toBeVisible();
+  const summary = screen.getByRole("region", { name: "DOC-8 summary" });
+  expect(within(summary).getByText("Balance due")).toBeVisible();
   expect(within(summary).getByText("KWD 10.000")).toBeVisible();
   expect(within(summary).getByText("KWD 2.345")).toBeVisible();
   expect(
@@ -103,7 +109,7 @@ test("invoice keeps saved money, dates, populated notes and custom field content
   expect(screen.getByText("client@example.test").tagName).toBe("DD");
   expect(screen.getByText("Office fit-out").tagName).toBe("DD");
   expect(screen.getByText("PO-008").tagName).toBe("DD");
-  expect(screen.getByText("Purchase order:").tagName).toBe("DT");
+  expect(screen.getByText("Purchase order").tagName).toBe("DT");
   expect(screen.getByText("First phase Check measurements")).toBeVisible();
   expect(screen.getByText("Payment within 15 days")).toBeVisible();
   expect(screen.getByText("Account 008")).toBeVisible();

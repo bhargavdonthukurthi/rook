@@ -152,6 +152,19 @@ export interface DocumentTemplateConfig {
   hiddenBlocks?: TemplateBlockId[];
 }
 
+/* eslint-disable local/feature-policy -- document brand swatch data (design-standard §7) */
+/** Accent swatches offered in the template studio. User-facing document brand data, not application theme colours. */
+export const ACCENT_SWATCHES: readonly { label: string; hex: string }[] = [
+  { label: "Teal", hex: "#0f766e" },
+  { label: "Navy Blue", hex: "#1e3a8a" },
+  { label: "Amber Contractor", hex: "#b45309" },
+  { label: "Crimson Red", hex: "#be123c" },
+  { label: "Royal Purple", hex: "#6b21a8" },
+  { label: "Emerald Green", hex: "#047857" },
+  { label: "Slate Gray", hex: "#334155" },
+  { label: "Charcoal Dark", hex: "#18181b" },
+];
+
 export const DEFAULT_TEMPLATE_CONFIG: DocumentTemplateConfig = {
   accentColor: "#0f766e", // Teal
   headerLayout: "standard",
@@ -337,6 +350,7 @@ export const TEMPLATE_PRESETS: {
     },
   },
 ];
+/* eslint-enable local/feature-policy */
 
 /** Read template config from document metaJson, falling back to organization or defaults. */
 export function getTemplateConfig(

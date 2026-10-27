@@ -216,7 +216,8 @@ test("invoice detail payments round to currency minor units; refresh server bala
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  const { user } = await coreSetup("/org/21/invoices/8", "owner", [
+  // The payment history is a related list; ?tab=related opens it directly.
+  const { user } = await coreSetup("/org/21/invoices/8?tab=related", "owner", [
     "invoices",
     "payments",
     "clients",
@@ -233,9 +234,11 @@ test("invoice detail payments round to currency minor units; refresh server bala
   await waitFor(() =>
     expect(body).toMatchObject({ amount: 1.235, method: "Cash" }),
   );
+  // Payment rows use the shared RowActions kebab; "Remove payment" is now a menu item.
   await user.click(
-    await screen.findByRole("button", { name: "Remove payment" }),
+    await screen.findByRole("button", { name: /^Actions for .* payment/ }),
   );
+  await user.click(screen.getByRole("menuitem", { name: "Remove payment" }));
   await user.click(
     within(screen.getByRole("alertdialog")).getByRole("button", {
       name: "Confirm removal",
@@ -321,8 +324,9 @@ test("selecting a saved client immediately fills source recipient and display me
       return HttpResponse.json({ ...doc, ...payload, kind: "quote" });
     }),
   );
-  await screen.findByRole("option", { name: "Legal Client" });
-  await user.selectOptions(screen.getByLabelText("Saved client"), "4");
+  // The saved-client filter box + native select became one searchable combobox.
+  await user.click(await screen.findByRole("combobox", { name: "Saved client" }));
+  await user.click(await screen.findByRole("option", { name: /^Legal Client/ }));
   expect(screen.getByLabelText(/^Client name/)).toHaveValue("Legal Client");
   expect(screen.getByLabelText("Client email")).toHaveValue(
     "client@example.test",
@@ -423,16 +427,17 @@ test("saving one item mode preserves the inactive editor data for deliberate swi
     }),
   );
   await screen.findByLabelText("Item 1 rate");
-  await user.click(screen.getByLabelText("Use custom tables"));
+  // The hidden "Use custom tables" checkbox was removed; the visible format toggle is the control.
+  await user.click(screen.getByRole("button", { name: "Multi-Column BOQ" }));
   await user.type(
     screen.getByLabelText("Row 1 Item description"),
     "Custom work",
   );
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await screen.findByText("Document saved.");
-  await user.click(screen.getByLabelText("Use custom tables"));
+  await user.click(screen.getByRole("button", { name: "Simple Items" }));
   expect(screen.getByLabelText("Item 1 rate")).toHaveValue("3.123");
-  await user.click(screen.getByLabelText("Use custom tables"));
+  await user.click(screen.getByRole("button", { name: "Multi-Column BOQ" }));
   expect(screen.getByLabelText("Row 1 Item description")).toHaveValue(
     "Custom work",
   );
@@ -446,10 +451,16 @@ test("quote validity presets preserve entered payment wording and positive reten
     screen.getByLabelText("Payment terms"),
     "Agreed quote wording",
   );
-  await user.click(screen.getByRole("button", { name: /^7 days$/ }));
+  // The validity pills became a "Validity period" preset select (document-editor redesign).
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Validity period" }),
+    "7 days",
+  );
   expect(screen.getByLabelText("Payment terms")).toHaveValue(
     "Agreed quote wording",
   );
+  // Retention is an optional adjustment now: it has to be added before its fields exist.
+  await user.click(screen.getByRole("button", { name: "Add retention" }));
   await user.clear(screen.getByLabelText("Retention release date"));
   await user.clear(screen.getByLabelText("Retention percent"));
   await user.type(screen.getByLabelText("Retention percent"), "5");
@@ -565,12 +576,14 @@ test("document list search retains legal-name matching while displaying the save
     ),
   );
   await queryClient.invalidateQueries();
-  await screen.findByText("Short Client");
+  // The name is also an option of the client filter, so look inside the table.
+  const table = await screen.findByRole("table");
+  await within(table).findByText("Short Client");
   await user.type(
     screen.getByRole("searchbox", { name: "Search Invoices" }),
     "Legal Client",
   );
-  expect(screen.getByText("Short Client")).toBeVisible();
+  expect(within(table).getByText("Short Client")).toBeVisible();
 });
 test("viewer keyboard save and direct form submission never send a document write", async () => {
   handlers();
@@ -622,8 +635,9 @@ test("explicit Flutter draft import never previews before attestation, preserves
   await screen.findByLabelText("Notes");
   expect(screen.getByLabelText("Notes")).toHaveValue("");
   await user.click(
-    screen.getByRole("button", { name: "Import Flutter draft" }),
+    screen.getByRole("button", { name: "More document actions" }),
   );
+  await user.click(screen.getByRole("menuitem", { name: /^Import Flutter draft/ }));
   expect(await screen.findByRole("alertdialog")).not.toHaveTextContent(
     "Private Flutter work",
   );
@@ -632,8 +646,9 @@ test("explicit Flutter draft import never previews before attestation, preserves
   expect(localStorage.getItem(key)).toBe(raw);
   expect(localStorage.getItem("solohq.draft.v1:7:21:invoice:8")).toBeNull();
   await user.click(
-    screen.getByRole("button", { name: "Import Flutter draft" }),
+    screen.getByRole("button", { name: "More document actions" }),
   );
+  await user.click(screen.getByRole("menuitem", { name: /^Import Flutter draft/ }));
   await user.click(
     screen.getByRole("button", { name: "This draft belongs to me — import" }),
   );
@@ -649,7 +664,11 @@ test("Flutter import waits while current editor has unsaved changes, preserving 
   handlers();
   const { user } = await coreSetup("/org/21/invoices/8/edit");
   await user.type(await screen.findByLabelText("Notes"), "Active edits");
-  expect(
-    screen.getByRole("button", { name: "Import Flutter draft" }),
-  ).toBeDisabled();
+  // The import now lives in the "More document actions" menu; unsaved edits disable it and say why.
+  await user.click(
+    screen.getByRole("button", { name: "More document actions" }),
+  );
+  const item = screen.getByRole("menuitem", { name: /^Import Flutter draft/ });
+  expect(item).toHaveAttribute("aria-disabled", "true");
+  expect(item).toHaveTextContent("Save or discard your current changes first.");
 });

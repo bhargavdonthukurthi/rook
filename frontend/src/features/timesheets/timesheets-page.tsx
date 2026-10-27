@@ -1,45 +1,50 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
-  MoneyText,
-  StatusBadge,
+  ConfirmDialog,
   DataTable,
+  DateText,
   FilterBar,
-  FormField,
-  Select,
-  Input,
+  FilterField,
+  FormDialog,
   InlineAlert,
-  Dialog,
+  Input,
+  MoneyText,
   RHFTextarea,
+  RowActions,
+  Select,
   StatCard,
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  statusLabel,
+  useTabParam,
+  type RowActionItem,
 } from "../../design-system";
 import {
-  MoreVertical,
-  Pencil,
-  Plus,
-  Trash2,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Plus,
   Send,
   CheckCheck,
   RotateCcw,
   Briefcase,
+  Pencil,
+  Trash2,
 } from "lucide-react";
-import { ListPage, FormPage } from "../../layouts";
+import { ListPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
+import { formatHours } from "../../domain/number-format";
 import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { useEmployees } from "../employees/hooks";
 import type { Employee } from "../employees/model";
@@ -57,12 +62,22 @@ import {
   weekDates,
   shiftDate,
   weeklyStatus,
-  dayNames,
+  formatDayHeading,
+  isRestDay,
+  standards,
+  sumHours,
   type Timesheet,
 } from "./model";
 import { WeekDialog, Receipts } from "./week-dialog";
 import { executeWeek, type WeekReceipt } from "./workflow";
 import { MonthlyTimesheets } from "./monthly-page";
+import {
+  VIEW_PARAM,
+  WEEK_PARAM,
+  parseWeekParam,
+  patchParams,
+} from "./url-state";
+import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
 import "../../design-system/timesheets.css";
 
 type WeeklyRow = {
@@ -74,25 +89,7 @@ type WeeklyRow = {
   entries: Timesheet[];
 };
 
-function formatWeekBanner(week: string) {
-  const dates = weekDates(week);
-  const start = new Date(`${dates[0]}T00:00:00Z`);
-  const end = new Date(`${dates[6]}T00:00:00Z`);
-  const sStr = start.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-  const eStr = end.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `${sStr} – ${eStr}`;
-}
-
-function WorkerBadge({ name }: { name: string }) {
+function WorkerName({ name }: { name: string }) {
   const initials =
     name
       .split(/\s+/)
@@ -101,14 +98,13 @@ function WorkerBadge({ name }: { name: string }) {
       .slice(0, 2)
       .join("")
       .toUpperCase() || "W";
-
   return (
-    <div className="flex items-center gap-2.5">
-      <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-semibold text-xs flex items-center justify-center shrink-0 border border-primary/20">
+    <span className="timesheets-worker">
+      <span className="timesheets-avatar" aria-hidden="true">
         {initials}
-      </div>
-      <span className="font-medium text-text-primary text-xs">{name}</span>
-    </div>
+      </span>
+      <span>{name}</span>
+    </span>
   );
 }
 
@@ -121,63 +117,114 @@ export default function TimesheetsPage() {
   );
 }
 
-export type WeeklyNavigation = { week: string; employee?: number; project?: number };
+export type WeeklyNavigation = {
+  week: string;
+  employee?: number;
+  project?: number;
+};
+const VIEWS = ["monthly", "weekly"] as const;
+type View = (typeof VIEWS)[number];
+
 function TimesheetsWorkspace() {
   const { role, modules } = useWorkspace();
-  const [search] = useSearchParams();
-  const linkedEmployee = Number(search.get("employee_id"));
-  const linkedProject = Number(search.get("project_id"));
-  const hasWeeklyLink = [linkedEmployee, linkedProject].some((id) => Number.isSafeInteger(id) && id > 0);
-  const [view, setView] = useState<"monthly" | "weekly">(canManage(role) && modules.includes("employees") && !hasWeeklyLink ? "monthly" : "weekly");
+  const [params, setParams] = useSearchParams();
+  const linkedEmployee = Number(params.get("employee_id"));
+  const linkedProject = Number(params.get("project_id"));
+  const hasWeeklyLink = [linkedEmployee, linkedProject].some(
+    (id) => Number.isSafeInteger(id) && id > 0,
+  );
+  const defaultView: View =
+    canManage(role) && modules.includes("employees") && !hasWeeklyLink
+      ? "monthly"
+      : "weekly";
+  const [view, setView] = useTabParam(VIEWS, defaultView, VIEW_PARAM);
+  // A monthly "open this week" request is consumed once by the weekly view when it mounts.
   const [navigation, setNavigation] = useState<WeeklyNavigation>();
-  const switchView = (next: "monthly" | "weekly") => {
-    setView(next);
+  const consumeNavigation = useCallback(() => setNavigation(undefined), []);
+  const openWeek = (request: WeeklyNavigation) => {
+    setNavigation(request);
+    // One params update: both the view and the week must change together.
+    setParams(
+      (current) =>
+        patchParams(current, {
+          [VIEW_PARAM]: defaultView === "weekly" ? null : "weekly",
+          [WEEK_PARAM]: request.week,
+        }),
+      { replace: true },
+    );
   };
   const viewSwitch = (
-      <div className="timesheets-view-switch" aria-label="Timesheet view">
-        <Button variant={view === "monthly" ? "primary" : "secondary"} aria-pressed={view === "monthly"} onClick={() => switchView("monthly")}>Monthly review</Button>
-        <Button variant={view === "weekly" ? "primary" : "secondary"} aria-pressed={view === "weekly"} onClick={() => switchView("weekly")}>Weekly entry</Button>
-      </div>
+    <TabsList label="Timesheet view">
+      <TabsTrigger value="monthly">Monthly review</TabsTrigger>
+      <TabsTrigger value="weekly">Weekly entry</TabsTrigger>
+    </TabsList>
   );
+  // Only the active view is mounted, so there is one h1 and no hidden duplicate page.
   return (
-    <>
-      {view === "monthly" && <MonthlyTimesheets viewSwitch={viewSwitch} onEditWeek={(request) => { setNavigation(request); setView("weekly"); }} />}
-      <div hidden={view !== "weekly"}>
-        <Timesheets viewSwitch={viewSwitch} active={view === "weekly"} navigation={navigation} />
-      </div>
-    </>
+    <Tabs value={view} onValueChange={(next) => setView(next as View)}>
+      {view === "monthly" ? (
+        <MonthlyTimesheets viewSwitch={viewSwitch} onEditWeek={openWeek} />
+      ) : (
+        <Timesheets
+          viewSwitch={viewSwitch}
+          navigation={navigation}
+          onNavigationConsumed={consumeNavigation}
+        />
+      )}
+    </Tabs>
   );
 }
 
-function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode; active: boolean; navigation?: WeeklyNavigation }) {
-  const [search] = useSearchParams();
+function Timesheets({
+  viewSwitch,
+  navigation,
+  onNavigationConsumed,
+}: {
+  viewSwitch: ReactNode;
+  navigation?: WeeklyNavigation;
+  onNavigationConsumed: () => void;
+}) {
+  const [params, setParams] = useSearchParams();
   const initialId = (key: string) => {
-    const id = Number(search.get(key));
+    const id = Number(params.get(key));
     return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
   };
   const { context, modules, role, organization } = useWorkspace();
   const [deleteReceipts, setDeleteReceipts] = useState<WeekReceipt[]>([]);
-  const [week, setWeek] = useState(
-      weekDates(localCalendarDate(new Date()))[0]!,
+  const today = localCalendarDate(new Date());
+  const week = parseWeekParam(params.get(WEEK_PARAM), today);
+  const currentWeek = weekDates(today)[0]!;
+  const setWeek = (next: string) =>
+    setParams(
+      (current) =>
+        patchParams(current, {
+          [WEEK_PARAM]: weekDates(next)[0] === currentWeek ? null : weekDates(next)[0]!,
+        }),
+      { replace: true },
+    );
+  const [employee, setEmployee] = useState(
+      navigation
+        ? navigation.employee
+          ? String(navigation.employee)
+          : ""
+        : initialId("employee_id"),
     ),
-    [employee, setEmployee] = useState(initialId("employee_id")),
     [project, setProject] = useState(initialId("project_id")),
     [status, setStatus] = useState(""),
     [notice, setNotice] = useState(""),
-    [editor, setEditor] = useState<{ employee?: number; project?: number }>(),
+    [editor, setEditor] = useState<{ employee?: number; project?: number } | undefined>(
+      navigation
+        ? { employee: navigation.employee, project: navigation.project }
+        : undefined,
+    ),
     [selected, setSelected] = useState<{
       entries: Timesheet[];
       kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
     }>();
 
-  const [capturedNavigation, setCapturedNavigation] = useState<WeeklyNavigation>();
-  // Capture each handoff once without remounting weekly recovery state.
-  if (navigation && navigation !== capturedNavigation) {
-    setCapturedNavigation(navigation);
-    setWeek(navigation.week);
-    setEmployee(navigation.employee ? String(navigation.employee) : "");
-    setEditor({ employee: navigation.employee, project: navigation.project });
-  }
+  useEffect(() => {
+    if (navigation) onNavigationConsumed();
+  }, [navigation, onNavigationConsumed]);
 
   const filter = {
     start_date: week,
@@ -186,8 +233,8 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
     project_id: project ? Number(project) : undefined,
   };
 
-  const query = useTimesheets({ ...filter, status: status || undefined }, active),
-    summary = useTimesheetSummary(filter, active),
+  const query = useTimesheets({ ...filter, status: status || undefined }),
+    summary = useTimesheetSummary(filter),
     employees = useEmployees(modules.includes("employees")),
     projects = useProjects(modules.includes("projects"));
 
@@ -221,6 +268,14 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
         .localeCompare(b.employee_name.toLowerCase()) ||
       a.project_name.toLowerCase().localeCompare(b.project_name.toLowerCase()),
   );
+  const workerRows = new Map<number, number>();
+  for (const row of rows)
+    workerRows.set(row.employee_id, (workerRows.get(row.employee_id) ?? 0) + 1);
+  /** Row actions are named after the worker; a worker with several project rows also gets the project. */
+  const rowSubject = (row: WeeklyRow) =>
+    (workerRows.get(row.employee_id) ?? 0) > 1
+      ? `${row.employee_name} – ${row.project_name}`
+      : row.employee_name;
 
   const workerOptions = new Map<
     number,
@@ -248,6 +303,10 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
 
   const currency = normalizeCurrency(organization.currency),
     metrics = summary.data;
+  // Rest days follow the organization's working-day setting (the week editor uses the same helper).
+  const orgStandards = standards(organization.meta_json);
+  const dates = weekDates(week);
+  const weekEnd = dates[6]!;
 
   const openStatus = (
     kind: "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",
@@ -259,15 +318,36 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
   );
   const submittedEntries = entries.filter((e) => e.status === "SUBMITTED");
 
+  const totals = [
+    {
+      key: "grand-total",
+      days: dates.map((date) =>
+        sumHours(
+          rows.flatMap((r) =>
+            r.entries.filter((e) => e.work_date === date).map((e) => e.total_hours),
+          ),
+        ),
+      ),
+      total: sumHours(rows.flatMap((r) => r.entries.map((e) => e.total_hours))),
+      billableMinor: sumMinor(
+        rows.flatMap((r) => r.entries.map((e) => e.billable_amount_minor)),
+      ),
+      billableHours: sumHours(
+        rows.flatMap((r) =>
+          r.entries.filter((e) => e.is_billable).map((e) => e.total_hours),
+        ),
+      ),
+    },
+  ];
+
   return (
     <ListPage
       title="Workforce timesheets"
       description="Weekly work hours, overtime and server-calculated billable values."
       actions={
-        <div className="flex items-center gap-2">
+        <>
           {role !== "viewer" && (
             <Button
-              className="gap-1.5 shadow-xs"
               onClick={() =>
                 setEditor({
                   employee: employee ? Number(employee) : undefined,
@@ -275,7 +355,7 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
                 })
               }
             >
-              <Plus className="h-4 w-4" />
+              <Plus aria-hidden="true" />
               Log Week Timesheet
             </Button>
           )}
@@ -285,145 +365,100 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
               void query.refetch();
               void summary.refetch();
             }}
-            className="gap-1.5"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw aria-hidden="true" />
             Refresh
           </Button>
-        </div>
+        </>
       }
     >
       {viewSwitch}
-      {/* Executive Timesheet KPI Strip */}
-      {metrics && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <StatCard
-            label="Total Logged Hours"
-            value={`${metrics.total_hours}h`}
-            scope={`${metrics.entries_count} recorded shifts`}
-          />
-          <StatCard
-            label="Regular / Overtime"
-            value={`${metrics.regular_hours}h / ${metrics.overtime_hours}h`}
-            scope={`${metrics.overtime_hours > 0 ? "Overtime logged" : "No overtime"}`}
-          />
-          <StatCard
-            label="Billable Value"
-            value={
-              <TimesheetMoney
-                minor={metrics.billable_amount_minor}
-                currency={currency}
-              />
-            }
-            scope={`${metrics.billable_hours}h billable time`}
-          />
-          {canManage(role) && metrics.cost_amount_minor != null ? (
+      <TabsContent value="weekly" className="timesheets-view">
+        {metrics && (
+          <div className="metric-grid">
             <StatCard
-              label="Direct Labor Cost"
+              label="Total Logged Hours"
+              value={formatHours(metrics.total_hours)}
+              scope={`${metrics.entries_count} recorded shifts`}
+            />
+            <StatCard
+              label="Regular / Overtime"
+              value={`${formatHours(metrics.regular_hours)} / ${formatHours(metrics.overtime_hours)}`}
+              scope={`${metrics.overtime_hours > 0 ? "Overtime logged" : "No overtime"}`}
+            />
+            <StatCard
+              label="Billable Value"
               value={
                 <TimesheetMoney
-                  minor={metrics.cost_amount_minor}
+                  minor={metrics.billable_amount_minor}
                   currency={currency}
                 />
               }
-              scope="Compensation base cost"
+              scope={`${formatHours(metrics.billable_hours)} billable time`}
             />
-          ) : (
-            <StatCard
-              label="Active Workers"
-              value={new Set(entries.map((entry) => entry.employee_id)).size}
-              scope="Workers with hours this week"
-            />
-          )}
-        </div>
-      )}
+            {canManage(role) && metrics.cost_amount_minor != null ? (
+              <StatCard
+                label="Direct Labor Cost"
+                value={
+                  <TimesheetMoney
+                    minor={metrics.cost_amount_minor}
+                    currency={currency}
+                  />
+                }
+                scope="Compensation base cost"
+              />
+            ) : (
+              <StatCard
+                label="Active Workers"
+                value={new Set(entries.map((entry) => entry.employee_id)).size}
+                scope="Workers with hours this week"
+              />
+            )}
+          </div>
+        )}
 
-      {/* Week Navigator & Filter Toolbar */}
-      <div className="p-4 rounded-2xl bg-surface border border-border shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          {/* Week Pager */}
-          <div className="flex items-center gap-1.5">
+        <div className="timesheets-toolbar">
+          <div className="timesheets-nav">
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setWeek(shiftDate(week, -7))}
-              className="gap-1 text-xs"
               aria-label="Previous week"
             >
-              <ChevronLeft className="h-3.5 w-3.5" /> Prev
+              <ChevronLeft aria-hidden="true" /> Prev
             </Button>
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface-subtle border border-border/80">
-              <CalendarDays className="h-4 w-4 text-primary shrink-0" />
-              <span className="text-xs font-semibold text-text-primary tabular-nums">
-                {formatWeekBanner(week)}
+            <span className="timesheets-period">
+              <CalendarDays aria-hidden="true" />
+              <span>
+                <DateText value={week} /> – <DateText value={weekEnd} />
               </span>
-            </div>
+            </span>
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setWeek(shiftDate(week, 7))}
-              className="gap-1 text-xs"
               aria-label="Next week"
             >
-              Next <ChevronRight className="h-3.5 w-3.5" />
+              Next <ChevronRight aria-hidden="true" />
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setWeek(weekDates(localCalendarDate(new Date()))[0]!)
-              }
-              className="text-xs ml-1"
-            >
+            <Button variant="ghost" size="sm" onClick={() => setWeek(today)}>
               Current Week
             </Button>
           </div>
-
-          {/* Quick Bulk Submissions / Approvals */}
-          <div className="flex items-center gap-2">
-            {role !== "viewer" && draftEntries.length > 0 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => openStatus("SUBMITTED", draftEntries)}
-                className="gap-1.5 text-xs font-medium"
-              >
-                <Send className="h-3.5 w-3.5" />
-                Submit Drafts ({draftEntries.length})
-              </Button>
-            )}
-            {canManage(role) && submittedEntries.length > 0 && (
-              <Button
-                size="sm"
-                onClick={() => openStatus("APPROVED", submittedEntries)}
-                className="gap-1.5 text-xs font-medium"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-                Approve All ({submittedEntries.length})
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* Filters */}
-        <div className="pt-2 border-t border-border/60">
           <FilterBar>
-            <FormField label="Jump to date">
+            <FilterField label="Jump to date">
               <Input
                 type="date"
                 value={week}
                 onChange={(e) => {
-                  if (e.target.value.length === 10)
-                    setWeek(weekDates(e.target.value)[0]!);
+                  if (e.target.value.length === 10) setWeek(e.target.value);
                 }}
-                className="h-8 text-xs"
               />
-            </FormField>
-            <FormField label="Worker">
+            </FilterField>
+            <FilterField label="Worker">
               <Select
                 value={employee}
                 onChange={(e) => setEmployee(e.target.value)}
-                className="h-8 text-xs"
               >
                 <option value="">All workers ({workerOptions.size})</option>
                 {[...workerOptions.values()].map((e) => (
@@ -432,12 +467,11 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
                   </option>
                 ))}
               </Select>
-            </FormField>
-            <FormField label="Project">
+            </FilterField>
+            <FilterField label="Project">
               <Select
                 value={project}
                 onChange={(e) => setProject(e.target.value)}
-                className="h-8 text-xs"
               >
                 <option value="">All projects ({projectOptions.size})</option>
                 {[...projectOptions.values()].map((p) => (
@@ -446,333 +480,468 @@ function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode;
                   </option>
                 ))}
               </Select>
-            </FormField>
-            <FormField label="Status">
+            </FilterField>
+            <FilterField label="Status">
               <Select
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
-                className="h-8 text-xs"
               >
                 <option value="">All statuses</option>
-                {["DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "LOCKED"].map(
-                  (s) => (
-                    <option key={s}>{s}</option>
-                  ),
-                )}
+                {TIMESHEET_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {statusLabel("timesheet", s)}
+                  </option>
+                ))}
               </Select>
-            </FormField>
+            </FilterField>
           </FilterBar>
+          <div className="timesheets-actions">
+            {role !== "viewer" && draftEntries.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => openStatus("SUBMITTED", draftEntries)}
+              >
+                <Send aria-hidden="true" />
+                Submit Drafts ({draftEntries.length})
+              </Button>
+            )}
+            {canManage(role) && submittedEntries.length > 0 && (
+              <Button
+                size="sm"
+                onClick={() => openStatus("APPROVED", submittedEntries)}
+              >
+                <CheckCheck aria-hidden="true" />
+                Approve All ({submittedEntries.length})
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {!currency && (
-        <InlineAlert tone="error">
-          Timesheet currency is unavailable. Set a valid organization currency
-          to display monetary values.
-        </InlineAlert>
-      )}
-      {notice && <InlineAlert>{notice}</InlineAlert>}
-      {summary.isError && (
-        <InlineAlert tone="error">{safeMessage(summary.error)}</InlineAlert>
-      )}
-      {employees.isError && (
-        <InlineAlert tone="error">
-          Worker roster: {safeMessage(employees.error)}
-        </InlineAlert>
-      )}
-      {projects.isError && (
-        <InlineAlert tone="error">
-          Projects: {safeMessage(projects.error)}
-        </InlineAlert>
-      )}
-      {!modules.includes("employees") && (
-        <InlineAlert>
-          The employee roster and compensation details require Employees.
-          Existing timesheet workers remain available; server workweek and
-          permission checks still apply.
-        </InlineAlert>
-      )}
+        {!currency && (
+          <InlineAlert tone="error">
+            Timesheet currency is unavailable. Set a valid organization
+            currency to display monetary values.
+          </InlineAlert>
+        )}
+        {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
+        {summary.isError && (
+          <InlineAlert tone="error">{safeMessage(summary.error)}</InlineAlert>
+        )}
+        {employees.isError && (
+          <InlineAlert tone="error">
+            Worker roster: {safeMessage(employees.error)}
+          </InlineAlert>
+        )}
+        {projects.isError && (
+          <InlineAlert tone="error">
+            Projects: {safeMessage(projects.error)}
+          </InlineAlert>
+        )}
+        {!modules.includes("employees") && (
+          <InlineAlert>
+            The employee roster and compensation details require Employees.
+            Existing timesheet workers remain available; server workweek and
+            permission checks still apply.
+          </InlineAlert>
+        )}
 
-      {/* High-Density Weekly Grid */}
-      <DataTable
-        mode="client"
-        label="Weekly timesheets"
-        data={rows}
-        getRowId={(r) => r.key}
-        loading={query.isPending}
-        error={query.isError ? safeMessage(query.error) : undefined}
-        onRetry={() => void query.refetch()}
-        columns={[
-          {
-            accessorKey: "employee_name",
-            header: "Worker",
-            cell: ({ row }) => (
-              <WorkerBadge name={row.original.employee_name} />
-            ),
-          },
-          {
-            accessorKey: "project_name",
-            header: "Project",
-            cell: ({ row }) => (
-              <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-                <Briefcase className="h-3.5 w-3.5 text-text-tertiary shrink-0" />
-                <span className="truncate max-w-[140px]">
-                  {row.original.project_name}
+        {/* The weekly matrix scrolls sideways on narrow screens: seven day columns do not fit a card. */}
+        <DataTable
+          mode="client"
+          label="Weekly timesheets"
+          mobileCards={false}
+          data={rows}
+          getRowId={(r) => r.key}
+          loading={query.isPending}
+          error={query.isError ? safeMessage(query.error) : undefined}
+          onRetry={() => void query.refetch()}
+          isFiltered={!!(employee || project || status)}
+          onResetFilters={() => {
+            setEmployee("");
+            setProject("");
+            setStatus("");
+          }}
+          emptyTitle="No timesheets this week"
+          emptyDescription="Log hours for a worker to see them here."
+          columns={[
+            {
+              accessorKey: "employee_name",
+              header: "Worker",
+              cell: ({ row }) => <WorkerName name={row.original.employee_name} />,
+            },
+            {
+              accessorKey: "project_name",
+              header: "Project",
+              cell: ({ row }) => (
+                <span className="timesheets-project">
+                  <Briefcase aria-hidden="true" />
+                  <span>{row.original.project_name}</span>
                 </span>
-              </div>
-            ),
-          },
-          ...weekDates(week).map((date, i) => {
-            const isWeekend = i === 5 || i === 6;
-            return {
-              id: date,
-              header: `${dayNames[i]} ${date.slice(8)}`,
-              accessorFn: (r: WeeklyRow) =>
-                r.entries.find((e) => e.work_date === date)?.total_hours ?? 0,
-              meta: { align: "right" as const },
-              cell: ({ row }: { row: { original: WeeklyRow } }) => {
-                const e = row.original.entries.find((e) => e.work_date === date);
-                if (!e || e.total_hours === 0) {
+              ),
+            },
+            ...dates.map((date, i) => {
+              const rest = isRestDay(i, orgStandards);
+              return {
+                id: date,
+                header: formatDayHeading(date, i),
+                accessorFn: (r: WeeklyRow) =>
+                  r.entries.find((e) => e.work_date === date)?.total_hours ?? 0,
+                meta: { align: "right" as const },
+                cell: ({ row }: { row: { original: WeeklyRow } }) => {
+                  const e = row.original.entries.find(
+                    (e) => e.work_date === date,
+                  );
+                  if (!e || e.total_hours === 0) {
+                    return (
+                      <span
+                        className={rest ? "timesheets-rest-empty" : undefined}
+                      >
+                        <span aria-hidden="true">—</span>
+                        <span className="sr-only">
+                          {rest ? "No hours, rest day" : "No hours"}
+                        </span>
+                      </span>
+                    );
+                  }
                   return (
                     <span
-                      className={`text-xs ${isWeekend ? "text-text-tertiary/40" : "text-text-tertiary"}`}
+                      className={
+                        e.overtime_hours > 0
+                          ? "timesheets-num tone-warning"
+                          : "timesheets-num"
+                      }
+                      title={`${formatHours(e.regular_hours)} regular + ${formatHours(e.overtime_hours)} overtime`}
                     >
-                      —
+                      {formatHours(e.total_hours)}
+                      {e.overtime_hours > 0 && (
+                        <span className="sr-only"> (includes overtime)</span>
+                      )}
                     </span>
                   );
-                }
-                const hasOt = e.overtime_hours > 0;
+                },
+              };
+            }),
+            {
+              id: "total",
+              header: "Total",
+              accessorFn: (r) =>
+                sumHours(r.entries.map((e) => e.total_hours)),
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <strong className="timesheets-num">
+                  {formatHours(
+                    sumHours(row.original.entries.map((e) => e.total_hours)),
+                  )}
+                </strong>
+              ),
+            },
+            {
+              id: "billable",
+              header: "Billable Value",
+              cell: ({ row }) => {
+                const minor = sumMinor(
+                  row.original.entries.map((e) => e.billable_amount_minor),
+                );
+                const billableHours = sumHours(
+                  row.original.entries
+                    .filter((e) => e.is_billable)
+                    .map((e) => e.total_hours),
+                );
                 return (
-                  <span
-                    className={`inline-block font-mono text-xs tabular-nums font-medium px-1.5 py-0.5 rounded ${
-                      hasOt
-                        ? "tone-warning font-semibold"
-                        : "text-text-primary"
-                    }`}
-                    title={`${e.regular_hours}h regular + ${e.overtime_hours}h overtime`}
-                  >
-                    {e.total_hours}h
+                  <span className="timesheets-num">
+                    <TimesheetMoney minor={minor} currency={currency} />{" "}
+                    <span className="field-hint">
+                      ({formatHours(billableHours)})
+                    </span>
                   </span>
                 );
               },
-            };
-          }),
-          {
-            id: "total",
-            header: "Total",
-            accessorFn: (r) => r.entries.reduce((n, e) => n + e.total_hours, 0),
-            meta: { align: "right" },
-            cell: ({ row }) => {
-              const total = row.original.entries.reduce(
-                (n, e) => n + e.total_hours,
-                0,
-              );
-              return (
-                <span className="font-mono text-xs font-semibold tabular-nums text-text-primary">
-                  {total}h
-                </span>
-              );
             },
-          },
-          {
-            id: "billable",
-            header: "Billable Value",
-            cell: ({ row }) => {
-              const minor = sumMinor(
-                row.original.entries.map((e) => e.billable_amount_minor),
-              );
-              const billableHours = row.original.entries
-                .filter((e) => e.is_billable)
-                .reduce((n, e) => n + e.total_hours, 0);
-
-              return (
-                <div className="flex items-center gap-1.5 text-xs tabular-nums">
-                  <TimesheetMoney minor={minor} currency={currency} />
-                  <span className="text-xs text-text-tertiary">
-                    ({billableHours}h)
-                  </span>
-                </div>
-              );
+            {
+              id: "status",
+              header: "Status",
+              cell: ({ row }) => (
+                <StatusBadge
+                  domain="timesheet"
+                  value={weeklyStatus(row.original.entries)}
+                />
+              ),
             },
-          },
-          {
-            id: "status",
-            header: "Status",
-            cell: ({ row }) => (
-              <StatusBadge
-                domain="timesheet"
-                value={weeklyStatus(row.original.entries)}
-              />
-            ),
-          },
-          {
-            id: "actions",
-            header: "Actions",
-            cell: ({ row }) => {
-              const r = row.original,
-                st = weeklyStatus(r.entries),
-                locked = r.entries.some((e) => e.status === "LOCKED");
-              const canEdit =
-                role !== "viewer" &&
-                r.entries.some(
-                  (e) =>
-                    e.status !== "LOCKED" &&
-                    (canManage(role) ||
-                      ["DRAFT", "REJECTED"].includes(e.status)),
+            {
+              id: "actions",
+              header: "Actions",
+              cell: ({ row }) => {
+                const r = row.original,
+                  st = weeklyStatus(r.entries),
+                  locked = r.entries.some((e) => e.status === "LOCKED");
+                const canEdit =
+                  role !== "viewer" &&
+                  r.entries.some(
+                    (e) =>
+                      e.status !== "LOCKED" &&
+                      (canManage(role) ||
+                        ["DRAFT", "REJECTED"].includes(e.status)),
+                  );
+                const items: RowActionItem[] = [];
+                if (role !== "viewer" && ["DRAFT", "REJECTED"].includes(st))
+                  items.push({
+                    label: "Submit week",
+                    onSelect: () => openStatus("SUBMITTED", r.entries),
+                  });
+                if (canManage(role) && st === "SUBMITTED")
+                  items.push(
+                    {
+                      label: "Approve week",
+                      onSelect: () => openStatus("APPROVED", r.entries),
+                    },
+                    {
+                      label: "Reject week",
+                      destructive: true,
+                      onSelect: () => openStatus("REJECTED", r.entries),
+                    },
+                  );
+                if (canManage(role) && st === "APPROVED")
+                  items.push({
+                    label: "Lock week",
+                    onSelect: () => openStatus("LOCKED", r.entries),
+                  });
+                if (
+                  role !== "viewer" &&
+                  !locked &&
+                  (canManage(role) ||
+                    !r.entries.some((e) => e.status === "APPROVED"))
+                )
+                  items.push({
+                    label: "Delete week",
+                    destructive: true,
+                    icon: <Trash2 />,
+                    onSelect: () =>
+                      setSelected({ kind: "delete", entries: r.entries }),
+                  });
+                return (
+                  <RowActions
+                    subject={rowSubject(r)}
+                    primary={
+                      canEdit
+                        ? {
+                            label: "Edit",
+                            icon: <Pencil />,
+                            onSelect: () =>
+                              setEditor({
+                                employee: r.employee_id,
+                                project: r.project_id ?? undefined,
+                              }),
+                          }
+                        : undefined
+                    }
+                    items={items}
+                  />
                 );
-
-              return (
-                <div className="flex items-center justify-end gap-1">
-                  {canEdit && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0 text-text-secondary hover:text-text-primary"
-                      onClick={() =>
-                        setEditor({
-                          employee: r.employee_id,
-                          project: r.project_id ?? undefined,
-                        })
-                      }
-                      title="Edit worker week"
-                      aria-label={`Edit ${r.employee_name}`}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 w-7 p-0 text-text-secondary hover:text-text-primary"
-                        aria-label={`More actions for ${r.employee_name}`}
-                      >
-                        <MoreVertical className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {role !== "viewer" &&
-                        ["DRAFT", "REJECTED"].includes(st) && (
-                          <DropdownMenuItem
-                            onClick={() => openStatus("SUBMITTED", r.entries)}
-                          >
-                            Submit week
-                          </DropdownMenuItem>
-                        )}
-                      {canManage(role) && st === "SUBMITTED" && (
-                        <>
-                          <DropdownMenuItem
-                            onClick={() => openStatus("APPROVED", r.entries)}
-                          >
-                            Approve week
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => openStatus("REJECTED", r.entries)}
-                          >
-                            Reject week
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                      {canManage(role) && st === "APPROVED" && (
-                        <DropdownMenuItem
-                          onClick={() => openStatus("LOCKED", r.entries)}
-                        >
-                          Lock week
-                        </DropdownMenuItem>
-                      )}
-                      {role !== "viewer" &&
-                        !locked &&
-                        (canManage(role) ||
-                          !r.entries.some((e) => e.status === "APPROVED")) && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() =>
-                                setSelected({
-                                  kind: "delete",
-                                  entries: r.entries,
-                                })
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-                              Delete week
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              );
+              },
             },
-          },
-        ]}
-      />
-
-      {editor && (
-        <WeekDialog
-          key={`${context.orgId}:${week}`}
-          week={week}
-          employees={[...workerOptions.values()]}
-          projects={[...projectOptions.values()]}
-          initialEmployeeId={editor.employee}
-          initialProjectId={editor.project}
-          close={() => setEditor(undefined)}
+          ]}
         />
-      )}
 
-      {deleteReceipts.length > 0 && (
-        <section aria-label="Weekly deletion receipts" className="space-y-2">
-          <Receipts receipts={deleteReceipts} />
-          <p className="text-xs text-text-tertiary">
-            Confirmed deletions remain visible while this page is open. Reload
-            persisted rows before reviewing unfinished entries.
-          </p>
-        </section>
-      )}
+        {rows.length > 0 && (
+          <DataTable
+            mode="client"
+            variant="embedded"
+            label="Week totals"
+            mobileCards={false}
+            data={totals}
+            getRowId={(r) => r.key}
+            columns={[
+              {
+                id: "label",
+                header: "Week totals",
+                cell: () => <strong>All workers</strong>,
+              },
+              ...dates.map((date, i) => ({
+                id: date,
+                header: formatDayHeading(date, i),
+                meta: { align: "right" as const },
+                cell: ({ row }: { row: { original: (typeof totals)[number] } }) => (
+                  <span className="timesheets-num">
+                    {row.original.days[i]! > 0
+                      ? formatHours(row.original.days[i]!)
+                      : "—"}
+                  </span>
+                ),
+              })),
+              {
+                id: "total",
+                header: "Total",
+                meta: { align: "right" },
+                cell: ({ row }) => (
+                  <strong className="timesheets-num">
+                    {formatHours(row.original.total)}
+                  </strong>
+                ),
+              },
+              {
+                id: "billable",
+                header: "Billable Value",
+                cell: ({ row }) => (
+                  <span className="timesheets-num">
+                    <TimesheetMoney
+                      minor={row.original.billableMinor}
+                      currency={currency}
+                    />{" "}
+                    <span className="field-hint">
+                      ({formatHours(row.original.billableHours)})
+                    </span>
+                  </span>
+                ),
+              },
+            ]}
+          />
+        )}
 
-      {selected && (
-        <WeekAction
-          key={`${week}:${selected.kind}:${selected.entries.map((e) => e.id).join(",")}`}
-          selected={selected}
-          onReceipts={(results) =>
-            setDeleteReceipts((old) => {
-              const latest = new Map(
-                old.map((receipt) => [receipt.operation.id, receipt]),
-              );
-              for (const receipt of results)
-                latest.set(receipt.operation.id, receipt);
-              return [...latest.values()];
-            })
-          }
-          reload={async () => {
-            await query.refetch({ throwOnError: true });
-          }}
-          onUpdated={(count, status) =>
-            setNotice(`${count} entries updated to ${status}.`)
-          }
-          close={() => setSelected(undefined)}
-        />
-      )}
+        {editor && (
+          <WeekDialog
+            key={`${context.orgId}:${week}`}
+            week={week}
+            employees={[...workerOptions.values()]}
+            projects={[...projectOptions.values()]}
+            initialEmployeeId={editor.employee}
+            initialProjectId={editor.project}
+            close={() => setEditor(undefined)}
+          />
+        )}
+
+        {deleteReceipts.length > 0 && (
+          <section aria-label="Weekly deletion receipts" className="timesheets-receipts">
+            <Receipts receipts={deleteReceipts} />
+            <p className="field-hint">
+              Confirmed deletions remain visible while this page is open. Reload
+              persisted rows before reviewing unfinished entries.
+            </p>
+          </section>
+        )}
+
+        {selected && (
+          <WeekAction
+            key={`${week}:${selected.kind}:${selected.entries.map((e) => e.id).join(",")}`}
+            selected={selected}
+            onReceipts={(results) =>
+              setDeleteReceipts((old) => {
+                const latest = new Map(
+                  old.map((receipt) => [receipt.operation.id, receipt]),
+                );
+                for (const receipt of results)
+                  latest.set(receipt.operation.id, receipt);
+                return [...latest.values()];
+              })
+            }
+            reload={async () => {
+              await query.refetch({ throwOnError: true });
+            }}
+            onUpdated={(count, nextStatus) =>
+              setNotice(updatedNotice(count, nextStatus))
+            }
+            close={() => setSelected(undefined)}
+          />
+        )}
+      </TabsContent>
     </ListPage>
   );
 }
 
 const reasonSchema = z.object({ reason: z.string() });
 
-function WeekAction({
+type SelectedWeek = {
+  entries: Timesheet[];
+  kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
+};
+
+const verbOf = (kind: SelectedWeek["kind"]) =>
+  kind === "delete"
+    ? "delete"
+    : kind === "REJECTED"
+      ? "reject"
+      : kind === "LOCKED"
+        ? "lock"
+        : kind === "APPROVED"
+          ? "approve"
+          : "submit";
+const capitalize = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
+function WeekAction(props: {
+  selected: SelectedWeek;
+  close: () => void;
+  reload: () => Promise<void>;
+  onUpdated: (count: number, status: string) => void;
+  onReceipts: (receipts: WeekReceipt[]) => void;
+}) {
+  // Submit, approve and lock need no input: a plain confirmation that states the scope.
+  return props.selected.kind === "delete" ||
+    props.selected.kind === "REJECTED" ? (
+    <WeekFormAction {...props} />
+  ) : (
+    <WeekConfirm {...props} />
+  );
+}
+
+function WeekConfirm({
+  selected,
+  close,
+  onUpdated,
+}: {
+  selected: SelectedWeek;
+  close: () => void;
+  onUpdated: (count: number, status: string) => void;
+}) {
+  const { store } = useAuth(),
+    { context } = useWorkspace();
+  const action = useOwnedAction(
+    `${selected.kind}:${selected.entries.map((e) => e.id)}`,
+    timesheetResources,
+  );
+  const verb = verbOf(selected.kind);
+  const hours = sumHours(selected.entries.map((e) => e.total_hours));
+  return (
+    <ConfirmDialog
+      open
+      destructive={false}
+      title={`${capitalize(verb)} weekly entries`}
+      description={`${capitalize(verb)} ${entriesText(selected.entries.length, hours)}? Locked records and permissions are enforced by the server.`}
+      confirmLabel={`Confirm ${verb}`}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      onConfirm={async () => {
+        let failure: unknown;
+        await action.run(
+          async () => {
+            try {
+              return await timesheetsApi.status(store.api, context, {
+                timesheet_ids: selected.entries.map((e) => e.id),
+                status: selected.kind as Exclude<SelectedWeek["kind"], "delete">,
+                rejection_reason: "",
+              });
+            } catch (error) {
+              failure = error;
+              throw error;
+            }
+          },
+          (result) => onUpdated(result.updated, result.status),
+        );
+        // The dialog shows a thrown message under the buttons and stays open.
+        if (failure !== undefined) throw new Error(safeMessage(failure));
+      }}
+    />
+  );
+}
+
+function WeekFormAction({
   selected,
   close,
   reload,
   onUpdated,
   onReceipts,
 }: {
-  selected: {
-    entries: Timesheet[];
-    kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
-  };
+  selected: SelectedWeek;
   close: () => void;
   reload: () => Promise<void>;
   onUpdated: (count: number, status: string) => void;
@@ -793,114 +962,94 @@ function WeekAction({
     defaultValues: { reason: "" },
   });
 
-  const verb =
-    selected.kind === "delete"
-      ? "delete"
-      : selected.kind === "REJECTED"
-        ? "reject"
-        : selected.kind === "LOCKED"
-          ? "lock"
-          : selected.kind === "APPROVED"
-            ? "approve"
-            : "submit";
+  const verb = verbOf(selected.kind);
+  const hours = sumHours(selected.entries.map((e) => e.total_hours));
 
   return (
-    <Dialog
+    <FormDialog
       open
-      title={`${verb[0]!.toUpperCase() + verb.slice(1)} weekly entries`}
-      description={`${selected.entries.length} entries will be processed. Locked records and permissions are enforced by the server.`}
+      title={`${capitalize(verb)} weekly entries`}
+      description={`${capitalize(verb)} ${entriesText(selected.entries.length, hours)}? Locked records and permissions are enforced by the server.`}
+      submitLabel={`Confirm ${verb}`}
+      cancelLabel="Close"
+      destructive={selected.kind === "delete"}
+      submitDisabled={done}
+      pending={action.pending}
+      error={action.error}
+      dirty={form.formState.isDirty && !done}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-    >
-      <FormPage
-        title="Confirm action"
-        onSubmit={form.handleSubmit(async (v) => {
-          if (selected.kind === "REJECTED" && !v.reason.trim()) {
-            form.setError("reason", {
-              message: "Rejection reason is required.",
-            });
-            return;
-          }
-          await action.run(
-            async () => {
-              if (selected.kind === "delete") {
-                const result = await executeWeek(
-                  selected.entries.map((e) => ({
-                    kind: "delete",
-                    id: e.id,
-                    label: `${e.work_date} / #${e.id}`,
-                  })),
-                  (op) => timesheetsApi.remove(store.api, context, op.id!),
-                );
-                if (action.current()) {
-                  setReceipts(result);
-                  onReceipts(result);
-                  setDone(true);
-                  try {
-                    await reload();
-                    if (action.current()) setRefreshed(true);
-                  } catch (e) {
-                    if (action.current())
-                      action.setError(
-                        `Deletion receipts are retained. Persisted rows could not reload: ${safeMessage(e)}`,
-                      );
-                  }
-                }
-              } else {
-                const result = await timesheetsApi.status(store.api, context, {
-                  timesheet_ids: selected.entries.map((e) => e.id),
-                  status: selected.kind,
-                  rejection_reason: v.reason.trim(),
-                });
-                if (action.current()) {
-                  action.setError("");
-                  setDone(true);
-                  return result;
-                }
-              }
-            },
-            (result) => {
-              if (selected.kind !== "delete" && result) {
-                onUpdated(result.updated, result.status);
-                close();
-              }
-            },
-          );
-        })}
-        saveActions={
-          <>
-            <Button type="submit" pending={action.pending} disabled={done}>
-              Confirm {verb}
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={action.pending}
-              onClick={close}
-            >
-              Close
-            </Button>
-          </>
+      onSubmit={form.handleSubmit(async (v) => {
+        if (selected.kind === "REJECTED" && !v.reason.trim()) {
+          form.setError("reason", {
+            message: "Rejection reason is required.",
+          });
+          return;
         }
-      >
-        {selected.kind === "REJECTED" && (
-          <RHFTextarea
-            control={form.control}
-            name="reason"
-            label="Rejection reason"
-          />
-        )}
-        <Receipts receipts={receipts} />
-        {done && selected.kind === "delete" && (
-          <p className="text-xs text-text-secondary">
-            {refreshed
-              ? "Persisted timesheets have been refreshed. Close and review remaining entries before another delete."
-              : "Review the saved deletion receipts and reload persisted rows before another delete."}
-          </p>
-        )}
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </FormPage>
-    </Dialog>
+        await action.run(
+          async () => {
+            if (selected.kind === "delete") {
+              const result = await executeWeek(
+                selected.entries.map((e) => ({
+                  kind: "delete",
+                  id: e.id,
+                  label: `${e.work_date} / #${e.id}`,
+                })),
+                (op) => timesheetsApi.remove(store.api, context, op.id!),
+              );
+              if (action.current()) {
+                setReceipts(result);
+                onReceipts(result);
+                setDone(true);
+                try {
+                  await reload();
+                  if (action.current()) setRefreshed(true);
+                } catch (e) {
+                  if (action.current())
+                    action.setError(
+                      `Deletion receipts are retained. Persisted rows could not reload: ${safeMessage(e)}`,
+                    );
+                }
+              }
+            } else {
+              const result = await timesheetsApi.status(store.api, context, {
+                timesheet_ids: selected.entries.map((e) => e.id),
+                status: selected.kind,
+                rejection_reason: v.reason.trim(),
+              });
+              if (action.current()) {
+                action.setError("");
+                setDone(true);
+                return result;
+              }
+            }
+          },
+          (result) => {
+            if (selected.kind !== "delete" && result) {
+              onUpdated(result.updated, result.status);
+              close();
+            }
+          },
+        );
+      })}
+    >
+      {selected.kind === "REJECTED" && (
+        <RHFTextarea
+          control={form.control}
+          name="reason"
+          label="Rejection reason"
+        />
+      )}
+      <Receipts receipts={receipts} />
+      {done && selected.kind === "delete" && (
+        <p className="field-hint">
+          {refreshed
+            ? "Persisted timesheets have been refreshed. Close and review remaining entries before another delete."
+            : "Review the saved deletion receipts and reload persisted rows before another delete."}
+        </p>
+      )}
+    </FormDialog>
   );
 }
 

@@ -25,7 +25,9 @@ test("built authoring grid, real import, issue/PDF partial retry, payment and te
   await page.getByRole("button", { name: "Open Alpha" }).click();
   await page.goto("/org/21/invoices/new?clientId=4");
   await expect(page.getByLabel(/^Client name/)).toHaveValue("Legal Client");
-  await page.getByLabel("Use custom tables").check();
+  await page
+    .getByRole("button", { name: "Multi-Column BOQ", exact: true })
+    .click();
   const grid = page.getByRole("region", { name: "Table 1", exact: true });
   await grid.getByLabel("Row 1 Item description").fill("Build");
   await grid.getByLabel("Row 1 Quantity").fill("2");
@@ -38,9 +40,7 @@ test("built authoring grid, real import, issue/PDF partial retry, payment and te
   await grid
     .getByRole("slider", { name: "Resize column 1" })
     .press("ArrowRight");
-  await grid
-    .getByRole("button", { name: "Import spreadsheet", exact: true })
-    .click();
+  await grid.getByRole("button", { name: "Import Excel", exact: true }).click();
   await page.getByLabel("Spreadsheet file").setInputFiles({
     name: "items.csv",
     mimeType: "text/csv",
@@ -104,17 +104,27 @@ test("built authoring grid, real import, issue/PDF partial retry, payment and te
     .analyze();
   expect(audit.violations).toEqual([]);
   await page.goto("/org/21/invoices/8");
-  await page.getByLabel("Document status").selectOption("approved");
+  // Status moves are header actions: "Submit for approval" is the primary one and the other
+  // server-allowed moves (here "Issue invoice") sit in the record's overflow menu.
+  await page
+    .getByRole("button", { name: "Actions for INV8", exact: true })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Issue invoice", exact: true })
+    .click();
   await page.getByRole("button", { name: "Confirm status change" }).click();
   await page
     .getByRole("button", { name: "Record payment", exact: true })
     .click();
-  await page.getByLabel("Payment amount").fill("1.2345");
+  await page.getByLabel(/^Payment amount/).fill("1.2345");
   await page.getByLabel("Payment method", { exact: true }).selectOption("Cash");
   await page.getByRole("button", { name: "Save payment" }).click();
+  // The payment history is a related list on the Related tab; each row has a kebab menu.
+  await page.getByRole("tab", { name: /^Related/ }).click();
   await expect(page.getByText("Cash", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Actions for .* payment/ }).click();
   await page
-    .getByRole("button", { name: "Remove payment", exact: true })
+    .getByRole("menuitem", { name: "Remove payment", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Confirm removal", exact: true })
@@ -138,7 +148,10 @@ test("built member quote submission uses only authorized save and denied stored 
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha" }).click();
   await page.goto("/org/21/quotes/new");
-  await page.getByLabel("Saved client").selectOption("4");
+  await page
+    .getByRole("combobox", { name: "Saved client", exact: true })
+    .click();
+  await page.getByRole("option", { name: /^Legal Client/ }).click();
   await expect(page.getByLabel(/^Client name/)).toHaveValue("Legal Client");
   await page.getByLabel("Notes").fill("Member work");
   await page

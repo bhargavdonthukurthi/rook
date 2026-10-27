@@ -125,9 +125,10 @@ test("contract SOV editor preserves fields and approved status transaction updat
       },
     ),
   );
-  const { user } = await coreSetup("/org/21/projects/5");
+  // Contracts, SOV and claims moved into the project's Contracts tab; row actions are Edit + kebab.
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts");
   await user.click(
-    await screen.findByRole("button", { name: "Edit SOV item" }),
+    await screen.findByRole("button", { name: /^Edit SOV item/ }),
   );
   const dialog = screen.getByRole("dialog");
   const progress = within(dialog).getByLabelText("Progress percent");
@@ -172,7 +173,7 @@ test("contract claim uses preselected sources and server invoice identity", asyn
       }),
     ),
   );
-  const { user } = await coreSetup("/org/21/projects/5");
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts");
   await user.click(
     await screen.findByRole("button", { name: "Bill unbilled work" }),
   );
@@ -252,9 +253,13 @@ test("review editor saves once, keeps identity across edits and retries quote li
 });
 test("viewer and disabled modules expose no financial mutations", async () => {
   handlers();
-  await coreSetup("/org/21/projects/5", "viewer", ["projects"]);
+  await coreSetup("/org/21/projects/5?tab=contracts", "viewer", ["projects"]);
   await screen.findByRole("heading", { name: "Contracts" });
-  expect(screen.queryByRole("button", { name: "Add contract" })).toBeNull();
+  await screen.findByRole("heading", { name: /Schedule of Values/ });
+  expect(screen.queryByRole("button", { name: /^Add contract/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Add SOV item/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Edit SOV item/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Bill unbilled work" }),
   ).toBeNull();
@@ -357,12 +362,13 @@ test("mixed contract profitability does not format inherited mixed minors as org
       HttpResponse.json([{ ...contract, currency: "JPY" }]),
     ),
   );
-  await coreSetup("/org/21/projects/5");
+  const { user } = await coreSetup("/org/21/projects/5?tab=financials");
   await screen.findByText(
     /Financial aggregates and derived health metrics are unavailable/,
   );
-  expect(screen.queryByText("Gross profit:")).toBeNull();
-  expect(screen.getByText(/Original \(JPY\)/)).toBeVisible();
+  expect(screen.queryByText("Gross profit")).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Contracts" }));
+  expect(await screen.findByText(/Original \(JPY\)/)).toBeVisible();
 });
 test("milestone normal editor links latest saved ID without a dedicated create call", async () => {
   handlers();
@@ -506,7 +512,7 @@ test("late progress invoice response cannot navigate away from a different recor
       },
     ),
   );
-  const { user, router } = await coreSetup("/org/21/projects/5");
+  const { user, router } = await coreSetup("/org/21/projects/5?tab=contracts");
   await user.click(
     await screen.findByRole("button", { name: "Bill unbilled work" }),
   );
@@ -548,7 +554,7 @@ test("unbilled timesheets preserve backend contract-currency interpretation and 
       }),
     ),
   );
-  const { user } = await coreSetup("/org/21/projects/5");
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts");
   await user.click(
     await screen.findByRole("button", { name: "Bill unbilled work" }),
   );
@@ -756,9 +762,14 @@ test("fresh milestone entry waits for refetch instead of using previously Approv
     ),
   );
   await act(async () => {
-    await router.navigate("/org/21/projects/5");
+    await router.navigate("/org/21/projects/5?tab=milestones");
   });
-  await screen.findByRole("link", { name: "Invoice milestone" });
+  // The Invoice link now lives in the milestone row's kebab menu.
+  await user.click(
+    await screen.findByRole("button", { name: "Actions for Stage" }),
+  );
+  await screen.findByRole("menuitem", { name: "Invoice" });
+  await user.keyboard("{Escape}");
   server.use(
     http.get(`${base}/organizations/21/projects/5/milestones`, () =>
       HttpResponse.json([
@@ -766,7 +777,8 @@ test("fresh milestone entry waits for refetch instead of using previously Approv
       ]),
     ),
   );
-  await user.click(screen.getByRole("link", { name: "Invoice milestone" }));
+  await user.click(screen.getByRole("button", { name: "Actions for Stage" }));
+  await user.click(screen.getByRole("menuitem", { name: "Invoice" }));
   await screen.findByText(/Milestone is not Approved/);
   expect(
     screen.queryByRole("button", { name: "Save draft" }),
@@ -828,4 +840,90 @@ test("completed source link keeps the target receipt while refresh delays naviga
   }
   await screen.findByRole("heading", { name: "INV36" });
   expect(creates).toBe(1);
+});
+test("contract rows use Edit plus a kebab: change-order transitions confirm first, Delete is last and a server error stays in the dialog", async () => {
+  handlers();
+  let statusBody: unknown;
+  let deletes = 0;
+  server.use(
+    http.post(
+      `${base}/organizations/21/contracts/1/change-orders/3/status`,
+      async ({ request }) => {
+        statusBody = await request.json();
+        return HttpResponse.json({
+          id: 3,
+          org_id: 21,
+          contract_id: 1,
+          change_order_number: "CO-01",
+          title: "Variation",
+          amount_minor: 5000,
+          status: "SUBMITTED",
+          meta_json: { keep: 1 },
+        });
+      },
+    ),
+    http.delete(`${base}/organizations/21/contracts/1/change-orders/3`, () => {
+      deletes++;
+      return HttpResponse.json({ detail: "locked" }, { status: 409 });
+    }),
+  );
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts");
+  expect(
+    await screen.findByRole("button", { name: "Edit change order CO-01" }),
+  ).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Actions for change order CO-01" }),
+  );
+  const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Submit",
+    "Approve",
+    "Cancel change order",
+    "Delete",
+  ]);
+  await user.click(screen.getByRole("menuitem", { name: "Submit" }));
+  const confirm = await screen.findByRole("alertdialog");
+  expect(confirm).toHaveTextContent("Set change order SUBMITTED");
+  await user.click(
+    within(confirm).getByRole("button", { name: "Confirm change" }),
+  );
+  await waitFor(() => expect(statusBody).toEqual({ status: "SUBMITTED" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await user.click(
+    screen.getByRole("button", { name: "Actions for change order CO-01" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  const deleteDialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(deleteDialog).getByRole("button", { name: "Confirm change" }),
+  );
+  await within(deleteDialog).findByText(/conflicts with the current record/);
+  expect(deletes).toBe(1);
+});
+test("SOV and change-order tables are embedded tables with a sticky first column and no search or rows-per-page chrome", async () => {
+  handlers();
+  await coreSetup("/org/21/projects/5?tab=contracts");
+  const sov = await screen.findByRole("region", { name: "SOV CNT-01" });
+  expect(sov).toHaveClass("data-table-embedded");
+  expect(sov.parentElement).toHaveClass("sticky-first-column");
+  expect(within(sov).queryByRole("searchbox")).toBeNull();
+  expect(within(sov).queryByLabelText("Rows per page")).toBeNull();
+  expect(
+    screen.getByRole("region", { name: "Change orders CNT-01" }).parentElement,
+  ).toHaveClass("sticky-first-column");
+  expect(await screen.findByText(/Total SOV allocated/)).toBeVisible();
+});
+test("claim dialog is a large dialog without nested page chrome", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts");
+  await user.click(
+    await screen.findByRole("button", { name: "Bill unbilled work" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByLabelText("Foundation");
+  expect(dialog).toHaveClass("dialog-lg");
+  expect(dialog.querySelector(".page-form")).toBeNull();
+  expect(
+    within(dialog).getByRole("button", { name: "Generate progress invoice" }),
+  ).toBeEnabled();
 });

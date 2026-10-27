@@ -1,15 +1,26 @@
 import { formatMoney } from "../domain/money";
 import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
   CircleCheck,
   CircleHelp,
   Clock,
-  TriangleAlert,
-  Info,
+  Eye,
+  FileText,
   Inbox,
+  Info,
+  Minus,
+  SearchX,
+  Shield,
+  ShieldCheck,
+  TriangleAlert,
+  UserRound,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "./controls";
+import { cn } from "./utils";
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 export type StatusDefinition = { label: string; tone: Tone; icon: LucideIcon };
 const status = (
@@ -17,6 +28,15 @@ const status = (
   tone: Tone,
   icon: LucideIcon,
 ): StatusDefinition => ({ label, tone, icon });
+/*
+ * Tone standard (docs/design-standard.md 3.1):
+ *   success = terminal-positive (approved, paid, disbursed, completed)
+ *   warning = in flight, waiting on someone (submitted, pending approval, calculated)
+ *   info    = issued / active, no action needed
+ *   danger  = overdue, rejected, defaulted, expired
+ *   neutral = draft, void, cancelled, inactive, archived, terminated
+ * Every entry carries an icon and a text label; colour is never the only signal.
+ */
 export const statusRegistry: Readonly<
   Record<string, Readonly<Record<string, StatusDefinition>>>
 > = {
@@ -77,8 +97,8 @@ export const statusRegistry: Readonly<
   },
   payroll: {
     DRAFT: status("Draft", "neutral", Clock),
-    CALCULATED: status("Calculated", "info", Info),
-    APPROVED: status("Approved", "info", Info),
+    CALCULATED: status("Calculated", "warning", Clock),
+    APPROVED: status("Approved", "success", CircleCheck),
     PAID: status("Paid", "success", CircleCheck),
     CANCELLED: status("Cancelled", "neutral", CircleHelp),
   },
@@ -93,7 +113,7 @@ export const statusRegistry: Readonly<
   reimbursement: {
     DRAFT: status("Draft", "neutral", Clock),
     SUBMITTED: status("Submitted", "warning", Clock),
-    APPROVED: status("Approved", "info", Info),
+    APPROVED: status("Approved", "success", CircleCheck),
     PAID: status("Paid", "success", CircleCheck),
     REJECTED: status("Rejected", "danger", TriangleAlert),
   },
@@ -115,15 +135,15 @@ export const statusRegistry: Readonly<
   },
   advance: {
     REQUESTED: status("Requested", "warning", Clock),
-    APPROVED: status("Approved", "info", Info),
-    DISBURSED: status("Disbursed", "info", Info),
+    APPROVED: status("Approved", "success", CircleCheck),
+    DISBURSED: status("Disbursed", "success", CircleCheck),
     PARTIALLY_REPAID: status("Partially repaid", "info", Info),
     REPAID: status("Repaid", "success", CircleCheck),
     CANCELLED: status("Cancelled", "neutral", CircleHelp),
   },
   loan: {
     REQUESTED: status("Requested", "warning", Clock),
-    APPROVED: status("Approved", "info", Info),
+    APPROVED: status("Approved", "success", CircleCheck),
     ACTIVE: status("Active", "info", Info),
     PAID_OFF: status("Paid off", "success", CircleCheck),
     DEFAULTED: status("Defaulted", "danger", TriangleAlert),
@@ -144,6 +164,8 @@ export const statusRegistry: Readonly<
     EXPIRED: status("Expired", "danger", TriangleAlert),
     VERIFIED: status("Verified", "success", CircleCheck),
   },
+  // Keys are the strings the employees feature stores (features/employees/model.ts):
+  // title-case for employee rows, upper-case for legacy rows.
   employee: {
     Active: status("Active", "success", CircleCheck),
     "On leave": status("On leave", "warning", Clock),
@@ -160,7 +182,43 @@ export const statusRegistry: Readonly<
     TERMINATED: status("Terminated", "neutral", CircleHelp),
     SUSPENDED: status("Suspended", "warning", Clock),
   },
+  // Organization roles (api/contracts.ts roleSchema). Roles are categories, not
+  // lifecycle states, so privilege is shown as info vs neutral plus a distinct icon.
+  team_role: {
+    owner: status("Owner", "info", ShieldCheck),
+    admin: status("Admin", "info", Shield),
+    member: status("Member", "neutral", UserRound),
+    viewer: status("Viewer", "neutral", Eye),
+  },
+  // Keys come from features/letters/model.ts letterTypes.
+  letter_type: {
+    experience: status("Experience letter", "neutral", FileText),
+    relieving: status("Relieving letter", "neutral", FileText),
+    recommendation: status("Letter of recommendation", "neutral", FileText),
+    warning: status("Formal warning", "neutral", FileText),
+    termination: status("Termination letter", "neutral", FileText),
+    appreciation: status("Appreciation letter", "neutral", FileText),
+    promotion: status("Promotion letter", "neutral", FileText),
+    salaryRevision: status("Salary revision", "neutral", FileText),
+    undertaking: status("Undertaking letter", "neutral", FileText),
+    offer: status("Offer letter", "neutral", FileText),
+  },
 };
+/** Registry lookup that is safe for prototype keys and applies the shared unknown fallback. */
+export function resolveStatus(domain: string, value: string): StatusDefinition {
+  const namespace = Object.hasOwn(statusRegistry, domain)
+    ? statusRegistry[domain]
+    : undefined;
+  return (
+    (namespace && Object.hasOwn(namespace, value)
+      ? namespace[value]
+      : undefined) ?? status(`Unknown (${value})`, "neutral", CircleHelp)
+  );
+}
+/** Human label for filter options and exports so features never show raw keys such as DRAFT. */
+export function statusLabel(domain: string, value: string): string {
+  return resolveStatus(domain, value).label;
+}
 export function StatusBadge({
   domain,
   value,
@@ -168,13 +226,7 @@ export function StatusBadge({
   domain: string;
   value: string;
 }) {
-  const namespace = Object.hasOwn(statusRegistry, domain)
-    ? statusRegistry[domain]
-    : undefined;
-  const definition =
-    (namespace && Object.hasOwn(namespace, value)
-      ? namespace[value]
-      : undefined) ?? status(`Unknown (${value})`, "neutral", CircleHelp);
+  const definition = resolveStatus(domain, value);
   const Icon = definition.icon;
   return (
     <span className={`status-badge tone-${definition.tone}`}>
@@ -212,45 +264,94 @@ export function LoadingState({
     <div role="status" aria-busy="true" className="loading-state">
       <span className="sr-only">{label}</span>
       {Array.from({ length: rows }, (_, i) => (
-        <div className="skeleton" key={i} aria-hidden="true" />
+        <div className="loading-state-block" key={i} aria-hidden="true" />
       ))}
     </div>
   );
 }
+export type EmptyStateVariant = "first-use" | "filtered";
+export type EmptyStateProps = {
+  /** Defaults to "No records yet" (first-use) or "No results" (filtered). */
+  title?: string;
+  /** One sentence. For the filtered variant, say what is filtered. */
+  description?: string;
+  /** First-use call to action. Also rendered after Clear filters when both are given. */
+  action?: ReactNode;
+  variant?: EmptyStateVariant;
+  /** Filtered variant only: renders the "Clear filters" action. */
+  onClear?: () => void;
+  /** @deprecated Use `variant="filtered"`; kept so existing callers compile unchanged. */
+  filtered?: boolean;
+};
 export function EmptyState({
   title,
   description,
   action,
+  variant,
+  onClear,
   filtered = false,
-}: {
-  title: string;
-  description: string;
-  action?: ReactNode;
-  filtered?: boolean;
-}) {
+}: EmptyStateProps) {
+  const resolved: EmptyStateVariant =
+    variant ?? (filtered ? "filtered" : "first-use");
+  const isFiltered = resolved === "filtered";
+  const Icon = isFiltered ? SearchX : Inbox;
   return (
-    <div className="state-panel">
-      <Inbox aria-hidden="true" />
-      <h2>{title}</h2>
-      <p>{description}</p>
-      {filtered && <span className="sr-only">No matching results</span>}
+    <div
+      className={cn(
+        "state-panel",
+        isFiltered ? "state-panel-filtered" : "state-panel-first-use",
+      )}
+    >
+      <Icon aria-hidden="true" />
+      <h2>{title ?? (isFiltered ? "No results" : "No records yet")}</h2>
+      {description && <p>{description}</p>}
+      {isFiltered && onClear && (
+        <Button variant="secondary" onClick={onClear}>
+          Clear filters
+        </Button>
+      )}
       {action}
     </div>
   );
+}
+const STACK_FRAME = /^\s*at\s.+$/;
+const MAX_ERROR_DETAILS = 600;
+/**
+ * Technical details are for support, not for display of internals: drops stack
+ * frames ("   at fn (file:1:2)"), collapses blank runs and caps the length.
+ */
+export function sanitizeErrorDetails(details: string): string {
+  const cleaned = details
+    .split(/\r?\n/)
+    .filter((line) => !STACK_FRAME.test(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned.length > MAX_ERROR_DETAILS
+    ? `${cleaned.slice(0, MAX_ERROR_DETAILS)}…`
+    : cleaned;
 }
 export function ErrorState({
   title = "Something went wrong",
   description = "Please try again.",
   onRetry,
   action,
+  details,
+  code,
 }: {
   title?: string;
   description?: string;
   onRetry?: () => void;
   action?: ReactNode;
+  /** Server/technical message shown in a collapsed section. Stack traces are stripped. */
+  details?: string;
+  /** Short machine code (for example an API error code) shown with the details. */
+  code?: string;
 }) {
+  const safeDetails = details ? sanitizeErrorDetails(details) : "";
+  const hasDetails = safeDetails.length > 0 || !!code;
   return (
-    <div role="alert" className="state-panel">
+    <div role="alert" className="state-panel state-panel-error">
       <TriangleAlert aria-hidden="true" />
       <h2>{title}</h2>
       <p>{description}</p>
@@ -260,7 +361,51 @@ export function ErrorState({
         </Button>
       )}
       {action}
+      {hasDetails && (
+        <details className="error-details">
+          <summary>Technical details</summary>
+          {code && (
+            <p className="error-details-code">
+              Code: <code>{code}</code>
+            </p>
+          )}
+          {safeDetails && <pre>{safeDetails}</pre>}
+        </details>
+      )}
     </div>
+  );
+}
+export type StatDelta = {
+  /** Display text such as "+12.4%". Formatting is the caller's job. */
+  value: string;
+  direction: "up" | "down" | "flat";
+  /** Whether the movement is good, bad or neither. Defaults to neutral. */
+  tone?: "success" | "danger" | "neutral";
+  /** Comparison basis, for example "vs last month". */
+  label?: string;
+};
+const DELTA_ICON: Record<StatDelta["direction"], LucideIcon> = {
+  up: ArrowUp,
+  down: ArrowDown,
+  flat: Minus,
+};
+const DELTA_TEXT: Record<StatDelta["direction"], string> = {
+  up: "Increase",
+  down: "Decrease",
+  flat: "No change",
+};
+function StatCardDelta({ delta }: { delta: StatDelta }) {
+  const Icon = DELTA_ICON[delta.direction];
+  const tone = delta.tone ?? "neutral";
+  return (
+    <p className={`stat-card-delta stat-card-delta-${tone}`}>
+      <Icon aria-hidden="true" />
+      <span className="sr-only">{DELTA_TEXT[delta.direction]}: </span>
+      <span className="stat-card-delta-value">{delta.value}</span>
+      {delta.label && (
+        <span className="stat-card-delta-label">{delta.label}</span>
+      )}
+    </p>
   );
 }
 export function StatCard({
@@ -270,6 +415,7 @@ export function StatCard({
   pending = false,
   icon: Icon,
   tone = "neutral",
+  delta,
 }: {
   label: string;
   value?: ReactNode;
@@ -278,6 +424,8 @@ export function StatCard({
   /** Optional visual cue for financial dashboard metrics. Labels remain authoritative. */
   icon?: LucideIcon;
   tone?: Tone;
+  /** Optional change versus a previous period. Hidden while pending. */
+  delta?: StatDelta;
 }) {
   return (
     <section
@@ -295,7 +443,10 @@ export function StatCard({
       {pending ? (
         <LoadingState label={`Loading ${label}`} rows={1} />
       ) : (
-        <div className="stat-value">{value}</div>
+        <>
+          <div className="stat-value">{value}</div>
+          {delta && <StatCardDelta delta={delta} />}
+        </>
       )}
       <p className="text-muted">{scope}</p>
     </section>
@@ -305,18 +456,82 @@ export function DetailPanel({
   title,
   children,
   actions,
+  count,
+  collapsible = false,
+  defaultOpen = true,
 }: {
   title: string;
   children: ReactNode;
   actions?: ReactNode;
+  /** Optional item count shown next to the title (related-list style). */
+  count?: number;
+  /** Adds a header toggle (aria-expanded) that shows or hides the content region. */
+  collapsible?: boolean;
+  /** Initial state when collapsible. Ignored otherwise. */
+  defaultOpen?: boolean;
 }) {
+  const baseId = useId();
+  const [open, setOpen] = useState(defaultOpen);
+  const countChip =
+    count !== undefined ? (
+      <span className="detail-panel-count">
+        {count}
+        <span className="sr-only"> items</span>
+      </span>
+    ) : null;
+  if (!collapsible && count === undefined) {
+    return (
+      <section className="detail-panel">
+        <div className="panel-header">
+          <h2>{title}</h2>
+          {actions}
+        </div>
+        {children}
+      </section>
+    );
+  }
+  const titleId = `${baseId}-title`;
+  const regionId = `${baseId}-content`;
   return (
-    <section className="detail-panel">
+    <section
+      className={cn("detail-panel", collapsible && "detail-panel-collapsible")}
+      data-open={collapsible ? open : undefined}
+    >
       <div className="panel-header">
-        <h2>{title}</h2>
+        <div className="panel-title">
+          <h2 id={titleId}>
+            {collapsible ? (
+              <button
+                type="button"
+                className="panel-toggle"
+                aria-expanded={open}
+                aria-controls={regionId}
+                onClick={() => setOpen((value) => !value)}
+              >
+                <ChevronDown aria-hidden="true" />
+                {title}
+              </button>
+            ) : (
+              title
+            )}
+          </h2>
+          {countChip}
+        </div>
         {actions}
       </div>
-      {children}
+      {collapsible ? (
+        <div
+          id={regionId}
+          role="region"
+          aria-labelledby={titleId}
+          className="panel-content"
+          hidden={!open}
+        >
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </section>
   );
 }

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Button,
   Dialog,
+  FormDialog,
   LoadingState,
   ErrorState,
   InlineAlert,
@@ -12,7 +13,7 @@ import {
   MoneyText,
   DateText,
 } from "../../design-system";
-import { FormPage, FormSection } from "../../layouts";
+import { FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { useResourceAction } from "../../api/resource-hooks";
@@ -43,40 +44,57 @@ export function ClaimDialog({
       billingApi.unbilled(store.api, context, contract.id, signal),
     retry: false,
   });
+  const title = "Bill unbilled work";
+  const description =
+    "Select approved work, milestones and earned SOV progress.";
+  if (query.isPending || query.isError)
+    return (
+      <Dialog
+        open
+        size="lg"
+        title={title}
+        description={description}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        {query.isPending ? (
+          <LoadingState />
+        ) : (
+          <ErrorState
+            description={safeMessage(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        )}
+      </Dialog>
+    );
   return (
-    <Dialog
-      open
-      title="Bill unbilled work"
-      description="Select approved work, milestones and earned SOV progress."
+    <ClaimForm
+      contract={contract}
+      data={query.data}
+      onPending={setWriting}
+      title={title}
+      description={description}
       onOpenChange={(open) => {
         if (!open && !writing) close();
       }}
-    >
-      {query.isPending ? (
-        <LoadingState />
-      ) : query.isError ? (
-        <ErrorState
-          description={safeMessage(query.error)}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <ClaimForm
-          contract={contract}
-          data={query.data}
-          onPending={setWriting}
-        />
-      )}
-    </Dialog>
+    />
   );
 }
 function ClaimForm({
   contract,
   data,
   onPending,
+  title,
+  description,
+  onOpenChange,
 }: {
   contract: Contract;
   data: Unbilled;
   onPending: (value: boolean) => void;
+  title: string;
+  description: string;
+  onOpenChange: (open: boolean) => void;
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
@@ -141,10 +159,16 @@ function ClaimForm({
     /* Incomplete progress inputs have no fabricated preview. */
   }
   return (
-    <FormPage
-      title="Progress claim"
-      onSubmit={async (e) => {
-        e.preventDefault();
+    <FormDialog
+      open
+      size="lg"
+      title={title}
+      description={description}
+      onOpenChange={onOpenChange}
+      pending={action.pending}
+      submitLabel="Generate progress invoice"
+      submitDisabled={uncertain}
+      onSubmit={async () => {
         if (busy.current || uncertain) return;
         setError("");
         if (!subtotal || subtotal <= 0) {
@@ -180,11 +204,6 @@ function ClaimForm({
           if (!ok) setUncertain(true);
         }
       }}
-      saveActions={
-        <Button type="submit" pending={action.pending} disabled={uncertain}>
-          Generate progress invoice
-        </Button>
-      }
     >
       {mismatch && (
         <InlineAlert tone="warning">
@@ -372,6 +391,6 @@ function ClaimForm({
         </InlineAlert>
       )}
       <DateText value={contract.start_date} />
-    </FormPage>
+    </FormDialog>
   );
 }

@@ -19,7 +19,10 @@ import {
   Check,
 } from "lucide-react";
 import {
+  Badge,
   Button,
+  FormErrorSummary,
+  IconButton,
   RHFField,
   RHFTextarea,
   RHFBankDetails,
@@ -27,6 +30,7 @@ import {
   RHFCheckbox,
   InlineAlert,
   Input,
+  buttonVariants,
 } from "../../design-system";
 import { SettingsSection, SettingsFormActions } from "../../layouts";
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
@@ -37,7 +41,6 @@ import { settingsApi } from "../../api/settings";
 import { ApiError } from "../../api/errors";
 import { BrandingPreview } from "./branding-preview";
 import { canManage } from "../../auth/permissions";
-import { cn } from "../../design-system/utils";
 import {
   organizationPayload,
   createProfileSchema,
@@ -69,6 +72,64 @@ const emirates = [
   "Fujairah",
 ];
 
+/** Human labels for the error summary (field paths are the form field names). */
+const profileFieldLabels: Record<string, string> = {
+  name: "Legal company name",
+  display_name: "Workspace display name",
+  country: "Country",
+  tax_id: "Tax registration number",
+  registration_number: "Trade licence / registration number",
+  email: "Work email",
+  billing_email: "Billing email",
+  phone_country_code: "Phone country code",
+  phone: "Phone number",
+  website: "Website URL",
+  address: "Printable address",
+  address_line1: "Address line 1",
+  address_line2: "Address line 2",
+  city: "City",
+  emirate: "Emirate / State",
+  postal_code: "Postal code",
+  tagline: "Tagline / Motto",
+  industry: "Industry",
+  legal_entity_type: "Legal entity structure",
+  founded_year: "Founded year",
+  company_size: "Company size",
+  date_format: "Date format",
+  timezone: "Timezone",
+};
+const preferencesFieldLabels: Record<string, string> = {
+  currency: "Currency symbol or code",
+  quote_number_prefix: "Quote prefix",
+  next_quote_number: "Next quote number",
+  invoice_number_prefix: "Invoice prefix",
+  next_invoice_number: "Next invoice number",
+  round_off_policy: "Currency round-off policy",
+  default_payment_terms: "Default payment terms",
+  default_due_days: "Default due days",
+  fiscal_year_start_month: "Fiscal year start",
+  standard_hours_per_day: "Standard hours per day",
+  standard_hours_per_week: "Standard hours per week",
+  work_week_schedule: "Work week calendar",
+  overtime_multiplier: "Overtime multiplier",
+  terms_conditions: "Standard terms & conditions",
+  bank_details: "Settlement account",
+};
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
 export function ProfileSection() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
@@ -93,12 +154,19 @@ export function ProfileSection() {
     ),
   );
   const dirty = form.formState.isDirty;
+  // UAE VAT rules depend on the tax rates, so saving waits for them; say why instead of silently disabling.
+  const saveBlocked = isUae && (taxes.isPending || taxes.isError);
+  const saveBlockedReason = taxes.isPending
+    ? "Save is unavailable while tax settings load."
+    : "Save is unavailable until tax settings load. Use Retry tax settings.";
   const saveStatus = action.pending
     ? "Saving…"
     : action.error
       ? "Save failed"
       : dirty
-        ? "Unsaved changes"
+        ? saveBlocked
+          ? `Unsaved changes. ${saveBlockedReason}`
+          : "Unsaved changes"
         : saved
           ? "Saved ✓"
           : "No unsaved changes";
@@ -140,12 +208,7 @@ export function ProfileSection() {
       className="organization-profile"
       onSubmit={form.handleSubmit(
         async (v) => {
-          if (
-            !editable ||
-            action.pending ||
-            (isUae && (taxes.isPending || taxes.isError))
-          )
-            return;
+          if (!editable || action.pending || saveBlocked) return;
           const success = await action.run(
             () =>
               settingsApi.saveOrganization(
@@ -189,6 +252,12 @@ export function ProfileSection() {
       )}
     >
       <UnsavedChangesGuard unsaved={dirty} />
+      {form.formState.submitCount > 0 && (
+        <FormErrorSummary
+          errors={form.formState.errors}
+          getLabel={(path) => profileFieldLabels[path] ?? path}
+        />
+      )}
       {!editable && (
         <InlineAlert tone="info">
           Your role can view this profile. An owner or administrator can make
@@ -577,7 +646,7 @@ export function ProfileSection() {
             ) : (
               <span aria-hidden="true" className="profile-status-dot" />
             )}
-            <span>{saveStatus}</span>
+            <span id="profile-save-status-text">{saveStatus}</span>
           </div>
         }
       >
@@ -585,10 +654,9 @@ export function ProfileSection() {
           <Button
             type="submit"
             pending={action.pending}
-            disabled={
-              !dirty ||
-              action.pending ||
-              (isUae && (taxes.isPending || taxes.isError))
+            disabled={!dirty || action.pending || saveBlocked}
+            aria-describedby={
+              saveBlocked && dirty ? "profile-save-status-text" : undefined
             }
           >
             <Check aria-hidden="true" />
@@ -637,6 +705,12 @@ export function PreferencesSection() {
       className="settings-section-stack"
     >
       <UnsavedChangesGuard unsaved={form.formState.isDirty} />
+      {form.formState.submitCount > 0 && (
+        <FormErrorSummary
+          errors={form.formState.errors}
+          getLabel={(path) => preferencesFieldLabels[path] ?? path}
+        />
+      )}
 
       <fieldset
         className="settings-section-stack"
@@ -726,9 +800,7 @@ export function PreferencesSection() {
                 label="Fiscal year start"
                 options={Array.from({ length: 12 }, (_, i) => ({
                   value: String(i + 1),
-                  label: new Date(2020, i, 1).toLocaleString("en", {
-                    month: "long",
-                  }),
+                  label: MONTH_NAMES[i]!,
                 }))}
               />
             </div>
@@ -808,12 +880,8 @@ export function PreferencesSection() {
       >
         {canManage(role) && (
           <>
-            <Button
-              type="submit"
-              pending={action.pending}
-              className="gap-1.5"
-            >
-              <Check className="h-4 w-4" />
+            <Button type="submit" pending={action.pending}>
+              <Check aria-hidden="true" />
               Save changes
             </Button>
           </>
@@ -968,25 +1036,23 @@ export function BrandingSection() {
             />
 
             {/* Brand Color Picker & Swatches */}
-            <div className="pt-3 border-t border-border/40 space-y-3">
-              <label
-                htmlFor="document-brand-color"
-                className="text-xs font-medium text-primary block"
-              >
+            <div className="settings-brand-picker">
+              <label htmlFor="document-brand-color" className="field-label">
                 Brand Accent Color
               </label>
-              <div className="flex flex-wrap items-center gap-3">
-                {/* Visual Swatch Trigger */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+              <div className="settings-brand-controls">
+                <div className="settings-inline-actions">
+                  {/* The swatch background is the org's own brand colour (user data), so it stays inline. */}
+                  <IconButton
+                    label="Choose color from palette"
+                    variant="secondary"
+                    className="settings-swatch-trigger"
                     onClick={() => colorInputRef.current?.click()}
-                    className="h-9 w-9 rounded-xl border border-border/80 shadow-xs transition-transform hover:scale-105 active:scale-95 cursor-pointer relative overflow-hidden"
                     style={documentBrandStyle(normalizedHex)}
-                    aria-label="Choose color from palette"
-                    title="Click to open color picker"
-                  />
-                  <input
+                  >
+                    <span aria-hidden="true" />
+                  </IconButton>
+                  <Input
                     id="document-brand-color"
                     ref={colorInputRef}
                     type="color"
@@ -998,16 +1064,14 @@ export function BrandingSection() {
                         { shouldDirty: true },
                       )
                     }
-                    className="sr-only"
+                    className="settings-sr-only"
                   />
                   <Controller
                     control={form.control}
                     name="brand_color"
                     render={({ field }) => (
-                      <div className="relative w-28">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted font-mono text-xs">
-                          #
-                        </span>
+                      <div className="settings-hex-field">
+                        <span aria-hidden="true">#</span>
                         <Input
                           {...field}
                           aria-label="Brand accent hex code"
@@ -1015,7 +1079,7 @@ export function BrandingSection() {
                           onChange={(e) =>
                             field.onChange(e.target.value.replace(/^#/, ""))
                           }
-                          className="pl-6 font-mono text-xs uppercase h-9"
+                          className="settings-hex-input"
                           placeholder="0F3284"
                         />
                       </div>
@@ -1024,27 +1088,22 @@ export function BrandingSection() {
                 </div>
 
                 {/* Color Presets */}
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="settings-swatch-list">
                   {BRAND_PRESETS.map((p) => (
-                    <button
+                    <Button
                       key={p.hex}
-                      type="button"
-                      onClick={() =>
-                        form.setValue("brand_color", p.hex, {
-                          shouldDirty: true,
-                        })
-                      }
+                      variant="ghost"
                       title={p.label}
                       aria-label={p.label}
                       aria-pressed={
                         currentColor.toUpperCase() === p.hex.toUpperCase()
                       }
-                      className={cn(
-                        "h-6 w-6 rounded-full border transition-transform hover:scale-110",
-                        currentColor.toUpperCase() === p.hex.toUpperCase()
-                          ? "border-text-primary ring-2 ring-primary/40 scale-110"
-                          : "border-border hover:border-(--border-strong)",
-                      )}
+                      className="settings-swatch"
+                      onClick={() =>
+                        form.setValue("brand_color", p.hex, {
+                          shouldDirty: true,
+                        })
+                      }
                       style={documentBrandStyle(p.hex)}
                     />
                   ))}
@@ -1052,20 +1111,17 @@ export function BrandingSection() {
               </div>
 
               {/* Live Preview Sample */}
-              <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-border/60 bg-surface-subtle/50 text-xs mt-2">
+              <div className="settings-brand-sample">
                 <span className="text-muted">Document preview:</span>
                 <span
-                  className="px-2 py-0.5 rounded-md text-xs font-semibold text-white shadow-xs"
+                  className="settings-brand-badge"
                   style={documentBrandStyle(normalizedHex, "badge")}
                 >
                   PAID
                 </span>
-                <span
-                  className="font-semibold text-xs"
-                  style={documentBrandStyle(normalizedHex, "text")}
-                >
+                <strong style={documentBrandStyle(normalizedHex, "text")}>
                   #INV-2024-001
-                </span>
+                </strong>
               </div>
             </div>
           </div>
@@ -1083,59 +1139,55 @@ export function BrandingSection() {
                 const hasAsset = Boolean(organization[`${asset}_url`]);
 
                 return (
-                  <div
-                    key={asset}
-                    className="settings-item-row flex flex-col justify-between gap-3"
-                  >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="h-6 w-6 rounded-md bg-surface-subtle flex items-center justify-center text-secondary shrink-0">
-                          <Icon className="h-3.5 w-3.5" />
-                        </div>
-                        <h3 className="text-xs font-semibold text-primary">
-                          {meta.title}
-                        </h3>
+                  <div key={asset} className="settings-item-row settings-asset">
+                    <div className="settings-asset-heading">
+                      <div className="settings-inline-actions">
+                        <span className="settings-module-icon">
+                          <Icon aria-hidden="true" />
+                        </span>
+                        <h3>{meta.title}</h3>
                       </div>
                       {hasAsset ? (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-(--success-bg) px-1.5 py-0.5 text-xs font-medium text-(--success-fg) shrink-0">
-                          <CheckCircle2 className="h-2.5 w-2.5" />
+                        <Badge tone="success">
+                          <CheckCircle2 aria-hidden="true" />
                           Saved
-                        </span>
+                        </Badge>
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-muted shrink-0">
-                          <AlertCircle className="h-2.5 w-2.5" />
+                        <Badge>
+                          <AlertCircle aria-hidden="true" />
                           Empty
-                        </span>
+                        </Badge>
                       )}
                     </div>
 
-                    <div className="h-24 rounded-lg border border-dashed border-border/70 bg-surface-subtle/40 flex items-center justify-center overflow-hidden p-1.5 relative">
+                    <div className="settings-asset-preview">
                       {hasAsset ? (
                         <BrandingPreview asset={asset} />
                       ) : (
-                        <div className="flex flex-col items-center gap-1 text-muted">
-                          <Icon className="h-5 w-5 opacity-40" />
-                          <span className="text-xs">No file</span>
+                        <div className="settings-asset-empty">
+                          <Icon aria-hidden="true" />
+                          <span>No file</span>
                         </div>
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-xs text-muted truncate">
-                        Max 5 MB
-                      </span>
+                    <div className="settings-toolbar">
+                      <span className="settings-muted">Max 5 MB</span>
                       {canManage(role) && (
-                        <label className="cursor-pointer">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-xs font-medium text-primary shadow-xs transition-colors hover:bg-surface-subtle active:scale-95">
-                            <Upload className="h-3 w-3 text-secondary" />
-                            {hasAsset ? "Replace" : "Upload"}
-                          </span>
-                          <input
+                        <label
+                          className={buttonVariants({
+                            variant: "secondary",
+                            size: "sm",
+                          })}
+                        >
+                          <Upload aria-hidden="true" />
+                          {hasAsset ? "Replace" : "Upload"}
+                          <Input
                             type="file"
                             aria-label={`Upload ${asset}`}
                             accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
                             disabled={action.pending}
-                            className="sr-only"
+                            className="settings-sr-only"
                             onChange={(event) => {
                               const file = event.target.files?.[0];
                               event.target.value = "";
@@ -1204,12 +1256,8 @@ export function BrandingSection() {
       >
         {canManage(role) && (
           <>
-            <Button
-              type="submit"
-              pending={action.pending}
-              className="gap-1.5"
-            >
-              <Check className="h-4 w-4" />
+            <Button type="submit" pending={action.pending}>
+              <Check aria-hidden="true" />
               Save changes
             </Button>
           </>

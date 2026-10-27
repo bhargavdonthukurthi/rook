@@ -3,13 +3,19 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
+  Badge,
   Button,
+  buttonVariants,
+  DetailPanel,
   FormField,
+  IconButton,
   Input,
   InlineAlert,
   RHFCheckbox,
   LoadingState,
+  Select,
 } from "../../design-system";
+import { cn } from "../../design-system/utils";
 import { FormPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -21,7 +27,7 @@ import {
   type Placement,
 } from "./model";
 import { readLocalDocument, readMark, type LocalDocument } from "./files";
-import { stampRasterPages } from "./export";
+import { stampRasterPages, stampedPages, type StampScope } from "./export";
 import stampSvg from "./assets/nnt-stamp.svg?raw";
 import signSvg from "./assets/sign.svg?raw";
 import {
@@ -79,6 +85,7 @@ function Owner() {
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
+    [scope, setScope] = useState<StampScope>("selected"),
     [isDragging, setIsDragging] = useState(false),
     [pendingMarks, setPendingMarks] = useState({
       stamp: true,
@@ -210,6 +217,8 @@ function Owner() {
     const version = ++generation.current;
     setLoading(true);
     setError("");
+    setNotice("");
+    setScope("selected");
     setPreview("");
     previewController.current?.abort();
     source.current?.dispose();
@@ -325,7 +334,9 @@ function Owner() {
     busyRef.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     const src = source.current;
+    const exportScope = scope;
     try {
       if (
         (values.stamp.show && !marks.stamp) ||
@@ -337,7 +348,7 @@ function Owner() {
         if (!current()) return;
         pages.push(await src.page(i, 150, controller.current.signal));
       }
-      const blob = await stampRasterPages(pages, values, marks);
+      const blob = await stampRasterPages(pages, values, marks, exportScope);
       if (current()) {
         const { saveLocalPdf } = await import("../../api/render-branded");
         if (current()) {
@@ -345,8 +356,19 @@ function Owner() {
             blob,
             `Stamped_${src.name.replace(/\.[^.]+$/, "")}.pdf`,
           );
+          const stamped = stampedPages(
+            src.pages,
+            values.pageIndex,
+            exportScope,
+          );
           setNotice(
-            "Stamped PDF download requested. Only the selected page contains marks.",
+            `Stamped PDF download requested. Marks were applied to ${
+              exportScope === "all"
+                ? `all ${src.pages} pages`
+                : exportScope === "last"
+                  ? `the last page (page ${src.pages})`
+                  : `page ${(stamped[0] ?? values.pageIndex) + 1}`
+            }.`,
           );
         }
       }
@@ -389,452 +411,352 @@ function Owner() {
       onSubmit={form.handleSubmit(exportPdf)}
       saveActions={
         doc ? (
-          <Button
-            type="submit"
-            variant="primary"
-            pending={busy}
-            disabled={
-              !doc || loading || pendingMarks.stamp || pendingMarks.signature
-            }
-            className="gap-2 font-semibold shadow-xs"
-          >
-            <Download className="h-4 w-4" />
-            <span>Export stamped PDF</span>
-          </Button>
+          <>
+            {/* Export feedback sits next to the Export button, not at the end of the page. */}
+            {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
+            <Button
+              type="submit"
+              variant="primary"
+              pending={busy}
+              disabled={
+                !doc || loading || pendingMarks.stamp || pendingMarks.signature
+              }
+            >
+              <Download aria-hidden="true" />
+              Export stamped PDF
+            </Button>
+          </>
         ) : null
       }
     >
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
       {!doc ? (
-        /* CLEAN PROFESSIONAL EMPTY STATE WORKSPACE */
         <div className="stamper-empty-container">
-          {/* Interactive Drag & Drop Area */}
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`stamper-dropzone group ${isDragging ? "is-dragging" : ""}`}
+            className={cn("stamper-dropzone", isDragging && "is-dragging")}
           >
-            {/* Native input linked to "Upload document" */}
-            <input
-              id="stamper-main-upload"
+            <Input
               type="file"
               accept="application/pdf,image/png,image/jpeg"
               disabled={busy}
               aria-label="Upload document"
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20"
+              className="stamper-dropzone-input"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void load(f);
                 e.target.value = "";
               }}
             />
-
-            {/* Hidden label for accessibility & tests */}
-            <label htmlFor="stamper-main-upload" className="sr-only">
-              Upload document
-            </label>
-
-            {/* Visual Dropzone Content */}
-            <div className="flex flex-col items-center justify-center pointer-events-none">
-              <div className="stamper-dropzone-icon">
-                <UploadCloud className="h-8 w-8" />
-              </div>
-
-              <h2 className="text-lg sm:text-xl font-bold text-foreground tracking-tight mb-1.5">
-                {isDragging ? "Drop document here to load" : "Upload Document to Stamp"}
+            <div className="stamper-dropzone-body">
+              <span className="stamper-dropzone-icon">
+                <UploadCloud aria-hidden="true" />
+              </span>
+              <h2>
+                {isDragging
+                  ? "Drop document here to load"
+                  : "Upload document to stamp"}
               </h2>
-
-              <p className="text-xs sm:text-sm text-muted-foreground max-w-md mb-5 leading-relaxed">
-                Drag and drop any PDF or image document from your computer, or click to browse.
+              <p>
+                Drag and drop any PDF or image document from your computer, or
+                click to browse.
               </p>
-
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-white shadow-xs group-hover:bg-brand-hover transition-colors">
-                <FileUp className="h-4 w-4" />
-                <span>Select Document File</span>
-              </div>
-
-              <div className="flex items-center gap-2 mt-5 text-[11px] text-muted-foreground flex-wrap justify-center">
-                <span className="px-2 py-0.5 rounded-md bg-surface-subtle border border-border/60 font-mono font-medium">
-                  PDF
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-surface-subtle border border-border/60 font-mono font-medium">
-                  PNG
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-surface-subtle border border-border/60 font-mono font-medium">
-                  JPEG
-                </span>
-                <span className="text-muted-foreground/60">·</span>
+              <span className={buttonVariants({ variant: "primary" })}>
+                <FileUp aria-hidden="true" />
+                Select document file
+              </span>
+              <div className="stamper-formats">
+                <Badge>PDF</Badge>
+                <Badge>PNG</Badge>
+                <Badge>JPEG</Badge>
                 <span>Max 20 MB · Up to 100 pages</span>
               </div>
             </div>
           </div>
 
-          {/* Configured Endorsement Marks */}
-          <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between pb-1 border-b border-border/60">
-              <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Configured Marks
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                Applied to uploaded document
-              </span>
+          <section aria-labelledby="stamper-configured-marks">
+            <div className="stamper-marks-header">
+              <h2
+                id="stamper-configured-marks"
+                className="stamper-section-header"
+              >
+                Configured marks
+              </h2>
+              <span className="stamper-meta">Applied to uploaded document</span>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Company Stamp Card */}
-              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-surface text-xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-surface-subtle border border-border text-foreground flex items-center justify-center shrink-0">
-                    <Stamp className="h-4 w-4 text-muted-foreground" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="font-semibold text-foreground block truncate">
-                      Company Stamp
+            <div className="stamper-mark-cards">
+              {(
+                [
+                  ["stamp", "Company stamp", Stamp],
+                  ["signature", "Authorized signature", PenTool],
+                ] as const
+              ).map(([key, title, Icon]) => (
+                <div className="stamper-mark-card" key={key}>
+                  <div className="stamper-mark-identity">
+                    <span className="stamper-mark-icon">
+                      <Icon aria-hidden="true" />
                     </span>
-                    <span className="text-muted-foreground text-[11px] truncate block">
-                      {markNames.stamp}
-                    </span>
+                    <div className="stamper-mark-text">
+                      <span className="stamper-mark-title">{title}</span>
+                      <span className="stamper-meta">{markNames[key]}</span>
+                    </div>
                   </div>
+                  {pendingMarks[key] ? (
+                    <span className="stamper-meta" role="status">
+                      Loading {key} selection…
+                    </span>
+                  ) : (
+                    <label
+                      className="stamper-replace"
+                      htmlFor={`stamper-replace-${key}`}
+                    >
+                      Replace
+                      <Input
+                        id={`stamper-replace-${key}`}
+                        type="file"
+                        accept="image/png,image/jpeg,image/svg+xml"
+                        disabled={busy}
+                        aria-label={`Upload custom ${key}`}
+                        className="sr-only"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void pickMark(key, f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
-
-                {pendingMarks.stamp ? (
-                  <span className="text-[11px] text-muted-foreground" role="status">
-                    Loading stamp selection…
-                  </span>
-                ) : (
-                  <label className="text-[11px] font-medium text-brand hover:text-brand-hover cursor-pointer shrink-0">
-                    Replace
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/svg+xml"
-                      disabled={busy}
-                      aria-label="Upload custom stamp"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void pickMark("stamp", f);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-
-              {/* Authorized Signature Card */}
-              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-surface text-xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-surface-subtle border border-border text-foreground flex items-center justify-center shrink-0">
-                    <PenTool className="h-4 w-4 text-muted-foreground" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="font-semibold text-foreground block truncate">
-                      Authorized Signature
-                    </span>
-                    <span className="text-muted-foreground text-[11px] truncate block">
-                      {markNames.signature}
-                    </span>
-                  </div>
-                </div>
-
-                {pendingMarks.signature ? (
-                  <span className="text-[11px] text-muted-foreground" role="status">
-                    Loading signature selection…
-                  </span>
-                ) : (
-                  <label className="text-[11px] font-medium text-brand hover:text-brand-hover cursor-pointer shrink-0">
-                    Replace
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/svg+xml"
-                      disabled={busy}
-                      aria-label="Upload custom signature"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void pickMark("signature", f);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
+              ))}
             </div>
-          </div>
+          </section>
         </div>
       ) : (
-        /* ACTIVE DOCUMENT WORKSPACE */
         <div className="stamper-split-layout">
-          {/* Left Sidebar Control Panel */}
           <div className="stamper-sidebar">
-            {/* 1. Document Info & Page Navigator */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="stamper-section-header">Document</span>
-                <span className="text-[11px] font-semibold text-muted-foreground">
+            <DetailPanel
+              title="Document"
+              actions={
+                <span className="stamper-meta">
                   {doc.pages} {doc.pages === 1 ? "page" : "pages"}
                 </span>
-              </div>
-
+              }
+            >
               <div className="stamper-doc-badge">
-                <FileText className="h-5 w-5 text-brand shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-foreground truncate">
-                    {doc.name}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
+                <FileText aria-hidden="true" />
+                <div className="stamper-mark-text">
+                  <p className="stamper-doc-name">{doc.name}</p>
+                  <p className="stamper-meta">
                     Page {placement.pageIndex + 1} of {doc.pages}
                   </p>
                 </div>
               </div>
 
               {doc.pages > 1 && (
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Page {placement.pageIndex + 1} of {doc.pages}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={placement.pageIndex === 0 || busy || loading}
-                      onClick={() =>
-                        form.setValue("pageIndex", placement.pageIndex - 1)
-                      }
-                      title="Previous page"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={
-                        placement.pageIndex === doc.pages - 1 || busy || loading
-                      }
-                      onClick={() =>
-                        form.setValue("pageIndex", placement.pageIndex + 1)
-                      }
-                      title="Next page"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </Button>
+                <>
+                  <div className="stamper-pager">
+                    <span className="stamper-meta">
+                      Page {placement.pageIndex + 1} of {doc.pages}
+                    </span>
+                    <div className="stamper-pager-buttons">
+                      <IconButton
+                        label="Previous page"
+                        variant="secondary"
+                        disabled={placement.pageIndex === 0 || busy || loading}
+                        onClick={() =>
+                          form.setValue("pageIndex", placement.pageIndex - 1)
+                        }
+                      >
+                        <ChevronLeft aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        label="Next page"
+                        variant="secondary"
+                        disabled={
+                          placement.pageIndex === doc.pages - 1 ||
+                          busy ||
+                          loading
+                        }
+                        onClick={() =>
+                          form.setValue("pageIndex", placement.pageIndex + 1)
+                        }
+                      >
+                        <ChevronRight aria-hidden="true" />
+                      </IconButton>
+                    </div>
                   </div>
-                </div>
+                  <FormField
+                    label="Apply to"
+                    hint={
+                      scope === "selected"
+                        ? "Marks are added to the page shown in the preview."
+                        : "Marks keep the same relative position and size on every stamped page."
+                    }
+                  >
+                    <Select
+                      value={scope}
+                      disabled={busy}
+                      onChange={(e) => setScope(e.target.value as StampScope)}
+                    >
+                      <option value="selected">
+                        This page (page {placement.pageIndex + 1})
+                      </option>
+                      <option value="all">All pages ({doc.pages})</option>
+                      <option value="last">Last page (page {doc.pages})</option>
+                    </Select>
+                  </FormField>
+                </>
               )}
 
-              <div className="pt-1">
+              <FormField
+                label="Upload document"
+                hint="Select another document file"
+              >
+                <Input
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg"
+                  disabled={busy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void load(f);
+                    e.target.value = "";
+                  }}
+                />
+              </FormField>
+            </DetailPanel>
+
+            {(
+              [
+                ["stamp", "Company stamp", "Show stamp", Stamp, "Stamp size"],
+                [
+                  "signature",
+                  "Signature",
+                  "Show signature",
+                  PenTool,
+                  "Signature size",
+                ],
+              ] as const
+            ).map(([key, title, showLabel, Icon, sizeLabel]) => (
+              <DetailPanel
+                key={key}
+                title={title}
+                actions={
+                  <RHFCheckbox
+                    control={form.control}
+                    name={`${key}.show`}
+                    label={showLabel}
+                    disabled={busy}
+                  />
+                }
+              >
+                <div className="stamper-mark-summary">
+                  <span className={`stamper-mark-icon is-${key}`}>
+                    <Icon aria-hidden="true" />
+                  </span>
+                  <div className="stamper-mark-text">
+                    <p className="stamper-mark-title">{markNames[key]}</p>
+                    <span className="stamper-meta">
+                      {scope === "all"
+                        ? `Applied on all ${doc.pages} pages`
+                        : scope === "last"
+                          ? `Applied on the last page (page ${doc.pages})`
+                          : `Applied on page ${placement.pageIndex + 1}`}
+                    </span>
+                  </div>
+                </div>
+
+                {pendingMarks[key] && (
+                  <p role="status" className="stamper-meta">
+                    Loading {key} selection…
+                  </p>
+                )}
+
                 <FormField
-                  label="Upload document"
-                  hint="Select another document file"
+                  label={`Upload custom ${key}`}
+                  hint="Vector SVG, PNG, or JPEG"
                 >
                   <Input
                     type="file"
-                    accept="application/pdf,image/png,image/jpeg"
+                    accept="image/png,image/jpeg,image/svg+xml"
                     disabled={busy}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) void load(f);
+                      if (f) void pickMark(key, f);
                       e.target.value = "";
                     }}
-                    className="file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-surface-subtle file:text-foreground hover:file:bg-surface-subtle/80 cursor-pointer text-xs text-muted-foreground border border-border rounded-lg p-1 bg-surface w-full block"
                   />
                 </FormField>
-              </div>
-            </div>
 
-            <div className="border-t border-border" />
-
-            {/* 2. Company Stamp Section */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-red-500" />
-                  <span className="stamper-section-header">Company Stamp</span>
-                </div>
-                <RHFCheckbox
-                  control={form.control}
-                  name="stamp.show"
-                  label="Show stamp"
-                  disabled={busy}
-                />
-              </div>
-
-              <div className="flex items-center gap-2 p-2 rounded-lg bg-surface-subtle border border-border/60">
-                <div className="w-8 h-8 rounded bg-red-500/10 border border-red-500/20 text-red-600 flex items-center justify-center shrink-0">
-                  <Stamp className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-foreground truncate">
-                    {markNames.stamp}
-                  </p>
-                  <span className="text-[10px] text-muted-foreground">
-                    Applied on page {placement.pageIndex + 1}
-                  </span>
-                </div>
-              </div>
-
-              {pendingMarks.stamp && (
-                <p role="status" className="text-xs text-brand font-medium">
-                  Loading stamp selection…
-                </p>
-              )}
-
-              <FormField label="Upload custom stamp" hint="Vector SVG, PNG, or JPEG">
-                <Input
-                  type="file"
-                  accept="image/png,image/jpeg,image/svg+xml"
-                  disabled={busy}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void pickMark("stamp", f);
-                    e.target.value = "";
-                  }}
-                  className="file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-red-500/10 file:text-red-600 hover:file:bg-red-500/20 cursor-pointer text-xs text-muted-foreground border border-border rounded-lg p-1 bg-surface w-full block"
-                />
-              </FormField>
-
-              {placement.stamp.show && (
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="text-foreground">Stamp Size</span>
-                    <span className="font-mono text-muted-foreground">
-                      {Math.round(placement.stamp.width * 100)}%
-                    </span>
+                {placement[key].show && (
+                  <div className="stamper-slider">
+                    <div className="stamper-slider-heading">
+                      <span>{sizeLabel}</span>
+                      <span className="stamper-slider-value">
+                        {Math.round(placement[key].width * 100)}%
+                      </span>
+                    </div>
+                    <Input
+                      type="range"
+                      min="4"
+                      max="50"
+                      step="1"
+                      value={Math.round(placement[key].width * 100)}
+                      aria-label={sizeLabel}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) / 100;
+                        setMark(key, {
+                          ...placement[key],
+                          width: val,
+                          height: val,
+                        });
+                      }}
+                      className={`stamper-range stamper-range-${key}`}
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min="4"
-                    max="50"
-                    step="1"
-                    value={Math.round(placement.stamp.width * 100)}
-                    aria-label="Stamp size"
-                    disabled={busy}
-                    onChange={(e) => {
-                      const val = Number(e.target.value) / 100;
-                      setMark("stamp", {
-                        ...placement.stamp,
-                        width: val,
-                        height: val,
-                      });
-                    }}
-                    className="w-full accent-red-500 h-1.5 bg-surface-subtle rounded-lg cursor-pointer"
-                  />
-                </div>
-              )}
-            </div>
+                )}
+              </DetailPanel>
+            ))}
 
-            <div className="border-t border-border" />
-
-            {/* 3. Signature Section */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span className="stamper-section-header">Signature</span>
-                </div>
-                <RHFCheckbox
-                  control={form.control}
-                  name="signature.show"
-                  label="Show signature"
-                  disabled={busy}
-                />
-              </div>
-
-              <div className="flex items-center gap-2 p-2 rounded-lg bg-surface-subtle border border-border/60">
-                <div className="w-8 h-8 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 flex items-center justify-center shrink-0">
-                  <PenTool className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-foreground truncate">
-                    {markNames.signature}
-                  </p>
-                  <span className="text-[10px] text-muted-foreground">
-                    Applied on page {placement.pageIndex + 1}
-                  </span>
-                </div>
-              </div>
-
-              {pendingMarks.signature && (
-                <p role="status" className="text-xs text-brand font-medium">
-                  Loading signature selection…
-                </p>
-              )}
-
-              <FormField label="Upload custom signature" hint="Vector SVG, PNG, or JPEG">
-                <Input
-                  type="file"
-                  accept="image/png,image/jpeg,image/svg+xml"
-                  disabled={busy}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void pickMark("signature", f);
-                    e.target.value = "";
-                  }}
-                  className="file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-emerald-500/10 file:text-emerald-600 hover:file:bg-emerald-500/20 cursor-pointer text-xs text-muted-foreground border border-border rounded-lg p-1 bg-surface w-full block"
-                />
-              </FormField>
-
-              {placement.signature.show && (
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="text-foreground">Signature Size</span>
-                    <span className="font-mono text-muted-foreground">
-                      {Math.round(placement.signature.width * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="4"
-                    max="50"
-                    step="1"
-                    value={Math.round(placement.signature.width * 100)}
-                    aria-label="Signature size"
-                    disabled={busy}
-                    onChange={(e) => {
-                      const val = Number(e.target.value) / 100;
-                      setMark("signature", {
-                        ...placement.signature,
-                        width: val,
-                        height: val,
-                      });
-                    }}
-                    className="w-full accent-emerald-500 h-1.5 bg-surface-subtle rounded-lg cursor-pointer"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Helper Tip Box */}
             <div className="stamper-tip-box">
-              <Info className="h-4 w-4 shrink-0 text-brand mt-0.5" />
+              <Info aria-hidden="true" />
               <span>
-                Drag the red Stamp or green Signature anywhere on the document to position them! Use arrow keys to nudge.
+                Drag the Stamp or Signature markers on the page to position
+                them. Use arrow keys to nudge.
               </span>
             </div>
 
-            {/* Advanced Percent Coordinates for Keyboard & Screen Reader Accessibility */}
-            <details className="stamper-advanced-coordinates border border-border/80 rounded-lg p-2.5 bg-surface-subtle/40">
-              <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
-                Fine-tune coordinates & sizing (%)
-              </summary>
-              <div className="mt-3 space-y-4">
-                <p id="stamp-keyboard-help" className="text-xs text-muted-foreground">
-                  Focus a mark and use arrow keys to move. Hold Shift for larger steps.
-                  Use + / − to resize, or the width and height controls below.
+            {/* Percent coordinates are the keyboard and screen-reader alternative to dragging. */}
+            <details className="stamper-advanced-coordinates">
+              <summary>Fine-tune coordinates & sizing (%)</summary>
+              <div className="stamper-advanced-body">
+                <p id="stamp-keyboard-help" className="stamper-meta">
+                  Focus a mark and use arrow keys to move. Hold Shift for larger
+                  steps. Use + / − to resize, or the width and height controls
+                  below.
                 </p>
                 {(["stamp", "signature"] as const).map((key) => (
-                  <fieldset key={key} disabled={busy} className="space-y-2">
-                    <span className="text-xs font-bold capitalize text-foreground">
-                      {key} placement:
-                    </span>
+                  <fieldset key={key} disabled={busy} className="field-stack">
+                    <legend className="stamper-fieldset-title">
+                      {key === "stamp" ? "Stamp" : "Signature"} placement
+                    </legend>
                     <div className="form-grid">
                       {(["x", "y", "width", "height"] as const).map((field) => (
                         <FormField key={field} label={`${key} ${field} (%)`}>
                           <Input
                             type="number"
-                            min={field === "width" || field === "height" ? 2 : 0}
-                            max={field === "width" || field === "height" ? 80 : 100}
+                            min={
+                              field === "width" || field === "height" ? 2 : 0
+                            }
+                            max={
+                              field === "width" || field === "height" ? 80 : 100
+                            }
                             step="any"
-                            value={Math.round(placement[key][field] * 10000) / 100}
+                            value={
+                              Math.round(placement[key][field] * 10000) / 100
+                            }
                             onChange={(e) =>
                               setMark(key, {
                                 ...placement[key],
@@ -851,7 +773,7 @@ function Owner() {
             </details>
           </div>
 
-          {/* Right Canvas Area */}
+          {/* Canvas area. */}
           <div className="stamp-canvas-wrapper">
             {loading && <LoadingState label="Rendering document preview" />}
             {preview && !loading && (
@@ -881,9 +803,11 @@ function Owner() {
                         }}
                       >
                         <div className={`stamp-handle-badge ${key}`}>
-                          <GripVertical className="h-2.5 w-2.5" />
+                          <GripVertical aria-hidden="true" />
                           <span>{key.toUpperCase()}</span>
                         </div>
+                        {/* design-standard §7 exemption: stamper canvas */}
+                        {/* eslint-disable-next-line local/feature-policy */}
                         <button
                           type="button"
                           className="stamp-drag"
@@ -915,9 +839,11 @@ function Owner() {
                                 ? {
                                     ...mark,
                                     width:
-                                      mark.width + (e.key === "+" ? step : -step),
+                                      mark.width +
+                                      (e.key === "+" ? step : -step),
                                     height:
-                                      mark.height + (e.key === "+" ? step : -step),
+                                      mark.height +
+                                      (e.key === "+" ? step : -step),
                                   }
                                 : {
                                     ...mark,
@@ -941,6 +867,8 @@ function Owner() {
                         >
                           <img src={urls[key]} alt={key} />
                         </button>
+                        {/* design-standard §7 exemption: stamper canvas */}
+                        {/* eslint-disable-next-line local/feature-policy */}
                         <button
                           type="button"
                           className="stamp-resize"
@@ -991,8 +919,6 @@ function Owner() {
           </div>
         </div>
       )}
-      {notice && <InlineAlert>{notice}</InlineAlert>}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
     </FormPage>
   );
 }

@@ -201,12 +201,17 @@ test("profile separates legal document identity from the workspace alias and val
     name: "Organization",
     exact: true,
   });
+  // The switcher is a searchable combobox: it shows the saved alias for the current organization
+  // and lists the other organization once opened (options are "<name> <role>").
+  await expect(organization).toHaveValue(alias);
+  await organization.click();
   await expect(
-    organization.getByRole("option", { name: alias, exact: true }),
-  ).toHaveAttribute("value", "21");
+    page.getByRole("option", { name: new RegExp(`^${alias}`) }),
+  ).toHaveAttribute("aria-selected", "true");
   await expect(
-    organization.getByRole("option", { name: "Beta Workspace", exact: true }),
-  ).toHaveAttribute("value", "22");
+    page.getByRole("option", { name: /^Beta Workspace/ }),
+  ).toHaveAttribute("aria-selected", "false");
+  await page.keyboard.press("Escape");
 
   await page.reload();
   await expect(legalName).toHaveValue(legal);

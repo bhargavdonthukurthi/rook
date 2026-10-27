@@ -36,7 +36,8 @@ test("contract SOV changes and progress claim use saved financial state and reus
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await login(page, request);
-  await page.goto("/org/21/projects/5");
+  // Contracts, SOV and claims are the project's Contracts tab.
+  await page.goto("/org/21/projects/5?tab=contracts");
   await expect(
     page.getByRole("heading", { name: "Contracts", exact: true }),
   ).toBeVisible();
@@ -53,17 +54,23 @@ test("contract SOV changes and progress claim use saved financial state and reus
     currency: "KWD",
     meta_json: { keep: 1 },
   });
+  // Row actions name the row: an inline "Edit SOV item <item number>".
   await page
-    .getByRole("button", { name: "Edit SOV item", exact: true })
+    .getByRole("button", { name: "Edit SOV item 01.01", exact: true })
     .click();
   await page.getByLabel("Progress percent").fill("75");
   await page
     .getByRole("button", { name: "Save SOV item", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Change-order transitions moved into the row kebab; Approve still asks for confirmation.
   await page
-    .getByRole("button", { name: "Approve change order", exact: true })
+    .getByRole("button", {
+      name: "Actions for change order CO-01",
+      exact: true,
+    })
     .click();
+  await page.getByRole("menuitem", { name: "Approve", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm change", exact: true })
     .click();
@@ -173,10 +180,12 @@ test("normal quote/milestone/retention editors retain identity and link-only par
     ).toBeVisible();
   }
   expect((await state(request)).conversions).toBe(2);
-  await page.goto("/org/21/projects/5");
+  await page.goto("/org/21/projects/5?tab=milestones");
+  // The milestone's Invoice link lives in its row kebab ("Actions for <title>").
   await page
-    .getByRole("link", { name: "Invoice milestone", exact: true })
+    .getByRole("button", { name: "Actions for Delivery", exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "Invoice", exact: true }).click();
   await expect(page.getByLabel("Retention percent")).toHaveValue("10");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(
@@ -241,17 +250,22 @@ test("roles, disabled modules and cross-currency reports remain honest", async (
   await expect(
     page.getByRole("heading", { name: "Page unavailable", exact: true }),
   ).toBeVisible();
-  await page.goto("/org/21/projects/5");
+  await page.goto("/org/21/projects/5?tab=financials");
   await expect(
     page.getByText(
       /Financial aggregates and derived health metrics are unavailable/,
     ),
   ).toBeVisible();
+  // Contract actions live on the Contracts tab; a member must not get them there either.
+  await page.goto("/org/21/projects/5?tab=contracts");
+  await expect(
+    page.getByRole("heading", { name: "Contracts", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Bill unbilled work", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Approve change order", exact: true }),
+    page.getByRole("button", { name: /^Actions for change order / }),
   ).toHaveCount(0);
   await page.screenshot({
     path: `${artifacts}/mixed-${info.project.name}.png`,
@@ -320,10 +334,14 @@ test("review1 source503 recovery retains invoice identity and fresh stale routes
     await request.get("http://127.0.0.1:4183/testing/counts")
   ).json();
   expect(counts.writes).toBe(2);
-  await page.goto("/org/21/projects/5");
+  await page.goto("/org/21/projects/5?tab=milestones");
+  await page
+    .getByRole("button", { name: "Actions for Delivery", exact: true })
+    .click();
   await expect(
-    page.getByRole("link", { name: "Invoice milestone", exact: true }),
+    page.getByRole("menuitem", { name: "Invoice", exact: true }),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
   const persisted = await state(request);
   await page.route(
     "**/api/v1/organizations/21/projects/5/milestones",
@@ -336,9 +354,11 @@ test("review1 source503 recovery retains invoice identity and fresh stale routes
         })),
       }),
   );
+  // The cached row still offers Invoice; the linked page must refetch and refuse.
   await page
-    .getByRole("link", { name: "Invoice milestone", exact: true })
+    .getByRole("button", { name: "Actions for Delivery", exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "Invoice", exact: true }).click();
   await expect(page.getByText(/Milestone is not Approved/)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Save draft", exact: true }),

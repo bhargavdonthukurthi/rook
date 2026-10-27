@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currencyExponents } from "../../domain/money";
 export const moduleLabels = {
   dashboard: "Dashboard",
   projects: "Projects",
@@ -83,6 +84,10 @@ export const presets = {
     currency: "INR",
   },
 } as const;
+/** Modules every organization keeps; the create form shows them checked and disabled. */
+export const lockedModules: readonly string[] = ["dashboard", "team"];
+/** Every currency the money domain can format; the business-type preset only picks the default. */
+export const currencyCodes = Object.keys(currencyExponents);
 export const orgFormSchema = z.object({
   name: z.string().trim().min(1, "Enter your company name.").max(255),
   business_type: z.enum([
@@ -92,12 +97,29 @@ export const orgFormSchema = z.object({
     "retail",
     "custom",
   ]),
-  enabled_modules: z.array(z.string()),
+  // One boolean per module id (RHFCheckbox is boolean-valued); converted to enabled_modules on submit.
+  modules: z.record(z.string(), z.boolean()),
   tagline: z.string().trim(),
   industry: z.string().trim(),
   phone: z.string().trim(),
   email: z.string().trim(),
   tax_id: z.string().trim(),
-  currency: z.enum(["INR", "USD", "EUR", "GBP", "AED", "SAR"]),
+  currency: z
+    .string()
+    .refine((code) => currencyCodes.includes(code), "Choose a currency."),
 });
 export type OrgForm = z.infer<typeof orgFormSchema>;
+/** Module checkbox state for a preset's module list. */
+export function moduleSelection(
+  enabled: readonly string[],
+): Record<string, boolean> {
+  return Object.fromEntries(
+    Object.keys(moduleLabels).map((id) => [id, enabled.includes(id)]),
+  );
+}
+/** Enabled module ids in registry order, always including the locked modules. */
+export function enabledModules(selection: Record<string, boolean>): string[] {
+  return Object.keys(moduleLabels).filter(
+    (id) => selection[id] || lockedModules.includes(id),
+  );
+}

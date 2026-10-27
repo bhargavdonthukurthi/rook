@@ -20,13 +20,35 @@ async function login(
   await page.getByLabel(/^Password/).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
-  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
   await page.goto("/org/21/employees/7");
-  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
   await expect(
     page.getByRole("heading", { name: "Ada Worker", exact: true }),
   ).toBeVisible();
+  // The signed-in role is shown as a capitalised label inside the account menu.
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await expect(
+    page
+      .getByRole("menu")
+      .getByText(role.charAt(0).toUpperCase() + role.slice(1), { exact: true }),
+  ).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
 }
+// Profile sections are tabs (?tab=); "Documents & Compliance" may carry a count/expiry badge.
+const documentsTab = (page: Page) =>
+  page.getByRole("tab", { name: /^Documents & Compliance/ });
+// Lifecycle actions (terminate, restore, delete) live in the profile header's Actions menu.
+async function lifecycle(page: Page, item: string) {
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+const breadcrumbEmployees = (page: Page) =>
+  page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Employees", exact: true });
+// The personal-details reveal button reads "Reveal personal details" on the profile and
+// "Reveal sensitive details" inside the edit dialog.
+const revealPii = /^Reveal (?:personal|sensitive) details$/;
 const state = async (request: APIRequestContext) =>
   (await request.get("http://127.0.0.1:4184/testing/state")).json();
 test("member hidden edit, assignments and quick create keep exact payload and saved receipt", async ({
@@ -56,15 +78,12 @@ test("member hidden edit, assignments and quick create keep exact payload and sa
     bank_name: "Bank",
   });
   await page
-    .getByRole("button", { name: "Employment & history", exact: true })
+    .getByRole("tab", { name: "Employment & History", exact: true })
     .click();
   await expect(
     page.getByRole("table", { name: "Assignment history" }),
   ).toContainText("Engineer");
-  await page
-    .getByRole("link", { name: "Employees", exact: true })
-    .last()
-    .click();
+  await breadcrumbEmployees(page).click();
   await page.getByRole("button", { name: "Add employee", exact: true }).click();
   await page.getByLabel(/^Full name/).fill("New worker");
   await page.getByRole("button", { name: "Add staff", exact: true }).click();
@@ -97,9 +116,7 @@ test("owner audited reveal, compensation preservation, lifecycle and authenticat
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await login(page, request);
-  await page
-    .getByRole("button", { name: "Reveal personal details", exact: true })
-    .click();
+  await page.getByRole("button", { name: revealPii }).click();
   await expect(page.getByText("BROWSER-SECRET", { exact: true })).toBeVisible();
   expect(
     await page.evaluate(() => JSON.stringify({ ...localStorage })),
@@ -110,10 +127,11 @@ test("owner audited reveal, compensation preservation, lifecycle and authenticat
   await expect(page.getByText("BROWSER-SECRET", { exact: true })).toHaveCount(
     0,
   );
-  await page.getByRole("button", { name: "Compensation", exact: true }).click();
   await page
-    .getByRole("button", { name: "Edit revision", exact: true })
+    .getByRole("tab", { name: "Compensation & Pay", exact: true })
     .click();
+  // The row's inline Edit is named after the revision ("Edit <pay type> revision from <date>").
+  await page.getByRole("button", { name: /^Edit .* revision from / }).click();
   await page.getByLabel("Revision notes", { exact: true }).fill("Appraisal");
   await page
     .getByRole("button", { name: "Save revision", exact: true })
@@ -151,7 +169,7 @@ test("owner audited reveal, compensation preservation, lifecycle and authenticat
     .getByRole("dialog")
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
-  await page.getByRole("button", { name: "Terminate", exact: true }).click();
+  await lifecycle(page, "Terminate employment");
   await page.getByLabel(/^Leaving date/).fill("2026-10-15");
   await page
     .getByLabel("Termination reason", { exact: true })
@@ -159,24 +177,33 @@ test("owner audited reveal, compensation preservation, lifecycle and authenticat
   await page
     .getByRole("button", { name: "Confirm termination", exact: true })
     .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // After termination the menu offers Restore instead of Terminate employment.
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Restore", exact: true }),
+    page.getByRole("menuitem", { name: "Restore", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Terminate employment", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Restore", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm restore", exact: true })
     .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Terminate", exact: true }),
+    page.getByRole("menuitem", { name: "Terminate employment", exact: true }),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await documentsTab(page).click();
   await page
-    .getByRole("button", { name: "Documents & compliance", exact: true })
-    .click();
-  await page.getByLabel("Upload employee file").setInputFiles({
-    name: "proof.pdf",
-    mimeType: "application/pdf",
-    buffer: Buffer.from("%PDF-1.4 fixture"),
-  });
+    .getByLabel("Choose file for Upload employee verification file")
+    .setInputFiles({
+      name: "proof.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 fixture"),
+    });
   await expect(page.getByText(/proof.pdf uploaded/)).toBeVisible();
   await expect(
     page.getByRole("table", { name: "Employee documents" }),
@@ -238,17 +265,20 @@ test("viewer controls and absent employee module suppress privileged workflows",
   await login(page, request, "viewer");
   for (const name of [
     "Edit employee",
-    "Reveal personal details",
-    "Compensation",
-    "Terminate",
+    // Lifecycle actions (terminate, restore, delete) sit behind this menu.
+    "Actions",
   ])
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
       0,
     );
-  await page
-    .getByRole("button", { name: "Documents & compliance", exact: true })
-    .click();
-  await expect(page.getByLabel("Upload employee file")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: revealPii })).toHaveCount(0);
+  await expect(
+    page.getByRole("tab", { name: "Compensation & Pay", exact: true }),
+  ).toHaveCount(0);
+  await documentsTab(page).click();
+  await expect(
+    page.getByLabel("Choose file for Upload employee verification file"),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Add document", exact: true }),
   ).toHaveCount(0);
@@ -280,13 +310,11 @@ for (const [zone, instant, expected] of [
     }) => {
       await page.clock.install({ time: new Date(instant) });
       await login(page, request);
-      await page
-        .getByRole("button", { name: "Terminate", exact: true })
-        .click();
+      await lifecycle(page, "Terminate employment");
       await expect(page.getByLabel(/^Leaving date/)).toHaveValue(expected);
       await page.keyboard.press("Escape");
       await page
-        .getByRole("button", { name: "Compensation", exact: true })
+        .getByRole("tab", { name: "Compensation & Pay", exact: true })
         .click();
       await expect(page.getByLabel("Agreement as of")).toHaveValue(expected);
       await page
@@ -299,10 +327,7 @@ for (const [zone, instant, expected] of [
         .getByRole("dialog")
         .getByRole("button", { name: "Cancel", exact: true })
         .click();
-      await page
-        .getByRole("link", { name: "Employees", exact: true })
-        .last()
-        .click();
+      await breadcrumbEmployees(page).click();
       await page
         .getByRole("button", { name: "Add employee", exact: true })
         .click();
@@ -312,9 +337,7 @@ for (const [zone, instant, expected] of [
       await page
         .getByRole("button", { name: "Open detailed form", exact: true })
         .click();
-      await page
-        .getByRole("button", { name: "Employment", exact: true })
-        .click();
+      await page.getByRole("tab", { name: "Employment", exact: true }).click();
       await expect(
         page.getByLabel("Joining date", { exact: true }),
       ).toHaveValue(expected);
@@ -330,9 +353,7 @@ test("fix round 1 repeated PII reveal resets fresh fields and hide-save omits th
     .getByRole("button", { name: "Edit employee", exact: true })
     .click();
   await page.getByLabel("Phone", { exact: true }).fill("555");
-  await page
-    .getByRole("button", { name: "Reveal personal details", exact: true })
-    .click();
+  await page.getByRole("button", { name: revealPii }).click();
   await expect(page.getByLabel("Revealed salary", { exact: true })).toHaveValue(
     "12.501",
   );
@@ -347,9 +368,7 @@ test("fix round 1 repeated PII reveal resets fresh fields and hide-save omits th
     .getByRole("button", { name: "Hide personal details", exact: true })
     .click();
   await expect(page.getByLabel("Phone", { exact: true })).toHaveValue("555");
-  await page
-    .getByRole("button", { name: "Reveal personal details", exact: true })
-    .click();
+  await page.getByRole("button", { name: revealPii }).click();
   for (const [label, value] of [
     ["Revealed salary", "44.123"],
     ["Revealed National ID", "FRESH-ID-2"],
@@ -372,9 +391,7 @@ test("fix round 1 repeated PII reveal resets fresh fields and hide-save omits th
     .getByRole("button", { name: "Edit employee", exact: true })
     .click();
   await page.getByLabel("Phone", { exact: true }).fill("777");
-  await page
-    .getByRole("button", { name: "Reveal personal details", exact: true })
-    .click();
+  await page.getByRole("button", { name: revealPii }).click();
   await expect(page.getByLabel("Revealed salary", { exact: true })).toHaveValue(
     "44.123",
   );
@@ -413,7 +430,7 @@ test("fix round 1 late committed delete leaves the replacement employee route cu
   await page.goto("/org/21/employees/8");
   await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
   await expect(page).toHaveURL(/\/employees\/7$/);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await lifecycle(page, "Delete");
   const deletedResponse = page.waitForResponse(
     (r) =>
       r.request().method() === "DELETE" && r.url().endsWith("/employees/7"),

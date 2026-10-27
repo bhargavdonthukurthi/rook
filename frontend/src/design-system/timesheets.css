@@ -1,29 +1,49 @@
-.timesheets-view-switch{display:flex;gap:var(--space-8);margin:0 0 var(--space-16);flex-wrap:wrap}
+/* Timesheets: toolbar, summary strip and the week-entry grid (design-standard section 7 exemption). Tokens only. */
+.timesheets-view{display:grid;gap:var(--section-gap);min-width:0}
 .timesheets-toolbar{display:flex;align-items:end;justify-content:space-between;gap:var(--space-16);flex-wrap:wrap;border:1px solid var(--border);background:var(--surface);padding:var(--space-12) var(--space-16)}
-.timesheets-month-nav,.timesheets-filters,.timesheets-actions{display:flex;align-items:end;gap:var(--space-8);flex-wrap:wrap}
-.timesheets-period{font-size:var(--font-small);font-variant-numeric:tabular-nums;color:var(--text-secondary);padding-bottom:var(--space-8)}
+.timesheets-toolbar .filter-bar{padding:0;border-bottom:0}
+.timesheets-nav,.timesheets-month-nav,.timesheets-filters,.timesheets-actions{display:flex;align-items:end;gap:var(--space-8);flex-wrap:wrap}
+.timesheets-period{display:inline-flex;align-items:center;gap:var(--space-8);font-size:var(--font-small);font-variant-numeric:tabular-nums;color:var(--text-secondary);min-height:var(--control-md)}
+.timesheets-period svg{width:16px;height:16px;flex:none}
 .timesheets-metrics{display:flex;align-items:center;gap:var(--space-24);flex-wrap:wrap;border-bottom:1px solid var(--border);padding:var(--space-12) 0;font-size:var(--font-small)}
 .timesheets-metrics strong{font-size:var(--font-body);font-variant-numeric:tabular-nums}
 .timesheets-metrics small{color:var(--text-secondary)}
-.timesheets-selection{display:flex;align-items:center;gap:var(--space-8);flex-wrap:wrap;border:1px solid var(--border);background:var(--surface);padding:var(--space-12) var(--space-16);font-size:var(--font-small)}
-.timesheets-selection p{flex-basis:100%;margin:0;color:var(--text-secondary)}
 .timesheets-selection-hint{margin:var(--space-8) 0;color:var(--text-secondary);font-size:var(--font-small)}
-.timesheets-monthly-table .table-scroll{max-height:60vh}
-.timesheets-monthly-table .data-table th{position:sticky;top:0;z-index:1;background:var(--surface-subtle)}
-.timesheets-detail{overflow:auto;max-height:60vh}
 .timesheets-num{font-variant-numeric:tabular-nums;white-space:nowrap}
-.timesheets-detail .data-table th{position:sticky;top:0;z-index:1;background:var(--surface)}
-@media(max-width:640px){
-  .timesheets-toolbar,.timesheets-selection{align-items:stretch}
-  .timesheets-month-nav,.timesheets-filters{width:100%}
-  .timesheets-monthly-table table{table-layout:fixed}
-  .timesheets-monthly-table th:nth-child(3),.timesheets-monthly-table td:nth-child(3),
-  .timesheets-monthly-table th:nth-child(4),.timesheets-monthly-table td:nth-child(4),
-  .timesheets-monthly-table th:nth-child(6),.timesheets-monthly-table td:nth-child(6){display:none}
-  .timesheets-monthly-table th,.timesheets-monthly-table td{padding:var(--space-8) var(--space-4);white-space:normal}
-  .timesheets-monthly-table th:nth-child(1),.timesheets-monthly-table td:nth-child(1){width:56px;text-align:center}
-  .timesheets-monthly-table th:nth-child(5),.timesheets-monthly-table td:nth-child(5){width:57px}
-  .timesheets-monthly-table th:nth-child(7),.timesheets-monthly-table td:nth-child(7){width:80px}
-  .timesheets-monthly-table td:nth-child(2){overflow-wrap:anywhere}
-  .timesheets-monthly-table td:nth-child(7) button{padding-inline:var(--space-4);min-width:0}
+.timesheets-rest-empty{color:var(--text-muted)}
+.timesheets-worker{display:inline-flex;align-items:center;gap:var(--space-8);font-weight:500}
+.timesheets-avatar{display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--control-md);height:var(--control-md);border:1px solid var(--border);border-radius:50%;background:var(--brand-subtle);color:var(--brand);font-size:var(--font-small);font-weight:600}
+.timesheets-project{display:inline-flex;align-items:center;gap:var(--space-4);color:var(--text-secondary)}
+.timesheets-project svg{width:16px;height:16px;flex:none}
+.timesheets-receipts{display:grid;gap:var(--space-8)}
+@media(max-width:599px){
+  .timesheets-toolbar{align-items:stretch}
+  .timesheets-month-nav,.timesheets-filters,.timesheets-nav{width:100%}
 }
+
+/* Week editor dialog */
+.week-dialog-body{display:grid;gap:var(--space-16);min-width:0}
+.week-toolbar{display:flex;gap:var(--space-8);flex-wrap:wrap}
+.week-receipts{display:grid;gap:var(--space-8);border:1px solid var(--border);background:var(--surface-subtle);padding:var(--space-12);font-size:var(--font-small)}
+.week-receipts ul{margin:0;padding-left:var(--space-16);color:var(--text-secondary)}
+.week-receipts-title{margin:0;font-weight:600}
+.week-footer{display:flex;align-items:center;justify-content:space-between;gap:var(--space-16);flex-wrap:wrap;border-top:1px solid var(--border);padding-top:var(--space-12)}
+.week-footer-total{margin:0;font-variant-numeric:tabular-nums}
+.week-footer-actions{display:flex;gap:var(--space-8);flex-wrap:wrap}
+.week-grid-scroll{overflow-x:auto;border:1px solid var(--border);background:var(--surface)}
+.week-grid{width:100%;border-collapse:collapse;font-size:var(--font-small);font-variant-numeric:tabular-nums}
+.week-grid caption{text-align:left}
+.week-grid th,.week-grid td{padding:var(--space-4);text-align:center;border-bottom:1px solid var(--border);vertical-align:middle}
+.week-grid thead th{background:var(--surface-subtle);font-weight:600}
+.week-grid .week-grid-project{min-width:176px;text-align:left;font-weight:500}
+.week-grid .week-grid-day{min-width:64px}
+.week-grid-date{display:block;font-weight:400;color:var(--text-secondary)}
+.week-grid-today{box-shadow:inset 0 calc(-1 * var(--space-2)) 0 var(--brand)}
+.week-grid .week-grid-rest{background:var(--surface-subtle)}
+.week-grid .week-grid-total{min-width:72px;font-weight:600}
+.week-grid .week-grid-actions{width:var(--control-lg)}
+.week-grid tfoot th,.week-grid tfoot td{font-weight:600;background:var(--surface-subtle);border-bottom:0}
+.week-grid .week-cell{min-width:56px;padding:var(--space-4);text-align:center}
+.week-grid .week-cell[aria-invalid="true"]{background:var(--danger-bg);border-width:2px}
+.week-grid .week-cell:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.week-grid-error-list{margin:0;padding-left:var(--space-16)}

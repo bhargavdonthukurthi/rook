@@ -1,12 +1,13 @@
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
 import {
-  RHFField,
-  RHFTextarea,
-  RHFSelect,
+  Badge,
   Button,
   IconButton,
-  Input,
+  RHFCombobox,
+  RHFField,
+  RHFSelect,
+  RHFTextarea,
   cn,
 } from "../../design-system";
 import type { Client, Project } from "../../api/resource-schemas";
@@ -51,19 +52,22 @@ export function ClientCard({
     () => typeof subjectValue === "string" && subjectValue.trim().length > 0,
   );
 
-  const clientSearchId = useId();
-  const [clientSearch, setClientSearch] = useState("");
   const [showRecipientExtras, setShowRecipientExtras] = useState(false);
   const salutation = form.watch("salutation");
   const displayName = form.watch("clientDisplayName");
   const currentClientId = form.watch("clientId");
-  const matchingClients = clients.filter(
-    (client) =>
-      String(client.id) === currentClientId ||
-      `${client.name} ${client.email ?? ""} ${clientDisplayName(client)}`
-        .toLocaleLowerCase()
-        .includes(clientSearch.trim().toLocaleLowerCase()),
-  );
+  // The combobox filters on label and description; fold the display name into the description.
+  const clientOptions = clients.map((client) => ({
+    value: String(client.id),
+    label: client.name,
+    description:
+      [
+        client.email,
+        clientDisplayName(client) !== client.name && clientDisplayName(client),
+      ]
+        .filter(Boolean)
+        .join(" · ") || undefined,
+  }));
   const selectedClient = clients.find((c) => String(c.id) === currentClientId);
   const [editDetails, setEditDetails] = useState(false);
 
@@ -124,36 +128,16 @@ export function ClientCard({
         </div>
         {hasClientsModule && (
           <div className="document-editor-client-picker document-editor-client-search">
-            <label className="form-field" htmlFor={clientSearchId}>
-              <span className="field-label">Find a client</span>
-              <Input
-                id={clientSearchId}
-                type="search"
-                value={clientSearch}
-                disabled={locked}
-                placeholder="Search name or email"
-                onChange={(event) => setClientSearch(event.target.value)}
-              />
-            </label>
-            <RHFSelect
+            <RHFCombobox
               control={form.control}
               name="clientId"
               label="Saved client"
               disabled={locked}
-              onValueChange={chooseClient}
-              options={[
-                { value: "", label: "Enter client manually" },
-                ...matchingClients.map((c) => ({
-                  value: String(c.id),
-                  label: c.name,
-                })),
-              ]}
+              options={clientOptions}
+              placeholder="Search name or email, or enter details manually"
+              emptyText="No matching clients. Clear the search or enter details manually."
+              onValueChange={(id) => chooseClient(id ?? "")}
             />
-            {clientSearch.trim() && matchingClients.length === 0 && (
-              <p className="text-xs text-muted-foreground" role="status">
-                No matching clients. Clear the search or enter details manually.
-              </p>
-            )}
           </div>
         )}
       </div>
@@ -166,7 +150,10 @@ export function ClientCard({
           <div className="document-editor-client-overview">
             <div className="document-editor-client-summary flex items-start justify-between gap-4">
               <div className="document-editor-client-identity flex items-start gap-3">
-                <div className="h-10 w-10 rounded-full bg-brand/10 text-brand font-semibold text-xs flex items-center justify-center shrink-0 border border-brand/20">
+                <div
+                  className="document-editor-client-avatar"
+                  aria-hidden="true"
+                >
                   {selectedClient.name.slice(0, 2).toUpperCase()}
                 </div>
                 <div className="min-w-0">
@@ -174,10 +161,10 @@ export function ClientCard({
                     <span className="font-semibold text-foreground text-sm">
                       {form.watch("clientName") || selectedClient.name}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full tone-success border">
-                      <UserCheck className="h-3 w-3" />
+                    <Badge tone="success">
+                      <UserCheck className="h-3 w-3" aria-hidden="true" />
                       Saved client
-                    </span>
+                    </Badge>
                   </div>
 
                   {(form.watch("clientEmail") || selectedClient.email) && (

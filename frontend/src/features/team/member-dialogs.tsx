@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  InlineAlert,
   Button,
   Dialog,
-  FormField,
-  Input,
+  FormDialog,
+  InlineAlert,
+  RHFCheckbox,
   RHFField,
-  Select,
+  RHFSelect,
+  statusLabel,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -25,10 +26,24 @@ import {
   type PasswordForm,
   type RoleForm,
 } from "./schemas";
-type DialogProps = { close: () => void; saved: () => Promise<void> };
-export function AddMemberDialog({ close, saved }: DialogProps) {
-  const { store } = useAuth();
+
+/**
+ * Runs a team mutation through the page's resource action: refreshes the member list and reports the
+ * success message as a notice. Resolves false when the workspace changed meanwhile; rejects with the
+ * original error when the request failed.
+ */
+export type RunAction = (
+  work: () => Promise<unknown>,
+  message: string,
+) => Promise<boolean>;
+type DialogProps = { close: () => void; run: RunAction };
+
+const roleOptions = (roles: readonly string[]) =>
+  roles.map((role) => ({ value: role, label: statusLabel("team_role", role) }));
+
+export function AddMemberDialog({ close, run }: DialogProps) {
   const { context, role } = useWorkspace();
+  const { store } = useAuth();
   const [error, setError] = useState("");
   const form = useForm<AddForm>({
     resolver: zodResolver(addSchema),
@@ -43,17 +58,21 @@ export function AddMemberDialog({ close, saved }: DialogProps) {
       salary: "0",
     },
   });
+  const submitting = form.formState.isSubmitting;
   const hr = form.watch("create_hr_employee");
   async function add(values: AddForm) {
     setError("");
     try {
       if (!grantableRoles(role).includes(values.role)) throw new ApiError(403);
-      await teamApi.add(store.api, context, {
-        ...values,
-        salary: Number(values.salary),
-      });
-      await saved();
-      close();
+      const done = await run(
+        () =>
+          teamApi.add(store.api, context, {
+            ...values,
+            salary: Number(values.salary),
+          }),
+        "Member added.",
+      );
+      if (done) close();
     } catch (error) {
       if (!isAbort(error)) {
         mapFormError(error, form.setError, [
@@ -71,109 +90,75 @@ export function AddMemberDialog({ close, saved }: DialogProps) {
     }
   }
   return (
-    <Dialog
+    <FormDialog
       open
       title="Add member"
       description="Add a login to this organization. Existing accounts keep their password."
+      submitLabel="Add member"
+      dirty={form.formState.isDirty}
+      error={error}
+      onSubmit={form.handleSubmit(add)}
       onOpenChange={(open) => {
-        if (!open && !form.formState.isSubmitting) close();
+        if (!open && !submitting) close();
       }}
     >
-      <form className="field-stack" onSubmit={form.handleSubmit(add)}>
-        <fieldset
-          disabled={form.formState.isSubmitting}
-          className="field-stack"
-        >
+      <RHFField
+        control={form.control}
+        name="display_name"
+        label="Full name"
+        required
+      />
+      <RHFField
+        control={form.control}
+        name="email"
+        label="Work email"
+        required
+      />
+      <RHFSelect
+        control={form.control}
+        name="role"
+        label="Access role"
+        options={roleOptions(grantableRoles(role))}
+      />
+      <RHFField
+        control={form.control}
+        name="password"
+        label="Initial password (optional)"
+        hint="Only used for a new account. Leave blank for a generated password, or use Google sign-in."
+        inputProps={{ type: "password", autoComplete: "new-password" }}
+      />
+      <RHFCheckbox
+        control={form.control}
+        name="create_hr_employee"
+        label="Create HR employee profile"
+      />
+      {hr && (
+        <>
           <RHFField
             control={form.control}
-            name="display_name"
-            label="Full name"
-            required
+            name="employee_role"
+            label="Employee role"
           />
           <RHFField
             control={form.control}
-            name="email"
-            label="Work email"
-            required
-          />
-          <Controller
-            control={form.control}
-            name="role"
-            render={({ field, fieldState }) => (
-              <FormField label="Access role" error={fieldState.error?.message}>
-                <Select {...field}>
-                  {grantableRoles(role).map((role) => (
-                    <option key={role} value={role}>
-                      {role}
-                    </option>
-                  ))}
-                </Select>
-              </FormField>
-            )}
+            name="department"
+            label="Department"
           />
           <RHFField
             control={form.control}
-            name="password"
-            label="Initial password (optional)"
-            hint="Only used for a new account. Leave blank for a generated password, or use Google sign-in."
-            inputProps={{ type: "password", autoComplete: "new-password" }}
+            name="salary"
+            label="Salary"
+            inputProps={{ inputMode: "decimal" }}
           />
-          <Controller
-            control={form.control}
-            name="create_hr_employee"
-            render={({ field }) => (
-              <FormField label="Create HR employee profile">
-                <Input
-                  type="checkbox"
-                  className="module-checkbox"
-                  checked={field.value}
-                  onChange={(event) => field.onChange(event.target.checked)}
-                />
-              </FormField>
-            )}
-          />
-          {hr && (
-            <>
-              <RHFField
-                control={form.control}
-                name="employee_role"
-                label="Employee role"
-              />
-              <RHFField
-                control={form.control}
-                name="department"
-                label="Department"
-              />
-              <RHFField
-                control={form.control}
-                name="salary"
-                label="Salary"
-                inputProps={{ inputMode: "decimal" }}
-              />
-            </>
-          )}
-        </fieldset>
-        {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        <div className="dialog-footer">
-          <Button
-            variant="secondary"
-            disabled={form.formState.isSubmitting}
-            onClick={close}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" pending={form.formState.isSubmitting}>
-            Add member
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+        </>
+      )}
+    </FormDialog>
   );
 }
 export function RoleDialog({
   member,
   close,
-  saved,
+  run,
 }: { member: Member } & DialogProps) {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
@@ -183,14 +168,16 @@ export function RoleDialog({
     resolver: zodResolver(roleFormSchema),
     defaultValues: { role: member.role },
   });
+  const submitting = form.formState.isSubmitting;
   async function change(values: RoleForm) {
     setError("");
     try {
       if (!allowed.includes(values.role)) throw new ApiError(403);
-      await teamApi.role(store.api, context, member.user_id, values);
-      await store.refreshOrgs();
-      if (store.isCurrent(context)) await saved();
-      close();
+      const done = await run(async () => {
+        await teamApi.role(store.api, context, member.user_id, values);
+        await store.refreshOrgs();
+      }, "Role updated.");
+      if (done) close();
     } catch (error) {
       if (!isAbort(error)) {
         mapFormError(error, form.setError, ["role"]);
@@ -199,48 +186,25 @@ export function RoleDialog({
     }
   }
   return (
-    <Dialog
+    <FormDialog
       open
       title={`Change role: ${member.display_name}`}
       description="The server checks role grants and protects the final owner."
+      submitLabel="Save role"
+      dirty={form.formState.isDirty}
+      error={error}
+      onSubmit={form.handleSubmit(change)}
       onOpenChange={(open) => {
-        if (!open && !form.formState.isSubmitting) close();
+        if (!open && !submitting) close();
       }}
     >
-      <form className="field-stack" onSubmit={form.handleSubmit(change)}>
-        <Controller
-          control={form.control}
-          name="role"
-          render={({ field, fieldState }) => (
-            <FormField
-              label="Organization role"
-              error={fieldState.error?.message}
-            >
-              <Select {...field} disabled={form.formState.isSubmitting}>
-                {allowed.map((role) => (
-                  <option key={role} value={role}>
-                    {role}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-          )}
-        />
-        {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        <div className="dialog-footer">
-          <Button
-            variant="secondary"
-            disabled={form.formState.isSubmitting}
-            onClick={close}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" pending={form.formState.isSubmitting}>
-            Save role
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+      <RHFSelect
+        control={form.control}
+        name="role"
+        label="Organization role"
+        options={roleOptions(allowed)}
+      />
+    </FormDialog>
   );
 }
 export function PasswordDialog({
@@ -259,6 +223,7 @@ export function PasswordDialog({
     resolver: zodResolver(passwordSchema),
     defaultValues: { password: "" },
   });
+  const submitting = form.formState.isSubmitting;
   async function reset(values: PasswordForm) {
     setError("");
     try {
@@ -290,58 +255,47 @@ export function PasswordDialog({
       setError("Unable to copy. Select the password and copy it manually.");
     }
   }
-  return (
-    <Dialog
-      open
-      title={
-        password ? "Password reset" : `Reset password: ${member.display_name}`
-      }
-      description={
-        password
-          ? "Share this password now. It will not be shown again."
-          : "Passwords belong to a global account. The server refuses resets for members of other organizations."
-      }
-      onOpenChange={(open) => {
-        if (!open && !form.formState.isSubmitting) dismiss();
-      }}
-    >
-      {password ? (
+  if (password)
+    return (
+      <Dialog
+        open
+        title="Password reset"
+        description="Share this password now. It will not be shown again."
+        footer={<Button onClick={dismiss}>Done</Button>}
+        onOpenChange={(open) => {
+          if (!open) dismiss();
+        }}
+      >
         <div className="field-stack">
           <p className="selectable-secret">{password}</p>
           <Button variant="secondary" onClick={() => void copy()}>
             {copied ? "Copied" : "Copy password"}
           </Button>
           {copied && <InlineAlert tone="success">Password copied.</InlineAlert>}
-          <Button onClick={dismiss}>Done</Button>
+          {error && <InlineAlert tone="error">{error}</InlineAlert>}
         </div>
-      ) : (
-        <form className="field-stack" onSubmit={form.handleSubmit(reset)}>
-          <RHFField
-            control={form.control}
-            name="password"
-            label="New password (optional)"
-            hint="Leave blank to generate. A supplied password needs at least 8 characters."
-            inputProps={{
-              type: "password",
-              autoComplete: "new-password",
-              disabled: form.formState.isSubmitting,
-            }}
-          />
-          <div className="dialog-footer">
-            <Button
-              variant="secondary"
-              disabled={form.formState.isSubmitting}
-              onClick={dismiss}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" pending={form.formState.isSubmitting}>
-              Reset password
-            </Button>
-          </div>
-        </form>
-      )}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
-    </Dialog>
+      </Dialog>
+    );
+  return (
+    <FormDialog
+      open
+      title={`Reset password: ${member.display_name}`}
+      description="Passwords belong to a global account. The server refuses resets for members of other organizations."
+      submitLabel="Reset password"
+      dirty={form.formState.isDirty}
+      error={error}
+      onSubmit={form.handleSubmit(reset)}
+      onOpenChange={(open) => {
+        if (!open && !submitting) dismiss();
+      }}
+    >
+      <RHFField
+        control={form.control}
+        name="password"
+        label="New password (optional)"
+        hint="Leave blank to generate. A supplied password needs at least 8 characters."
+        inputProps={{ type: "password", autoComplete: "new-password" }}
+      />
+    </FormDialog>
   );
 }

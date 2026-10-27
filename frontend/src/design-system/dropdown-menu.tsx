@@ -1,5 +1,5 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
-import type { ComponentProps } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "./utils";
 
 export const DropdownMenu = DropdownMenuPrimitive.Root;
@@ -19,7 +19,7 @@ export function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-36 overflow-hidden rounded-xl border border-border/80 bg-surface p-1 text-foreground shadow-lg animate-in fade-in-0 zoom-in-95",
+          "z-[var(--z-modal)] min-w-36 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-surface p-1 text-foreground shadow-[var(--shadow-overlay)]",
           className,
         )}
         {...props}
@@ -32,22 +32,62 @@ export function DropdownMenuItem({
   className,
   inset,
   variant = "default",
+  description,
+  icon,
+  children,
   ...props
 }: ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean;
   variant?: "default" | "destructive";
+  /** Secondary line, e.g. why the item is disabled. Disabled items are not focusable, so it stays visible text. */
+  description?: ReactNode;
+  /** Leading icon (decorative), aligned with the label block when a description is present. */
+  icon?: ReactNode;
 }) {
+  const id = useId();
   return (
     <DropdownMenuPrimitive.Item
+      aria-labelledby={description ? `${id}-label` : undefined}
+      aria-describedby={description ? `${id}-description` : undefined}
       className={cn(
         "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs outline-none transition-colors focus:bg-surface-subtle data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         variant === "destructive" &&
           "text-destructive focus:bg-destructive/10 focus:text-destructive",
         inset && "pl-8",
+        description && "menu-item-with-description",
         className,
       )}
       {...props}
-    />
+    >
+      {props.asChild ? (
+        children
+      ) : description ? (
+        <>
+          {icon && (
+            <span className="menu-item-icon" aria-hidden="true">
+              {icon}
+            </span>
+          )}
+          <span className="menu-item-text">
+            <span id={`${id}-label`} className="menu-item-label">
+              {children}
+            </span>
+            <span id={`${id}-description`} className="menu-item-description">
+              {description}
+            </span>
+          </span>
+        </>
+      ) : (
+        <>
+          {icon && (
+            <span className="menu-item-icon" aria-hidden="true">
+              {icon}
+            </span>
+          )}
+          {children}
+        </>
+      )}
+    </DropdownMenuPrimitive.Item>
   );
 }
 

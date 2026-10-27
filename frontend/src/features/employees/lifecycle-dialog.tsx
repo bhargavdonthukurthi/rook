@@ -3,15 +3,14 @@ import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  Dialog,
   ConfirmDialog,
-  Button,
+  FormDialog,
   RHFField,
   RHFSelect,
   RHFTextarea,
-  InlineAlert,
 } from "../../design-system";
-import { FormPage } from "../../layouts";
+import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
+import { safeMessage } from "../../api/errors";
 import { dateOnlySchema, localCalendarDate } from "../../domain/dates";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -40,7 +39,11 @@ export function LifecycleDialog({
 }) {
   const { store } = useAuth();
   const { context } = useWorkspace();
-  const action = useResourceAction();
+  // Keeps the real server message so the confirm modal can show it inline.
+  const failure = useRef("");
+  const action = useResourceAction((error) => {
+    failure.current = safeMessage(error);
+  });
   const lifetime = useRef({ active: true });
   useEffect(() => {
     const owner = { active: true };
@@ -60,6 +63,7 @@ export function LifecycleDialog({
     },
   });
   const run = async () => {
+    failure.current = "";
     const owner = lifetime.current;
     return action.run(async () => {
       const v = form.getValues();
@@ -96,35 +100,38 @@ export function LifecycleDialog({
   };
   if (kind !== "terminate")
     return (
-      <>
-        <ConfirmDialog
-          open
-          title={`${kind[0]!.toUpperCase() + kind.slice(1)} employee`}
-          description={
-            kind === "delete"
-              ? `Permanently delete ${employee.name}? History or direct reports can prevent deletion; archive or terminate to preserve history.`
-              : kind === "restore"
-                ? `Restore ${employee.name} to Active? Existing leaving and termination dates are retained by the server.`
-                : `Archive ${employee.name}? Historical records remain available.`
-          }
-          confirmLabel={`Confirm ${kind}`}
-          onConfirm={async () => {
-            if (!(await run()))
-              throw Error("The action could not be completed.");
-          }}
-          onOpenChange={(open) => {
-            if (!open && lifetime.current.active && store.isCurrent(context))
-              close();
-          }}
-        />
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </>
+      <ConfirmDialog
+        open
+        title={`${kind[0]!.toUpperCase() + kind.slice(1)} employee`}
+        description={
+          kind === "delete"
+            ? `Permanently delete ${employee.name}? History or direct reports can prevent deletion; archive or terminate to preserve history.`
+            : kind === "restore"
+              ? `Restore ${employee.name} to Active? Existing leaving and termination dates are retained by the server.`
+              : `Archive ${employee.name}? Historical records remain available.`
+        }
+        confirmLabel={`Confirm ${kind}`}
+        onConfirm={async () => {
+          // ConfirmDialog renders the thrown message inside the modal.
+          if (!(await run()))
+            throw Error(failure.current || "The action could not be completed.");
+        }}
+        onOpenChange={(open) => {
+          if (!open && lifetime.current.active && store.isCurrent(context))
+            close();
+        }}
+      />
     );
   return (
-    <Dialog
+    <FormDialog
       open
       title="Terminate employment"
       description={`Close employment for ${employee.name} while preserving history.`}
+      dirty={form.formState.isDirty}
+      submitLabel="Confirm termination"
+      destructive
+      pending={action.pending}
+      error={action.error}
       onOpenChange={(open) => {
         if (
           !open &&
@@ -134,67 +141,55 @@ export function LifecycleDialog({
         )
           close();
       }}
+      onSubmit={(event) =>
+        form.handleSubmit(async () => {
+          await run();
+        })(event)
+      }
     >
-      <FormPage
-        title="Termination details"
-        unsaved={form.formState.isDirty}
-        onSubmit={(event) => {
-          void form.handleSubmit(async () => {
-            await run();
-          })(event);
-        }}
-        saveActions={
-          <Button type="submit" pending={action.pending}>
-            Confirm termination
-          </Button>
-        }
-      >
-        <fieldset disabled={action.pending} className="field-stack">
-          <RHFField
+      <UnsavedChangesGuard unsaved={form.formState.isDirty} />
+      <RHFField
+        control={form.control}
+        name="leaving_date"
+        label="Leaving date"
+        inputProps={{ type: "date" }}
+        required
+      />
+      <RHFField
+        control={form.control}
+        name="termination_reason"
+        label="Termination reason"
+      />
+      <RHFTextarea
+        control={form.control}
+        name="notes"
+        label="Handover notes"
+      />
+      {employee.direct_reports_count > 0 && (
+        <>
+          <p>
+            This employee manages {employee.direct_reports_count} direct
+            reports. Leaving reports unassigned removes their reporting
+            manager.
+          </p>
+          <RHFSelect
             control={form.control}
-            name="leaving_date"
-            label="Leaving date"
-            inputProps={{ type: "date" }}
-            required
+            name="manager"
+            label="Reassign direct reports"
+            disabled={managers.isPending || managers.isError}
+            options={[
+              { value: "", label: "Leave unassigned" },
+              ...(managers.data ?? [])
+                .filter(
+                  (r) =>
+                    r.id !== employee.id &&
+                    !["Terminated", "Archived"].includes(r.status),
+                )
+                .map((r) => ({ value: String(r.id), label: r.name })),
+            ]}
           />
-          <RHFField
-            control={form.control}
-            name="termination_reason"
-            label="Termination reason"
-          />
-          <RHFTextarea
-            control={form.control}
-            name="notes"
-            label="Handover notes"
-          />
-          {employee.direct_reports_count > 0 && (
-            <>
-              <p>
-                This employee manages {employee.direct_reports_count} direct
-                reports. Leaving reports unassigned removes their reporting
-                manager.
-              </p>
-              <RHFSelect
-                control={form.control}
-                name="manager"
-                label="Reassign direct reports"
-                disabled={managers.isPending || managers.isError}
-                options={[
-                  { value: "", label: "Leave unassigned" },
-                  ...(managers.data ?? [])
-                    .filter(
-                      (r) =>
-                        r.id !== employee.id &&
-                        !["Terminated", "Archived"].includes(r.status),
-                    )
-                    .map((r) => ({ value: String(r.id), label: r.name })),
-                ]}
-              />
-            </>
-          )}
-        </fieldset>
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </FormPage>
-    </Dialog>
+        </>
+      )}
+    </FormDialog>
   );
 }

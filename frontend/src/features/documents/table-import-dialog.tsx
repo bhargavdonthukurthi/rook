@@ -148,6 +148,7 @@ export function TableImportDialog({
           role="region"
           aria-label="Spreadsheet preview"
         >
+          {/* design-standard §7 exemption: spreadsheet preview of a merged-cell document grid */}
           <table className="document-grid" aria-label="Import preview">
             <tbody>
               {sheets[form.watch("sheet")]?.slice(0, 20).map((row, i) => (

@@ -1,5 +1,10 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+async function bounds(locator: Locator) {
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  return box!;
+}
 test("configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation", async ({
   page,
 }, info) => {
@@ -13,12 +18,18 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
   await expect(
     page.getByRole("heading", { name: "Command Center" }),
   ).toBeVisible();
+  // "Invoiced KWD" is this month's invoiced KPI; the monthly goal card no longer exists.
   await expect(
-    page.getByRole("region", { name: "Monthly billing goal" }),
+    page.getByRole("region", { name: "Invoiced KWD", exact: true }),
   ).toContainText("123.456");
+  await expect(page.getByText(/billing goal/i)).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "INV-6", exact: true }),
   ).toHaveAttribute("href", "/org/21/invoices/6");
+  // The chart is a lazy chunk: wait for its data table so later geometry is measured after it settles.
+  await expect(
+    page.getByRole("table", { name: "Invoiced by month in KWD", exact: true }),
+  ).toBeAttached();
   await page.evaluate(() => document.fonts.ready);
   expect(
     (
@@ -49,34 +60,40 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
       align: getComputedStyle(el).alignItems,
     })),
   }));
-  const goalBox = await page
-    .getByRole("region", { name: "Monthly billing goal" })
-    .boundingBox();
-  const recentBox = await page
-    .getByRole("region", { name: "Recent activity" })
-    .boundingBox();
-  const actionsBox = await page
-    .getByRole("region", { name: "Quick actions" })
-    .boundingBox();
-  const matrixBox = await page
-    .getByRole("heading", { name: "Project Performance Matrix" })
-    .locator("..")
-    .boundingBox();
-  expect(goalBox).not.toBeNull();
-  expect(recentBox).not.toBeNull();
-  expect(actionsBox).not.toBeNull();
-  expect(matrixBox).not.toBeNull();
-  expect(recentBox!.y).toBeGreaterThan(actionsBox!.y + actionsBox!.height);
-  expect(goalBox!.y).toBeGreaterThan(actionsBox!.y + actionsBox!.height);
-  expect(matrixBox!.y).toBeGreaterThan(recentBox!.y + recentBox!.height);
-  expect(matrixBox!.y).toBeGreaterThan(goalBox!.y + goalBox!.height);
+  // Panels are sections named by their heading; the DataTable nested in a related list carries the
+  // same label, so a region lookup by name would match twice.
+  const panel = (name: string | RegExp) =>
+    page
+      .getByRole("heading", { name, exact: typeof name === "string" })
+      .locator("xpath=ancestor::section[1]");
+  const actionsBox = await bounds(
+    page.getByRole("button", { name: "Quick actions" }),
+  );
+  const invoicedBox = await bounds(
+    page.getByRole("region", { name: "Invoiced KWD", exact: true }),
+  );
+  const recentBox = await bounds(panel("Recent activity"));
+  const chartBox = await bounds(panel("Invoiced by month"));
+  const matrixBox = await bounds(panel(/^Project performance/));
+  const periodBox = await bounds(panel("Invoiced this period"));
+  const summaryBox = await bounds(panel("Workspace summary"));
+  // The KPI row and both columns sit below the page-header actions.
+  expect(invoicedBox.y).toBeGreaterThan(actionsBox.y + actionsBox.height);
+  expect(recentBox.y).toBeGreaterThan(invoicedBox.y + invoicedBox.height);
+  expect(periodBox.y).toBeGreaterThan(invoicedBox.y + invoicedBox.height);
+  // Left column order: activity, chart, project performance. Right column: period, summary.
+  expect(chartBox.y).toBeGreaterThan(recentBox.y + recentBox.height);
+  expect(matrixBox.y).toBeGreaterThan(chartBox.y + chartBox.height);
+  expect(summaryBox.y).toBeGreaterThan(periodBox.y + periodBox.height);
   if ((page.viewportSize()?.width ?? 1440) >= 840) {
-    expect(goalBox!.x).toBeGreaterThan(recentBox!.x + recentBox!.width);
-    expect(Math.abs(recentBox!.y - goalBox!.y)).toBeLessThan(2);
-    expect(matrixBox!.width).toBeGreaterThan(goalBox!.width);
+    // Two columns: the period summary sits beside the activity list, top aligned.
+    expect(periodBox.x).toBeGreaterThan(recentBox.x + recentBox.width);
+    expect(Math.abs(recentBox.y - periodBox.y)).toBeLessThan(2);
+    expect(matrixBox.width).toBeGreaterThan(periodBox.width);
   } else {
-    expect(goalBox!.y).toBeGreaterThan(recentBox!.y + recentBox!.height);
-    expect(matrixBox!.x + matrixBox!.width).toBeLessThanOrEqual(
+    // One column: the right column follows the whole left column.
+    expect(periodBox.y).toBeGreaterThan(matrixBox.y + matrixBox.height);
+    expect(matrixBox.x + matrixBox.width).toBeLessThanOrEqual(
       page.viewportSize()!.width,
     );
   }
@@ -104,7 +121,9 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
   }
   await expect(page).toHaveScreenshot("dashboard.png", { fullPage: true });
   await page.getByRole("link", { name: "Edit Org Details" }).click();
-  await expect(page.getByLabel("Company name")).toHaveValue("Alpha Workspace");
+  await expect(
+    page.getByRole("textbox", { name: "Legal company name", exact: true }),
+  ).toHaveValue("Alpha Workspace");
   await page.evaluate(() => document.fonts.ready);
   expect(
     (
@@ -129,7 +148,7 @@ test("configured dashboard, shared table/form/shell have deterministic visual ba
   }
   await page.goto("/org/21/unknown-child");
   await expect(
-    page.getByRole("heading", { name: "Page unavailable" }),
+    page.getByRole("heading", { name: "Page not found" }),
   ).toBeVisible();
   await expect(page.getByText("pending React migration")).toHaveCount(0);
   await page.goto("/org/21/dashboard");
@@ -199,8 +218,9 @@ for (const kind of ["invoice", "quote"] as const) {
       raw,
     });
     await page
-      .getByRole("button", { name: "Import Flutter draft", exact: true })
+      .getByRole("button", { name: "More document actions", exact: true })
       .click();
+    await page.getByRole("menuitem", { name: /^Import Flutter draft/ }).click();
     await expect(page.getByRole("alertdialog")).not.toContainText(
       "Private Flutter unsaved work",
     );
@@ -224,7 +244,10 @@ for (const kind of ["invoice", "quote"] as const) {
         raw: foreign,
       });
       await page
-        .getByRole("button", { name: "Import Flutter draft", exact: true })
+        .getByRole("button", { name: "More document actions", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: /^Import Flutter draft/ })
         .click();
       await page
         .getByRole("button", {
@@ -242,8 +265,9 @@ for (const kind of ["invoice", "quote"] as const) {
       raw,
     });
     await page
-      .getByRole("button", { name: "Import Flutter draft", exact: true })
+      .getByRole("button", { name: "More document actions", exact: true })
       .click();
+    await page.getByRole("menuitem", { name: /^Import Flutter draft/ }).click();
     await page
       .getByRole("button", {
         name: "This draft belongs to me — import",
@@ -287,11 +311,13 @@ test("dashboard-disabled organization root and denied/unknown routes resolve to 
     page.getByRole("heading", { name: "Employees", exact: true }),
   ).toBeVisible();
   await expect(page).toHaveURL(/\/org\/22\/employees$/);
-  for (const path of ["dashboard", "unknown-child"]) {
+  // A switched-off module is "Page unavailable"; an unknown address is a real 404.
+  for (const [path, title] of [
+    ["dashboard", "Page unavailable"],
+    ["unknown-child", "Page not found"],
+  ] as const) {
     await page.goto(`/org/22/${path}`);
-    await expect(
-      page.getByRole("heading", { name: "Page unavailable" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await page.getByRole("link", { name: "Return to workspace" }).click();
     await expect(
       page.getByRole("heading", { name: "Employees", exact: true }),
@@ -301,7 +327,7 @@ test("dashboard-disabled organization root and denied/unknown routes resolve to 
 });
 
 for (const role of ["owner", "viewer"] as const) {
-  test(`coarse-pointer dashboard ${role} actions and read links have48px targets`, async ({
+  test(`coarse-pointer dashboard ${role} quick-actions menu, header actions and links have 48px targets`, async ({
     browser,
   }, info) => {
     const context = await browser.newContext({
@@ -316,6 +342,8 @@ for (const role of ["owner", "viewer"] as const) {
     });
     try {
       const page = await context.newPage();
+      // Recent activity is filtered to "This month" by issue date, so pin the clock next to the fixture.
+      await page.clock.install({ time: new Date("2026-10-17T12:00:00Z") });
       await page.goto("/org/21/dashboard");
       await page.getByLabel("Email or username").fill(role);
       await page.getByLabel(/^Password/).fill("password");
@@ -327,7 +355,8 @@ for (const role of ["owner", "viewer"] as const) {
         page.getByRole("link", { name: "INV-6", exact: true }),
       ).toBeVisible();
       const dashboard = page.getByRole("main");
-      const required =
+      // Quick actions are one header menu: its links exist only while it is open.
+      const expectedActions =
         role === "owner"
           ? [
               "New invoice",
@@ -338,19 +367,17 @@ for (const role of ["owner", "viewer"] as const) {
               "Add employee",
               "Generate letter",
               "Stamp & sign",
-              "Edit Org Details",
             ]
           : ["View payments", "Manage clients", "Open projects"];
-      for (const name of [
-        ...required,
-        "View all invoices",
-        "View all quotes",
-        "Team & Accounts",
-        "View all projects",
-      ])
+      await expect(page.getByRole("menuitem")).toHaveCount(0);
+      await page.getByRole("button", { name: "Quick actions" }).click();
+      for (const name of expectedActions)
         await expect(
-          dashboard.getByRole("link", { name, exact: true }),
+          page.getByRole("menuitem", { name, exact: true }),
         ).toBeVisible();
+      await expect(page.getByRole("menuitem")).toHaveCount(
+        expectedActions.length,
+      );
       if (role === "viewer")
         for (const name of [
           "New invoice",
@@ -360,24 +387,78 @@ for (const role of ["owner", "viewer"] as const) {
           "Add employee",
         ])
           await expect(
-            dashboard.getByRole("link", { name, exact: true }),
+            page.getByRole("menuitem", { name, exact: true }),
           ).toHaveCount(0);
+      const menuTargets = await page
+        .getByRole("menuitem")
+        .evaluateAll((items) =>
+          items.map((item) => ({
+            name: item.textContent?.trim(),
+            height: item.getBoundingClientRect().height,
+            width: item.getBoundingClientRect().width,
+          })),
+        );
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menuitem")).toHaveCount(0);
+      // Read links that live on the page itself (the shortcuts moved into the menu above).
+      const pageLinks: (string | RegExp)[] = [
+        /^View all invoices\b/,
+        "View all quotes",
+        /^View all projects\b/,
+        "Team & Accounts",
+        // The matured-retention chip opens the invoice (the table link is exactly "INV-6").
+        /^INV-6 ·.*Release/,
+        "Review in Projects",
+        ...(role === "owner" ? ["Edit Org Details"] : []),
+      ];
+      for (const name of pageLinks)
+        await expect(
+          dashboard.getByRole("link", {
+            name,
+            exact: typeof name === "string",
+          }),
+        ).toBeVisible();
+      if (role === "viewer")
+        await expect(
+          dashboard.getByRole("link", {
+            name: "Edit Org Details",
+            exact: true,
+          }),
+        ).toHaveCount(0);
       const targets = await page.evaluate(() => ({
         coarse: matchMedia("(pointer: coarse)").matches,
         links: [...document.querySelectorAll("main a")].map((link) => ({
           name: link.textContent?.trim(),
           height: link.getBoundingClientRect().height,
           width: link.getBoundingClientRect().width,
+          // Plain text links inside table cells and prose notes are inline text, not button-styled targets.
+          inline: false,
+        })),
+        buttons: [
+          ...document.querySelectorAll("main .page-actions button"),
+        ].map((button) => ({
+          name: button.textContent?.trim(),
+          height: button.getBoundingClientRect().height,
+          width: button.getBoundingClientRect().width,
         })),
       }));
       await info.attach(`coarse-${role}.json`, {
-        body: JSON.stringify(targets, null, 2),
+        body: JSON.stringify({ ...targets, menuTargets }, null, 2),
         contentType: "application/json",
       });
-      console.log(JSON.stringify({ role, ...targets }));
+      console.log(JSON.stringify({ role, ...targets, menuTargets }));
       expect(targets.coarse).toBe(true);
+      expect(menuTargets).toHaveLength(expectedActions.length);
+      // Period buttons, Refresh and the Quick actions trigger.
+      expect(targets.buttons.length).toBeGreaterThanOrEqual(6);
+      for (const group of [menuTargets, targets.buttons])
+        expect(
+          group.filter((item) => item.height < 48 || item.width < 48),
+        ).toEqual([]);
       expect(
-        targets.links.filter((link) => link.height < 48 || link.width < 48),
+        targets.links.filter(
+          (link) => !link.inline && (link.height < 48 || link.width < 48),
+        ),
       ).toEqual([]);
     } finally {
       await context.close();
@@ -400,10 +481,13 @@ test("workspace header keeps switching, settings, notifications and account cont
   await expect(
     page.getByRole("heading", { name: "Command Center" }),
   ).toBeVisible();
-  await expect(page.getByLabel("Organization", { exact: true })).toHaveCount(1);
-  await expect(page.getByLabel("Organization", { exact: true })).toHaveValue(
-    "21",
-  );
+  // The switcher is a searchable combobox that shows the current organization's name.
+  const organization = page.getByRole("combobox", {
+    name: "Organization",
+    exact: true,
+  });
+  await expect(organization).toHaveCount(1);
+  await expect(organization).toHaveValue("Alpha Workspace");
   const settings = page.getByRole("link", {
     name: "Workspace settings",
     exact: true,
@@ -427,24 +511,30 @@ test("workspace header keeps switching, settings, notifications and account cont
   ).toBe(true);
   expect(notificationRequests.length).toBeGreaterThan(0);
   await settings.click();
-  await expect(page.getByLabel("Company name")).toHaveValue("Alpha Workspace");
+  await expect(
+    page.getByRole("textbox", { name: "Legal company name", exact: true }),
+  ).toHaveValue("Alpha Workspace");
   const account = page.getByRole("button", {
     name: "Account menu",
     exact: true,
   });
+  // The account menu is a real menu: Sign out is a menuitem and theme choices are radio items.
   await account.click();
   await expect(
-    page.getByRole("button", { name: "Sign out", exact: true }),
+    page.getByRole("menuitem", { name: "Sign out", exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Theme", { exact: true }).selectOption("light");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("button", { name: "Sign out", exact: true }),
+    page.getByRole("menuitem", { name: "Sign out", exact: true }),
   ).not.toBeVisible();
   await expect(account).toBeFocused();
   await account.click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page
+    .getByRole("menuitemradio", { name: "Light theme", exact: true })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await account.click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Sign in to SoloHQ" }),
   ).toBeVisible();

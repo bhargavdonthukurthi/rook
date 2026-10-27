@@ -1,5 +1,5 @@
 import type { Employee } from "../employees/model";
-import type { Timesheet } from "./model";
+import { sumHours, type Timesheet } from "./model";
 export type MonthlyEmployeeRow = {
   employeeId: number;
   name: string;
@@ -44,9 +44,6 @@ export function buildMonthlyRoster(
       rows.set(entry.employee_id, row);
     }
     row.entries.push(entry);
-    row.regular += entry.regular_hours;
-    row.overtime += entry.overtime_hours;
-    row.total += entry.total_hours;
     Object.defineProperty(row.statusCounts, entry.status, {
       value:
         (Object.hasOwn(row.statusCounts, entry.status)
@@ -56,6 +53,12 @@ export function buildMonthlyRoster(
       enumerable: true,
       configurable: true,
     });
+  }
+  // Integer-scaled sums keep float noise out of every displayed total.
+  for (const row of rows.values()) {
+    row.regular = sumHours(row.entries.map((entry) => entry.regular_hours));
+    row.overtime = sumHours(row.entries.map((entry) => entry.overtime_hours));
+    row.total = sumHours(row.entries.map((entry) => entry.total_hours));
   }
   return [...rows.values()];
 }

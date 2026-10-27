@@ -1,26 +1,31 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Eye, Pencil, Copy, MoreVertical } from "lucide-react";
+import { Copy, FileText, Pencil, Plus, Receipt } from "lucide-react";
 import {
-  Button,
   buttonVariants,
   DataTable,
+  DateField,
+  FilterField,
   MoneyText,
   DateText,
   StatusBadge,
   Select,
-  FormField,
   StatCard,
   InlineAlert,
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
+  ListHeader,
+  RowActions,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  readTableState,
+  statusLabel,
+  writeTableState,
+  type FilterChip,
+  type RowActionItem,
 } from "../../design-system";
-import { cn } from "../../design-system/utils";
-import { readTableState, writeTableState } from "../../design-system/table-url";
 import { ListPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useDocuments } from "./hooks";
@@ -34,22 +39,97 @@ import {
 } from "./model";
 import { safeMessage } from "../../api/errors";
 
+/** URL parameters that carry the list filters next to the shared `table.*` state. */
+const STATUS_PARAM = "status";
+const CLIENT_PARAM = "client";
+const FROM_PARAM = "from";
+const TO_PARAM = "to";
+const ALL = "all";
+
+/**
+ * Status tabs per kind. The values are the existing `filterDocuments` filters (so saved URLs keep
+ * working); "unpaid" and the quote "pending" group are derived filters, the rest are server statuses.
+ */
+const STATUS_TABS = {
+  quote: [ALL, "draft", "pending", "approved", "rejected"],
+  invoice: [
+    ALL,
+    "unpaid",
+    "draft",
+    "open",
+    "pending_approval",
+    "approved",
+    "overdue",
+    "partially_paid",
+    "paid_retention",
+    "paid",
+    "void",
+  ],
+} as const;
+
+function tabLabel(kind: "quote" | "invoice", value: string) {
+  if (value === ALL) return "All";
+  if (value === "unpaid") return "Unpaid";
+  if (kind === "quote" && value === "pending") return "Pending";
+  return statusLabel(kind, value);
+}
+
+type Filters = { status: string; client: string; from: string; to: string };
+
+/** Display name shown in the Client column; also what the client filter compares. */
+function clientName(row: DocumentRow) {
+  const display = row.meta_json.client_display_name;
+  return typeof display === "string" && display.trim()
+    ? display.trim()
+    : row.recipient;
+}
+
+function applyFilters(params: URLSearchParams, filters: Filters) {
+  const entries: [string, string, string][] = [
+    [STATUS_PARAM, filters.status, ALL],
+    [CLIENT_PARAM, filters.client, ""],
+    [FROM_PARAM, filters.from, ""],
+    [TO_PARAM, filters.to, ""],
+  ];
+  for (const [key, value, empty] of entries) {
+    if (value && value !== empty) params.set(key, value);
+    else params.delete(key);
+  }
+  return params;
+}
+
 export default function DocumentsPage() {
   const location = useLocation();
   const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
+  const noun = kind === "quote" ? "quote" : "invoice";
   const { context, organization, role } = useWorkspace();
   const query = useDocuments(kind);
   const [params, setParams] = useSearchParams();
-  const filter = params.get("status") ?? "all";
-
-  const setFilter = (v: string) => {
-    const next = new URLSearchParams(params);
-    next.set("status", v);
-    next.set("table.page", "0");
-    setParams(next);
+  const filters: Filters = {
+    status: params.get(STATUS_PARAM) ?? ALL,
+    client: params.get(CLIENT_PARAM) ?? "",
+    from: params.get(FROM_PARAM) ?? "",
+    to: params.get(TO_PARAM) ?? "",
   };
+  // DataTable's "Clear filters" resets our filters and its own search in one click; both write the
+  // URL from this render's params, so the newest filters are kept here and re-applied to each write.
+  const latest = useRef(filters);
+  const { status, client, from, to } = filters;
+  useEffect(() => {
+    latest.current = { status, client, from, to };
+  }, [status, client, from, to]);
+  function changeFilters(patch: Partial<Filters>) {
+    latest.current = { ...latest.current, ...patch };
+    const updated = applyFilters(new URLSearchParams(params), latest.current);
+    // A different filter starts on the first page.
+    if (updated.has("table.page")) updated.set("table.page", "0");
+    setParams(updated, { replace: true });
+  }
+  const clearFilters = () =>
+    changeFilters({ status: ALL, client: "", from: "", to: "" });
 
   const path = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  const canEdit = role !== "viewer";
 
   const columns = useMemo<ColumnDef<DocumentRow>[]>(
     () => [
@@ -57,23 +137,13 @@ export default function DocumentsPage() {
         accessorKey: "reference",
         header: "Reference",
         cell: ({ row }) => (
-          <Link
-            to={`${path}/${row.original.id}`}
-            className="font-medium text-text-primary hover:text-primary transition-colors"
-          >
-            {row.original.reference}
-          </Link>
+          <Link to={`${path}/${row.original.id}`}>{row.original.reference}</Link>
         ),
       },
       {
         id: "recipient",
-        accessorFn: (r) =>
-          `${typeof r.meta_json.client_display_name === "string" && r.meta_json.client_display_name.trim() ? r.meta_json.client_display_name.trim() : r.recipient} ${r.recipient}`,
-        cell: ({ row }) =>
-          typeof row.original.meta_json.client_display_name === "string" &&
-          row.original.meta_json.client_display_name.trim()
-            ? row.original.meta_json.client_display_name.trim()
-            : row.original.recipient,
+        accessorFn: (r) => `${clientName(r)} ${r.recipient}`,
+        cell: ({ row }) => clientName(row.original),
         header: "Client",
       },
       { accessorKey: "project", header: "Project" },
@@ -108,200 +178,325 @@ export default function DocumentsPage() {
                 ),
           header: key === "total" ? "Total" : "Outstanding",
           meta: { align: "right" as const },
-          cell: ({ row }: { row: { original: DocumentRow } }) => (
-            <div className="font-semibold tabular-nums text-text-primary">
-              {isRatesOnly(row.original.kind, row.original.meta_json) ? (
-                "Rates only"
-              ) : (
-                <MoneyText
-                  currency={effectiveCurrency(
-                    row.original,
-                    organization.currency,
-                  )}
-                  minor={savedMinor(
-                    row.original[`${key}_minor`],
-                    row.original[key],
-                    effectiveCurrency(row.original, organization.currency),
-                  )}
-                />
-              )}
-            </div>
-          ),
+          cell: ({ row }: { row: { original: DocumentRow } }) =>
+            isRatesOnly(row.original.kind, row.original.meta_json) ? (
+              "Rates only"
+            ) : (
+              <MoneyText
+                currency={effectiveCurrency(
+                  row.original,
+                  organization.currency,
+                )}
+                minor={savedMinor(
+                  row.original[`${key}_minor`],
+                  row.original[key],
+                  effectiveCurrency(row.original, organization.currency),
+                )}
+              />
+            ),
         })),
       {
         id: "actions",
-        header: "Actions",
+        header: () => <span className="sr-only">Actions</span>,
         enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right" as const },
         cell: ({ row }) => {
           const doc = row.original;
+          const items: RowActionItem[] = canEdit
+            ? [
+                {
+                  label: `Edit ${noun}`,
+                  icon: <Pencil />,
+                  href: `${path}/${doc.id}/edit`,
+                },
+                {
+                  label: "Duplicate as draft",
+                  icon: <Copy />,
+                  href: `${path}/${doc.id}/edit?duplicate=1`,
+                },
+              ]
+            : [];
           return (
-            <div className="flex items-center justify-end gap-1">
-              <Link
-                to={`${path}/${doc.id}`}
-                className={cn(
-                  buttonVariants({ variant: "ghost", size: "sm" }),
-                  "h-8 w-8 p-0 text-text-secondary hover:text-text-primary inline-flex items-center justify-center rounded-lg",
-                )}
-                title="View details"
-              >
-                <Eye className="h-4 w-4" />
-              </Link>
-              {role !== "viewer" && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 w-8 p-0 text-text-secondary hover:text-text-primary"
-                      title="More actions"
-                    >
-                      <MoreVertical className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem asChild>
-                      <Link to={`${path}/${doc.id}/edit`}>
-                        <Pencil className="h-3.5 w-3.5 mr-2 text-text-secondary" />
-                        Edit {kind}
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild>
-                      <Link to={`${path}/${doc.id}/edit?duplicate=1`}>
-                        <Copy className="h-3.5 w-3.5 mr-2 text-text-secondary" />
-                        Duplicate as draft
-                      </Link>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
+            <RowActions
+              subject={doc.reference}
+              primary={{
+                label: "View",
+                icon: <FileText />,
+                href: `${path}/${doc.id}`,
+              }}
+              items={items}
+            />
           );
         },
       },
     ],
-    [path, kind, organization.currency, role],
+    [path, kind, noun, organization.currency, canEdit],
   );
 
-  const rows = query.data ?? [];
-  const data = filterDocuments(rows, kind, filter);
+  const rows = useMemo(() => query.data ?? [], [query.data]);
+  // Client and issue-date filters narrow the list before the status tabs count it, so a tab's
+  // count always matches the rows it shows.
+  const scoped = useMemo(
+    () =>
+      rows.filter((r) => {
+        if (client && clientName(r) !== client) return false;
+        const issued = r.issue_date.slice(0, 10);
+        if (from && issued < from) return false;
+        if (to && issued > to) return false;
+        return true;
+      }),
+    [rows, client, from, to],
+  );
+  const data = useMemo(
+    () => filterDocuments(scoped, kind, status),
+    [scoped, kind, status],
+  );
+  const tabValues: string[] = [...STATUS_TABS[kind]];
+  // A status from an old link that has no tab still gets one so the active filter stays visible.
+  if (!tabValues.includes(status)) tabValues.push(status);
+  const clients = useMemo(() => {
+    const names = new Set(rows.map(clientName).filter(Boolean));
+    if (client) names.add(client);
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [rows, client]);
   const groups = query.isSuccess
     ? financialSummary(rows, organization.currency)
     : [];
 
+  const isFiltered = status !== ALL || !!client || !!from || !!to;
+  const chips: FilterChip[] = [
+    ...(status !== ALL
+      ? [
+          {
+            id: STATUS_PARAM,
+            label: `Status: ${tabLabel(kind, status)}`,
+            onRemove: () => changeFilters({ status: ALL }),
+          },
+        ]
+      : []),
+    ...(client
+      ? [
+          {
+            id: CLIENT_PARAM,
+            label: `Client: ${client}`,
+            onRemove: () => changeFilters({ client: "" }),
+          },
+        ]
+      : []),
+    ...(from
+      ? [
+          {
+            id: FROM_PARAM,
+            label: `Issued from: ${from}`,
+            onRemove: () => changeFilters({ from: "" }),
+          },
+        ]
+      : []),
+    ...(to
+      ? [
+          {
+            id: TO_PARAM,
+            label: `Issued to: ${to}`,
+            onRemove: () => changeFilters({ to: "" }),
+          },
+        ]
+      : []),
+  ];
+
+  const newDocument = canEdit ? (
+    <Link to={`${path}/new`} className={buttonVariants()}>
+      <Plus aria-hidden="true" />
+      New {noun}
+    </Link>
+  ) : undefined;
+  const metricLabels = {
+    total: "Total quoted",
+    approved: "Approved quotes",
+    pending: "Other quotes",
+    outstanding: "Outstanding",
+    overdue: "Overdue",
+    dueToday: "Due today",
+    due30: "Due within 30 days",
+  } as const;
+  const metricKeys =
+    kind === "quote"
+      ? (["total", "approved", "pending"] as const)
+      : (["outstanding", "overdue", "dueToday", "due30"] as const);
+
   return (
-    <ListPage
-      title={kind === "quote" ? "Quotes" : "Invoices"}
-      description={
-        kind === "quote"
-          ? "Create, track, and convert client proposals and cost estimates."
-          : "Manage billing, track outstanding receivables, and record retention."
-      }
-      actions={
-        role !== "viewer" && (
-          <Link to={`${path}/new`} className={cn(buttonVariants(), "gap-2")}>
-            <Plus className="h-4 w-4" />
-            New {kind === "quote" ? "Quote" : "Invoice"}
-          </Link>
-        )
-      }
-      filters={
-        <div className="w-56">
-          <FormField label="Status Filter">
-            <Select value={filter} onChange={(e) => setFilter(e.target.value)}>
-              <option value="all">All statuses</option>
-              {(kind === "quote"
-                ? ["pending", "draft", "approved", "rejected"]
-                : [
-                    "unpaid",
-                    "draft",
-                    "open",
-                    "pending_approval",
-                    "approved",
-                    "overdue",
-                    "partially_paid",
-                    "paid_retention",
-                    "paid",
-                    "void",
-                  ]
-              ).map((s) => (
-                <option key={s} value={s}>
-                  {s.replaceAll("_", " ")}
-                </option>
+    // Radix Tabs needs one root around the tab list (filters slot) and the panel (table).
+    <Tabs
+      value={status}
+      onValueChange={(next) => changeFilters({ status: next })}
+      style={{ display: "contents" }}
+    >
+      <ListPage
+        title={kind === "quote" ? "Quotes" : "Invoices"}
+        description={
+          kind === "quote"
+            ? "Create, track, and convert client proposals and cost estimates."
+            : "Manage billing, track outstanding receivables, and record retention."
+        }
+        filters={
+          <>
+            <ListHeader
+              icon={kind === "quote" ? <FileText /> : <Receipt />}
+              objectLabel={kind === "quote" ? "Quotes" : "Invoices"}
+              title={`All ${noun}s`}
+              primaryAction={newDocument}
+              chips={chips}
+              onClearChips={clearFilters}
+            />
+            <TabsList label={`${kind === "quote" ? "Quote" : "Invoice"} status`}>
+              {tabValues.map((value) => (
+                <TabsTrigger
+                  key={value}
+                  value={value}
+                  count={
+                    query.isSuccess
+                      ? filterDocuments(scoped, kind, value).length
+                      : undefined
+                  }
+                >
+                  {tabLabel(kind, value)}
+                </TabsTrigger>
               ))}
-            </Select>
-          </FormField>
-        </div>
-      }
-      metrics={
-        <>
-          {groups.map((g) => (
-            <section
-              key={g.currency}
-              aria-label={`${g.currency} summary`}
-              className="metric-grid"
-            >
-              {(kind === "quote"
-                ? ["total", "approved", "pending"]
-                : (["outstanding", "overdue", "dueToday", "due30"] as const)
-              ).map((key) => (
+            </TabsList>
+          </>
+        }
+        metrics={
+          query.isPending ? (
+            <section aria-label="Summary" className="metric-grid">
+              {metricKeys.map((key) => (
                 <StatCard
                   key={key}
-                  label={
-                    {
-                      total: "Total quoted",
-                      approved: "Approved quotes",
-                      pending: "Other quotes",
-                      outstanding: "Outstanding",
-                      overdue: "Overdue",
-                      dueToday: "Due today",
-                      due30: "Due within 30 days",
-                    }[key as "total"]
-                  }
-                  scope={g.currency}
-                  value={
-                    <MoneyText
-                      currency={g.currency}
-                      minor={g[key as "total"]}
-                    />
-                  }
+                  label={metricLabels[key]}
+                  scope="Per currency"
+                  pending
                 />
               ))}
               {kind === "invoice" && (
                 <StatCard
                   label="Average days to pay"
-                  scope={`${g.currency} paid invoices`}
-                  value={
-                    g.paidCount
-                      ? `${Math.round(g.paidDays / g.paidCount)} days`
-                      : "No paid history"
-                  }
+                  scope="Paid invoices, per currency"
+                  pending
                 />
               )}
             </section>
-          ))}
-        </>
-      }
-    >
-      {rows.some(currencyConflict) && (
-        <InlineAlert tone="warning">
-          Stored document currency is used. Metadata contains a different
-          currency; no conversion has been made.
-        </InlineAlert>
-      )}
-      <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-xs">
-        <DataTable
-          label={kind === "quote" ? "Quotes" : "Invoices"}
-          mode="client"
-          state={readTableState(params)}
-          onStateChange={(state) => setParams(writeTableState(params, state))}
-          data={data}
-          columns={columns}
-          getRowId={(r) => String(r.id)}
-          loading={query.isPending}
-          error={query.isError ? safeMessage(query.error) : undefined}
-          onRetry={() => void query.refetch()}
-        />
-      </div>
-    </ListPage>
+          ) : (
+            <>
+              {groups.map((g) => (
+                <section
+                  key={g.currency}
+                  aria-label={`${g.currency} summary`}
+                  className="metric-grid"
+                >
+                  {metricKeys.map((key) => (
+                    <StatCard
+                      key={key}
+                      label={metricLabels[key]}
+                      scope={g.currency}
+                      value={
+                        <MoneyText
+                          currency={g.currency}
+                          minor={g[key as "total"]}
+                        />
+                      }
+                    />
+                  ))}
+                  {kind === "invoice" && (
+                    <StatCard
+                      label="Average days to pay"
+                      scope={`${g.currency} paid invoices`}
+                      value={
+                        g.paidCount
+                          ? `${Math.round(g.paidDays / g.paidCount)} days`
+                          : "No paid history"
+                      }
+                    />
+                  )}
+                </section>
+              ))}
+            </>
+          )
+        }
+      >
+        {rows.some(currencyConflict) && (
+          <InlineAlert tone="warning">
+            Stored document currency is used. Metadata contains a different
+            currency; no conversion has been made.
+          </InlineAlert>
+        )}
+        <TabsContent value={status}>
+          <DataTable
+            label={kind === "quote" ? "Quotes" : "Invoices"}
+            itemLabel={[noun, `${noun}s`]}
+            mode="client"
+            state={readTableState(params)}
+            onStateChange={(state) =>
+              setParams(
+                applyFilters(
+                  writeTableState(params, state),
+                  latest.current,
+                ),
+                { replace: true },
+              )
+            }
+            data={data}
+            columns={columns}
+            getRowId={(r) => String(r.id)}
+            filters={
+              <>
+                <FilterField label="Client">
+                  <Select
+                    value={client}
+                    onChange={(event) =>
+                      changeFilters({ client: event.target.value })
+                    }
+                  >
+                    <option value="">All clients</option>
+                    {clients.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+                <FilterField label="Issued from">
+                  <DateField
+                    value={from}
+                    max={to || undefined}
+                    onValueChange={(value) => changeFilters({ from: value })}
+                  />
+                </FilterField>
+                <FilterField label="Issued to">
+                  <DateField
+                    value={to}
+                    min={from || undefined}
+                    onValueChange={(value) => changeFilters({ to: value })}
+                  />
+                </FilterField>
+              </>
+            }
+            isFiltered={isFiltered}
+            onResetFilters={clearFilters}
+            resultCount
+            emptyTitle={`No ${noun}s yet`}
+            emptyDescription={
+              canEdit
+                ? kind === "quote"
+                  ? "Create a quote to send a proposal or estimate to a client."
+                  : "Create an invoice to bill a client and track what is outstanding."
+                : `${kind === "quote" ? "Quotes" : "Invoices"} will appear here when they are created.`
+            }
+            emptyAction={newDocument}
+            loading={query.isPending}
+            error={query.isError ? safeMessage(query.error) : undefined}
+            onRetry={() => void query.refetch()}
+          />
+        </TabsContent>
+      </ListPage>
+    </Tabs>
   );
 }

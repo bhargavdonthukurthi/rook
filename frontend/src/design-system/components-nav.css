@@ -1,0 +1,233 @@
+/* nav components (design-standard.md). Tokens only; no raw colours or sizes. */
+
+/* Button sizes added by the standard. .control-sm/.md/.lg live in tokens.css. */
+.control-xs {
+  min-height: var(--control-xs);
+}
+.button.control-xs {
+  min-height: var(--control-xs);
+  padding-inline: var(--space-8);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.control-icon-sm {
+  min-height: var(--control-sm);
+  min-width: var(--control-sm);
+}
+.button.control-icon-sm {
+  width: var(--control-sm);
+  min-height: var(--control-sm);
+  padding: 0;
+}
+
+/* Badge: generic chip, not a status. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 100%;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  font-size: var(--font-small);
+  font-weight: 500;
+  line-height: var(--line-small);
+  white-space: nowrap;
+}
+.badge-count {
+  min-width: var(--space-24);
+  justify-content: center;
+  padding-inline: var(--space-8);
+  border-radius: var(--space-16);
+  font-variant-numeric: tabular-nums;
+}
+.badge-neutral {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+.badge-brand {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+.badge-success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-fg);
+}
+.badge-warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-fg);
+}
+.badge-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-fg);
+}
+.badge-info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-fg);
+}
+
+/* Tabs: tablist scrolls horizontally instead of wrapping on narrow screens. */
+.tabs {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.tabs-list {
+  display: flex;
+  gap: var(--space-4);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--border);
+}
+.tabs-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control-lg);
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: transparent;
+  box-shadow: inset 0 calc(-1 * var(--space-2)) 0 transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) ease-out,
+    box-shadow var(--motion-fast) ease-out,
+    color var(--motion-fast) ease-out;
+}
+.tabs-trigger:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.tabs-trigger[data-state="active"] {
+  box-shadow: inset 0 calc(-1 * var(--space-2)) 0 var(--brand);
+  color: var(--text-primary);
+}
+.tabs-trigger:focus-visible {
+  outline-offset: calc(-1 * var(--space-2));
+}
+.tabs-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.tabs-content {
+  min-width: 0;
+}
+
+/* Breadcrumbs: inside PageHeader the wrapper nav already carries the landmark. */
+.breadcrumb-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.breadcrumb-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.breadcrumb-link {
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: var(--space-2);
+}
+.breadcrumb-link:hover {
+  color: var(--text-primary);
+}
+.breadcrumb-current {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.breadcrumb-separator {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+.breadcrumb-separator svg {
+  width: 1em;
+  height: 1em;
+}
+
+/* ButtonGroup: joined buttons; pressed state is announced via aria-pressed. */
+.button-group {
+  display: inline-flex;
+  max-width: 100%;
+  isolation: isolate;
+}
+.button-group > .button {
+  min-width: 0;
+  border-radius: 0;
+}
+.button-group > .button + .button {
+  margin-inline-start: -1px;
+}
+.button-group > .button:first-child {
+  border-start-start-radius: var(--radius-control);
+  border-end-start-radius: var(--radius-control);
+}
+.button-group > .button:last-child {
+  border-start-end-radius: var(--radius-control);
+  border-end-end-radius: var(--radius-control);
+}
+.button-group > .button:hover,
+.button-group > .button:focus-visible,
+.button-group > .button[aria-pressed="true"] {
+  z-index: 1;
+}
+.button-group > .button[aria-pressed="true"],
+.button-group > .button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--info-bg);
+  border-color: var(--info-fg);
+  color: var(--info-fg);
+}
+
+@media (pointer: coarse), (max-width: 599px) {
+  .control-xs,
+  .control-icon-sm,
+  .button.control-xs,
+  .button.control-icon-sm {
+    min-height: var(--touch-target);
+  }
+  .button.control-icon-sm,
+  .control-icon-sm {
+    width: var(--touch-target);
+    min-width: var(--touch-target);
+  }
+  .button.control-xs {
+    min-width: var(--touch-target);
+    padding-inline: var(--space-12);
+    font-size: var(--font-form);
+    line-height: var(--line-form);
+  }
+  .tabs-trigger {
+    min-height: var(--touch-target);
+  }
+  .breadcrumb-link,
+  .breadcrumb-current {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
+  .button-group > .button {
+    min-width: var(--touch-target);
+  }
+}

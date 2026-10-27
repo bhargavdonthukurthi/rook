@@ -268,9 +268,10 @@ test("compensation edit preserves windows, components, schedule and unknown meta
   const { user } = await coreSetup("/org/21/employees/7", "owner", [
     "employees",
   ]);
-  await user.click(await screen.findByRole("button", { name: "Compensation & Pay" }));
+  await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
+  // Row actions: the primary action is named after its row.
   await user.click(
-    await screen.findByRole("button", { name: "Edit" }),
+    await screen.findByRole("button", { name: /^Edit monthly with lop revision/ }),
   );
   await user.clear(screen.getByLabelText("Revision notes"));
   await user.type(screen.getByLabelText("Revision notes"), "Changed");
@@ -314,10 +315,10 @@ test("upload retains a saved receipt when document reconciliation fails and offe
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: "Documents & Compliance" }),
   );
   await user.upload(
-    screen.getByLabelText("Select file"),
+    screen.getByLabelText(/^Choose file for Upload employee verification file/),
     new NodeFile(["proof"], "proof.pdf", {
       type: "application/pdf",
     }) as unknown as File,
@@ -371,7 +372,7 @@ test("directory view replaces the table and keeps filtering controls", async () 
   handlers();
   const { user } = await coreSetup("/org/21/employees", "owner", ["employees"]);
   await screen.findByRole("link", { name: "Ada Worker" });
-  await user.click(screen.getByRole("button", { name: "Directory cards view" }));
+  await user.click(screen.getByRole("button", { name: "Cards view" }));
   expect(
     screen.queryByRole("table", { name: "Employees" }),
   ).not.toBeInTheDocument();
@@ -538,10 +539,10 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: "Documents & Compliance" }),
   );
   await user.click(
-    within(await screen.findByRole("row", { name: /A-private[.]pdf/ })).getByRole("button", { name: "Download" }),
+    within(await screen.findByRole("row", { name: /A-private[.]pdf/ })).getByRole("button", { name: /^Download/ }),
   );
   await waitFor(() => expect(requested).toBe(true));
   await act(() => router.navigate("/org/21/employees/8"));
@@ -573,7 +574,7 @@ test("compliance registration sends a masked-number source payload and known emp
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: "Documents & Compliance" }),
   );
   await user.click(await screen.findByRole("button", { name: "Add document" }));
   await user.type(screen.getByLabelText("Title"), "Passport scan");
@@ -645,10 +646,10 @@ test("denied file bytes show a safe error with no download link", async () => {
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: "Documents & Compliance" }),
   );
   await user.click(
-    within(await screen.findByRole("row", { name: /private[.]pdf/ })).getByRole("button", { name: "Download" }),
+    within(await screen.findByRole("row", { name: /private[.]pdf/ })).getByRole("button", { name: /^Download/ }),
   );
   const alert = await screen.findByRole("alert");
   expect(alert).not.toHaveTextContent("PRIVATE");
@@ -682,7 +683,8 @@ test("profile exposes reporting relationships and retained termination date", as
   ).toHaveAttribute("href", "/org/21/employees/9");
   for (const manager of screen.getAllByRole("link", { name: "Bea Worker" }))
     expect(manager).toHaveAttribute("href", "/org/21/employees/8");
-  expect(screen.getByText("Sep 1, 2026")).toBeVisible();
+  // Locale-independent: DateText renders "Sep 1, 2026" in en-US but "1 Sept 2026" in en-IN.
+  expect(document.querySelector('time[datetime="2026-09-01"]')).toBeVisible();
 });
 test("in-dialog audited reveal includes untouched revealed salary only in the explicit save payload", async () => {
   handlers();
@@ -909,4 +911,166 @@ test("late committed delete of A invalidates captured resources without navigati
   expect(
     screen.queryByRole("alertdialog", { name: "Delete employee" }),
   ).not.toBeInTheDocument();
+});
+test("profile sections are real tabs addressable by ?tab= and fall back safely", async () => {
+  handlers();
+  const { user, router } = await coreSetup(
+    "/org/21/employees/7?tab=documents",
+    "owner",
+    ["employees"],
+  );
+  const documents = await screen.findByRole("tab", {
+    name: "Documents & Compliance",
+  });
+  expect(documents).toHaveAttribute("aria-selected", "true");
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(router.state.location.search).toBe("");
+  await user.click(screen.getByRole("tab", { name: "Employment & History" }));
+  expect(router.state.location.search).toBe("?tab=employment");
+  expect(
+    await screen.findByRole("heading", { name: "Employment assignment history" }),
+  ).toBeVisible();
+});
+test("a viewer cannot open the manager-only compensation tab through the URL", async () => {
+  handlers();
+  await coreSetup("/org/21/employees/7?tab=compensation", "viewer", [
+    "employees",
+  ]);
+  const overview = await screen.findByRole("tab", { name: "Overview" });
+  expect(overview).toHaveAttribute("aria-selected", "true");
+  expect(
+    screen.queryByRole("tab", { name: "Compensation & Pay" }),
+  ).not.toBeInTheDocument();
+});
+test("bank account, IFSC and UPI are masked by default and only managers can reveal them", async () => {
+  handlers();
+  const bankRow = {
+    ...row,
+    pii_masked: false,
+    meta_json: {
+      bank_name: "Bank",
+      account_number: "123456789012",
+      ifsc_code: "HDFC0001234",
+      upi_id: "ada@upi",
+    },
+  };
+  server.use(
+    http.get(`${base}/organizations/21/employees/7`, () =>
+      HttpResponse.json(bankRow),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await screen.findByRole("heading", { name: "Ada Worker" });
+  expect(screen.queryByText("123456789012")).not.toBeInTheDocument();
+  expect(screen.queryByText("HDFC0001234")).not.toBeInTheDocument();
+  expect(screen.queryByText("ada@upi")).not.toBeInTheDocument();
+  expect(screen.getByText("••••••••9012")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Reveal bank details" }));
+  expect(screen.getByText("123456789012")).toBeVisible();
+  expect(screen.getByText("HDFC0001234")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Hide bank details" }));
+  expect(screen.queryByText("123456789012")).not.toBeInTheDocument();
+});
+test("members and viewers see masked bank details with no way to reveal them", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/employees/7`, () =>
+      HttpResponse.json({
+        ...row,
+        meta_json: { account_number: "123456789012" },
+      }),
+    ),
+  );
+  await coreSetup("/org/21/employees/7", "member", ["employees"]);
+  await screen.findByRole("heading", { name: "Ada Worker" });
+  expect(screen.getByText("••••••••9012")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Reveal bank details" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("123456789012")).not.toBeInTheDocument();
+});
+test("closing a dirty employee dialog asks before discarding changes", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/employees/7", "member", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("button", { name: "Edit employee" }));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    screen.queryByRole("alertdialog", { name: "Discard changes?" }),
+  ).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Edit employee" })).not.toBeInTheDocument(),
+  );
+  await user.click(screen.getByRole("button", { name: "Edit employee" }));
+  await user.type(screen.getByLabelText("Phone"), "555");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    await screen.findByRole("alertdialog", { name: "Discard changes?" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(screen.getByLabelText("Phone")).toHaveValue("555");
+});
+test("a failed save keeps every section mounted, lists the errors and returns to the first one", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/employees/7", "member", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("button", { name: "Edit employee" }));
+  await user.clear(screen.getByLabelText(/^Full name/));
+  await user.clear(screen.getByLabelText("First name"));
+  await user.click(screen.getByRole("tab", { name: "Banking" }));
+  await user.click(screen.getByRole("button", { name: "Save employee" }));
+  expect(await screen.findByText(/There is 1 problem to fix/)).toBeVisible();
+  expect(screen.getByRole("tab", { name: /Personal/, selected: true })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Full name" })).toBeVisible();
+});
+test("quick add rejects an invalid work email and offers a real currency list", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/employees", "member", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("button", { name: "Add employee" }));
+  await user.type(screen.getByLabelText(/^Full name/), "New worker");
+  await user.type(screen.getByLabelText("Work email"), "not-an-email");
+  expect(
+    within(screen.getByLabelText("Currency")).getByRole("option", { name: "KWD" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Add staff" }));
+  expect(await screen.findByText("Enter a valid email address.")).toBeVisible();
+});
+test("filtered empty list offers Clear filters", async () => {
+  handlers();
+  const { user } = await coreSetup("/org/21/employees", "owner", ["employees"]);
+  await screen.findByRole("link", { name: "Ada Worker" });
+  await user.type(screen.getByRole("searchbox"), "zzzz");
+  expect(await screen.findByText("No matching results")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(await screen.findByRole("link", { name: "Ada Worker" })).toBeVisible();
+});
+test("an empty workforce shows a first-use call to action and a single search box", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () => HttpResponse.json([])),
+  );
+  await coreSetup("/org/21/employees", "owner", ["employees"]);
+  expect(await screen.findByText("No employees yet")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Add employee" })).toHaveLength(2);
+  expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+});
+test("status filter is URL-addressable and uses registry labels", async () => {
+  handlers();
+  const { router } = await coreSetup("/org/21/employees?status=Active", "owner", [
+    "employees",
+  ]);
+  await screen.findByRole("link", { name: "Ada Worker" });
+  expect(screen.getByLabelText("Status")).toHaveValue("Active");
+  expect(
+    within(screen.getByLabelText("Status")).getByRole("option", {
+      name: "Notice period",
+    }),
+  ).toBeInTheDocument();
+  expect(router.state.location.search).toContain("status=Active");
 });

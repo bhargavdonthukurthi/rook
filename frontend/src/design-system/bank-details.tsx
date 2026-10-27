@@ -5,7 +5,7 @@ import {
   type FieldPath,
   type FieldValues,
 } from "react-hook-form";
-import { Button, Input } from "./controls";
+import { Button, IconButton, Input } from "./controls";
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 
 type BankRow = { label: string; value: string };
@@ -111,15 +111,16 @@ export function BankDetails({
                 }
               />
             </div>
-            <button
+            <IconButton
               type="button"
+              variant="ghost"
+              size="icon-sm"
               disabled={disabled || rows.length <= 1}
-              aria-label={`Remove bank field ${i + 1}`}
+              label={`Remove bank field ${i + 1}`}
               onClick={() => update(rows.filter((_, index) => index !== i))}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+              <Trash2 aria-hidden="true" />
+            </IconButton>
           </div>
         ))}
       </div>

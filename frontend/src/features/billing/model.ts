@@ -283,6 +283,8 @@ export function milestoneInvoiceDraft(
     notes: `Billing for milestone: ${milestone.title}`,
     items: [
       {
+        // Persisted invoice line text: keep the exact toFixed(1) rounding (financial semantics, AGENTS rule 11).
+        // eslint-disable-next-line local/feature-policy
         description: `${milestone.title} (${milestone.billing_percentage.toFixed(1)}% of total contract value)`,
         quantity: 1,
         unitPrice: amount,

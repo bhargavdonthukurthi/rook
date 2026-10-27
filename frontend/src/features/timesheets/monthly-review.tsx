@@ -7,6 +7,7 @@ import {
   selectionColumn,
   type DataTableState,
 } from "../../design-system";
+import { formatHours } from "../../domain/number-format";
 import type { MonthlyEmployeeRow } from "./monthly-model";
 export type MonthlyReviewTableProps = {
   rows: MonthlyEmployeeRow[];
@@ -19,7 +20,6 @@ export type MonthlyReviewTableProps = {
   selectionDisabled?: boolean;
   onFilterChange?: () => void;
 };
-const hours = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 /** Recorded hour ledger. Parent owns the period/filter scope and clears selection when it changes. */
 export function MonthlyReviewTable({
   rows,
@@ -52,6 +52,7 @@ export function MonthlyReviewTable({
     {
       accessorKey: "name",
       header: "Employee",
+      meta: { mobileLabel: "Employee" },
       cell: ({ row }) => employeeLabel(row.original),
     },
     ...(["regular", "overtime", "total"] as const).map((key) => ({
@@ -64,11 +65,12 @@ export function MonthlyReviewTable({
             : "Total hours",
       meta: { align: "right" as const },
       cell: ({ row }: { row: { original: MonthlyEmployeeRow } }) =>
-        hours.format(row.original[key]),
+        formatHours(row.original[key]),
     })),
     {
       id: "states",
       header: "Entry states",
+      meta: { mobileLabel: "Status" },
       cell: ({ row }) =>
         Object.keys(row.original.statusCounts).length
           ? Object.entries(row.original.statusCounts).map(([status, count]) => (
@@ -81,6 +83,7 @@ export function MonthlyReviewTable({
     {
       id: "review",
       header: "Review",
+      meta: { mobileLabel: "Review" },
       cell: ({ row }) => (
         <Button
           variant="ghost"
@@ -97,6 +100,7 @@ export function MonthlyReviewTable({
     <DataTable
       mode="client"
       label="monthly employees"
+      maxBodyHeight="60vh"
       data={rows}
       columns={columns}
       getRowId={(row) => String(row.employeeId)}

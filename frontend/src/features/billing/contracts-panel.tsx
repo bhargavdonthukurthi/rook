@@ -1,17 +1,19 @@
 import { useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
+import { Trash2 } from "lucide-react";
 import {
   Button,
   DataTable,
+  DetailGrid,
   InlineAlert,
   StatusBadge,
   MoneyText,
   DateText,
   ConfirmDialog,
-  LoadingState,
-  ErrorState,
+  RelatedList,
+  RowActions,
+  type RowActionItem,
 } from "../../design-system";
-import { FormSection } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
@@ -35,6 +37,7 @@ import {
 } from "./model";
 import { ContractDialog, ItemDialog, ChangeDialog } from "./contract-dialogs";
 import { ClaimDialog } from "./claim-dialog";
+import "../projects/projects.css";
 export function ContractsPanel({ projectId }: { projectId: number }) {
   const { role, context } = useWorkspace();
   return (
@@ -55,44 +58,41 @@ function ContractsContent({
   const query = useContracts(projectId);
   const [editing, setEditing] = useState<Contract | "new" | null>(null);
   return (
-    <FormSection
-      title="Contracts"
-      description="Schedule of Values, variations, retention and progress billing."
-    >
-      {editable && (
-        <Button onClick={() => setEditing("new")}>Add contract</Button>
-      )}
-      {query.isPending ? (
-        <LoadingState label="Loading contracts" />
-      ) : query.isError ? (
-        <ErrorState
-          description={safeMessage(query.error)}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <>
-          {query.data.length === 0 && (
-            <p>
-              No contracts. Create a contract to manage SOV and progress claims.
+    <div className="project-tab-panel">
+      <RelatedList
+        title="Contracts"
+        state={query.isPending ? "loading" : query.isError ? "error" : "ready"}
+        errorText={query.isError ? safeMessage(query.error) : undefined}
+        onRetry={() => void query.refetch()}
+        onNew={editable ? () => setEditing("new") : undefined}
+        newLabel="Add contract"
+      >
+        {query.data && (
+          <>
+            <p className="text-secondary">
+              Schedule of Values, variations, retention and progress billing.
             </p>
-          )}
-          {contractTotals(query.data).map((g) => (
-            <p key={g.currency}>
-              Original ({g.currency}):{" "}
-              <MoneyText currency={g.currency} minor={g.original} /> · Approved
-              variations: <MoneyText currency={g.currency} minor={g.changes} />{" "}
-              · Revised: <MoneyText currency={g.currency} minor={g.revised} />
-            </p>
-          ))}
-          {query.data.map((c) => (
-            <ContractSection
-              key={c.id}
-              contract={c}
-              edit={() => setEditing(c)}
-            />
-          ))}
-        </>
-      )}
+            {query.data.length === 0 && (
+              <p>
+                No contracts. Create a contract to manage SOV and progress
+                claims.
+              </p>
+            )}
+            {contractTotals(query.data).map((g) => (
+              <p key={g.currency}>
+                Original ({g.currency}):{" "}
+                <MoneyText currency={g.currency} minor={g.original} /> ·
+                Approved variations:{" "}
+                <MoneyText currency={g.currency} minor={g.changes} /> · Revised:{" "}
+                <MoneyText currency={g.currency} minor={g.revised} />
+              </p>
+            ))}
+          </>
+        )}
+      </RelatedList>
+      {query.data?.map((c) => (
+        <ContractSection key={c.id} contract={c} edit={() => setEditing(c)} />
+      ))}
       {editing && (
         <ContractDialog
           projectId={projectId}
@@ -100,9 +100,20 @@ function ContractsContent({
           close={() => setEditing(null)}
         />
       )}
-    </FormSection>
+    </div>
   );
 }
+type ConfirmRequest = {
+  title: string;
+  description: string;
+  perform: () => Promise<unknown>;
+};
+const changeOrderVerb: Record<string, string> = {
+  SUBMITTED: "Submit",
+  APPROVED: "Approve",
+  REJECTED: "Reject",
+  CANCELLED: "Cancel change order",
+};
 function ContractSection({
   contract: c,
   edit,
@@ -118,11 +129,7 @@ function ContractSection({
   const [item, setItem] = useState<ContractItem | "new" | null>(null),
     [change, setChange] = useState<ChangeOrder | "new" | null>(null),
     [claim, setClaim] = useState(false);
-  const [confirm, setConfirm] = useState<{
-    title: string;
-    description: string;
-    perform: () => Promise<unknown>;
-  } | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const editable = role !== "viewer";
   const itemColumns: ColumnDef<ContractItem>[] = [
     { accessorKey: "item_number", header: "Item" },
@@ -175,39 +182,44 @@ function ContractSection({
       id: "actions",
       header: "Actions",
       enableSorting: false,
+      meta: { align: "right" },
       cell: ({ row }) => (
-        <div className="page-actions">
-          {editable && (
-            <Button
-              variant="ghost"
-              disabled={action.pending}
-              onClick={() => setItem(row.original)}
-            >
-              Edit SOV item
-            </Button>
-          )}
-          {canManage(role) && (
-            <Button
-              variant="ghost"
-              disabled={action.pending}
-              onClick={() =>
-                setConfirm({
-                  title: "Delete SOV item",
-                  description: `Delete ${row.original.description}? The server rejects deletion of billed items.`,
-                  perform: () =>
-                    billingApi.deleteItem(
-                      store.api,
-                      context,
-                      c.id,
-                      row.original.id,
-                    ),
-                })
-              }
-            >
-              Delete SOV item
-            </Button>
-          )}
-        </div>
+        <RowActions
+          subject={`SOV item ${row.original.item_number || row.original.description}`}
+          primary={
+            editable
+              ? {
+                  label: "Edit",
+                  disabled: action.pending,
+                  onSelect: () => setItem(row.original),
+                }
+              : undefined
+          }
+          items={
+            canManage(role)
+              ? [
+                  {
+                    label: "Delete",
+                    icon: <Trash2 />,
+                    destructive: true,
+                    disabled: action.pending,
+                    onSelect: () =>
+                      setConfirm({
+                        title: "Delete SOV item",
+                        description: `Delete ${row.original.description}? The server rejects deletion of billed items.`,
+                        perform: () =>
+                          billingApi.deleteItem(
+                            store.api,
+                            context,
+                            c.id,
+                            row.original.id,
+                          ),
+                      }),
+                  },
+                ]
+              : []
+          }
+        />
       ),
     },
   ];
@@ -249,145 +261,176 @@ function ContractSection({
       id: "actions",
       header: "Actions",
       enableSorting: false,
-      cell: ({ row }) => (
-        <div className="page-actions">
-          {editable &&
-            !["APPROVED", "CANCELLED"].includes(row.original.status) && (
-              <Button variant="ghost" onClick={() => setChange(row.original)}>
-                Edit change order
-              </Button>
-            )}
-          {canManage(role) &&
-            changeOrderTransitions(row.original.status).map((status) => (
-              <Button
-                variant="ghost"
-                key={status}
-                disabled={action.pending}
-                onClick={() =>
-                  setConfirm({
-                    title: `Set change order ${status}`,
-                    description: `Set ${row.original.change_order_number} to ${status}? Approved variations affect revised contract totals.`,
-                    perform: () =>
-                      billingApi.changeStatus(
-                        store.api,
-                        context,
-                        c.id,
-                        row.original.id,
-                        status as ChangeOrderStatusPayload["status"],
-                      ),
-                  })
-                }
-              >
-                {status === "SUBMITTED"
-                  ? "Submit"
-                  : status === "APPROVED"
-                    ? "Approve"
-                    : status === "REJECTED"
-                      ? "Reject"
-                      : status === "CANCELLED"
-                        ? "Cancel"
-                        : "Reopen"}{" "}
-                change order
-              </Button>
-            ))}
-          {canManage(role) && row.original.status !== "APPROVED" && (
-            <Button
-              variant="ghost"
-              disabled={action.pending}
-              onClick={() =>
+      meta: { align: "right" },
+      cell: ({ row }) => {
+        const order = row.original;
+        const transitions: RowActionItem[] = canManage(role)
+          ? changeOrderTransitions(order.status).map((status) => ({
+              label: changeOrderVerb[status] ?? "Reopen",
+              disabled: action.pending,
+              onSelect: () =>
                 setConfirm({
-                  title: "Delete change order",
-                  description: `Delete ${row.original.change_order_number}?`,
+                  title: `Set change order ${status}`,
+                  description: `Set ${order.change_order_number} to ${status}? Approved variations affect revised contract totals.`,
                   perform: () =>
-                    billingApi.deleteChange(
+                    billingApi.changeStatus(
                       store.api,
                       context,
                       c.id,
-                      row.original.id,
+                      order.id,
+                      status as ChangeOrderStatusPayload["status"],
                     ),
-                })
-              }
-            >
-              Delete change order
-            </Button>
-          )}
-        </div>
-      ),
+                }),
+            }))
+          : [];
+        const removal: RowActionItem[] =
+          canManage(role) && order.status !== "APPROVED"
+            ? [
+                {
+                  label: "Delete",
+                  icon: <Trash2 />,
+                  destructive: true,
+                  disabled: action.pending,
+                  onSelect: () =>
+                    setConfirm({
+                      title: "Delete change order",
+                      description: `Delete ${order.change_order_number}?`,
+                      perform: () =>
+                        billingApi.deleteChange(
+                          store.api,
+                          context,
+                          c.id,
+                          order.id,
+                        ),
+                    }),
+                },
+              ]
+            : [];
+        return (
+          <RowActions
+            subject={`change order ${order.change_order_number}`}
+            primary={
+              editable && !["APPROVED", "CANCELLED"].includes(order.status)
+                ? { label: "Edit", onSelect: () => setChange(order) }
+                : undefined
+            }
+            items={[...transitions, ...removal]}
+          />
+        );
+      },
     },
   ];
   return (
-    <FormSection title={`${c.contract_number} · ${c.title}`}>
-      <div className="page-actions">
-        <StatusBadge domain="contract" value={c.status} />
-        <span>
-          {c.billing_model.replaceAll("_", " ")} · {c.contract_type} ·{" "}
-          {c.retention_percent}% retention
-        </span>
-        {editable && (
-          <Button variant="secondary" onClick={edit}>
-            Edit contract
-          </Button>
-        )}
-        {canManage(role) && (
-          <Button
-            variant="ghost"
-            disabled={action.pending}
-            onClick={() =>
-              setConfirm({
-                title: "Delete contract",
-                description: `Delete ${c.title}? All SOV and change orders will be deleted. Active billed invoices prevent deletion.`,
-                perform: () =>
-                  billingApi.deleteContract(store.api, context, c.id),
-              })
-            }
-          >
-            Delete contract
-          </Button>
-        )}
-        {editable && modules.includes("invoices") && (
-          <Button onClick={() => setClaim(true)}>Bill unbilled work</Button>
-        )}
-      </div>
-      <p>
-        Original:{" "}
-        <MoneyText currency={c.currency} minor={c.original_value_minor} /> ·
-        Approved changes:{" "}
-        <MoneyText
-          currency={c.currency}
-          minor={c.approved_change_orders_minor}
-        />{" "}
-        · Revised:{" "}
-        <MoneyText currency={c.currency} minor={c.revised_value_minor} />
-      </p>
-      <p>
-        Start: <DateText value={c.start_date} /> · End:{" "}
-        <DateText value={c.end_date} /> · Terms: {c.payment_terms} · Billing:{" "}
-        {c.billing_frequency}
-      </p>
-      {c.notes && <p>{c.notes}</p>}
-      {c.currency !== organization.currency && (
-        <InlineAlert tone="warning">
-          This contract is stored in {c.currency}; project source work is in{" "}
-          {organization.currency}. Contract amounts keep their stored currency.
-          No conversion is performed.
-        </InlineAlert>
-      )}
-      <FormSection title="Schedule of Values">
-        {editable && (
-          <Button onClick={() => setItem("new")}>Add SOV item</Button>
-        )}
-        <DataTable
-          mode="client"
-          label={`SOV ${c.contract_number}`}
-          data={items.data ?? []}
-          columns={itemColumns}
-          getRowId={(r) => String(r.id)}
-          loading={items.isPending}
-          error={items.isError ? safeMessage(items.error) : undefined}
-          onRetry={() => void items.refetch()}
+    <>
+      <RelatedList title={`${c.contract_number} · ${c.title}`}>
+        <div className="contract-summary">
+          <StatusBadge domain="contract" value={c.status} />
+          <span>
+            {c.billing_model.replaceAll("_", " ")} · {c.contract_type} ·{" "}
+            {c.retention_percent}% retention
+          </span>
+          <div className="contract-summary-actions">
+            {editable && (
+              <Button variant="secondary" onClick={edit}>
+                Edit contract
+              </Button>
+            )}
+            {editable && modules.includes("invoices") && (
+              <Button onClick={() => setClaim(true)}>Bill unbilled work</Button>
+            )}
+            {canManage(role) && (
+              <RowActions
+                subject={`contract ${c.contract_number}`}
+                items={[
+                  {
+                    label: "Delete contract",
+                    icon: <Trash2 />,
+                    destructive: true,
+                    disabled: action.pending,
+                    onSelect: () =>
+                      setConfirm({
+                        title: "Delete contract",
+                        description: `Delete ${c.title}? All SOV and change orders will be deleted. Active billed invoices prevent deletion.`,
+                        perform: () =>
+                          billingApi.deleteContract(store.api, context, c.id),
+                      }),
+                  },
+                ]}
+              />
+            )}
+          </div>
+        </div>
+        <DetailGrid
+          aria-label={`Contract ${c.contract_number} terms`}
+          items={[
+            {
+              label: "Original value",
+              value: (
+                <MoneyText
+                  currency={c.currency}
+                  minor={c.original_value_minor}
+                />
+              ),
+            },
+            {
+              label: "Approved changes",
+              value: (
+                <MoneyText
+                  currency={c.currency}
+                  minor={c.approved_change_orders_minor}
+                />
+              ),
+            },
+            {
+              label: "Revised value",
+              value: (
+                <MoneyText
+                  currency={c.currency}
+                  minor={c.revised_value_minor}
+                />
+              ),
+            },
+            { label: "Start date", value: <DateText value={c.start_date} /> },
+            { label: "End date", value: <DateText value={c.end_date} /> },
+            { label: "Payment terms", value: c.payment_terms },
+            { label: "Billing frequency", value: c.billing_frequency },
+            { label: "Notes", value: c.notes },
+          ]}
         />
+        {c.currency !== organization.currency && (
+          <InlineAlert tone="warning">
+            This contract is stored in {c.currency}; project source work is in{" "}
+            {organization.currency}. Contract amounts keep their stored
+            currency. No conversion is performed.
+          </InlineAlert>
+        )}
+      </RelatedList>
+      <RelatedList
+        title={`${c.contract_number} · Schedule of Values`}
+        count={items.data?.length}
+        flush
+        onNew={editable ? () => setItem("new") : undefined}
+        newLabel="Add SOV item"
+      >
+        <div className="sticky-first-column">
+          <DataTable
+            mode="client"
+            variant="embedded"
+            pageSize={10}
+            label={`SOV ${c.contract_number}`}
+            itemLabel={["SOV item", "SOV items"]}
+            data={items.data ?? []}
+            columns={itemColumns}
+            getRowId={(r) => String(r.id)}
+            loading={items.isPending}
+            error={items.isError ? safeMessage(items.error) : undefined}
+            onRetry={() => void items.refetch()}
+            emptyTitle="No SOV items yet"
+            emptyDescription="Add items to build the schedule of values for progress claims."
+          />
+        </div>
         {items.data && (
-          <p>
+          <p className="table-total-line">
             Total SOV allocated:{" "}
             <MoneyText
               currency={c.currency}
@@ -400,22 +443,32 @@ function ContractSection({
             />
           </p>
         )}
-      </FormSection>
-      <FormSection title="Change orders">
-        {editable && (
-          <Button onClick={() => setChange("new")}>Add change order</Button>
-        )}
-        <DataTable
-          mode="client"
-          label={`Change orders ${c.contract_number}`}
-          data={changes.data ?? []}
-          columns={changeColumns}
-          getRowId={(r) => String(r.id)}
-          loading={changes.isPending}
-          error={changes.isError ? safeMessage(changes.error) : undefined}
-          onRetry={() => void changes.refetch()}
-        />
-      </FormSection>
+      </RelatedList>
+      <RelatedList
+        title={`${c.contract_number} · Change orders`}
+        count={changes.data?.length}
+        flush
+        onNew={editable ? () => setChange("new") : undefined}
+        newLabel="Add change order"
+      >
+        <div className="sticky-first-column">
+          <DataTable
+            mode="client"
+            variant="embedded"
+            pageSize={10}
+            label={`Change orders ${c.contract_number}`}
+            itemLabel={["change order", "change orders"]}
+            data={changes.data ?? []}
+            columns={changeColumns}
+            getRowId={(r) => String(r.id)}
+            loading={changes.isPending}
+            error={changes.isError ? safeMessage(changes.error) : undefined}
+            onRetry={() => void changes.refetch()}
+            emptyTitle="No change orders yet"
+            emptyDescription="Variations to the contract value and time appear here."
+          />
+        </div>
+      </RelatedList>
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {item && (
         <ItemDialog
@@ -442,12 +495,20 @@ function ContractSection({
             if (!open) setConfirm(null);
           }}
           onConfirm={async () => {
-            if (!(await action.run(confirm.perform, billingResources)))
-              throw Error("Change did not complete.");
+            let failure = "";
+            const ok = await action.run(async () => {
+              try {
+                await confirm.perform();
+              } catch (error) {
+                failure = safeMessage(error);
+                throw error;
+              }
+            }, billingResources);
+            if (!ok) throw new Error(failure || "Change did not complete.");
             setConfirm(null);
           }}
         />
       )}
-    </FormSection>
+    </>
   );
 }

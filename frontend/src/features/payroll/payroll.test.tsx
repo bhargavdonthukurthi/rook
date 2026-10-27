@@ -23,6 +23,43 @@ export const run = {
   exceptions: [],
   overrides: [],
 };
+const thisYear = new Date().getFullYear();
+/** An empty list shows the header action and the empty-state action under one name; the header one comes first. */
+const newRunButton = () =>
+  screen.getAllByRole("button", { name: "New pay run" })[0]!;
+const findNewRunButton = async () =>
+  (await screen.findAllByRole("button", { name: "New pay run" }))[0]!;
+const sheet = (id: number, work_date: string, total_hours: number) => ({
+  id,
+  employee_id: 7,
+  employee_name: "Ada",
+  work_date,
+  total_hours,
+  regular_hours: total_hours,
+  overtime_hours: 0,
+  status: "SUBMITTED",
+});
+/** Timesheet entries referenced by exception/override entry ids (the run page resolves them to employee, date and hours). */
+const sheets = [sheet(4, "2026-10-05", 8), sheet(5, "2026-10-06", 6.5)];
+const unapproved = {
+  type: "UNAPPROVED_HOURS",
+  employee_id: 7,
+  employee_name: "Ada",
+  message: "Review hours",
+  entry_ids: [4, 5],
+};
+const missing = {
+  type: "MISSING_TIMESHEET_HOURS",
+  message: "Missing",
+  entry_ids: [],
+};
+function serveSheets() {
+  server.use(
+    http.get(`${base}/organizations/21/timesheets`, () =>
+      HttpResponse.json(sheets),
+    ),
+  );
+}
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -55,11 +92,11 @@ test("uncertain payout cannot be submitted twice or reopened through remount whi
     await screen.findByRole("button", { name: "Disburse payroll" }),
   );
   await user.click(screen.getByRole("button", { name: "Confirm payout" }));
-  await screen.findByText(/The payout outcome is uncertain/i);
+  await screen.findByText(/could not confirm whether the payout went through/i);
   expect(calls).toBe(1);
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
-  await user.click(screen.getByRole("button", { name: "Review server state" }));
-  await screen.findByText(/Payout remains blocked/i);
+  await user.click(screen.getByRole("button", { name: "Check saved pay run" }));
+  await screen.findByText(/payout is still blocked/i);
   expect(
     screen.queryByRole("button", { name: "Disburse payroll" }),
   ).not.toBeInTheDocument();
@@ -67,30 +104,18 @@ test("uncertain payout cannot be submitted twice or reopened through remount whi
   await user.click(
     await screen.findByRole("link", { name: "October Payroll" }),
   );
-  await screen.findByText(/outcome is uncertain/i);
+  await screen.findByText(/could not confirm the result of your last action/i);
   expect(calls).toBe(1);
 });
 test("members calculate without approval controls and selected override IDs use authoritative type field", async () => {
   handlers("CALCULATED");
+  serveSheets();
   server.use(
     http.get(`${base}/organizations/21/payroll-runs/1`, () =>
       HttpResponse.json({
         ...run,
         status: "CALCULATED",
-        exceptions: [
-          {
-            type: "UNAPPROVED_HOURS",
-            employee_id: 7,
-            employee_name: "Ada",
-            message: "Review hours",
-            entry_ids: [4, 5],
-          },
-          {
-            type: "MISSING_TIMESHEET_HOURS",
-            message: "Missing",
-            entry_ids: [],
-          },
-        ],
+        exceptions: [unapproved, missing],
       }),
     ),
   );
@@ -115,7 +140,7 @@ test("viewer sees persisted payroll amounts without mutation controls", async ()
   await screen.findByRole("link", { name: "October Payroll" });
   expect(screen.getAllByText(/12.345/)[0]).toBeVisible();
   expect(
-    screen.queryByRole("button", { name: "New Payroll Run" }),
+    screen.queryByRole("button", { name: "New pay run" }),
   ).not.toBeInTheDocument();
 });
 
@@ -125,27 +150,42 @@ test("payroll list summarizes paid amounts separately for each currency and refr
     http.get(`${base}/organizations/21/payroll-runs`, () => {
       calls++;
       return HttpResponse.json([
-        { ...run, status: "PAID" },
-        { ...run, id: 2, status: "PAID", currency: "JPY", total_net_minor: 25 },
+        { ...run, status: "PAID", paid_date: `${thisYear}-03-15` },
+        {
+          ...run,
+          id: 2,
+          status: "PAID",
+          currency: "JPY",
+          total_net_minor: 25,
+          paid_date: `${thisYear}-04-01`,
+        },
         { ...run, id: 3, status: "CALCULATED" },
         { ...run, id: 4, status: "APPROVED" },
+        // Paid in an earlier calendar year: counted in "total" and "disbursed to date", not in YTD.
+        {
+          ...run,
+          id: 5,
+          status: "PAID",
+          total_net_minor: 99999,
+          paid_date: `${thisYear - 1}-12-20`,
+          pay_date: `${thisYear - 1}-12-20`,
+        },
       ]);
     }),
   );
   const { user } = await coreSetup("/org/21/payroll", "owner", ["employees"]);
   const summary = await screen.findByRole("region", {
-    name: "Disbursed Net Pay (YTD)",
+    name: "Disbursed net pay (YTD)",
   });
   expect(within(summary).getByText(/12\.345/)).toBeVisible();
   expect(within(summary).getByText(/25/)).toBeVisible();
+  // The previous-year run (99.999) must not be summed into this year's total.
+  expect(within(summary).queryByText(/99.999/)).not.toBeInTheDocument();
+  expect(within(summary).queryByText(/112.344/)).not.toBeInTheDocument();
   expect(
-    within(
-      screen.getByRole("region", { name: "Pending Calculation & Review" }),
-    ).getByText("1"),
+    within(screen.getByRole("region", { name: "In review" })).getByText("1"),
   ).toBeVisible();
-  await user.click(
-    screen.getByRole("button", { name: "Refresh" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
   expect(calls).toBe(2);
 });
 
@@ -168,7 +208,9 @@ test("an idempotent command still processing on server keeps payout blocked thro
   );
   await user.click(screen.getByRole("button", { name: "Confirm payout" }));
   expect(
-    await screen.findByText(/The payout outcome is uncertain/),
+    await screen.findByText(
+      /could not confirm whether the payout went through/,
+    ),
   ).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
   expect(
@@ -241,9 +283,7 @@ test("payroll refresh exposes partially repaid advance remaining while preservin
   const { user, router } = await coreSetup("/org/21/employees/7", "owner", [
     "employees",
   ]);
-  await user.click(
-    await screen.findByRole("button", { name: "Financial Hub" }),
-  );
+  await user.click(await screen.findByText("Financial Hub"));
   await screen.findByText("Advances balance");
   await router.navigate("/org/21/payroll/1");
   await user.click(
@@ -252,18 +292,21 @@ test("payroll refresh exposes partially repaid advance remaining while preservin
   await user.click(screen.getByRole("button", { name: "Confirm payout" }));
   await screen.findByText("Paid");
   await router.navigate("/org/21/employees/7");
-  await user.click(
-    await screen.findByRole("button", { name: "Financial Hub" }),
-  );
+  await user.click(await screen.findByText("Financial Hub"));
   expect(
-    await screen.findByText(/The summary excludes partially repaid advances/),
+    await screen.findByText(
+      /Partially repaid advances are not included in these totals/,
+    ),
   ).toBeVisible();
   expect(
     screen.getByText("Advances balance").nextElementSibling,
   ).toHaveTextContent("0.000");
-  await user.click(screen.getByRole("button", { name: "Advances" }));
+  await user.click(screen.getByText("Advances"));
   await user.click(await screen.findByText("View details ADV-PAY"));
-  expect(screen.getByText(/^Remaining:/)).toHaveTextContent("7.500");
+  // Row details are a DetailGrid (dt/dd) after the employee-finance migration.
+  expect(screen.getByText("Remaining").nextElementSibling).toHaveTextContent(
+    "7.500",
+  );
   expect(screen.queryByRole("button", { name: "Repay ADV-PAY" })).toBeNull();
 });
 
@@ -292,33 +335,23 @@ test("uncertain create survives remount and failed reads until a fresh unfiltere
   const { user, router } = await coreSetup("/org/21/payroll", "owner", [
     "employees",
   ]);
-  await user.click(
-    await screen.findByRole("button", { name: "New Payroll Run" }),
-  );
+  await user.click(await findNewRunButton());
   await user.clear(screen.getByLabelText(/^Payroll title/));
   await user.type(screen.getByLabelText(/^Payroll title/), "Uncertain run");
   await user.click(screen.getByRole("button", { name: "Save payroll" }));
-  await screen.findByText(/The save outcome is uncertain/);
+  await screen.findByText(/could not confirm whether this pay run was saved/);
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
   await router.navigate("/org/21/team");
   await router.navigate("/org/21/payroll");
-  expect(
-    await screen.findByRole("button", { name: "New Payroll Run" }),
-  ).toBeDisabled();
-  await user.click(
-    screen.getByRole("button", { name: "Refresh" }),
-  );
-  expect(
-    screen.getByRole("button", { name: "New Payroll Run" }),
-  ).toBeDisabled();
+  expect(await findNewRunButton()).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(newRunButton()).toBeDisabled();
   readsFail = false;
-  await user.click(
-    screen.getByRole("button", { name: "Refresh" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
   await screen.findByRole("link", { name: "Uncertain run" });
-  expect(screen.getByRole("button", { name: "New Payroll Run" })).toBeEnabled();
+  expect(newRunButton()).toBeEnabled();
   expect(calls).toBe(1);
-  await user.click(screen.getByRole("button", { name: "New Payroll Run" }));
+  await user.click(newRunButton());
   await user.clear(screen.getByLabelText(/^Payroll title/));
   await user.type(
     screen.getByLabelText(/^Payroll title/),
@@ -361,22 +394,15 @@ test("payroll collection reads started before a write cannot acknowledge its lat
     release();
   });
   await screen.findByRole("link", { name: "October Payroll" });
-  expect(
-    screen.getByRole("button", { name: "New Payroll Run" }),
-  ).toBeDisabled();
+  expect(newRunButton()).toBeDisabled();
   held = false;
-  await user.click(
-    screen.getByRole("button", { name: "Refresh" }),
-  );
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "New Payroll Run" }),
-    ).toBeEnabled(),
-  );
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(newRunButton()).toBeEnabled());
 });
 
 test("payroll list run and payslip use shared calendar dates and override timestamp presentation", async () => {
   handlers();
+  serveSheets();
   server.use(
     http.get(`${base}/organizations/21/payroll-runs/1`, () =>
       HttpResponse.json({
@@ -428,8 +454,9 @@ test("payroll list run and payslip use shared calendar dates and override timest
   expect(document.querySelector('time[datetime="2026-10-01"]')).toBeVisible();
   expect(document.querySelector('time[datetime="2026-10-31"]')).toBeVisible();
   await user.click(screen.getByRole("link", { name: "October Payroll" }));
-  await screen.findByText(/Admin Override/);
-  expect(screen.getByText("Ref: REF")).toBeVisible();
+  await screen.findByRole("heading", { name: /Admin overrides/ });
+  // Payment reference now lives in the "Pay run details" grid instead of a pill.
+  expect(screen.getByText("REF")).toBeVisible();
   for (const value of [
     run.period_start,
     run.period_end,
@@ -442,3 +469,335 @@ test("payroll list run and payslip use shared calendar dates and override timest
   for (const value of [run.period_start, run.period_end])
     expect(document.querySelector(`time[datetime="${value}"]`)).toBeVisible();
 });
+
+const approvalRun = (exceptions: unknown[]) =>
+  http.get(`${base}/organizations/21/payroll-runs/1`, () =>
+    HttpResponse.json({ ...run, status: "CALCULATED", exceptions }),
+  );
+
+test("exceptions show readable labels, employee, date and hours instead of raw types and entry ids", async () => {
+  handlers("CALCULATED");
+  serveSheets();
+  server.use(approvalRun([unapproved, missing]));
+  await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
+  const table = await screen.findByRole("table", {
+    name: "Pay run exceptions",
+  });
+  expect(within(table).getByText("Unapproved hours")).toBeVisible();
+  expect(within(table).getByText("Missing timesheet hours")).toBeVisible();
+  expect(screen.queryByText(/UNAPPROVED_HOURS/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Entries:/)).not.toBeInTheDocument();
+  expect(within(table).getAllByText("Ada").length).toBeGreaterThan(0);
+  await waitFor(() =>
+    expect(
+      table.querySelector('time[datetime="2026-10-05"]'),
+    ).toBeInTheDocument(),
+  );
+  expect(table.querySelector('time[datetime="2026-10-06"]')).toBeVisible();
+  expect(within(table).getByText(/6\.5 h/)).toBeVisible();
+  // The raw id is only secondary text.
+  expect(within(table).getByText("(entry #4)")).toHaveClass("text-muted");
+});
+
+test("override dialog lists entries with employee, date and hours and sends only the chosen ids", async () => {
+  handlers("CALCULATED");
+  serveSheets();
+  let body: Record<string, unknown> | undefined;
+  server.use(
+    approvalRun([unapproved, missing]),
+    http.post(
+      `${base}/organizations/21/payroll-runs/1/calculate`,
+      async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...run, status: "CALCULATED" });
+      },
+    ),
+  );
+  const { user } = await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
+  await user.click(
+    await screen.findByRole("button", { name: "Override unapproved hours" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByText(/Include entry/)).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      dialog.querySelector('time[datetime="2026-10-06"]'),
+    ).toBeInTheDocument(),
+  );
+  expect(within(dialog).getByText("8 h")).toBeVisible();
+  await user.click(
+    within(dialog).getByRole("checkbox", { name: /Select Ada .*entry 5/ }),
+  );
+  await user.type(
+    within(dialog).getByLabelText(/Override reason/),
+    "Approved entry 4 for payout",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Recalculate with override" }),
+  );
+  await waitFor(() =>
+    expect(body).toEqual({
+      override_entry_ids: [4],
+      override_reason: "Approved entry 4 for payout",
+    }),
+  );
+});
+
+test("approve review step shows totals, headcount and exception count and needs acknowledgement while exceptions remain", async () => {
+  handlers("CALCULATED");
+  serveSheets();
+  let approvals = 0;
+  server.use(
+    approvalRun([unapproved, missing]),
+    http.post(`${base}/organizations/21/payroll-runs/1/approve`, () => {
+      approvals++;
+      return HttpResponse.json({ ...run, status: "APPROVED" });
+    }),
+  );
+  const { user } = await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
+  await user.click(
+    await screen.findByRole("button", { name: "Approve payroll" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Approve pay run",
+  });
+  const grid = within(dialog).getByLabelText("Pay run totals");
+  expect(within(grid).getByText(/15\.000/)).toBeVisible();
+  expect(within(grid).getByText(/2\.655/)).toBeVisible();
+  expect(within(grid).getByText(/12\.345/)).toBeVisible();
+  expect(within(grid).getByText("Workers")).toBeVisible();
+  expect(
+    within(dialog).getByText(/This pay run has 2 exceptions/),
+  ).toBeVisible();
+  const confirm = within(dialog).getByRole("button", {
+    name: "Confirm approve",
+  });
+  expect(confirm).toBeDisabled();
+  await user.click(
+    within(dialog).getByRole("checkbox", {
+      name: /I have reviewed the 2 exceptions/,
+    }),
+  );
+  expect(confirm).toBeEnabled();
+  expect(approvals).toBe(0);
+  await user.click(confirm);
+  await waitFor(() => expect(approvals).toBe(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("approve review step confirms immediately when there are no exceptions", async () => {
+  handlers("CALCULATED");
+  server.use(approvalRun([]));
+  const { user } = await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
+  await user.click(
+    await screen.findByRole("button", { name: "Approve payroll" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Approve pay run",
+  });
+  expect(within(dialog).getByText("No exceptions were found.")).toBeVisible();
+  expect(
+    within(dialog).getByRole("button", { name: "Confirm approve" }),
+  ).toBeEnabled();
+});
+
+test("run page shows highlights, a progress path and no nested interactive controls", async () => {
+  handlers();
+  await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
+  await screen.findByRole("heading", { level: 1, name: "October Payroll" });
+  const path = screen.getByRole("list", { name: "Pay run progress" });
+  expect(within(path).getByText("Disbursed")).toBeVisible();
+  expect(within(path).getByText("Approved").closest("li")).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  expect(
+    document.querySelector("a button, button a, a a, button button"),
+  ).toBeNull();
+});
+
+test("run page error state has a title and a way back", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs/9`, () =>
+      HttpResponse.json({ detail: "missing" }, { status: 404 }),
+    ),
+    http.get(`${base}/organizations/21/payslips`, () => HttpResponse.json([])),
+  );
+  await coreSetup("/org/21/payroll/9", "owner", ["employees"]);
+  expect(await screen.findByText("Pay run not found")).toBeVisible();
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Pay run" }),
+  ).toBeVisible();
+  expect(screen.getByRole("link", { name: "Back to payroll" })).toHaveAttribute(
+    "href",
+    "/org/21/payroll",
+  );
+});
+
+test("payroll list: registry status labels, filtered empty state, no nested controls and the active-run link", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs`, () =>
+      HttpResponse.json([
+        { ...run, status: "APPROVED" },
+        { ...run, id: 2, title: "September Payroll", status: "CALCULATED" },
+      ]),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/payroll", "owner", ["employees"]);
+  await screen.findByRole("link", { name: "October Payroll" });
+  // The filter is a FilterField: its visible label "Status" is the accessible name.
+  const filter = screen.getByLabelText("Status");
+  expect(
+    within(filter).getByRole("option", { name: "Calculated" }),
+  ).toBeVisible();
+  expect(within(filter).queryByText("CALCULATED")).toBeNull();
+  expect(document.querySelector("a button, button a")).toBeNull();
+  expect(screen.getByRole("link", { name: "Continue pay run" })).toBeVisible();
+  await user.selectOptions(filter, "Cancelled");
+  expect(await screen.findByText("No matching results")).toBeVisible();
+  expect(screen.getByText("Status: Cancelled")).toBeVisible();
+  await user.click(
+    screen.getAllByRole("button", { name: "Clear filters" })[0]!,
+  );
+  await screen.findByRole("link", { name: "September Payroll" });
+});
+
+test("payroll list shows a currency-formatted zero when nothing was disbursed this year and the server's error message when loading fails", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs`, () =>
+      HttpResponse.json([
+        {
+          ...run,
+          status: "PAID",
+          paid_date: `${thisYear - 1}-12-20`,
+          pay_date: `${thisYear - 1}-12-20`,
+        },
+      ]),
+    ),
+  );
+  const first = await coreSetup("/org/21/payroll", "owner", ["employees"]);
+  const summary = await screen.findByRole("region", {
+    name: "Disbursed net pay (YTD)",
+  });
+  expect(within(summary).getByText(/0\.000/)).toBeVisible();
+  expect(within(summary).queryByText("0.00")).toBeNull();
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs`, () =>
+      HttpResponse.json({ detail: "down" }, { status: 503 }),
+    ),
+  );
+  await first.user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(
+    await screen.findByText(
+      "The service is temporarily unavailable. Try again later.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText("Unable to load payroll.")).toBeNull();
+});
+
+test("an empty payroll list offers the New pay run call to action", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs`, () =>
+      HttpResponse.json([]),
+    ),
+  );
+  await coreSetup("/org/21/payroll", "owner", ["employees"]);
+  expect(await screen.findByText("No pay runs yet")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "New pay run" })).toHaveLength(
+    2,
+  );
+});
+
+const payslipRow = {
+  id: 9,
+  org_id: 21,
+  payroll_run_id: 1,
+  employee_id: 7,
+  employee_name: "Ada",
+  employee_code: "E-7",
+  employee_role: "Welder",
+  department: "Site",
+  payslip_number: "PS-9",
+  period_start: run.period_start,
+  period_end: run.period_end,
+  pay_date: run.pay_date,
+  currency: "KWD",
+  status: "DRAFT",
+  regular_hours: 7.25,
+  overtime_hours: 1,
+  basic_salary_minor: 15000,
+  gross_pay_minor: 15000,
+  total_deductions_minor: 2655,
+  reimbursements_minor: 0,
+  net_pay_minor: 12345,
+  line_items: [
+    {
+      category: "EARNING",
+      name: "Salary",
+      amount_minor: 15000,
+      quantity: 7.25,
+      unit: "hours",
+      rate_source: "AGREEMENT",
+      rule_used: "hourly",
+      source_type: "AGREEMENT",
+      work_dates: ["2026-10-02"],
+    },
+    {
+      category: "DEDUCTION",
+      name: "Tax",
+      amount_minor: 2655,
+    },
+  ],
+};
+
+test("payslip page is a record with a readable statement, an audit trace tab, correct headings and no net-disbursed claim for a draft", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/payslips/9`, () =>
+      HttpResponse.json(payslipRow),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/payroll/1/payslips/9", "owner", [
+    "employees",
+  ]);
+  await screen.findByRole("heading", { level: 1, name: "PS-9" });
+  expect(screen.queryByText(/Net Disbursed/i)).toBeNull();
+  expect(screen.getByText("Not yet disbursed")).toBeVisible();
+  expect(screen.getByText("7.25 h regular · 1 h overtime")).toBeVisible();
+  expect(screen.getByRole("table", { name: "Earnings" })).toBeVisible();
+  expect(screen.getByRole("table", { name: "Deductions" })).toBeVisible();
+  // h1 -> h2 only: the old h1 -> h3 jump is gone.
+  expect(document.querySelectorAll("h3")).toHaveLength(0);
+  // The internal trace is not on the statement tab.
+  expect(
+    screen.queryByRole("table", { name: "Payslip calculation trace" }),
+  ).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Audit trace" }));
+  const trace = await screen.findByRole("table", {
+    name: "Payslip calculation trace",
+  });
+  expect(within(trace).getAllByText(/AGREEMENT/).length).toBeGreaterThan(0);
+  expect(within(trace).getByText("Earning")).toBeVisible();
+  expect(trace.querySelector('time[datetime="2026-10-02"]')).toBeVisible();
+});
+
+test("a paid payslip says disbursed, and a failed PDF shows its error next to the download action", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/payslips/9`, () =>
+      HttpResponse.json({ ...payslipRow, status: "PAID" }),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/payroll/1/payslips/9", "owner", [
+    "employees",
+  ]);
+  await screen.findByRole("heading", { level: 1, name: "PS-9" });
+  expect(screen.getByText("Disbursed")).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Download payslip PDF" }),
+  );
+  const alert = await screen.findByRole("alert", {}, { timeout: 8000 });
+  expect(alert).toHaveTextContent(/Could not create the PDF/);
+  const summary = screen.getByRole("region", { name: "PS-9 summary" });
+  expect(within(summary).getByRole("alert")).toBe(alert);
+}, 15000);

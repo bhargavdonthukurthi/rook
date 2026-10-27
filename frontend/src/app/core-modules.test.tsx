@@ -85,6 +85,10 @@ test.each(["clients", "projects"] as const)(
         name: module === "clients" ? "Clients" : "Projects",
       }),
     );
+    // Hiding a module now asks for confirmation (design-standard: settings Modules).
+    await user.click(
+      await screen.findByRole("button", { name: "Hide module" }),
+    );
     await waitFor(() => expect(enabled.includes(module)).toBe(false));
     const before = reads;
     for (const path of [

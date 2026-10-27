@@ -80,7 +80,7 @@ async function setup(status: number | "valid" | "malformed") {
     ),
   );
   const app = await coreSetup("/org/21/payroll", "owner", ["employees"]);
-  await screen.findByRole("button", { name: "New Payroll Run" });
+  await screen.findAllByRole("button", { name: "New pay run" });
   const router = createMemoryRouter(
     [
       {
@@ -175,7 +175,7 @@ test.each([404, 503, "malformed"] as const)(
     await recheck;
     expect(await screen.findByRole("button", { name: "Retry capability check" })).toBeVisible();
     expect(save).toBeDisabled();
-    fireEvent.submit(save.closest("form")!);
+    fireEvent.submit((save as HTMLButtonElement).form!);
     expect(app.saved()).toBeUndefined();
   },
 );
@@ -207,8 +207,10 @@ test("selected preparation saves a draft with exact IDs and never starts payroll
 });
 test("explicit all-eligible choice sends null scope", async () => {
   const app = await setup("valid");
-  await app.user.click(
-    await screen.findByRole("radio", { name: "All eligible employees" }),
+  // Scope is a shared labelled select (no shared RadioGroup exists), so the choice is made with selectOptions.
+  await app.user.selectOptions(
+    await screen.findByLabelText("Employee scope"),
+    "All eligible employees",
   );
   await app.user.click(screen.getByRole("button", { name: "Save payroll" }));
   await waitFor(() => expect(app.saved()?.employee_ids).toBeNull());
@@ -229,9 +231,9 @@ test("failed save retains employee selection", async () => {
       /Check the highlighted information|Check the entered information/,
     ),
   ).toBeVisible();
-  expect(
-    screen.getByRole("radio", { name: /Selected employees/ }),
-  ).toBeChecked();
+  expect(screen.getByLabelText("Employee scope")).toHaveDisplayValue(
+    /Selected employees/,
+  );
   expect(screen.getByText(/Ada, Ben/)).toBeVisible();
   expect(app.saved()).toBeUndefined();
 });
@@ -248,7 +250,9 @@ test("uncertain save blocks duplicate creation while selection stays visible", a
     expect(screen.getByRole("button", { name: "Save payroll" })).toBeEnabled(),
   );
   await app.user.click(screen.getByRole("button", { name: "Save payroll" }));
-  expect(await screen.findByText(/save outcome is uncertain/i)).toBeVisible();
+  expect(
+    await screen.findByText(/could not confirm whether this pay run was saved/i),
+  ).toBeVisible();
   expect(screen.getByRole("button", { name: "Save payroll" })).toBeDisabled();
   expect(screen.getByText(/Ada, Ben/)).toBeVisible();
   expect(calls).toBe(1);
@@ -268,7 +272,9 @@ test("editing a selected run preserves its scope and unknown metadata", async ()
   );
   const app = await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
   await app.user.click(await screen.findByRole("button", { name: "Edit payroll" }));
-  expect(await screen.findByRole("radio", { name: "Selected employees (2)" })).toBeChecked();
+  expect(await screen.findByLabelText("Employee scope")).toHaveDisplayValue(
+    "Selected employees (2)",
+  );
   await waitFor(() => expect(screen.getByRole("button", { name: "Save payroll" })).toBeEnabled());
   await app.user.click(screen.getByRole("button", { name: "Save payroll" }));
   await waitFor(() => expect(updated?.employee_ids).toEqual([7, 8]));
@@ -287,7 +293,7 @@ test("capability confirmation does not carry into a different tenant", async () 
     }),
   );
   const app = await coreSetup("/org/21/payroll", "owner", ["employees"]);
-  await screen.findByRole("button", { name: "New Payroll Run" });
+  await screen.findAllByRole("button", { name: "New pay run" });
   function CapabilityState() {
     const capability = usePayrollCapabilities();
     return <output data-testid="capability-state">{capability.data?.employee_scope === true ? "supported" : capability.isError ? "unavailable" : "checking"}</output>;
@@ -324,7 +330,7 @@ test("a mounted preparation dialog blocks selected save after tenant switch", as
     }),
   );
   const app = await coreSetup("/org/21/payroll", "owner", ["employees"]);
-  await screen.findByRole("button", { name: "New Payroll Run" });
+  await screen.findAllByRole("button", { name: "New pay run" });
   cleanup();
   let updateOrg!: (orgId: number) => void;
   function DialogView() {
@@ -347,9 +353,11 @@ test("a mounted preparation dialog blocks selected save after tenant switch", as
   const save = screen.getByRole("button", { name: "Save payroll" });
   await waitFor(() => expect(save).toBeEnabled());
   act(() => { app.store.switchOrg(22); updateOrg(22); });
-  expect(screen.getByRole("radio", { name: /Selected employees/ })).toBeChecked();
+  expect(screen.getByLabelText("Employee scope")).toHaveDisplayValue(
+    /Selected employees/,
+  );
   await waitFor(() => expect(save).toBeDisabled());
   expect(await screen.findByRole("button", { name: "Retry capability check" })).toBeVisible();
-  fireEvent.submit(save.closest("form")!);
+  fireEvent.submit((save as HTMLButtonElement).form!);
   expect(posts).toEqual([]);
 });

@@ -21,22 +21,36 @@ async function login(
   await page.getByLabel(/^Password/).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
-  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
+  await expectRole(page, role);
 }
+/** The signed-in role is shown as a capitalised label inside the account menu. */
+async function expectRole(page: Page, role: string) {
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await expect(
+    page
+      .getByRole("menu")
+      .getByText(role.charAt(0).toUpperCase() + role.slice(1), { exact: true }),
+  ).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+const breadcrumbEmployees = (page: Page) =>
+  page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Employees", exact: true });
 const state = async (request: APIRequestContext) =>
   (await request.get(`${api}/testing/state`)).json();
 async function week(page: Page) {
-  await page.goto("/org/21/timesheets");
-  await page.getByLabel("Week containing").fill("2026-10-12");
+  // Weekly entry is a tab of the timesheets page (?view=weekly); the date jump is "Jump to date".
+  await page.goto("/org/21/timesheets?view=weekly");
+  await page.getByLabel("Jump to date").fill("2026-10-12");
   await expect(
     page.getByRole("table", { name: "Weekly timesheets" }),
   ).toContainText("Ada Worker");
 }
 async function hub(page: Page, id = 7) {
   await page.goto(`/org/21/employees/${id}`);
-  await page
-    .getByRole("button", { name: "Financial hub", exact: true })
-    .click();
+  await page.getByRole("tab", { name: "Financial Hub", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Employee financials", exact: true }),
   ).toBeVisible();
@@ -67,24 +81,24 @@ test("built weekly allocation, partial receipts, persisted retry, submit approve
   await week(page);
   await expect(page.getByText("KWD", { exact: false }).first()).toBeVisible();
   await visual(page, `week-${info.project.name}`);
-  await page
-    .getByRole("button", { name: "Log week timesheet", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Log Week Timesheet$/i }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Quick fill 8h Mon–Sat" }).click();
-  await expect(dialog.getByLabel("Row 1 Sat hours")).toHaveValue("8");
-  await expect(dialog.getByLabel("Row 1 Sun hours")).toHaveValue("");
-  await dialog.getByRole("button", { name: "Clear hours" }).click();
-  await dialog.getByLabel("Row 1 Mon hours").fill("8");
-  await dialog.getByLabel("Row 1 Tue hours").fill("4");
-  await dialog.getByLabel("Row 1 Wed hours").fill("5");
-  await dialog.getByLabel("Row 1 Sun hours").fill("4");
   await dialog
-    .getByRole("button", { name: "Save timesheet", exact: true })
+    .getByRole("button", { name: /Fill first row: 8 h Mon–Sat/ })
+    .click();
+  await expect(dialog.getByLabel("Site Sat hours")).toHaveValue("8");
+  await expect(dialog.getByLabel("Site Sun hours")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Clear all hours" }).click();
+  await dialog.getByLabel("Site Mon hours").fill("8");
+  await dialog.getByLabel("Site Tue hours").fill("4");
+  await dialog.getByLabel("Site Wed hours").fill("5");
+  await dialog.getByLabel("Site Sun hours").fill("4");
+  await dialog
+    .getByRole("button", { name: "Save Timesheet", exact: true })
     .click();
   await expect(dialog.getByText(/Some entries failed/)).toBeVisible();
-  await expect(dialog.getByLabel("Row 1 Tue hours")).toHaveValue("");
-  await expect(dialog.getByLabel("Row 1 Wed hours")).toHaveValue("5");
+  await expect(dialog.getByLabel("Site Tue hours")).toHaveValue("");
+  await expect(dialog.getByLabel("Site Wed hours")).toHaveValue("5");
   await visual(page, `week-partial-${info.project.name}`);
   const partial = await state(request);
   const sunday = partial.writes.find(
@@ -101,9 +115,9 @@ test("built weekly allocation, partial receipts, persisted retry, submit approve
   await request.post(`${api}/testing/options`, {
     data: { failTuesday: false },
   });
-  await dialog.getByLabel("Row 1 Tue hours").fill("4");
+  await dialog.getByLabel("Site Tue hours").fill("4");
   await dialog
-    .getByRole("button", { name: "Save timesheet", exact: true })
+    .getByRole("button", { name: "Save Timesheet", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(
@@ -111,26 +125,29 @@ test("built weekly allocation, partial receipts, persisted retry, submit approve
       (e: { work_date: string }) => e.work_date === "2026-10-14",
     ),
   ).toHaveLength(1);
-  await page
-    .getByRole("button", { name: "Submit drafts", exact: true })
-    .click();
+  // Bulk submit/approve/lock go through a confirmation alertdialog that states count and hours.
+  await page.getByRole("button", { name: /^Submit Drafts \(\d+\)$/ }).click();
   await page
     .getByRole("button", { name: "Confirm submit", exact: true })
     .click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "Approve all", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Approve All \(\d+\)$/ }).click();
   await page
     .getByRole("button", { name: "Confirm approve", exact: true })
     .click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "Lock week", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  // Locking a week is a row action in the worker's kebab menu.
+  await page
+    .getByRole("button", { name: "Actions for Ada Worker", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Lock week", exact: true }).click();
   await page.getByRole("button", { name: "Confirm lock", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(
     page.getByRole("table", { name: "Weekly timesheets" }),
   ).toContainText("Locked");
   await expect(
-    page.getByRole("button", { name: "Edit worker week", exact: true }),
+    page.getByRole("button", { name: /^Edit Ada Worker/ }),
   ).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -145,7 +162,7 @@ test("built advance and loan workflows retain authoritative precision, metadata,
     page.getByText(/Records use different currencies/),
   ).toBeVisible();
   await visual(page, `finance-${info.project.name}`);
-  await page.getByRole("button", { name: "Advances", exact: true }).click();
+  await page.getByRole("tab", { name: "Advances", exact: true }).click();
   await page.getByRole("button", { name: "Edit ADV-1", exact: true }).click();
   let dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Amount (KWD)")).toHaveValue("12.345");
@@ -163,7 +180,7 @@ test("built advance and loan workflows retain authoritative precision, metadata,
     .click();
   dialog = page.getByRole("dialog");
   await expect(
-    dialog.getByText(/Payment references are not stored/),
+    dialog.getByText(/A payment reference is not recorded/),
   ).toBeVisible();
   await dialog.getByLabel("Disbursal date").fill("2026-10-16");
   await dialog
@@ -191,7 +208,7 @@ test("built advance and loan workflows retain authoritative precision, metadata,
     repayment_date: "2026-10-17",
     notes: "Receipt notes",
   });
-  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("tab", { name: "Loans", exact: true }).click();
   await page.getByRole("button", { name: "New loan", exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Principal amount (KWD)").fill("100.001");
@@ -250,9 +267,7 @@ test("built reimbursement create edit submit reject approve pay and 0-decimal or
   test.setTimeout(60000);
   await login(page, request);
   await hub(page);
-  await page
-    .getByRole("button", { name: "Reimbursements", exact: true })
-    .click();
+  await page.getByRole("tab", { name: "Reimbursements", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "Employee reimbursements" }),
   ).toContainText("¥1,234");
@@ -264,7 +279,7 @@ test("built reimbursement create edit submit reject approve pay and 0-decimal or
   await dialog.getByLabel("Attributed project").selectOption("5");
   await dialog.getByLabel("Billable to client").check();
   await dialog
-    .getByLabel("Receipt / invoice attachment URL")
+    .getByLabel("Receipt link (URL)")
     .fill("https://example.test/receipt.pdf");
   await dialog.getByLabel("Description / item details").fill("Fuel receipt");
   await dialog.getByRole("button", { name: "Save claim", exact: true }).click();
@@ -331,9 +346,9 @@ test("built role/module gates preserve viewer identity through refresh/reload an
   await login(page, request, "viewer", { modules: ["projects"] });
   await week(page);
   await page.reload();
-  await expect(page.getByText("viewer", { exact: true })).toHaveCount(1);
+  await expectRole(page, "viewer");
   await expect(
-    page.getByRole("button", { name: "Log week timesheet", exact: true }),
+    page.getByRole("button", { name: /^Log Week Timesheet$/i }),
   ).toHaveCount(0);
   let fixture = await state(request);
   expect(
@@ -367,27 +382,23 @@ test("built member finance controls use actual backend roles and never read mana
   await login(page, request, "member");
   await hub(page);
   await page.reload();
-  await page
-    .getByRole("button", { name: "Financial hub", exact: true })
-    .click();
-  await expect(page.getByText("member", { exact: true })).toHaveCount(1);
-  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("tab", { name: "Financial Hub", exact: true }).click();
+  await expectRole(page, "member");
+  await page.getByRole("tab", { name: "Loans", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "New loan", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Repay LN-2", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Advances", exact: true }).click();
+  await page.getByRole("tab", { name: "Advances", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Request advance", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Edit ADV-1", exact: true }),
   ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Reimbursements", exact: true })
-    .click();
+  await page.getByRole("tab", { name: "Reimbursements", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Edit EXP-3", exact: true }),
   ).toBeVisible();
@@ -407,15 +418,10 @@ test("built late repayment remains scoped to old employee and cannot close repla
   test.setTimeout(60000);
   await login(page, request, "owner", { holdRepay: true });
   await hub(page, 8);
-  await page
-    .getByRole("link", { name: "Employees", exact: true })
-    .last()
-    .click();
+  await breadcrumbEmployees(page).click();
   await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Financial hub", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("tab", { name: "Financial Hub", exact: true }).click();
+  await page.getByRole("tab", { name: "Loans", exact: true }).click();
   await page.getByRole("button", { name: "Repay LN-2", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm repay", exact: true })
@@ -426,10 +432,8 @@ test("built late repayment remains scoped to old employee and cannot close repla
   await expect(
     page.getByRole("heading", { name: "Bea Worker", exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Financial hub", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("tab", { name: "Financial Hub", exact: true }).click();
+  await page.getByRole("tab", { name: "Loans", exact: true }).click();
   await page.getByRole("button", { name: "New loan", exact: true }).click();
   await page.getByLabel(/^Purpose/).fill("Bea only");
   const completed = page.waitForResponse(
@@ -440,7 +444,7 @@ test("built late repayment remains scoped to old employee and cannot close repla
   await expect
     .poll(async () => (await state(request)).completedRepay)
     .toBe(true);
-  await expect(page).toHaveURL(/\/org\/21\/employees\/8$/);
+  await expect(page).toHaveURL(/\/org\/21\/employees\/8(\?|$)/);
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByLabel(/^Purpose/)).toHaveValue("Bea only");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -463,7 +467,7 @@ test("review recovery: lost partial repayment remains blocked across route close
     lostRepayOnce: true,
   });
   await hub(page);
-  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("tab", { name: "Loans", exact: true }).click();
   await page.getByRole("button", { name: "Repay LN-2", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm repay", exact: true })
@@ -472,15 +476,10 @@ test("review recovery: lost partial repayment remains blocked across route close
     page.getByText(/action did not return a confirmed result/),
   ).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page
-    .getByRole("link", { name: "Employees", exact: true })
-    .last()
-    .click();
+  await breadcrumbEmployees(page).click();
   await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Financial hub", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Loans", exact: true }).click();
+  await page.getByRole("tab", { name: "Financial Hub", exact: true }).click();
+  await page.getByRole("tab", { name: "Loans", exact: true }).click();
   await page.getByRole("button", { name: "Repay LN-2", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Confirm repay", exact: true }),
@@ -516,7 +515,7 @@ test("review recovery: lost created request requires fresh persisted list before
 }) => {
   await login(page, request, "owner", { lostCreateOnce: true });
   await hub(page);
-  await page.getByRole("button", { name: "Advances", exact: true }).click();
+  await page.getByRole("tab", { name: "Advances", exact: true }).click();
   await page
     .getByRole("button", { name: "Request advance", exact: true })
     .click();
@@ -567,24 +566,20 @@ test("review recovery: committed weekly create survives failed refresh and close
 }) => {
   await login(page, request, "owner", { failRefresh: true });
   await week(page);
+  await page.getByRole("button", { name: /^Log Week Timesheet$/i }).click();
+  await page.getByLabel("Site Tue hours").fill("4");
   await page
-    .getByRole("button", { name: "Log week timesheet", exact: true })
-    .click();
-  await page.getByLabel("Row 1 Tue hours").fill("4");
-  await page
-    .getByRole("button", { name: "Save timesheet", exact: true })
+    .getByRole("button", { name: "Save Timesheet", exact: true })
     .click();
   await expect(
     page.getByText(/Reload persisted rows before saving again/),
   ).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Log week timesheet", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Log Week Timesheet$/i }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/2026-10-13.*Saved.*#42/)).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Save timesheet", exact: true }),
+    dialog.getByRole("button", { name: "Save Timesheet", exact: true }),
   ).toHaveCount(0);
   await request.post(`${api}/testing/options`, {
     data: { failRefresh: false },
@@ -592,10 +587,10 @@ test("review recovery: committed weekly create survives failed refresh and close
   await dialog
     .getByRole("button", { name: "Reload persisted rows", exact: true })
     .click();
-  await expect(dialog.getByLabel("Row 1 Tue hours")).toHaveValue("4");
-  await dialog.getByLabel("Row 1 Wed hours").fill("3");
+  await expect(dialog.getByLabel("Site Tue hours")).toHaveValue("4");
+  await dialog.getByLabel("Site Wed hours").fill("3");
   await dialog
-    .getByRole("button", { name: "Save timesheet", exact: true })
+    .getByRole("button", { name: "Save Timesheet", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
   const saved = await state(request);

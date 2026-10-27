@@ -1,44 +1,41 @@
-import { useState } from "react";
-import { Link as TimesheetLink, Link, useNavigate, useParams } from "react-router-dom";
+import { useState, type ReactNode } from "react";
+import { Link, useParams } from "react-router-dom";
 import {
   MoreHorizontal,
-  Mail,
-  Phone,
-  Calendar,
-  Building2,
-  MapPin,
-  User,
-  Briefcase,
-  Clock,
-  CreditCard,
-  FileText,
-  Wallet,
-  Lock,
-  Unlock,
-  ArrowLeft,
   Pencil,
-  AlertCircle,
-  ExternalLink,
+  Clock,
+  User,
 } from "lucide-react";
 import {
+  Badge,
+  Breadcrumbs,
   Button,
   buttonVariants,
-  DateText,
-  MoneyText,
-  StatusBadge,
-  InlineAlert,
-  LoadingState,
-  ErrorState,
-  DetailPanel,
   DataTable,
+  DateText,
+  DetailGrid,
+  DetailPanel,
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  ErrorState,
+  HighlightsPanel,
+  InlineAlert,
+  LoadingState,
+  MoneyText,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  useTabParam,
+  type DetailGridItem,
+  type HighlightField,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
-import { DetailPage } from "../../layouts";
+import { RecordPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
 import { safeMessage } from "../../api/errors";
@@ -49,524 +46,221 @@ import {
   usePii,
   useEmployees,
 } from "./hooks";
-import { EmployeeDialog } from "./employee-dialog";
-import { LifecycleDialog } from "./lifecycle-dialog";
 import {
-  lifecycleActions,
-  piiHidden,
   employeeDisplayName,
   employeeCurrency,
+  maskSecret,
+  piiHidden,
+  workerTypeLabels,
   type Employee,
 } from "./model";
-import { WorkerAvatar } from "./employees-page";
 import { CompensationPanel } from "./compensation-panel";
 import { FilesPanel } from "./files-panel";
+import { useEmployeeActions } from "./employee-actions";
+import { WorkerAvatar } from "./worker-avatar";
 import { EmployeeFinancialHub } from "../employee-finance/financial-hub";
+import "./employees.css";
 
-export function EmployeeActions({
-  employee,
-  compact = false,
-}: {
-  employee: Employee;
-  compact?: boolean;
-}) {
-  const { role, context } = useWorkspace();
-  const navigate = useNavigate();
-  const [edit, setEdit] = useState(false);
-  const [kind, setKind] =
-    useState<ReturnType<typeof lifecycleActions>[number]>();
-  const actions = lifecycleActions(role, employee.status);
+const text = (
+  label: string,
+  value: ReactNode,
+  mono?: boolean,
+): DetailGridItem => ({ label, value, mono });
+const date = (label: string, value?: string | null): DetailGridItem => ({
+  label,
+  value: value ? <DateText value={value} /> : undefined,
+});
+const link = (label: string, href: string, value?: string): DetailGridItem => ({
+  label,
+  value: value ? <a href={href}>{value}</a> : undefined,
+});
 
+/** Bank account, IFSC and UPI live in meta_json, which the backend PII vault does not seal. */
+function BankingPanel({ row }: { row: Employee }) {
+  const { role } = useWorkspace();
+  const [shown, setShown] = useState(false);
+  const mayReveal = canManage(role);
+  const secret = (label: string, key: string): DetailGridItem => {
+    const value = row.meta_json[key];
+    const plain = typeof value === "string" ? value.trim() : "";
+    if (!plain) return { label, empty: true };
+    return {
+      label,
+      kind: "masked",
+      mask: maskSecret(plain),
+      revealedValue: shown ? plain : undefined,
+    };
+  };
+  const meta = (key: string) => {
+    const value = row.meta_json[key];
+    return typeof value === "string" && value.trim() ? value : undefined;
+  };
+  const hasSecret = ["account_number", "ifsc_code", "upi_id"].some((key) =>
+    meta(key),
+  );
   return (
-    <>
-      {compact ? (
-        <div className="flex items-center justify-end gap-1">
-          {role !== "viewer" && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              onClick={() => setEdit(true)}
-            >
-              Edit
-            </Button>
-          )}
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0 text-text-secondary hover:text-text-primary"
-                aria-label={`Actions for ${employeeDisplayName(employee)}`}
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem
-                onClick={() =>
-                  navigate(`/org/${context.orgId}/employees/${employee.id}`)
-                }
-              >
-                <User className="h-3.5 w-3.5 mr-2" />
-                View full profile
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() =>
-                  navigate(
-                    `/org/${context.orgId}/timesheets?employee_id=${employee.id}`,
-                  )
-                }
-              >
-                <Clock className="h-3.5 w-3.5 mr-2" />
-                Worker timesheets
-              </DropdownMenuItem>
-              {role !== "viewer" && (
-                <DropdownMenuItem onClick={() => setEdit(true)}>
-                  <Pencil className="h-3.5 w-3.5 mr-2" />
-                  Edit details
-                </DropdownMenuItem>
-              )}
-              {actions.length > 0 && <DropdownMenuSeparator />}
-              {actions.map((k) => (
-                <DropdownMenuItem
-                  key={k}
-                  variant={
-                    ["terminate", "delete", "archive"].includes(k)
-                      ? "destructive"
-                      : "default"
-                  }
-                  onClick={() => setKind(k)}
-                >
-                  {k === "terminate" ? "Terminate employment" : k[0]!.toUpperCase() + k.slice(1)}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          {role !== "viewer" && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setEdit(true)}
-              className="gap-1.5"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              Edit employee
-            </Button>
-          )}
-          {actions.length > 0 && (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2.5 text-xs text-text-secondary hover:text-text-primary gap-1"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                  <span>Actions</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                {actions.map((k) => (
-                  <DropdownMenuItem
-                    key={k}
-                    variant={
-                      ["terminate", "delete", "archive"].includes(k)
-                        ? "destructive"
-                        : "default"
-                    }
-                    onClick={() => setKind(k)}
-                  >
-                    {k === "terminate"
-                      ? "Terminate employment"
-                      : k[0]!.toUpperCase() + k.slice(1)}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+    <DetailPanel
+      title="Emergency contacts and payout banking"
+      actions={
+        hasSecret && mayReveal ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-pressed={shown}
+            onClick={() => setShown((value) => !value)}
+          >
+            {shown ? "Hide bank details" : "Reveal bank details"}
+          </Button>
+        ) : undefined
+      }
+    >
+      <DetailGrid
+        aria-label="Emergency contact and banking details"
+        items={[
+          text("Emergency contact name", meta("emergency_contact_name")),
+          link(
+            "Emergency contact phone",
+            `tel:${meta("emergency_contact_phone")}`,
+            meta("emergency_contact_phone"),
+          ),
+          text("Relationship", meta("emergency_contact_relation")),
+          text("Bank name", meta("bank_name")),
+          secret("Account number", "account_number"),
+          secret("IFSC / routing code", "ifsc_code"),
+          secret("UPI ID", "upi_id"),
+        ]}
+      />
+      {hasSecret && !mayReveal && (
+        <p className="text-secondary">
+          Bank account details are masked. Only owners and admins can reveal
+          them.
+        </p>
       )}
-      {edit && (
-        <EmployeeDialog
-          key={employee.id}
-          current={employee}
-          close={() => setEdit(false)}
-        />
-      )}
-      {kind && (
-        <LifecycleDialog
-          employee={employee}
-          kind={kind}
-          close={() => setKind(undefined)}
-          onSaved={(row) => {
-            if (!row) navigate(`/org/${context.orgId}/employees`);
-          }}
-        />
-      )}
-    </>
+    </DetailPanel>
   );
 }
 
 export function EmployeeOverview({ employee }: { employee: Employee }) {
-  const { role, organization } = useWorkspace();
+  const { role, organization, context } = useWorkspace();
   const pii = usePii(employee.id);
   const row = pii.revealed ?? employee;
   const hidden = piiHidden(row);
   const currency = employeeCurrency(row, organization.currency);
+  // Server masks (for example "••1234") are shown as given; otherwise a generic mask.
+  const sealed = (label: string, shown: DetailGridItem): DetailGridItem =>
+    hidden
+      ? {
+          label,
+          kind: "masked",
+          mask: "••••••",
+        }
+      : shown;
+
+  const personal: DetailGridItem[] = [
+    text("Legal full name", row.name),
+    text("Preferred name", row.preferred_name),
+    text(
+      "First & last name",
+      row.first_name || row.last_name
+        ? `${row.first_name || ""} ${row.last_name || ""}`.trim()
+        : undefined,
+    ),
+    link("Work email", `mailto:${row.email}`, row.email),
+    link("Personal email", `mailto:${row.personal_email}`, row.personal_email),
+    link("Primary phone", `tel:${row.phone}`, row.phone),
+    link(
+      "Alternate phone",
+      `tel:${row.alternate_phone}`,
+      row.alternate_phone,
+    ),
+    text("Nationality", row.nationality),
+    text("Work location", row.work_location),
+    text("Residential address", row.address),
+  ];
+  const statutory: DetailGridItem[] = [
+    { label: "Current status", value: <StatusBadge domain="employee" value={row.status} /> },
+    text("Worker type", workerTypeLabels[row.worker_type]),
+    text("Employment type", row.employment_type, true),
+    sealed(
+      "Salary / base rate",
+      text(
+        "Salary / base rate",
+        row.salary == null ? (
+          "Not configured"
+        ) : (
+          <MoneyText
+            minor={toMinor(row.salary, exponentForCurrency(currency))}
+            currency={currency}
+          />
+        ),
+      ),
+    ),
+    sealed("National ID", text("National ID", row.national_id || "Not set")),
+    sealed(
+      "Passport number",
+      text("Passport number", row.passport_number || "Not set"),
+    ),
+    sealed(
+      "Date of birth",
+      date("Date of birth", row.date_of_birth),
+    ),
+    date("Passport expiry", row.passport_expiry),
+    date("Joined date", row.joining_date),
+    date("Probation end date", row.probation_end_date),
+    date("Notice start date", row.notice_start_date),
+    date("Leaving date", row.leaving_date),
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* 1. Personal & Contact Profile */}
+    <div className="page-content">
       <DetailPanel title="Personal and contact information">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Legal Full Name</dt>
-            <dd className="font-semibold text-text-primary text-sm">
-              {row.name || "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Preferred Name</dt>
-            <dd className="font-medium text-text-primary">
-              {row.preferred_name || "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">First & Last Name</dt>
-            <dd className="font-medium text-text-primary">
-              {row.first_name || row.last_name
-                ? `${row.first_name || ""} ${row.last_name || ""}`.trim()
-                : "—"}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Work Email</dt>
-            <dd className="font-medium text-text-primary">
-              {row.email ? (
-                <a
-                  href={`mailto:${row.email}`}
-                  className="text-accent hover:underline flex items-center gap-1.5 truncate"
-                >
-                  <Mail className="h-3 w-3 shrink-0" />
-                  <span>{row.email}</span>
-                </a>
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Personal Email</dt>
-            <dd className="font-medium text-text-primary">
-              {row.personal_email ? (
-                <a
-                  href={`mailto:${row.personal_email}`}
-                  className="hover:underline flex items-center gap-1.5 truncate"
-                >
-                  <Mail className="h-3 w-3 shrink-0 text-text-muted" />
-                  <span>{row.personal_email}</span>
-                </a>
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Primary Phone</dt>
-            <dd className="font-medium text-text-primary">
-              {row.phone ? (
-                <a
-                  href={`tel:${row.phone}`}
-                  className="hover:underline flex items-center gap-1.5"
-                >
-                  <Phone className="h-3 w-3 shrink-0 text-text-muted" />
-                  <span>{row.phone}</span>
-                </a>
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Alternate Phone</dt>
-            <dd className="font-medium text-text-primary">
-              {row.alternate_phone ? (
-                <a
-                  href={`tel:${row.alternate_phone}`}
-                  className="hover:underline flex items-center gap-1.5"
-                >
-                  <Phone className="h-3 w-3 shrink-0 text-text-muted" />
-                  <span>{row.alternate_phone}</span>
-                </a>
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Nationality</dt>
-            <dd className="font-medium text-text-primary">
-              {row.nationality || "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Work Location</dt>
-            <dd className="font-medium text-text-primary">
-              {row.work_location || "—"}
-            </dd>
-          </div>
-
-          {row.address && (
-            <div className="sm:col-span-2 md:col-span-3">
-              <dt className="text-text-muted font-medium mb-1">
-                Residential Address
-              </dt>
-              <dd className="font-medium text-text-primary flex items-start gap-1.5">
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-text-muted mt-0.5" />
-                <span>{row.address}</span>
-              </dd>
-            </div>
-          )}
-        </div>
+        <DetailGrid aria-label="Personal and contact information" items={personal} />
       </DetailPanel>
 
-      {/* 2. Employment, Statutory & Identity Compliance */}
       <DetailPanel title="Employment and statutory identity">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Current Status</dt>
-            <dd>
-              <StatusBadge domain="employee" value={row.status} />
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Worker Type</dt>
-            <dd className="font-medium capitalize text-text-primary">
-              {row.worker_type}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Employment Type</dt>
-            <dd className="font-mono text-text-primary">
-              {row.employment_type}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Salary / Base Rate</dt>
-            <dd className="font-semibold text-text-primary text-sm tabular-nums">
-              {hidden ? (
-                <span className="text-text-muted italic font-normal text-xs">
-                  Hidden (PII Protected)
-                </span>
-              ) : row.salary == null ? (
-                "Not configured"
-              ) : (
-                <MoneyText
-                  minor={toMinor(row.salary, exponentForCurrency(currency))}
-                  currency={currency}
-                />
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">National ID</dt>
-            <dd className="font-medium text-text-primary">
-              {hidden ? (
-                <span className="text-text-muted italic">Hidden</span>
-              ) : (
-                row.national_id || "Not set"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Passport Number</dt>
-            <dd className="font-medium text-text-primary">
-              {hidden ? (
-                <span className="text-text-muted italic">Hidden</span>
-              ) : (
-                row.passport_number || "Not set"
-              )}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Date of Birth</dt>
-            <dd className="font-medium text-text-primary tabular-nums">
-              {hidden ? (
-                <span className="text-text-muted italic">Hidden</span>
-              ) : row.date_of_birth ? (
-                <DateText value={row.date_of_birth} />
-              ) : (
-                "Not set"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Passport Expiry</dt>
-            <dd className="font-medium text-text-primary tabular-nums">
-              {row.passport_expiry ? (
-                <DateText value={row.passport_expiry} />
-              ) : (
-                "Not set"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Joined Date</dt>
-            <dd className="font-medium text-text-primary tabular-nums">
-              <DateText value={row.joining_date} />
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Probation End Date</dt>
-            <dd className="font-medium text-text-primary tabular-nums">
-              {row.probation_end_date ? (
-                <DateText value={row.probation_end_date} />
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Notice Start Date</dt>
-            <dd className="font-medium text-text-primary tabular-nums">
-              {row.notice_start_date ? (
-                <DateText value={row.notice_start_date} />
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Leaving Date</dt>
-            <dd className="font-medium text-text-primary tabular-nums">
-              {row.leaving_date ? <DateText value={row.leaving_date} /> : "—"}
-            </dd>
-          </div>
-        </div>
+        <DetailGrid aria-label="Employment and statutory identity" items={statutory} />
 
         {employee.pii_unavailable && (
-          <div className="mt-4">
-            <InlineAlert tone="error">
-              Stored personal identification details are unavailable. A server
-              encryption configuration repair is required.
-            </InlineAlert>
-          </div>
+          <InlineAlert tone="error">
+            Stored personal identification details are unavailable. A server
+            encryption configuration repair is required.
+          </InlineAlert>
         )}
 
         {piiHidden(employee) &&
           canManage(role) &&
           !employee.pii_unavailable && (
-            <div className="mt-4 pt-3 border-t border-border/80 flex items-center justify-between flex-wrap gap-3">
-              <div className="flex items-center gap-2 text-xs text-text-muted">
-                <Lock className="h-3.5 w-3.5" />
-                <span>
-                  Statutory identification and compensation figures are masked
-                  by privacy policy.
-                </span>
-              </div>
-              {pii.revealed ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={pii.hide}
-                  className="gap-1.5"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  Hide personal details
-                </Button>
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  pending={pii.pending}
-                  onClick={() => void pii.reveal()}
-                  className="gap-1.5"
-                >
-                  <Unlock className="h-3.5 w-3.5" />
-                  Reveal personal details
-                </Button>
-              )}
-            </div>
+            <InlineAlert
+              tone="info"
+              action={
+                pii.revealed ? (
+                  <Button variant="secondary" size="sm" onClick={pii.hide}>
+                    Hide personal details
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    pending={pii.pending}
+                    onClick={() => void pii.reveal()}
+                  >
+                    Reveal personal details
+                  </Button>
+                )
+              }
+            >
+              Statutory identification and compensation figures are masked by
+              privacy policy.
+            </InlineAlert>
           )}
-        {pii.error && (
-          <div className="mt-3">
-            <InlineAlert tone="error">{pii.error}</InlineAlert>
-          </div>
-        )}
+        {pii.error && <InlineAlert tone="error">{pii.error}</InlineAlert>}
       </DetailPanel>
 
-      {/* 3. Emergency Contacts and Banking */}
-      <DetailPanel title="Emergency contacts and payout banking">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-          <div>
-            <dt className="text-text-muted font-medium mb-1">
-              Emergency Contact Name
-            </dt>
-            <dd className="font-semibold text-text-primary">
-              {String(row.meta_json.emergency_contact_name || "Not set")}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">
-              Emergency Contact Phone
-            </dt>
-            <dd className="font-medium text-text-primary">
-              {row.meta_json.emergency_contact_phone ? (
-                <a
-                  href={`tel:${row.meta_json.emergency_contact_phone}`}
-                  className="hover:underline"
-                >
-                  {String(row.meta_json.emergency_contact_phone)}
-                </a>
-              ) : (
-                "Not set"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Relationship</dt>
-            <dd className="font-medium text-text-primary">
-              {String(row.meta_json.emergency_contact_relation || "Not set")}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Bank Name</dt>
-            <dd className="font-semibold text-text-primary">
-              {String(row.meta_json.bank_name || "Not set")}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-text-muted font-medium mb-1">Account Number</dt>
-            <dd className="font-mono text-text-primary">
-              {String(row.meta_json.account_number || "Not set")}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">
-              IFSC / Routing Code
-            </dt>
-            <dd className="font-mono text-text-primary">
-              {String(row.meta_json.ifsc_code || "Not set")}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-text-muted font-medium mb-1">UPI ID</dt>
-            <dd className="font-mono text-text-primary">
-              {String(row.meta_json.upi_id || "Not set")}
-            </dd>
-          </div>
-        </div>
-      </DetailPanel>
+      {/* Keyed so revealed bank details never survive a session, organization or employee switch. */}
+      <BankingPanel
+        key={`${context.sessionKey}:${context.userId}:${context.generation}:${context.orgId}:${employee.id}`}
+        row={row}
+      />
     </div>
   );
 }
@@ -579,61 +273,51 @@ function ReportingLines({ employee }: { employee: Employee }) {
   const manager = employee.manager_id
     ? allEmployees.find((m) => m.id === employee.manager_id)
     : null;
+  const base = `/org/${context.orgId}/employees`;
 
   return (
     <DetailPanel title="Reporting lines & organization structure">
-      <div className="space-y-6">
-        {/* Direct Manager Card */}
+      <div className="page-content">
         <div>
-          <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
-            Reports to
-          </h3>
+          <h3 className="reporting-heading">Reports to</h3>
           {employee.manager_id ? (
-            <div className="p-3.5 rounded-xl border border-border bg-surface flex items-center justify-between gap-3 max-w-md">
-              <div className="flex items-center gap-3">
-                <WorkerAvatar
-                  name={manager ? employeeDisplayName(manager) : employee.manager_name || "M"}
-                  status={manager?.status || "Active"}
-                  size="md"
-                />
-                <div>
-                  <Link
-                    to={`/org/${context.orgId}/employees/${employee.manager_id}`}
-                    className="font-semibold text-text-primary hover:underline text-sm block"
-                  >
-                    {manager ? employeeDisplayName(manager) : employee.manager_name || `Employee #${employee.manager_id}`}
-                  </Link>
-                  <p className="text-xs text-text-muted">
-                    {manager?.role || "Manager"} {manager?.department ? `· ${manager.department}` : ""}
-                  </p>
-                </div>
+            <div className="reporting-line">
+              <WorkerAvatar
+                name={
+                  manager
+                    ? employeeDisplayName(manager)
+                    : employee.manager_name || "M"
+                }
+                status={manager?.status || "Active"}
+                size="md"
+              />
+              <div className="reporting-line-text">
+                <Link to={`${base}/${employee.manager_id}`}>
+                  {manager
+                    ? employeeDisplayName(manager)
+                    : employee.manager_name || `Employee #${employee.manager_id}`}
+                </Link>
+                <span className="text-secondary">
+                  {manager?.role || "Manager"}
+                  {manager?.department ? ` · ${manager.department}` : ""}
+                </span>
               </div>
-              <Link
-                to={`/org/${context.orgId}/employees/${employee.manager_id}`}
-                className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-7 px-2 text-xs gap-1")}
-              >
-                View
-                <ExternalLink className="h-3 w-3" />
-              </Link>
             </div>
           ) : (
-            <p className="text-xs text-text-muted italic">
-              No direct reporting manager assigned (independent or leadership role).
+            <p className="text-secondary">
+              No direct reporting manager assigned (independent or leadership
+              role).
             </p>
           )}
         </div>
 
-        {/* Direct Reports Section */}
         <div>
-          <div className="flex items-center gap-2 mb-3">
-            <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
-              Direct reports
-            </h3>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-text-secondary">
+          <h3 className="reporting-heading">
+            Direct reports{" "}
+            <Badge variant="count" tone="neutral">
               {reports.length}
-            </span>
-          </div>
-
+            </Badge>
+          </h3>
           {query.isPending ? (
             <LoadingState label="Loading direct reports" />
           ) : query.isError ? (
@@ -642,31 +326,21 @@ function ReportingLines({ employee }: { employee: Employee }) {
               onRetry={() => void query.refetch()}
             />
           ) : reports.length === 0 ? (
-            <p className="text-xs text-text-muted italic">
+            <p className="text-secondary">
               No team members directly reporting to this employee.
             </p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="reporting-grid">
               {reports.map((r) => {
                 const displayName = employeeDisplayName(r);
                 return (
-                  <div
-                    key={r.id}
-                    className="p-3 rounded-xl border border-border bg-surface flex items-center justify-between gap-3 hover:border-border-hover transition-colors shadow-xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <WorkerAvatar name={displayName} status={r.status} size="sm" />
-                      <div className="min-w-0">
-                        <Link
-                          to={`/org/${context.orgId}/employees/${r.id}`}
-                          className="font-medium text-text-primary hover:underline text-xs truncate block"
-                        >
-                          {displayName}
-                        </Link>
-                        <p className="text-xs text-text-muted truncate">
-                          {r.role || "Team Member"}
-                        </p>
-                      </div>
+                  <div key={r.id} className="reporting-line">
+                    <WorkerAvatar name={displayName} status={r.status} size="sm" />
+                    <div className="reporting-line-text">
+                      <Link to={`${base}/${r.id}`}>{displayName}</Link>
+                      <span className="text-secondary">
+                        {r.role || "Team Member"}
+                      </span>
                     </div>
                     <StatusBadge domain="employee" value={r.status} />
                   </div>
@@ -676,13 +350,8 @@ function ReportingLines({ employee }: { employee: Employee }) {
           )}
         </div>
 
-        {/* Lifecycle Dates */}
         {(employee.termination_date || employee.termination_reason) && (
-          <div className="p-3.5 rounded-xl border border-destructive/20 bg-destructive/5 text-xs text-destructive space-y-1">
-            <div className="flex items-center gap-2 font-semibold">
-              <AlertCircle className="h-4 w-4" />
-              <span>Employment Separation Record</span>
-            </div>
+          <InlineAlert tone="warning" title="Employment separation record">
             {employee.termination_date && (
               <p>
                 Termination effective date:{" "}
@@ -692,7 +361,7 @@ function ReportingLines({ employee }: { employee: Employee }) {
             {employee.termination_reason && (
               <p>Reason: {employee.termination_reason}</p>
             )}
-          </div>
+          </InlineAlert>
         )}
       </div>
     </DetailPanel>
@@ -702,32 +371,23 @@ function ReportingLines({ employee }: { employee: Employee }) {
 function Assignments({ id }: { id: number }) {
   const query = useEmployeeResource("assignments", id);
   return (
-    <DetailPanel
-      title="Employment assignment history"
-      actions={
-        <p className="text-xs text-text-muted">
-          Recorded automatically on role, department, or manager adjustments.
-        </p>
-      }
-    >
+    <DetailPanel title="Employment assignment history">
+      <p className="text-secondary">
+        Recorded automatically on role, department, or manager adjustments.
+      </p>
       <DataTable
         mode="client"
+        variant="embedded"
         label="Assignment history"
         data={query.data ?? []}
         getRowId={(r) => String(r.id)}
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
+        emptyTitle="No assignment history"
+        emptyDescription="Changes to role, department or manager will be recorded here."
         columns={[
-          {
-            accessorKey: "job_title",
-            header: "Role",
-            cell: ({ row }) => (
-              <span className="font-medium text-text-primary">
-                {row.original.job_title}
-              </span>
-            ),
-          },
+          { accessorKey: "job_title", header: "Role" },
           { accessorKey: "department", header: "Department" },
           { accessorKey: "manager_name", header: "Manager" },
           { accessorKey: "location", header: "Location" },
@@ -735,7 +395,7 @@ function Assignments({ id }: { id: number }) {
             accessorKey: "employment_type",
             header: "Type",
             cell: ({ row }) => (
-              <span className="font-mono text-xs">
+              <span className="detail-field-mono">
                 {row.original.employment_type}
               </span>
             ),
@@ -757,16 +417,55 @@ function Assignments({ id }: { id: number }) {
   );
 }
 
+const TAB_VALUES = [
+  "overview",
+  "employment",
+  "compensation",
+  "documents",
+  "finance",
+] as const;
+type ProfileTab = (typeof TAB_VALUES)[number];
+
+function RecordError({
+  message,
+  onRetry,
+  crumb = "Not found",
+}: {
+  message: string;
+  onRetry?: () => void;
+  crumb?: string;
+}) {
+  const { context } = useWorkspace();
+  const list = `/org/${context.orgId}/employees`;
+  return (
+    <div className="page page-detail">
+      <Breadcrumbs
+        items={[{ label: "Employees", href: list }, { label: crumb }]}
+      />
+      <ErrorState
+        description={message}
+        onRetry={onRetry}
+        action={
+          <Link to={list} className={cn(buttonVariants({ variant: "secondary" }))}>
+            Back to employees
+          </Link>
+        }
+      />
+    </div>
+  );
+}
+
 function Profile({ id }: { id: number }) {
   const { role, context, organization } = useWorkspace();
   const query = useEmployee(id);
-  const [tab, setTab] = useState("Overview");
+  const actions = useEmployeeActions();
+  const [requested, setTab] = useTabParam<ProfileTab>(TAB_VALUES, "overview");
 
   if (query.isPending) return <LoadingState label="Loading employee profile" />;
   if (!query.data)
     return (
-      <ErrorState
-        description={safeMessage(query.error)}
+      <RecordError
+        message={safeMessage(query.error)}
         onRetry={() => void query.refetch()}
       />
     );
@@ -774,225 +473,178 @@ function Profile({ id }: { id: number }) {
   const row = query.data;
   const displayName = employeeDisplayName(row);
   const cur = employeeCurrency(row, organization.currency);
+  const base = `/org/${context.orgId}`;
+  // Compensation is manager-only (unchanged); a hand-edited ?tab=compensation falls back.
+  const tab: ProfileTab =
+    requested === "compensation" && !canManage(role) ? "overview" : requested;
 
-  const tabsList = [
-    { id: "Overview", label: "Overview", icon: User },
+  const fields: HighlightField[] = [
+    { label: "Worker ID", value: row.employee_code },
     {
-      id: "Employment & history",
-      label: "Employment & History",
-      icon: Briefcase,
+      label: "Type",
+      value: (
+        <Badge tone={row.worker_type === "employee" ? "success" : "warning"}>
+          {workerTypeLabels[row.worker_type]}
+        </Badge>
+      ),
     },
-    ...(canManage(role)
-      ? [
-          {
-            id: "Compensation",
-            label: "Compensation & Pay",
-            icon: CreditCard,
-          },
-        ]
-      : []),
+    { label: "Role", value: row.role || "Team Member" },
+    { label: "Department", value: row.department },
+    { label: "Location", value: row.work_location },
     {
-      id: "Documents & compliance",
-      label: "Documents & Compliance",
-      icon: FileText,
-      count: row.documents_count,
-      alert: row.expiring_docs_count > 0,
+      label: "Reports to",
+      value: row.manager_name ? (
+        row.manager_id ? (
+          <Link to={`${base}/employees/${row.manager_id}`}>
+            {row.manager_name}
+          </Link>
+        ) : (
+          row.manager_name
+        )
+      ) : undefined,
     },
-    { id: "Financial hub", label: "Financial Hub", icon: Wallet },
+    {
+      label: "Joined",
+      value: row.joining_date ? <DateText value={row.joining_date} /> : undefined,
+    },
   ];
 
+  const lifecycle = actions.lifecycleItems(row);
+  const regular = lifecycle.filter((item) => !item.destructive);
+  const destructive = lifecycle.filter((item) => item.destructive);
+
   return (
-    <DetailPage
-      title=""
-      breadcrumbs={
-        <Link
-          to={`/org/${context.orgId}/employees`}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Employees
-        </Link>
-      }
-      summary={
-        <div className="rounded-xl border border-border bg-surface p-6 shadow-xs space-y-4">
-          {/* Header Row: Avatar, Identity, and Action Buttons */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-4">
-              <WorkerAvatar name={displayName} status={row.status} size="lg" />
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-2xl font-bold tracking-tight text-text-primary">
-                    {displayName}
-                  </h1>
-                  {row.employee_code && (
-                    <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-surface-subtle border border-border text-text-secondary font-semibold">
-                      {row.employee_code}
-                    </span>
-                  )}
-                  {row.worker_type !== "employee" ? (
-                    <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-warning/10 text-warning  border border-warning/20 uppercase tracking-wide">
-                      {row.worker_type === "subcontractor"
-                        ? "Subcontractor"
-                        : "Contractor"}
-                    </span>
-                  ) : (
-                    <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-success/10 text-success  border border-success/20 uppercase tracking-wide">
-                      Direct Staff
-                    </span>
-                  )}
-                  <StatusBadge domain="employee" value={row.status} />
-                </div>
-                <p className="text-sm font-medium text-text-secondary flex items-center gap-2 flex-wrap">
-                  <span>{row.role || "Team Member"}</span>
-                  {row.department && (
-                    <>
-                      <span className="text-text-muted">·</span>
-                      <span className="flex items-center gap-1">
-                        <Building2 className="h-3.5 w-3.5 text-text-muted" />
-                        {row.department}
-                      </span>
-                    </>
-                  )}
-                  {row.work_location && (
-                    <>
-                      <span className="text-text-muted">·</span>
-                      <span className="flex items-center gap-1">
-                        <MapPin className="h-3.5 w-3.5 text-text-muted" />
-                        {row.work_location}
-                      </span>
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <TimesheetLink
-                to={`/org/${context.orgId}/timesheets?employee_id=${id}`}
-                className={cn(
-                  buttonVariants({ variant: "secondary", size: "sm" }),
-                  "gap-1.5",
-                )}
-              >
-                <Clock className="h-3.5 w-3.5" />
-                Timesheets
-              </TimesheetLink>
-              <EmployeeActions employee={row} />
-            </div>
-          </div>
-
-          {/* Quick Contact & Info Strip */}
-          <div className="pt-3 border-t border-border/60 flex items-center gap-6 flex-wrap text-xs text-text-secondary">
-            {row.email && (
-              <a
-                href={`mailto:${row.email}`}
-                className="flex items-center gap-1.5 hover:text-text-primary"
-              >
-                <Mail className="h-3.5 w-3.5 text-text-muted" />
-                <span>{row.email}</span>
-              </a>
-            )}
-            {row.phone && (
-              <a
-                href={`tel:${row.phone}`}
-                className="flex items-center gap-1.5 hover:text-text-primary"
-              >
-                <Phone className="h-3.5 w-3.5 text-text-muted" />
-                <span>{row.phone}</span>
-              </a>
-            )}
-            {row.joining_date && (
-              <div className="flex items-center gap-1.5 text-text-muted">
-                <Calendar className="h-3.5 w-3.5" />
-                <span>
-                  Joined <DateText value={row.joining_date} />
-                </span>
-              </div>
-            )}
-            {row.manager_name && (
-              <div className="flex items-center gap-1.5 text-text-muted">
-                <User className="h-3.5 w-3.5" />
-                <span>
-                  Reports to{" "}
-                  {row.manager_id ? (
-                    <Link
-                      to={`/org/${context.orgId}/employees/${row.manager_id}`}
-                      className="text-text-primary font-medium hover:underline"
-                    >
-                      {row.manager_name}
-                    </Link>
-                  ) : (
-                    row.manager_name
-                  )}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-      }
-      tabs={
-        <div className="flex items-center gap-1 p-1 bg-surface-subtle rounded-xl border border-border/80 overflow-x-auto shadow-xs">
-          {tabsList.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  "flex items-center gap-2 py-2 px-3.5 text-xs font-medium rounded-lg transition-all shrink-0 whitespace-nowrap",
-                  active
-                    ? "bg-surface text-text-primary shadow-xs font-semibold"
-                    : "text-text-secondary hover:text-text-primary hover:bg-surface/50",
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "h-3.5 w-3.5",
-                    active ? "text-accent" : "text-text-muted",
-                  )}
-                />
-                <span>{t.label}</span>
-                {t.count != null && t.count > 0 && (
-                  <span
-                    className={cn(
-                      "text-xs px-1.5 py-0.2 rounded-full font-bold",
-                      t.alert
-                        ? "bg-warning/20 text-warning"
-                        : "bg-surface-subtle text-text-secondary border border-border",
-                    )}
-                  >
-                    {t.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      }
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setTab(next as ProfileTab)}
     >
-      {query.isError && (
-        <InlineAlert tone="error">{safeMessage(query.error)}</InlineAlert>
-      )}
+      <RecordPage
+        breadcrumbs={
+          <Breadcrumbs
+            bare
+            items={[
+              { label: "Employees", href: `${base}/employees` },
+              { label: displayName },
+            ]}
+          />
+        }
+        highlights={
+          <HighlightsPanel
+            icon={<User />}
+            objectLabel="Employee"
+            title={displayName}
+            status={<StatusBadge domain="employee" value={row.status} />}
+            fields={fields}
+            actions={
+              <>
+                <Link
+                  to={`${base}/timesheets?employee_id=${id}`}
+                  className={cn(
+                    buttonVariants({ variant: "secondary", size: "sm" }),
+                  )}
+                >
+                  <Clock aria-hidden="true" />
+                  Timesheets
+                </Link>
+                {role !== "viewer" && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => actions.openEdit(row)}
+                  >
+                    <Pencil aria-hidden="true" />
+                    Edit employee
+                  </Button>
+                )}
+              </>
+            }
+            overflow={
+              lifecycle.length > 0 ? (
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="sm">
+                      <MoreHorizontal aria-hidden="true" />
+                      Actions
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {regular.map((item) => (
+                      <DropdownMenuItem key={item.label} onSelect={item.onSelect}>
+                        {item.label}
+                      </DropdownMenuItem>
+                    ))}
+                    {regular.length > 0 && destructive.length > 0 && (
+                      <DropdownMenuSeparator />
+                    )}
+                    {destructive.map((item) => (
+                      <DropdownMenuItem
+                        key={item.label}
+                        variant="destructive"
+                        onSelect={item.onSelect}
+                      >
+                        {item.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : undefined
+            }
+          />
+        }
+        tabs={
+          <TabsList label="Employee sections">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="employment">Employment & History</TabsTrigger>
+            {canManage(role) && (
+              <TabsTrigger value="compensation">Compensation & Pay</TabsTrigger>
+            )}
+            <TabsTrigger
+              value="documents"
+              count={row.documents_count > 0 ? row.documents_count : undefined}
+            >
+              Documents & Compliance
+              {row.expiring_docs_count > 0 && (
+                <>
+                  {" "}
+                  <Badge tone="warning">
+                    {row.expiring_docs_count} expiring
+                  </Badge>
+                </>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="finance">Financial Hub</TabsTrigger>
+          </TabsList>
+        }
+      >
+        {query.isError && (
+          <InlineAlert tone="error">{safeMessage(query.error)}</InlineAlert>
+        )}
 
-      {tab === "Overview" && (
-        <div className="space-y-6">
+        <TabsContent value="overview" className="page-content">
           <EmployeeOverview employee={row} />
           <ReportingLines employee={row} />
-        </div>
-      )}
+        </TabsContent>
 
-      {tab === "Employment & history" && <Assignments id={id} />}
+        <TabsContent value="employment" className="page-content">
+          <Assignments id={id} />
+        </TabsContent>
 
-      {tab === "Compensation" && <CompensationPanel employeeId={id} />}
+        {canManage(role) && (
+          <TabsContent value="compensation" className="page-content">
+            <CompensationPanel employeeId={id} />
+          </TabsContent>
+        )}
 
-      {tab === "Documents & compliance" && <FilesPanel employeeId={id} />}
+        <TabsContent value="documents" className="page-content">
+          <FilesPanel employeeId={id} />
+        </TabsContent>
 
-      {tab === "Financial hub" && (
-        <EmployeeFinancialHub employeeId={id} currency={cur} />
-      )}
-    </DetailPage>
+        <TabsContent value="finance" className="page-content">
+          <EmployeeFinancialHub employeeId={id} currency={cur} />
+        </TabsContent>
+      </RecordPage>
+      {actions.dialogs}
+    </Tabs>
   );
 }
 
@@ -1001,7 +653,7 @@ export default function EmployeePage() {
   const { context } = useWorkspace();
   const id = Number(employeeId);
   if (!Number.isSafeInteger(id) || id <= 0)
-    return <ErrorState description="Invalid employee ID provided." />;
+    return <RecordError message="Invalid employee ID provided." crumb="Invalid ID" />;
   return (
     <Profile
       key={`${context.sessionKey}:${context.userId}:${context.generation}:${context.orgId}:${id}`}
@@ -1009,3 +661,4 @@ export default function EmployeePage() {
     />
   );
 }
+

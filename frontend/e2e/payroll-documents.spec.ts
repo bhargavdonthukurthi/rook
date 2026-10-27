@@ -9,6 +9,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
+import { chooseOrganization } from "./fixtures/org-switcher";
 const api = "http://127.0.0.1:4185";
 const artifacts =
   "../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task9/native-captures";
@@ -24,8 +25,22 @@ async function login(
   await page.getByLabel(/^Password/).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
-  await expect(page.getByText(role, { exact: true })).toHaveCount(1);
+  await expectRole(page, role);
 }
+/** The signed-in role is shown as a capitalised label inside the account menu. */
+async function expectRole(page: Page, role: string) {
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await expect(
+    page
+      .getByRole("menu")
+      .getByText(role.charAt(0).toUpperCase() + role.slice(1), { exact: true }),
+  ).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+// Exceptions are a readable table ("Pay run exceptions"), not raw "TYPE:" text.
+const exceptionsTable = (page: Page) =>
+  page.getByRole("table", { name: "Pay run exceptions" });
 const state = async (request: APIRequestContext) =>
   (await request.get(`${api}/testing/state`)).json();
 async function visual(page: Page, name: string) {
@@ -67,6 +82,29 @@ async function visual(page: Page, name: string) {
   );
   expect(overflow.scrollWidth <= overflow.viewport).toBe(true);
 }
+// Letters views are Tabs (?tab=history), not buttons.
+const historyTab = (page: Page) =>
+  page.getByRole("tab", { name: "History", exact: true });
+const generatorTab = (page: Page) =>
+  page.getByRole("tab", { name: "Generator", exact: true });
+// History rows use RowActions: the primary button is named "Download PDF <type> for <recipient> (letter N)".
+const downloadLetterButton = (page: Page, id: number) =>
+  page.getByRole("button", {
+    name: new RegExp(`^Download PDF .*\\(letter ${id}\\)$`),
+  });
+// The percent inputs sit in a closed "Fine-tune" disclosure that closes again when a document reloads.
+async function openCoordinates(page: Page) {
+  const summary = page.locator("summary", {
+    hasText: "Fine-tune coordinates & sizing (%)",
+  });
+  if (
+    !(await summary.evaluate(
+      (element) => (element.parentElement as HTMLDetailsElement).open,
+    ))
+  )
+    await summary.click();
+  await expect(page.getByLabel("stamp x (%)", { exact: true })).toBeVisible();
+}
 async function downloadPdf(page: Page, button: string, path: string) {
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: button, exact: true }).click();
@@ -84,23 +122,31 @@ test("built payroll calculate selected override notes trace approve uncertain pa
     .getByRole("button", { name: "Calculate payroll", exact: true })
     .click();
   await expect(
-    page.getByText("UNAPPROVED_HOURS:", { exact: false }),
+    exceptionsTable(page).getByText("Unapproved hours", { exact: true }).first(),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Override unapproved hours", exact: true })
     .click();
-  await page.getByLabel("Include entry 5").uncheck();
+  // Entries are preselected; the checkbox is named "Select <worker> <date> (entry N)".
+  await page
+    .getByRole("dialog")
+    .getByRole("checkbox", { name: /^Select Ada Worker.*\(entry 5\)$/ })
+    .uncheck();
   await page.getByLabel("Override reason").fill("Approved entry 4 for payout");
   await page.getByRole("button", { name: "Recalculate with override" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
-    page.getByText("MISSING_TIMESHEET_HOURS:", { exact: false }),
+    exceptionsTable(page).getByText("Missing timesheet hours", {
+      exact: true,
+    }),
   ).toBeVisible();
   expect((await state(request)).writes.at(-1).body).toEqual({
     override_entry_ids: [4],
     override_reason: "Approved entry 4 for payout",
   });
   await page.getByRole("link", { name: "Ada Worker", exact: true }).click();
+  // The raw calculation trace is under the "Audit trace" tab.
+  await page.getByRole("tab", { name: "Audit trace", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "Payslip calculation trace" }),
   ).toContainText("AGREEMENT");
@@ -113,13 +159,20 @@ test("built payroll calculate selected override notes trace approve uncertain pa
     `${artifacts}/payslip-${info.project.name}.pdf`,
   );
   expect(text).toContain("12.345");
-  expect(text).toContain("AGREEMENT");
+  // The employee-facing PDF drops the internal rate source trace (payslip-spec.test.ts).
+  expect(text).toContain("Earnings");
+  expect(text).not.toContain("AGREEMENT");
   expect(text).toContain("Reviewed payroll");
-  await page.getByRole("link", { name: "Payroll run", exact: true }).click();
+  await page.getByRole("link", { name: "Pay run", exact: true }).click();
   await page
     .getByRole("button", { name: "Approve payroll", exact: true })
     .click();
-  await page
+  // Exceptions remain after the override, so the review step needs an acknowledgement.
+  const approveDialog = page.getByRole("dialog", { name: "Approve pay run" });
+  await approveDialog
+    .getByRole("checkbox", { name: /^I have reviewed the/ })
+    .check();
+  await approveDialog
     .getByRole("button", { name: "Confirm approve", exact: true })
     .click();
   await request.post(`${api}/testing/options`, { data: { dropPay: true } });
@@ -129,10 +182,14 @@ test("built payroll calculate selected override notes trace approve uncertain pa
   await page
     .getByRole("button", { name: "Confirm payout", exact: true })
     .click();
-  await expect(page.getByText(/The payout outcome is uncertain/)).toBeVisible();
+  await expect(
+    page.getByText(/could not confirm whether the payout went through/),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByRole("button", { name: "Review server state" }).click();
-  await expect(page.getByText("Persisted payroll reviewed.")).toBeVisible();
+  await page.getByRole("button", { name: "Check saved pay run" }).click();
+  await expect(
+    page.getByText("The saved pay run has been checked. You can continue."),
+  ).toBeVisible();
   expect(
     (await state(request)).writes.filter((w: { path: string }) =>
       w.path.endsWith("/pay"),
@@ -140,15 +197,15 @@ test("built payroll calculate selected override notes trace approve uncertain pa
   ).toHaveLength(1);
   await visual(page, `payroll-${info.project.name}`);
   await page.goto("/org/21/employees/7");
-  await page
-    .getByRole("button", { name: "Financial hub", exact: true })
-    .click();
+  await page.getByRole("tab", { name: "Financial Hub", exact: true }).click();
   await expect(
-    page.getByText(/The summary excludes partially repaid advances/),
+    page.getByText(/Partially repaid advances are not included in these totals/),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Advances", exact: true }).click();
+  await page.getByRole("tab", { name: "Advances", exact: true }).click();
   await page.getByText("View details ADV-PAY", { exact: true }).click();
-  await expect(page.getByText(/Remaining:/)).toContainText("7.500");
+  await expect(
+    page.locator(".detail-field").filter({ hasText: "Remaining" }),
+  ).toContainText("7.500");
   await expect(
     page.getByRole("button", { name: "Repay ADV-PAY", exact: true }),
   ).toHaveCount(0);
@@ -210,20 +267,34 @@ test("built nine letter templates, audited worker PII, archive history PDF and d
       .click();
   }
   expect((await state(request)).letters).toHaveLength(9);
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  await historyTab(page).click();
+  const history = page.getByRole("table", {
+    name: "Letter history",
+    exact: true,
+  });
+  await expect(history).toBeVisible();
+  // Types read as registry labels, never as raw keys such as "salaryRevision".
+  await expect(
+    history.getByText("Salary revision", { exact: true }),
+  ).toBeVisible();
+  await expect(history.getByText("salaryRevision")).toHaveCount(0);
   await visual(page, `history-${info.project.name}`);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download letter 9" }).click();
+  await downloadLetterButton(page, 9).click();
   await (
     await download
   ).saveAs(`${artifacts}/history-undertaking-${info.project.name}.pdf`);
-  await page.getByRole("button", { name: "Delete letter 9" }).click();
+  // Delete lives in the row's kebab menu and confirms in an alert dialog.
   await page
+    .getByRole("button", { name: /^Actions for .*\(letter 9\)$/ })
+    .click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await page
+    .getByRole("alertdialog")
     .getByRole("button", { name: "Delete letter", exact: true })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Download letter 9" }),
-  ).toHaveCount(0);
+  await expect(downloadLetterButton(page, 9)).toHaveCount(0);
+  expect((await state(request)).letters).toHaveLength(8);
 });
 test("built hidden worker warning has cancel/blank continue and no masked identifiers in PDF", async ({
   page,
@@ -312,6 +383,12 @@ test("built stamper accepts bounded SVG, selected rotated PDF page, drag keyboar
   await expect(
     page.getByRole("img", { name: "Document page 2", exact: true }),
   ).toBeVisible();
+  // Multi-page documents get an "Apply to" scope; the default stamps only the previewed page,
+  // which is what the unchanged-pages hashes below rely on.
+  await expect(page.getByLabel("Apply to", { exact: true })).toHaveValue(
+    "selected",
+  );
+  await openCoordinates(page);
   await page.getByLabel("Show stamp", { exact: true }).check();
   const move = page.getByRole("button", { name: "Move stamp", exact: true });
   await move.focus();
@@ -384,16 +461,16 @@ test("built viewer/module denial and late payroll response after organization sw
   await expect(
     page.getByRole("link", { name: "October Payroll" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "New payroll run" }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New pay run" })).toHaveCount(
+    0,
+  );
   await request.post(`${api}/testing/options`, { data: { modules: [] } });
   await page.reload();
   await expect(
     page.getByText("This page is unavailable in your workspace."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await login(page, request, "owner", { status: "APPROVED", holdPay: true });
   await page.goto("/org/21/payroll/1");
   await page
@@ -402,7 +479,7 @@ test("built viewer/module denial and late payroll response after organization sw
   await page
     .getByRole("button", { name: "Confirm payout", exact: true })
     .click();
-  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await chooseOrganization(page, "Beta");
   await request.post(`${api}/testing/release-pay`);
   await expect(page.getByText("October Payroll", { exact: true })).toHaveCount(
     0,
@@ -471,7 +548,8 @@ test("built payroll create schema validation edit cancel and delete retain serve
   await login(page, request);
   await page.goto("/org/21/payroll");
   await page
-    .getByRole("button", { name: "New payroll run", exact: true })
+    .getByRole("button", { name: "New pay run", exact: true })
+    .first()
     .click();
   await page.getByLabel("Payroll title", { exact: false }).fill("");
   await page.getByRole("button", { name: "Save payroll", exact: true }).click();
@@ -490,18 +568,16 @@ test("built payroll create schema validation edit cancel and delete retain serve
   await expect(
     page.getByText("Reviewed period", { exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Cancel payroll", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Actions for Test payroll/ }).click();
+  await page.getByRole("menuitem", { name: "Cancel payroll", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm cancel", exact: true })
     .click();
   await expect(
     page.getByText("Cancelled", { exact: true }).first(),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Delete payroll", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Actions for Test payroll/ }).click();
+  await page.getByRole("menuitem", { name: "Delete payroll", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm delete", exact: true })
     .click();
@@ -550,13 +626,11 @@ test("built archive success local download failure retries bytes only and denied
   expect(text).toContain("Ada Worker");
   expect((await state(request)).letters).toHaveLength(1);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  await historyTab(page).click();
   await request.post(`${api}/testing/options`, {
     data: { denyDownload: true },
   });
-  await page
-    .getByRole("button", { name: "Download letter 1", exact: true })
-    .click();
+  await downloadLetterButton(page, 1).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await visual(page, `history-denied-${info.project.name}`);
 });
@@ -583,15 +657,15 @@ test("built pending audited PII reveal is discarded on organization replacement"
         ).length,
     )
     .toBe(1);
-  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await chooseOrganization(page, "Beta");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByLabel("Organization", { exact: true })).toHaveValue(
-    "21",
-  );
+  await expect(
+    page.getByRole("combobox", { name: "Organization", exact: true }),
+  ).toHaveValue("Alpha");
   await expect(
     page.getByLabel("Contractor / Client name", { exact: false }),
   ).toHaveValue("Contractor");
-  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await chooseOrganization(page, "Beta");
   await page.getByRole("button", { name: "Leave page", exact: true }).click();
   await request.post(`${api}/testing/release-reveal`);
   await expect(
@@ -693,18 +767,25 @@ test("built uncertain archive survives failed history reads and fresh review per
   await expect(
     page.getByText(/The archive outcome is uncertain/),
   ).toBeVisible();
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await expect(
-    page.getByText("Unable to load letter history.", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Generator", exact: true }).click();
+  // The failed history read shows the DataTable error state with the server's message,
+  // not a fixed "Unable to load letter history." string.
+  const historyFailure = async () => {
+    await expect(
+      page.getByText("Could not load Letter history", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
+    await expect(page.getByText("Unable to load letter history.")).toHaveCount(
+      0,
+    );
+  };
+  await historyTab(page).click();
+  await historyFailure();
+  await generatorTab(page).click();
   await expect(
     page.getByRole("button", { name: "Generate and archive PDF", exact: true }),
   ).toBeDisabled();
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await expect(
-    page.getByText("Unable to load letter history.", { exact: true }),
-  ).toBeVisible();
+  await historyTab(page).click();
+  await historyFailure();
   await request.post(`${api}/testing/options`, {
     data: { dropArchive: false, denyHistory: false },
   });
@@ -713,7 +794,7 @@ test("built uncertain archive survives failed history reads and fresh review per
     .click();
   await expect(page.getByText("Ada First", { exact: true })).toBeVisible();
   expect((await state(request)).letters).toHaveLength(1);
-  await page.getByRole("button", { name: "Generator", exact: true }).click();
+  await generatorTab(page).click();
   await expect(
     page.getByRole("button", { name: "Generate and archive PDF", exact: true }),
   ).toBeEnabled();
@@ -888,6 +969,7 @@ test("review fix nonsquare SVG latest-selection races preserve preview and expor
   await expect(
     page.getByText("Custom stamp: slow-B.svg", { exact: true }),
   ).toBeVisible();
+  await openCoordinates(page);
   for (const [field, value] of [
     ["x", "10"],
     ["y", "20"],
@@ -929,7 +1011,7 @@ im=Image.open(sys.argv[1]).convert('RGB');p=im.load();pts=[(x,y) for y in range(
   await visual(page, `fix1-mark-races-${info.project.name}`);
 });
 
-test("review fix dirty letter History Cancel retains inputs workers and Discard clears private draft", async ({
+test("review fix dirty letter History Cancel retains inputs workers and Leave page clears private draft", async ({
   page,
   request,
 }, info) => {
@@ -952,11 +1034,15 @@ test("review fix dirty letter History Cancel retains inputs workers and Discard 
     exact: false,
   });
   await worker.check();
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  // Leaving the generator is guarded by the shared route prompt (the custom "Discard unfinished
+  // letter?" dialog was removed); History is a URL change, so the blocker owns it.
+  await historyTab(page).click();
   await expect(page.getByRole("alertdialog")).toHaveAccessibleName(
-    "Discard unfinished letter?",
+    "Leave without saving?",
   );
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(generatorTab(page)).toHaveAttribute("aria-selected", "true");
   await expect(worker).toBeChecked();
   await expect(
     page.getByLabel("Contractor / Client name", { exact: false }),
@@ -967,14 +1053,12 @@ test("review fix dirty letter History Cancel retains inputs workers and Discard 
   await expect(page.getByLabel("Employee name", { exact: false })).toHaveValue(
     "Unfinished Ada",
   );
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Discard letter", exact: true })
-    .click();
+  await historyTab(page).click();
+  await page.getByRole("button", { name: "Leave page", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "Letter history", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Generator", exact: true }).click();
+  await generatorTab(page).click();
   await expect(page.getByLabel("Employee name", { exact: false })).toHaveValue(
     "",
   );

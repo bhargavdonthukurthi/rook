@@ -50,12 +50,13 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha" }).click();
   await page.goto("/org/21/invoices/new?clientId=4");
+  // The saved-client picker is a combobox that shows the selected client's name, not its id.
   await expect(
-    page.getByRole("combobox").filter({
-      has: page.getByRole("option", { name: "Legal Client", exact: true }),
-    }),
-  ).toHaveValue("4");
-  await page.getByRole("button", { name: "Custom Table", exact: true }).click();
+    page.getByRole("combobox", { name: "Saved client", exact: true }),
+  ).toHaveValue("Legal Client");
+  await page
+    .getByRole("button", { name: "Multi-Column BOQ", exact: true })
+    .click();
   const table = page.getByRole("region", { name: "Table 1", exact: true });
   await table
     .getByRole("button", { name: "Import Excel", exact: true })
@@ -154,15 +155,23 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
         (element) => element.scrollWidth - element.clientWidth,
       ),
     ).toBeLessThanOrEqual(1);
-    await page.evaluate(() => window.scrollTo(0, 500));
-    const commandHeading = await bounds(
+    // The command bar is static (design standard section 9); once it scrolls away, a compact
+    // sticky save strip keeps the total and Save reachable directly under the app header.
+    await expect(
       page.getByRole("heading", { name: "New Invoice", exact: true }),
-    );
+    ).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 500));
+    const strip = page.getByRole("region", { name: "Save strip", exact: true });
+    await expect(strip).toBeVisible();
+    await expect(
+      strip.getByRole("button", { name: "Save draft", exact: true }),
+    ).toBeVisible();
+    const saveStrip = await bounds(strip);
     const appHeader = await bounds(page.getByRole("banner"));
-    expect(commandHeading.y).toBeGreaterThanOrEqual(
-      appHeader.y + appHeader.height,
+    expect(saveStrip.y).toBeGreaterThanOrEqual(
+      appHeader.y + appHeader.height - 2,
     );
-    expect(commandHeading.y).toBeLessThan(130);
+    expect(saveStrip.y).toBeLessThan(130);
     await page.evaluate(() => window.scrollTo(0, 0));
   } else {
     expect(
@@ -251,7 +260,11 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
       response.request().method() === "POST" &&
       response.url().endsWith("/organizations/21/documents"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  // The save strip repeats Save draft once the command bar scrolls away; the bar's copy is first.
+  await page
+    .getByRole("button", { name: "Save draft", exact: true })
+    .first()
+    .click();
   const response = await saveResponse;
   expect(response.ok()).toBe(true);
   const saved = (await response.json()) as { id: number };
@@ -268,18 +281,19 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
   await expect(table.getByLabel("Row 2 Amount", { exact: true })).toHaveValue(
     "300",
   );
-  const appearance = page
-    .locator("summary")
-    .filter({ hasText: /^PDF appearance & bank details$/ });
-  await expect(appearance.locator("..")).toHaveJSProperty("open", false);
+  // The "PDF appearance & bank details" disclosure is gone: payment terms and the template
+  // controls ("Template preset", "PDF layout", "Customize template") are always visible.
   await expect(page.getByLabel("Payment terms", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("PDF template", { exact: true })).toBeHidden();
-  await appearance.focus();
-  await appearance.press("Enter");
-  await expect(page.getByLabel("PDF template", { exact: true })).toBeVisible();
-  await appearance.press("Enter");
-  await expect(appearance.locator("..")).toHaveJSProperty("open", false);
-  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Template preset", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "PDF layout", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Customize template", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Preview PDF", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "Document PDF preview", exact: true }),
   ).toBeVisible();

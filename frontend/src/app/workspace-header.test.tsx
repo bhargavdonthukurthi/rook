@@ -35,10 +35,11 @@ test("owner header links real settings routes without prefetching notifications 
   await user.click(
     within(header).getByRole("button", { name: "Account menu" }),
   );
-  const menu = screen.getByRole("region", { name: "Account menu" });
+  // The account control is a real menu now, and the role is shown as a label ("Owner").
+  const menu = await screen.findByRole("menu", { name: "Account menu" });
   expect(within(menu).getByText("A User")).toBeVisible();
-  expect(within(menu).getByText("owner")).toBeVisible();
-  await user.click(within(menu).getByRole("button", { name: "Sign out" }));
+  expect(within(menu).getByText("Owner")).toBeVisible();
+  await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
   expect(
     await screen.findByRole("heading", { name: "Sign in to SoloHQ" }),
   ).toBeVisible();

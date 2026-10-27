@@ -17,7 +17,8 @@ async function openMonthly(
   await page.getByLabel(/^Password/).fill("test-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
-  await page.goto("/org/21/timesheets");
+  // Monthly review is a tab of the timesheets page (?view=monthly&month=YYYY-MM).
+  await page.goto("/org/21/timesheets?view=monthly");
   await page.getByLabel("Month", { exact: true }).fill("2026-10");
   await expect(
     page.getByRole("table", { name: /monthly employees/i }),
@@ -165,12 +166,12 @@ test("employee review opens the correct weekly editor and tenant changes clear e
     .click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Open week of 2026-10-12", exact: true })
+    .getByRole("button", { name: /^Open week of Oct 12, 2026$/ })
     .click();
   await expect(
     page.getByRole("dialog", { name: "Weekly Timesheet", exact: true }),
   ).toBeVisible();
-  await expect(page.getByLabel("Row 1 Mon hours", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("Marina fit-out Mon hours", { exact: true })).toHaveValue(
     "10",
   );
   await page
@@ -179,9 +180,7 @@ test("employee review opens the correct weekly editor and tenant changes clear e
     .click();
   expect((await state(request)).writes).toEqual([]);
   await page.goto("/org/22/timesheets");
-  await page
-    .getByRole("button", { name: "Monthly review", exact: true })
-    .click();
+  await page.getByRole("tab", { name: "Monthly review", exact: true }).click();
   await expect(
     page.getByRole("checkbox", { name: "Select Aisha Khan", exact: true }),
   ).toHaveCount(0);

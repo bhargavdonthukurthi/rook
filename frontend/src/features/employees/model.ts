@@ -6,6 +6,7 @@ import type { Role } from "../../api/contracts";
 import { canManage } from "../../auth/permissions";
 import { dateOnlySchema, localCalendarDate } from "../../domain/dates";
 import {
+  currencyExponents,
   exponentForCurrency,
   toMinor,
   fromMinor,
@@ -156,6 +157,31 @@ export function employeeCurrency(r: Employee, fallback: string) {
     fallback
   );
 }
+/** Supported currency codes plus the record's own code when it is not on the list (never silently dropped). */
+export function currencyChoices(current?: string) {
+  const code = current?.trim();
+  return [
+    ...new Set([...(code ? [code] : []), ...Object.keys(currencyExponents)]),
+  ]
+    .sort()
+    .map((value) => ({ value, label: value }));
+}
+export const workerTypeLabels: Record<Employee["worker_type"], string> = {
+  employee: "Direct staff",
+  contractor: "Contractor",
+  subcontractor: "Subcontractor",
+};
+/**
+ * Client-side mask for fields the backend does not seal (bank account, IFSC and UPI live in
+ * meta_json). Shows at most the last four characters; short values are fully hidden.
+ */
+export function maskSecret(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return "";
+  return text.length > 4
+    ? `${"•".repeat(Math.min(text.length - 4, 8))}${text.slice(-4)}`
+    : "••••";
+}
 export function lifecycleActions(role: Role, status: string) {
   if (!canManage(role)) return [];
   return [
@@ -305,7 +331,12 @@ export function employeePayload(
 }
 export const quickSchema = z.object({
   name: z.string().trim().min(1, "Name is required."),
-  email: z.string(),
+  email: z
+    .string()
+    .refine(
+      (v) => !v.trim() || z.email().safeParse(v.trim()).success,
+      "Enter a valid email address.",
+    ),
   role: z.string(),
   department: z.string(),
   joining_date: z

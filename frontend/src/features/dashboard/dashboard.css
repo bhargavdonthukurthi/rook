@@ -1,0 +1,100 @@
+/* Invoiced-by-month chart: tokens only, no chart dependency. */
+.invoiced-chart {
+  display: grid;
+  gap: var(--space-16);
+}
+.invoiced-chart-figure {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  min-width: 0;
+}
+.invoiced-chart-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-12);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.invoiced-chart-caption h3 {
+  color: var(--text-primary);
+}
+.invoiced-chart-plot {
+  display: grid;
+  gap: var(--space-8);
+  align-items: end;
+}
+.invoiced-chart-column {
+  display: grid;
+  grid-template-rows: var(--dashboard-metric-height) auto;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.invoiced-chart-track {
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border-strong);
+}
+.invoiced-chart-bar {
+  width: 100%;
+  background: var(--brand);
+  border-radius: var(--radius-badge) var(--radius-badge) 0 0;
+}
+.invoiced-chart-label {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Period selector and "Updated" stamp in the page header. */
+.dashboard-updated {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.dashboard-retention-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  padding-top: var(--space-4);
+}
+.dashboard-period-summary {
+  display: grid;
+  gap: var(--space-12);
+}
+.dashboard-period-currency {
+  display: grid;
+  gap: var(--space-4);
+  padding-bottom: var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+.dashboard-period-currency:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.dashboard-period-currency h3 {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.dashboard-period-value {
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+  font-weight: 600;
+}
+.dashboard-period-note {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+
+/* Notes inside flush (padding-free) related lists need their own inset. */
+.dashboard-flush-note {
+  padding: var(--space-8) var(--space-16);
+}

@@ -1,14 +1,13 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
-import { useState } from "react";
+import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ArrowDownLeft,
-  ArrowUpRight,
   Banknote,
   BriefcaseBusiness,
-  Building2,
+  ChevronDown,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -16,24 +15,36 @@ import {
   ReceiptText,
   RefreshCw,
   Stamp,
-  Target,
   UserPlus,
   Users,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
-import { DashboardPage, FormSection } from "../../layouts";
+import { DashboardPage } from "../../layouts";
 import {
+  Badge,
   Button,
+  ButtonGroup,
   buttonVariants,
   DataTable,
   DateText,
-  EmptyState,
+  DetailGrid,
+  DetailPanel,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   ErrorState,
   InlineAlert,
-  LoadingState,
   MoneyText,
-  StatusBadge,
+  RelatedList,
+  SkeletonCard,
+  SkeletonStat,
   StatCard,
+  StatusBadge,
+  useTabParam,
 } from "../../design-system";
+import { cn } from "../../design-system/utils";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
@@ -41,21 +52,47 @@ import { queryKey } from "../../auth/session";
 import { dashboardApi, type Dashboard } from "../../api/dashboard";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
+import { localCalendarDate } from "../../domain/dates";
+import { normalizeCurrency } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
 import {
-  normalizeCurrency,
-  toMinor,
-  exponentForCurrency,
-} from "../../domain/money";
-import { effectiveCurrency, savedMinor } from "../documents/model";
-import { groupedInvoiceMetrics, maturedRetentions } from "./model";
-import { cn } from "../../design-system/utils";
+  effectiveCurrency,
+  savedMinor,
+  type DocumentRow,
+} from "../documents/model";
+import {
+  DEFAULT_PERIOD,
+  groupedInvoiceMetrics,
+  inPeriod,
+  maturedRetentions,
+  monthlyInvoiced,
+  periodInvoiced,
+  PERIOD_LABELS,
+  PERIODS,
+  type Period,
+} from "./model";
+import "./dashboard.css";
 
-type PeriodOption = "month" | "quarter" | "year" | "all";
+// Chart code stays out of the main bundle (AGENTS.md rule 16).
+const InvoicedChart = lazy(() => import("./invoiced-chart"));
+
+// Lower-case phrase for scope lines such as "Issued this month".
+const PERIOD_PHRASE: Readonly<Record<Period, string>> = {
+  month: "this month",
+  quarter: "this quarter",
+  year: "this year",
+  all: "all time",
+};
+const timeOfDay = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+type Project = Dashboard["projects_profitability"][number];
 
 export default function CommandCenter() {
   const { context, organization, modules, role } = useWorkspace();
   const { store } = useAuth();
-  const [selectedPeriod, setSelectedPeriod] = useState<PeriodOption>("month");
+  const [period, setPeriod] = useTabParam(PERIODS, DEFAULT_PERIOD, "period");
 
   const invoicesEnabled = modules.includes("invoices");
 
@@ -81,96 +118,233 @@ export default function CommandCenter() {
     if (invoicesEnabled) void invoices.refetch();
   };
 
+  const quickActions: {
+    label: string;
+    to: string;
+    icon: LucideIcon;
+  }[] = [
+    ...(role !== "viewer"
+      ? (
+          [
+            ["invoices", "New invoice", "invoices/new", FilePlus2],
+            ["quotes", "New quote", "quotes/new", FileText],
+          ] as const
+        )
+          .filter(([module]) => modules.includes(module))
+          .map(([, label, path, icon]) => ({
+            label,
+            to: `${base}/${path}`,
+            icon,
+          }))
+      : []),
+    ...(
+      [
+        ["payments", "Record payment", Banknote],
+        ["clients", "Manage clients", Users],
+        ["projects", "Open projects", FolderOpen],
+        ["employees", "Add employee", UserPlus],
+        ["letters", "Generate letter", FileText],
+        ["doc_stamper", "Stamp & sign", Stamp],
+      ] as const
+    )
+      .filter(
+        ([module]) =>
+          modules.includes(module) &&
+          (role !== "viewer" ||
+            !["employees", "letters", "doc_stamper"].includes(module)),
+      )
+      .map(([module, label, icon]) => ({
+        label:
+          role === "viewer" && module === "payments" ? "View payments" : label,
+        to: `${base}/${module}`,
+        icon,
+      })),
+  ];
+
   const actions = (
-    <div className="flex items-center gap-2">
+    <>
+      <ButtonGroup label="Dashboard period">
+        {PERIODS.map((key) => (
+          <Button
+            key={key}
+            variant="secondary"
+            aria-pressed={period === key}
+            onClick={() => setPeriod(key)}
+          >
+            {PERIOD_LABELS[key]}
+          </Button>
+        ))}
+      </ButtonGroup>
+      {query.dataUpdatedAt > 0 && (
+        <span className="dashboard-updated">
+          Updated {timeOfDay.format(new Date(query.dataUpdatedAt))}
+        </span>
+      )}
       <Button
         variant="secondary"
+        aria-label="Refresh dashboard"
         onClick={refresh}
-        className="gap-1.5 shadow-xs"
       >
         <RefreshCw
-          className={cn("h-3.5 w-3.5", query.isFetching && "animate-spin")}
+          className={cn(query.isFetching && "animate-spin")}
           aria-hidden="true"
         />
-        <span>Refresh dashboard</span>
+        Refresh
       </Button>
-      {canManage(role) && (
-        <Link
-          className={cn(
-            buttonVariants({ variant: "ghost" }),
-            "text-xs font-medium",
-          )}
-          to={`${base}/settings/profile`}
-        >
-          Edit Org Details
-        </Link>
+      {quickActions.length > 0 && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button>
+              <Zap aria-hidden="true" />
+              Quick actions
+              <ChevronDown aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {quickActions.map(({ label, to, icon: Icon }) => (
+              <DropdownMenuItem asChild key={label}>
+                <Link to={to}>
+                  <Icon aria-hidden="true" />
+                  {label}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
-    </div>
+    </>
   );
 
   if (query.isPending)
     return (
-      <DashboardPage
-        title="Command Center"
-        actions={actions}
-        metrics={(invoicesEnabled
-          ? ["Invoiced", "Outstanding", "Retention locked"]
-          : []
-        )
-          .concat(modules.includes("projects") ? ["Project expenses"] : [])
-          .map((label) => (
-            <StatCard
-              key={label}
-              label={label}
-              scope="Loading business totals"
-              pending
-            />
-          ))}
-      >
-        <LoadingState label="Loading business summary" />
-      </DashboardPage>
+      <div className="dashboard-view">
+        <DashboardPage
+          title="Command Center"
+          actions={actions}
+          metrics={(invoicesEnabled
+            ? ["Invoiced", "Outstanding", "Retention locked"]
+            : []
+          )
+            .concat(modules.includes("projects") ? ["Project expenses"] : [])
+            .map((label) => (
+              <SkeletonStat key={label} label={`Loading ${label}`} />
+            ))}
+        >
+          <SkeletonCard lines={4} label="Loading business summary" />
+        </DashboardPage>
+      </div>
     );
 
   if (query.isError)
     return (
-      <DashboardPage title="Command Center" actions={actions}>
-        <ErrorState description={safeMessage(query.error)} onRetry={refresh} />
-      </DashboardPage>
+      <div className="dashboard-view">
+        <DashboardPage title="Command Center" actions={actions}>
+          <ErrorState
+            description={safeMessage(query.error)}
+            onRetry={refresh}
+          />
+        </DashboardPage>
+      </div>
     );
 
   if (!orgCurrency)
     return (
-      <DashboardPage title="Command Center">
-        <InlineAlert tone="error">
-          Review the saved organization currency before displaying amounts.
-        </InlineAlert>
-      </DashboardPage>
+      <div className="dashboard-view">
+        <DashboardPage title="Command Center">
+          <InlineAlert tone="error">
+            Review the saved organization currency before displaying amounts.
+          </InlineAlert>
+        </DashboardPage>
+      </div>
     );
 
   const data = query.data;
   const now = new Date();
+  const today = localCalendarDate(now);
+  const phrase = PERIOD_PHRASE[period];
 
+  // The server returns the five newest documents; the period narrows those, it never re-queries.
   const recent = data.recent_documents
     .filter((r) => modules.includes(r.kind === "quote" ? "quotes" : "invoices"))
+    .filter((r) => inPeriod(r.issue_date, period, today))
     .slice(0, 5);
 
   const matured = invoicesEnabled
     ? maturedRetentions(data.upcoming_retentions, now)
     : [];
 
-  type Project = Dashboard["projects_profitability"][number];
+  let groups: ReturnType<typeof groupedInvoiceMetrics> = [],
+    periodTotals: ReturnType<typeof periodInvoiced> = [],
+    monthly: ReturnType<typeof monthlyInvoiced> = [],
+    metricError = "";
+  if (invoices.data)
+    try {
+      groups = groupedInvoiceMetrics(invoices.data, orgCurrency, now);
+      periodTotals = periodInvoiced(invoices.data, orgCurrency, period, today);
+      monthly = monthlyInvoiced(invoices.data, orgCurrency, today);
+    } catch (e) {
+      metricError = safeMessage(e);
+    }
+  const readError = invoices.isError || !!metricError;
+
+  const activityColumns: ColumnDef<DocumentRow>[] = [
+    {
+      id: "reference",
+      header: "Document",
+      cell: ({ row }) => (
+        <Link
+          to={`${base}/${row.original.kind === "quote" ? "quotes" : "invoices"}/${row.original.id}`}
+        >
+          {row.original.reference || `Draft ${row.original.kind}`}
+        </Link>
+      ),
+    },
+    {
+      id: "kind",
+      header: "Type",
+      cell: ({ row }) => (row.original.kind === "quote" ? "Quote" : "Invoice"),
+    },
+    {
+      id: "issue_date",
+      header: "Issued",
+      cell: ({ row }) => <DateText value={row.original.issue_date} />,
+    },
+    {
+      id: "total",
+      header: "Total",
+      meta: { align: "right" },
+      cell: ({ row }) => {
+        const currency = effectiveCurrency(row.original, orgCurrency);
+        return isRatesOnly(row.original.kind, row.original.meta_json) ? (
+          "Rates only"
+        ) : (
+          <MoneyText
+            currency={currency}
+            minor={savedMinor(
+              row.original.total_minor,
+              row.original.total,
+              currency,
+            )}
+          />
+        );
+      },
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: ({ row }) => (
+        <StatusBadge domain={row.original.kind} value={row.original.status} />
+      ),
+    },
+  ];
 
   const projectColumns: ColumnDef<Project>[] = [
     {
       accessorKey: "name",
       header: "Project",
       cell: ({ row }) => (
-        <Link
-          className="font-medium text-text-primary hover:text-primary transition-colors text-xs flex items-center gap-1.5"
-          to={`${base}/projects/${row.original.id}`}
-        >
-          <span>{row.original.name}</span>
-          <ArrowUpRight className="h-3 w-3 text-text-tertiary opacity-70" />
+        <Link to={`${base}/projects/${row.original.id}`}>
+          {row.original.name}
         </Link>
       ),
     },
@@ -209,97 +383,118 @@ export default function CommandCenter() {
             : row.original.cost_minor > 0
               ? -100
               : 0;
-        const isHealthy = margin >= 15;
-        const isTight = margin > 0 && margin < 15;
-
+        // The band is spelled out so the tone is never the only signal.
+        const [tone, band] =
+          margin >= 15
+            ? (["success", "Healthy"] as const)
+            : margin > 0
+              ? (["warning", "Tight"] as const)
+              : (["danger", "Loss or none"] as const);
         return (
-          <span
-            className={cn(
-              "inline-block font-mono text-xs px-2 py-0.5 rounded-full font-semibold",
-              isHealthy
-                ? "bg-success/10 text-success"
-                : isTight
-                  ? "bg-warning/10 text-warning"
-                  : "bg-destructive/10 text-destructive",
-            )}
-          >
-            {margin.toLocaleString(undefined, { maximumFractionDigits: 1 })}%
-          </span>
+          <Badge tone={tone}>
+            {formatNumber(margin, { maximumFractionDigits: 1 })}% · {band}
+          </Badge>
         );
       },
     },
   ];
 
-  let groups: ReturnType<typeof groupedInvoiceMetrics> = [],
-    metricError = "";
-  if (invoices.data)
-    try {
-      groups = groupedInvoiceMetrics(invoices.data, orgCurrency, now);
-    } catch (e) {
-      metricError = safeMessage(e);
-    }
-  const readError = invoices.isError || !!metricError;
+  const kpis =
+    invoicesEnabled || modules.includes("projects") ? (
+      <>
+        {invoicesEnabled &&
+          data.by_currency.flatMap((g) => {
+            const invoicedMinor =
+              period === "all"
+                ? g.total_invoiced_minor
+                : (periodTotals.find((p) => p.currency === g.currency)
+                    ?.invoiced ?? 0);
+            const periodPending = period !== "all" && invoices.isPending;
+            return [
+              <StatCard
+                key={`${g.currency}:invoiced`}
+                label={`Invoiced ${g.currency}`}
+                scope={`Issued ${phrase} · excludes drafts and voids`}
+                icon={ReceiptText}
+                tone="info"
+                pending={periodPending}
+                value={
+                  period !== "all" && readError ? (
+                    "Unavailable"
+                  ) : (
+                    <MoneyText currency={g.currency} minor={invoicedMinor} />
+                  )
+                }
+              />,
+              <StatCard
+                key={`${g.currency}:outstanding`}
+                label={`Outstanding ${g.currency}`}
+                scope="Balance due today · all time"
+                icon={ArrowDownLeft}
+                tone="warning"
+                value={
+                  <MoneyText
+                    currency={g.currency}
+                    minor={g.total_outstanding_minor}
+                  />
+                }
+              />,
+              <StatCard
+                key={`${g.currency}:held`}
+                label={`Retention locked ${g.currency}`}
+                scope="Settled invoices · held retention · all time"
+                icon={LockKeyhole}
+                tone="neutral"
+                pending={invoices.isPending}
+                value={
+                  readError ? (
+                    "Unavailable"
+                  ) : (
+                    <MoneyText
+                      currency={g.currency}
+                      minor={
+                        groups.find((group) => group.currency === g.currency)
+                          ?.held ?? 0
+                      }
+                    />
+                  )
+                }
+              />,
+            ];
+          })}
+        {modules.includes("projects") && (
+          <StatCard
+            label={`Project expenses ${orgCurrency}`}
+            scope="Logged labour and material · all time"
+            icon={BriefcaseBusiness}
+            tone="neutral"
+            value={
+              <MoneyText
+                currency={orgCurrency}
+                minor={data.total_expenses_minor}
+              />
+            }
+          />
+        )}
+      </>
+    ) : undefined;
+
+  const workspaceItems = [
+    ["tagline", "Tagline"],
+    ["industry", "Industry"],
+    ["website", "Website"],
+    ["tax_id", "Tax ID"],
+    ["email", "Signatory"],
+  ] as const;
 
   return (
-    <div className="dashboard-view space-y-6 w-full">
+    <div className="dashboard-view">
       <DashboardPage
         title="Command Center"
         description="Your business intelligence, receivables, projects, and cashflow at a glance."
         actions={actions}
+        metrics={kpis}
       >
-        {/* Executive Header Metadata Strip */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-2xl bg-surface border border-border/80 shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-bold text-base shadow-xs shrink-0">
-              {organization.name.charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold text-text-primary">
-                  {organization.name}
-                </h3>
-                <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary">
-                  {organization.business_type}
-                </span>
-              </div>
-              <p className="text-xs text-text-tertiary mt-0.5">
-                Base Reporting Currency:{" "}
-                <span className="font-semibold text-text-secondary">
-                  {orgCurrency}
-                </span>
-                {organization.industry ? ` · ${organization.industry}` : ""}
-              </p>
-            </div>
-          </div>
-
-          {/* Timeframe Scope Selector */}
-          <div className="flex items-center gap-1 p-1 bg-surface-subtle rounded-xl border border-border/60 self-start sm:self-auto">
-            {(
-              [
-                ["month", "This Month"],
-                ["quarter", "Quarter"],
-                ["year", "Year"],
-                ["all", "All Time"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setSelectedPeriod(key)}
-                className={cn(
-                  "px-2.5 py-1 text-xs font-medium rounded-lg transition-all",
-                  selectedPeriod === key
-                    ? "bg-surface text-text-primary font-semibold shadow-xs"
-                    : "text-text-tertiary hover:text-text-primary",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Action Center: Attention Needed / Matured Retentions */}
         {matured.length > 0 && (
           <section aria-label="Matured retention">
             <InlineAlert
@@ -308,10 +503,7 @@ export default function CommandCenter() {
               action={
                 modules.includes("projects") ? (
                   <Link
-                    className={cn(
-                      buttonVariants({ variant: "ghost" }),
-                      "text-xs font-semibold",
-                    )}
+                    className={buttonVariants({ variant: "ghost" })}
                     to={`${base}/projects`}
                   >
                     Review in Projects
@@ -319,436 +511,140 @@ export default function CommandCenter() {
                 ) : undefined
               }
             >
-              <div className="page-actions flex flex-wrap gap-3 pt-1">
-                {matured.map((row) => (
-                  <span
-                    key={row.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-warning/30 text-xs font-medium text-text-primary shadow-xs"
-                  >
-                    <span className="font-semibold">{row.reference}</span>
-                    <span className="text-text-tertiary">·</span>
-                    <MoneyText
-                      currency={effectiveCurrency(row, orgCurrency)}
-                      minor={savedMinor(
-                        row.retention_amount_minor,
-                        row.retention_amount,
-                        effectiveCurrency(row, orgCurrency),
-                      )}
-                    />
-                    <span className="text-text-tertiary">· Release:</span>
-                    <DateText value={row.retention_release_date} />
-                  </span>
-                ))}
+              <div className="dashboard-retention-chips">
+                {matured.map((row) => {
+                  const currency = effectiveCurrency(row, orgCurrency);
+                  return (
+                    <Link
+                      key={row.id}
+                      className={buttonVariants({
+                        variant: "secondary",
+                        size: "sm",
+                      })}
+                      to={`${base}/invoices/${row.id}`}
+                    >
+                      {row.reference || `Invoice ${row.id}`}
+                      {" · "}
+                      <MoneyText
+                        currency={currency}
+                        minor={savedMinor(
+                          row.retention_amount_minor,
+                          row.retention_amount,
+                          currency,
+                        )}
+                      />
+                      {" · Release: "}
+                      <DateText value={row.retention_release_date} />
+                    </Link>
+                  );
+                })}
               </div>
             </InlineAlert>
           </section>
         )}
 
-        {/* Executive Financial KPI Strip */}
-        {(invoicesEnabled || modules.includes("projects")) && (
-          <section
-            aria-label="Invoiced and outstanding"
-            className="dashboard-financials space-y-3"
-          >
-            <div className="dashboard-section-heading flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-              <div>
-                <h2 className="text-base font-semibold text-text-primary">
-                  Financial Overview & Cashflow
-                </h2>
-                {invoicesEnabled && (
-                  <p className="text-xs text-text-tertiary">
-                    Excludes drafts and voids · Currencies tracked separately
-                    for multi-national trade
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="metric-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {invoicesEnabled &&
-                data.by_currency.flatMap((g) => [
-                  <StatCard
-                    key={`${g.currency}:invoiced`}
-                    label={`Invoiced ${g.currency}`}
-                    scope="Gross Invoiced Revenue"
-                    icon={ReceiptText}
-                    tone="info"
-                    value={
-                      <MoneyText
-                        currency={g.currency}
-                        minor={g.total_invoiced_minor}
-                      />
-                    }
-                  />,
-                  <StatCard
-                    key={`${g.currency}:outstanding`}
-                    label={`Outstanding ${g.currency}`}
-                    scope="Receivables Balance Due"
-                    icon={ArrowDownLeft}
-                    tone="warning"
-                    value={
-                      <MoneyText
-                        currency={g.currency}
-                        minor={g.total_outstanding_minor}
-                      />
-                    }
-                  />,
-                  <StatCard
-                    key={`${g.currency}:held`}
-                    label={`Retention locked ${g.currency}`}
-                    scope="Settled invoices · held retention"
-                    icon={LockKeyhole}
-                    tone="neutral"
-                    pending={invoices.isPending}
-                    value={
-                      readError ? (
-                        "Unavailable"
-                      ) : (
-                        <MoneyText
-                          currency={g.currency}
-                          minor={
-                            groups.find(
-                              (group) => group.currency === g.currency,
-                            )?.held ?? 0
-                          }
-                        />
-                      )
-                    }
-                  />,
-                ])}
-
-              {modules.includes("projects") && (
-                <StatCard
-                  label={`Project expenses ${orgCurrency}`}
-                  scope="Logged Project Labor & Material"
-                  icon={BriefcaseBusiness}
-                  tone="neutral"
-                  value={
-                    <MoneyText
-                      currency={orgCurrency}
-                      minor={data.total_expenses_minor}
-                    />
-                  }
-                />
-              )}
-            </div>
-
-            {invoicesEnabled && data.by_currency.length === 0 && (
-              <div className="p-4 rounded-xl border border-dashed border-border bg-surface-subtle text-center text-xs text-text-tertiary">
-                No invoice transactions recorded yet. Create an invoice to begin
-                tracking receivables.
-              </div>
-            )}
-          </section>
+        {invoicesEnabled && data.by_currency.length === 0 && (
+          <InlineAlert tone="info">
+            No invoice transactions recorded yet. Create an invoice to begin
+            tracking receivables.
+          </InlineAlert>
         )}
 
-        {/* Quick Actions Toolbar */}
-        <section
-          className="dashboard-shortcuts space-y-3"
-          aria-labelledby="quick-actions-heading"
-        >
-          <div className="dashboard-section-heading">
-            <h2
-              id="quick-actions-heading"
-              className="text-base font-semibold text-text-primary"
-            >
-              Quick Actions
-            </h2>
-          </div>
-          <div className="dashboard-action-grid grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {role !== "viewer" &&
-              (
-                [
-                  ["invoices", "New invoice", "invoices/new", FilePlus2],
-                  ["quotes", "New quote", "quotes/new", FileText],
-                ] as const
-              ).map(
-                ([module, label, path, Icon]) =>
-                  modules.includes(module) && (
-                    <Link
-                      className="dashboard-action p-3 rounded-xl border border-border/80 bg-surface hover:bg-surface-subtle hover:border-border transition-all flex flex-col items-center justify-center gap-2 text-center group shadow-xs"
-                      aria-label={label}
-                      key={module}
-                      to={`${base}/${path}`}
-                    >
-                      <span className="dashboard-action-icon h-9 w-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                        <Icon className="h-4 w-4" aria-hidden="true" />
-                      </span>
-                      <span className="dashboard-action-copy">
-                        <strong className="text-xs font-semibold text-text-primary block">
-                          {label}
-                        </strong>
-                      </span>
-                    </Link>
-                  ),
-              )}
-            {(
-              [
-                ["payments", "Record payment", Banknote],
-                ["clients", "Manage clients", Users],
-                ["projects", "Open projects", FolderOpen],
-                ["employees", "Add employee", UserPlus],
-                ["letters", "Generate letter", FileText],
-                ["doc_stamper", "Stamp & sign", Stamp],
-              ] as const
-            ).map(
-              ([module, label, Icon]) =>
-                modules.includes(module) &&
-                (role !== "viewer" ||
-                  !["employees", "letters", "doc_stamper"].includes(
-                    module,
-                  )) && (
-                  <Link
-                    className="dashboard-action p-3 rounded-xl border border-border/80 bg-surface hover:bg-surface-subtle hover:border-border transition-all flex flex-col items-center justify-center gap-2 text-center group shadow-xs"
-                    aria-label={
-                      role === "viewer" && module === "payments"
-                        ? "View payments"
-                        : label
-                    }
-                    key={module}
-                    to={`${base}/${module}`}
-                  >
-                    <span className="dashboard-action-icon h-9 w-9 rounded-xl bg-surface-subtle flex items-center justify-center text-text-secondary group-hover:text-primary group-hover:scale-105 transition-transform">
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <span className="dashboard-action-copy">
-                      <strong className="text-xs font-semibold text-text-primary block">
-                        {role === "viewer" && module === "payments"
-                          ? "View payments"
-                          : label}
-                      </strong>
-                    </span>
-                  </Link>
-                ),
-            )}
-          </div>
-        </section>
-
-        {/* Operations Split: Activity & Goals */}
-        <div className="dashboard-work-grid grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Recent Documents + Workspace Summary */}
-          <div className="lg:col-span-7 space-y-6">
+        <div className="dashboard-work-grid">
+          <div className="page-content">
             {(modules.includes("quotes") || invoicesEnabled) && (
-              <section
-                aria-label="Recent activity"
-                className="detail-panel dashboard-activity bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4"
+              <RelatedList
+                title="Recent activity"
+                state={recent.length === 0 ? "empty" : "ready"}
+                emptyText={
+                  period === "all"
+                    ? "No recent documents. Create an invoice or quote to see activity here."
+                    : `None of the latest documents were issued ${phrase}.`
+                }
+                viewAllTo={`${base}/${invoicesEnabled ? "invoices" : "quotes"}`}
+                viewAllLabel={
+                  invoicesEnabled ? "View all invoices" : "View all quotes"
+                }
+                flush
               >
-                <div className="dashboard-panel-heading flex items-center justify-between pb-2 border-b border-border/60">
-                  <div>
-                    <h2 className="text-sm font-semibold text-text-primary">
-                      Recent Activity
-                    </h2>
-                    <span className="text-xs text-text-tertiary">
-                      Latest commercial documents and estimates
-                    </span>
-                  </div>
-                  <span className="text-xs font-medium text-text-tertiary bg-surface-subtle px-2 py-0.5 rounded-full border border-border/60">
-                    Live Feed
-                  </span>
-                </div>
-
-                {recent.length === 0 ? (
-                  <EmptyState
-                    title="No recent documents"
-                    description="Create an invoice or quote to see activity here."
-                  />
-                ) : (
-                  <ul className="dashboard-activity-list divide-y divide-border/60">
-                    {recent.map((row) => (
-                      <li
-                        key={row.id}
-                        className="dashboard-activity-row py-3 flex items-center justify-between gap-3 group hover:bg-surface-subtle/50 px-2 rounded-xl transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="dashboard-document-icon h-8 w-8 rounded-lg bg-surface-subtle flex items-center justify-center text-text-tertiary group-hover:text-primary shrink-0 transition-colors">
-                            <FileText className="h-4 w-4" aria-hidden="true" />
-                          </span>
-                          <div className="dashboard-activity-reference min-w-0">
-                            <Link
-                              className="font-semibold text-xs text-text-primary hover:text-primary transition-colors block truncate"
-                              to={`${base}/${row.kind === "quote" ? "quotes" : "invoices"}/${row.id}`}
-                            >
-                              {row.reference || `Draft ${row.kind}`}
-                            </Link>
-                            <span className="dashboard-activity-date text-xs text-text-tertiary block">
-                              {row.kind === "quote" ? "Quote" : "Invoice"} ·{" "}
-                              <DateText value={row.issue_date} />
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="dashboard-activity-total flex items-center gap-2.5 shrink-0">
-                          <span className="text-xs font-semibold text-text-primary">
-                            {isRatesOnly(row.kind, row.meta_json) ? (
-                              "Rates only"
-                            ) : (
-                              <MoneyText
-                                currency={effectiveCurrency(row, orgCurrency)}
-                                minor={savedMinor(
-                                  row.total_minor,
-                                  row.total,
-                                  effectiveCurrency(row, orgCurrency),
-                                )}
-                              />
-                            )}
-                          </span>
-                          <StatusBadge domain={row.kind} value={row.status} />
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                <DataTable
+                  mode="client"
+                  variant="embedded"
+                  label="Recent activity"
+                  data={recent}
+                  columns={activityColumns}
+                  getRowId={(row) => `${row.kind}:${row.id}`}
+                />
+                {invoicesEnabled && modules.includes("quotes") && (
+                  <p className="dashboard-period-note dashboard-flush-note">
+                    <Link to={`${base}/quotes`}>View all quotes</Link>
+                  </p>
                 )}
-
-                <div className="dashboard-panel-footer flex items-center gap-4 pt-2 border-t border-border/60">
-                  {invoicesEnabled && (
-                    <Link
-                      className={cn(
-                        buttonVariants({ variant: "ghost" }),
-                        "text-xs gap-1",
-                      )}
-                      to={`${base}/invoices`}
-                    >
-                      <span>View all invoices</span>
-                      <ArrowUpRight
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                    </Link>
-                  )}
-                  {modules.includes("quotes") && (
-                    <Link
-                      className={cn(
-                        buttonVariants({ variant: "ghost" }),
-                        "text-xs gap-1",
-                      )}
-                      to={`${base}/quotes`}
-                    >
-                      <span>View all quotes</span>
-                      <ArrowUpRight
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                    </Link>
-                  )}
-                </div>
-              </section>
+              </RelatedList>
             )}
 
-            {/* Workspace Summary */}
-            <div className="dashboard-workspace bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-              <FormSection title="Workspace summary">
-                <div className="dashboard-workspace-heading flex items-center gap-3 pb-3 border-b border-border/60">
-                  <span className="dashboard-section-icon h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                    <Building2 className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <h3 className="text-sm font-semibold text-text-primary">
-                      {organization.name}
-                    </h3>
-                    <p className="text-xs text-text-secondary">
-                      {organization.business_type} · Base Currency:{" "}
-                      {orgCurrency}
-                    </p>
-                  </div>
-                </div>
+            {invoicesEnabled && (
+              <RelatedList
+                title="Invoiced by month"
+                state={
+                  invoices.isPending
+                    ? "loading"
+                    : invoices.isError || metricError
+                      ? "error"
+                      : monthly.length === 0
+                        ? "empty"
+                        : "ready"
+                }
+                errorText={
+                  metricError || "Could not load invoices for the chart."
+                }
+                onRetry={() => void invoices.refetch()}
+                emptyText="No invoices were issued in the last 6 months."
+              >
+                <Suspense
+                  fallback={
+                    <SkeletonCard lines={4} label="Loading invoiced chart" />
+                  }
+                >
+                  <InvoicedChart series={monthly} />
+                </Suspense>
+              </RelatedList>
+            )}
 
-                <dl className="dashboard-workspace-details grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  {(
-                    [
-                      ["tagline", "Tagline"],
-                      ["industry", "Industry"],
-                      ["website", "Website"],
-                      ["tax_id", "Tax ID"],
-                      ["email", "Signatory"],
-                    ] as const
-                  ).map(
-                    ([key, label]) =>
-                      typeof organization[key] === "string" &&
-                      organization[key].trim() && (
-                        <div
-                          key={key}
-                          className="p-2 rounded-lg bg-surface-subtle/50 border border-border/40"
-                        >
-                          <dt className="text-xs uppercase font-bold text-text-tertiary">
-                            {label}
-                          </dt>
-                          <dd className="font-medium text-text-primary truncate mt-0.5">
-                            {String(organization[key])}
-                          </dd>
-                        </div>
-                      ),
-                  )}
-                </dl>
-
-                <div className="dashboard-workspace-counts flex flex-wrap items-center gap-2 pt-3 border-t border-border/60">
-                  {(
-                    [
-                      ["employees", "Employees"],
-                      ["quotes", "Quotes"],
-                      ["invoices", "Invoices"],
-                    ] as const
-                  ).map(
-                    ([key, label]) =>
-                      modules.includes(key) && (
-                        <Link
-                          className={cn(
-                            buttonVariants({ variant: "secondary" }),
-                            "text-xs h-7 px-2.5",
-                          )}
-                          key={key}
-                          to={`${base}/${key}`}
-                        >
-                          {label}:{" "}
-                          <strong className="ml-1 text-primary">
-                            {data.stats[key]}
-                          </strong>
-                        </Link>
-                      ),
-                  )}
-                  <Link
-                    className={cn(
-                      buttonVariants({ variant: "ghost" }),
-                      "text-xs h-7 px-2.5 ml-auto gap-1",
-                    )}
-                    to={`${base}/team`}
-                  >
-                    <span>Team &amp; Accounts</span>
-                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                </div>
-              </FormSection>
-            </div>
+            {modules.includes("projects") && (
+              <RelatedList
+                title="Project performance"
+                count={data.projects_profitability.length}
+                state={
+                  data.projects_profitability.length === 0 ? "empty" : "ready"
+                }
+                emptyText="No projects yet."
+                viewAllTo={`${base}/projects`}
+                viewAllLabel="View all projects"
+                flush
+              >
+                <p className="dashboard-period-note dashboard-flush-note">
+                  Revenue and costs in {orgCurrency}, all time. Foreign currency
+                  invoices are excluded.
+                </p>
+                <DataTable
+                  mode="client"
+                  variant="embedded"
+                  pageSize={10}
+                  label="Project performance"
+                  data={data.projects_profitability}
+                  columns={projectColumns}
+                  getRowId={(r) => String(r.id)}
+                />
+              </RelatedList>
+            )}
           </div>
 
-          {/* Right Column: Monthly Goal & Target Runway */}
-          <div className="lg:col-span-5 space-y-6">
+          <div className="page-content">
             {invoicesEnabled && (
-              <section
-                aria-label="Monthly billing goal"
-                className="detail-panel dashboard-goal bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4"
-              >
-                <div className="dashboard-panel-heading flex items-center gap-2.5 pb-2 border-b border-border/60">
-                  <span className="dashboard-section-icon h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                    <Target className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-semibold text-text-primary">
-                      Monthly billing goal
-                    </h2>
-                    <p className="text-xs text-text-tertiary">
-                      Target pace for {orgCurrency} billings in the current UTC
-                      month
-                    </p>
-                  </div>
-                </div>
-
-                <p className="text-xs text-text-secondary leading-relaxed">
-                  Current UTC month, including drafts and excluding voids. The
-                  target applies to {orgCurrency} only.
-                </p>
-
+              <DetailPanel title="Invoiced this period">
                 {invoices.isPending ? (
-                  <LoadingState />
+                  <SkeletonCard lines={3} label="Loading invoiced totals" />
                 ) : invoices.isError ? (
                   <ErrorState
                     description={safeMessage(invoices.error)}
@@ -757,109 +653,105 @@ export default function CommandCenter() {
                 ) : metricError ? (
                   <InlineAlert tone="error">{metricError}</InlineAlert>
                 ) : (
-                  groups.map((g) => (
-                    <div
-                      key={g.currency}
-                      className="dashboard-goal-currency p-4 rounded-xl bg-surface-subtle/50 border border-border/60 space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-text-secondary">
-                          Month billing: {g.currency}
-                        </span>
-                        <strong className="text-base font-bold text-text-primary">
-                          <MoneyText currency={g.currency} minor={g.month} />
-                        </strong>
-                      </div>
-
-                      {g.currency === orgCurrency && (
-                        <>
-                          <div className="flex items-center justify-between text-xs text-text-tertiary pt-1">
-                            <span>Target</span>
-                            <span className="font-semibold text-text-primary">
+                  <div className="dashboard-period-summary">
+                    <p className="dashboard-period-note">
+                      {PERIOD_LABELS[period]}, by invoice issue date. Currencies
+                      are never combined.
+                    </p>
+                    {periodTotals.map((t) => (
+                      <div
+                        key={t.currency}
+                        className="dashboard-period-currency"
+                      >
+                        <h3>{t.currency}</h3>
+                        <p className="dashboard-period-value">
+                          <MoneyText currency={t.currency} minor={t.invoiced} />
+                        </p>
+                        <p className="dashboard-period-note">
+                          {t.count} {t.count === 1 ? "invoice" : "invoices"}{" "}
+                          issued
+                          {t.draftCount > 0 && (
+                            <>
+                              {" · "}Not included: {t.draftCount}{" "}
+                              {t.draftCount === 1 ? "draft" : "drafts"} (
                               <MoneyText
-                                currency={orgCurrency}
-                                minor={toMinor(
-                                  500000,
-                                  exponentForCurrency(orgCurrency),
-                                )}
+                                currency={t.currency}
+                                minor={t.draft}
                               />
-                            </span>
-                          </div>
-
-                          <div className="space-y-1">
-                            <progress
-                              className="w-full h-2 rounded-full overflow-hidden bg-surface border border-border/40 accent-primary"
-                              aria-label={`Monthly billing progress ${orgCurrency}`}
-                              max={500000}
-                              value={Math.max(
-                                0,
-                                Math.min(
-                                  500000,
-                                  g.month /
-                                    10 ** exponentForCurrency(orgCurrency),
-                                ),
-                              )}
-                            />
-                            <div className="flex items-center justify-between text-xs font-medium">
-                              <span className="text-text-tertiary">0%</span>
-                              <p className="dashboard-goal-percentage text-primary font-bold">
-                                {Math.max(
-                                  0,
-                                  (g.month /
-                                    10 ** exponentForCurrency(orgCurrency) /
-                                    500000) *
-                                    100,
-                                ).toLocaleString(undefined, {
-                                  maximumFractionDigits: 1,
-                                })}
-                                % Goal Met
-                              </p>
-                              <span className="text-text-tertiary">100%</span>
-                            </div>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  ))
+                              )
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </section>
+              </DetailPanel>
             )}
-          </div>
-        </div>
 
-        {/* Project Performance Matrix */}
-        {modules.includes("projects") && (
-          <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-            <FormSection
-              title="Project Performance Matrix"
-              description={`Revenue and costs in ${orgCurrency}. Foreign currency invoices excluded.`}
+            <DetailPanel
+              title="Workspace summary"
+              actions={
+                canManage(role) ? (
+                  <Link
+                    className={buttonVariants({
+                      variant: "secondary",
+                      size: "sm",
+                    })}
+                    to={`${base}/settings/profile`}
+                  >
+                    Edit Org Details
+                  </Link>
+                ) : undefined
+              }
             >
-              <DataTable
-                mode="client"
-                label="Dashboard projects"
-                data={data.projects_profitability.slice(0, 5)}
-                columns={projectColumns}
-                getRowId={(r) => String(r.id)}
+              <DetailGrid
+                aria-label="Workspace summary"
+                columns={1}
+                items={[
+                  { label: "Organization", value: organization.name },
+                  { label: "Business type", value: organization.business_type },
+                  { label: "Base currency", value: orgCurrency },
+                  ...workspaceItems.flatMap(([key, label]) =>
+                    typeof organization[key] === "string" &&
+                    organization[key].trim()
+                      ? [{ label, value: String(organization[key]) }]
+                      : [],
+                  ),
+                ]}
               />
-              <div className="page-actions flex items-center justify-between pt-3 border-t border-border/60 text-xs text-text-tertiary">
-                <span>
-                  Showing {Math.min(5, data.projects_profitability.length)} of{" "}
-                  {data.projects_profitability.length} projects
-                </span>
+              <div className="dashboard-retention-chips">
+                {(
+                  [
+                    ["employees", "Employees"],
+                    ["quotes", "Quotes"],
+                    ["invoices", "Invoices"],
+                  ] as const
+                ).map(
+                  ([key, label]) =>
+                    modules.includes(key) && (
+                      <Link
+                        className={buttonVariants({
+                          variant: "secondary",
+                          size: "sm",
+                        })}
+                        key={key}
+                        to={`${base}/${key}`}
+                      >
+                        {label}: <strong>{data.stats[key]}</strong>
+                      </Link>
+                    ),
+                )}
                 <Link
-                  className={cn(
-                    buttonVariants({ variant: "ghost" }),
-                    "text-xs font-semibold gap-1",
-                  )}
-                  to={`${base}/projects`}
+                  className={buttonVariants({ variant: "ghost", size: "sm" })}
+                  to={`${base}/team`}
                 >
-                  <span>View all projects</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  Team &amp; Accounts
                 </Link>
               </div>
-            </FormSection>
-          </section>
-        )}
+            </DetailPanel>
+          </div>
+        </div>
       </DashboardPage>
     </div>
   );

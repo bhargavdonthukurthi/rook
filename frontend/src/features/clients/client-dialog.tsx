@@ -1,21 +1,55 @@
-import { mapFormError } from "../../auth/form-errors";
+import { useId, type ReactNode } from "react";
 import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { mapFormError } from "../../auth/form-errors";
 import {
-  Button,
-  Dialog,
+  FormDialog,
+  FormErrorSummary,
   RHFField,
   RHFTextarea,
   RHFSelect,
-  InlineAlert,
 } from "../../design-system";
-import { FormPage } from "../../layouts";
 import { clientsApi } from "../../api/clients";
 import { useResourceAction } from "../../api/resource-hooks";
 import type { Client } from "../../api/resource-schemas";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { clientFormSchema, clientPayload, type ClientForm } from "./schemas";
+import {
+  clientFormSchema,
+  clientPayload,
+  clientStatuses,
+  type ClientForm,
+} from "./schemas";
+const fieldLabels: Record<keyof ClientForm, string> = {
+  name: "Legal name",
+  display_name: "Display name",
+  salutation: "Salutation",
+  contact_name: "Contact name",
+  email: "Email",
+  phone: "Phone",
+  address: "Address",
+  industry: "Industry",
+  website: "Website",
+  notes: "Notes",
+  status: "Status",
+};
+const formFields = Object.keys(fieldLabels) as Path<ClientForm>[];
+/** Titled group of fields laid out in two columns (one below the small breakpoint). */
+function FormGroup({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="grid gap-3">
+      <h3 id={headingId}>{title}</h3>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{children}</div>
+    </section>
+  );
+}
 export function ClientDialog({
   current,
   close,
@@ -42,114 +76,121 @@ export function ClientDialog({
     },
   });
   const action = useResourceAction((e) =>
-    mapFormError(
-      e,
-      form.setError,
-      Object.keys(form.getValues()) as Path<ClientForm>[],
-    ),
+    mapFormError(e, form.setError, formFields),
   );
+  // Keep a stored status the form does not offer (for example from an import) selectable.
+  const statuses: string[] = [...clientStatuses];
+  if (current?.status && !statuses.includes(current.status))
+    statuses.push(current.status);
   return (
-    <Dialog
+    <FormDialog
       open
+      size="lg"
       title={current ? "Edit client" : "Add client"}
       description="Client legal name, contact and display preferences."
+      submitLabel="Save client"
+      dirty={form.formState.isDirty}
+      pending={action.pending}
+      error={action.error}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-    >
-      <FormPage
-        title="Client details"
-        unsaved={form.formState.isDirty}
-        onSubmit={form.handleSubmit(async (v) => {
-          if (
-            await action.run(
-              () =>
-                clientsApi.save(
-                  store.api,
-                  context,
-                  clientPayload(v, current),
-                  current?.id,
-                ),
-              ["clients"],
-            )
-          ) {
-            form.reset(v);
-            close();
-          }
-        })}
-        saveActions={
-          <>
-            <Button
-              variant="secondary"
-              disabled={action.pending}
-              onClick={close}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" pending={action.pending}>
-              Save client
-            </Button>
-          </>
+      onSubmit={form.handleSubmit(async (v) => {
+        if (
+          await action.run(
+            () =>
+              clientsApi.save(
+                store.api,
+                context,
+                clientPayload(v, current),
+                current?.id,
+              ),
+            ["clients"],
+            current ? "Client updated." : "Client added.",
+          )
+        ) {
+          form.reset(v);
+          close();
         }
-      >
-        <fieldset disabled={action.pending} className="field-stack">
-          {(
-            [
-              "name",
-              "display_name",
-              "salutation",
-              "contact_name",
-              "email",
-              "phone",
-              "address",
-              "industry",
-              "website",
-              "notes",
-            ] as const
-          ).map((name) => {
-            const Field = [
-              "address",
-              "notes",
-              "bank_details",
-              "default_payment_terms",
-            ].includes(name)
-              ? RHFTextarea
-              : RHFField;
-            return (
-              <Field
-                key={name}
-                control={form.control}
-                name={name}
-                label={
-                  {
-                    name: "Legal name",
-                    display_name: "Display name",
-                    salutation: "Salutation",
-                    contact_name: "Contact name",
-                    email: "Email",
-                    phone: "Phone",
-                    address: "Address",
-                    industry: "Industry",
-                    website: "Website",
-                    notes: "Notes",
-                  }[name]
-                }
-                required={name === "name"}
-              />
-            );
-          })}
-          <RHFSelect
+      })}
+    >
+      {form.formState.submitCount > 0 && (
+        <FormErrorSummary
+          errors={form.formState.errors}
+          getLabel={(path) => fieldLabels[path as keyof ClientForm] ?? path}
+        />
+      )}
+      <FormGroup title="Identity">
+        <RHFField
+          control={form.control}
+          name="name"
+          label={fieldLabels.name}
+          required
+        />
+        <RHFField
+          control={form.control}
+          name="display_name"
+          label={fieldLabels.display_name}
+          hint="Shown in client lists and headings instead of the legal name."
+        />
+        <RHFField
+          control={form.control}
+          name="salutation"
+          label={fieldLabels.salutation}
+        />
+        <RHFField
+          control={form.control}
+          name="industry"
+          label={fieldLabels.industry}
+        />
+        <RHFSelect
+          control={form.control}
+          name="status"
+          label={fieldLabels.status}
+          options={statuses.map((value) => ({ value, label: value }))}
+        />
+      </FormGroup>
+      <FormGroup title="Contact">
+        <RHFField
+          control={form.control}
+          name="contact_name"
+          label={fieldLabels.contact_name}
+        />
+        <RHFField
+          control={form.control}
+          name="email"
+          label={fieldLabels.email}
+          inputProps={{ type: "email", inputMode: "email" }}
+        />
+        <RHFField
+          control={form.control}
+          name="phone"
+          label={fieldLabels.phone}
+          inputProps={{ type: "tel", inputMode: "tel" }}
+        />
+        <RHFField
+          control={form.control}
+          name="website"
+          label={fieldLabels.website}
+          inputProps={{ inputMode: "url" }}
+        />
+        <div className="sm:col-span-2">
+          <RHFTextarea
             control={form.control}
-            name="status"
-            label="Status"
-            options={["Active", "Inactive"].map((value) => ({
-              value,
-              label: value,
-            }))}
+            name="address"
+            label={fieldLabels.address}
           />
-        </fieldset>
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </FormPage>
-    </Dialog>
+        </div>
+      </FormGroup>
+      <FormGroup title="Notes">
+        <div className="sm:col-span-2">
+          <RHFTextarea
+            control={form.control}
+            name="notes"
+            label={fieldLabels.notes}
+          />
+        </div>
+      </FormGroup>
+    </FormDialog>
   );
 }

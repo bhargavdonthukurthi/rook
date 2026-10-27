@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   Plus,
@@ -14,22 +14,30 @@ import {
   Calendar,
   Eye,
   ArrowRight,
-  RotateCcw,
-  Building2,
 } from "lucide-react";
 import {
+  Badge,
   Button,
+  ButtonGroup,
   buttonVariants,
   DataTable,
-  FilterBar,
-  Select,
-  SearchBar,
-  MoneyText,
-  StatusBadge,
   DateText,
   Dialog,
-  StatCard,
   EmptyState,
+  FilterBar,
+  FilterField,
+  ListHeader,
+  MoneyText,
+  RowActions,
+  SearchBar,
+  Select,
+  StatCard,
+  StatusBadge,
+  readTableState,
+  statusLabel,
+  writeTableState,
+  type DataTableState,
+  type FilterChip,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { ListPage } from "../../layouts";
@@ -40,78 +48,130 @@ import {
   workforceObligation,
   employeeDisplayName,
   employeeCurrency,
-  employeeInitials,
   piiHidden,
+  workerTypeLabels,
   type Employee,
 } from "./model";
 import { useEmployees } from "./hooks";
 import { EmployeeDialog, QuickAddEmployeeDialog } from "./employee-dialog";
-import { EmployeeActions, EmployeeOverview } from "./employee-page";
+import { EmployeeOverview } from "./employee-page";
+import { useEmployeeActions } from "./employee-actions";
+import { WorkerAvatar } from "./worker-avatar";
+import "./employees.css";
 
-export function WorkerAvatar({
-  name,
-  status,
-  size = "md",
-}: {
-  name: string;
-  status: string;
-  size?: "sm" | "md" | "lg";
-}) {
-  const initials = employeeInitials(name);
-  const statusColor =
-    status === "Active"
-      ? "bg-success"
-      : status === "On leave" || status === "Notice Period"
-        ? "bg-warning"
-        : "bg-muted";
+// Re-exported so existing imports of the avatar from this module keep working.
+export { WorkerAvatar } from "./worker-avatar";
 
-  const sizeClasses =
-    size === "lg"
-      ? "w-14 h-14 text-base"
-      : size === "md"
-        ? "w-10 h-10 text-xs"
-        : "w-8 h-8 text-xs";
+const STATUSES = [
+  "Active",
+  "On leave",
+  "Notice Period",
+  "Terminated",
+  "Archived",
+] as const;
+const WORKER_FILTERS = {
+  employee: "Direct staff",
+  contractor: "Contractors",
+} as const;
+type WorkerFilter = keyof typeof WORKER_FILTERS;
+const isWorkerFilter = (value: string | null): value is WorkerFilter =>
+  value === "employee" || value === "contractor";
 
-  const dotClasses =
-    size === "lg"
-      ? "w-3.5 h-3.5 ring-2"
-      : size === "md"
-        ? "w-2.5 h-2.5 ring-2"
-        : "w-2 h-2 ring-1";
+/** "Rs 1,200 /mo" style period suffix derived from the active agreement. */
+function payPeriod(row: Employee) {
+  const type = row.active_compensation?.pay_type.toLowerCase();
+  return type === "annual_salary"
+    ? "/yr"
+    : type === "hourly"
+      ? "/hr"
+      : type === "daily"
+        ? "/day"
+        : "/mo";
+}
 
-  return (
-    <div className="relative inline-flex shrink-0">
-      <div
-        className={cn(
-          "rounded-full font-bold uppercase flex items-center justify-center bg-surface-subtle text-text-primary border border-border/80 shadow-xs select-none",
-          sizeClasses,
-        )}
-      >
-        {initials}
-      </div>
-      <span
-        className={cn(
-          "absolute bottom-0 right-0 rounded-full ring-surface",
-          statusColor,
-          dotClasses,
-        )}
-        title={status}
-      />
-    </div>
+function WorkerBadge({ worker }: { worker: Employee["worker_type"] }) {
+  return worker === "employee" ? null : (
+    <Badge tone="warning">{workerTypeLabels[worker]}</Badge>
   );
+}
+
+function SalaryCell({ row, fallback }: { row: Employee; fallback: string }) {
+  const cur = employeeCurrency(row, fallback);
+  if (piiHidden(row)) return <span className="text-muted">Hidden (PII)</span>;
+  if (row.salary != null && row.salary > 0)
+    return (
+      <span>
+        <MoneyText
+          minor={toMinor(row.salary, exponentForCurrency(cur))}
+          currency={cur}
+        />{" "}
+        <span className="text-secondary">{payPeriod(row)}</span>
+      </span>
+    );
+  return <span className="text-muted">Not configured</span>;
 }
 
 export default function EmployeesPage() {
   const { context, organization, role } = useWorkspace();
   const query = useEmployees();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState<"quick" | "full" | null>(null);
   const [overview, setOverview] = useState<Employee>();
-  const [search, setSearch] = useState("");
-  const [department, setDepartment] = useState("");
-  const [status, setStatus] = useState("");
-  const [worker, setWorker] = useState("");
-  const [view, setView] = useState<"table" | "directory">("table");
+  const actions = useEmployeeActions();
+
+  // react-router's setSearchParams is not queued like setState; one tick can change several
+  // params (DataTable resets filters then the search), so compose on the latest pending value.
+  const latest = useRef(params);
+  useEffect(() => {
+    latest.current = params;
+  }, [params]);
+  const commit = (mutate: (next: URLSearchParams) => URLSearchParams | void) => {
+    const draft = new URLSearchParams(latest.current);
+    const next = mutate(draft) ?? draft;
+    latest.current = next;
+    setParams(next, { replace: true });
+  };
+
+  const department = params.get("department") ?? "";
+  const status = STATUSES.find((s) => s === params.get("status")) ?? "";
+  const workerParam = params.get("worker");
+  const worker: WorkerFilter | "" = isWorkerFilter(workerParam)
+    ? workerParam
+    : "";
+  const view = params.get("view") === "cards" ? "cards" : "table";
+  const tableState = readTableState(params);
+  const search = tableState.globalFilter;
+
+  const setFilter = (key: string, value: string) =>
+    commit((next) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+      next.set("table.page", "0");
+    });
+  const setView = (next: "table" | "cards") =>
+    commit((draft) => {
+      if (next === "cards") draft.set("view", "cards");
+      else draft.delete("view");
+    });
+  const resetFilters = () =>
+    commit((next) => {
+      for (const key of ["department", "status", "worker"]) next.delete(key);
+      next.set("table.page", "0");
+    });
+  const setSearch = (value: string) =>
+    commit((next) => {
+      next.set("table.q", value);
+      next.set("table.page", "0");
+    });
+  const clearAll = () =>
+    commit((next) => {
+      for (const key of ["department", "status", "worker"]) next.delete(key);
+      next.set("table.q", "");
+      next.set("table.page", "0");
+    });
+  const changeTable = (state: DataTableState) =>
+    commit((next) => writeTableState(next, state));
 
   const all = query.data ?? [];
   const obligation = workforceObligation(all, organization.currency);
@@ -121,19 +181,21 @@ export default function EmployeesPage() {
   const noticeCount = all.filter((r) => r.status === "Notice Period").length;
 
   const directStaff = all.filter((r) => r.worker_type === "employee");
-  const activeDirectCount = directStaff.filter((r) => r.status === "Active").length;
+  const activeDirectCount = directStaff.filter(
+    (r) => r.status === "Active",
+  ).length;
 
   const contractorStaff = all.filter((r) => r.worker_type !== "employee");
-  const activeContractorCount = contractorStaff.filter((r) => r.status === "Active").length;
+  const activeContractorCount = contractorStaff.filter(
+    (r) => r.status === "Active",
+  ).length;
 
-  const hasActiveFilters = Boolean(search || department || status || worker);
-
-  const rows = all.filter(
+  const departments = [
+    ...new Set(all.map((r) => r.department).filter(Boolean)),
+  ].sort();
+  const filtered = Boolean(department || status || worker);
+  const baseRows = all.filter(
     (r) =>
-      (!search ||
-        [r.name, r.role, r.department, r.email, r.employee_code].some((s) =>
-          s.toLowerCase().includes(search.toLowerCase()),
-        )) &&
       (!department || r.department === department) &&
       (!status || r.status === status) &&
       (!worker ||
@@ -141,49 +203,111 @@ export default function EmployeesPage() {
           ? r.worker_type === "employee"
           : r.worker_type !== "employee")),
   );
+  const needle = search.trim().toLowerCase();
+  // Card view applies the same search the table's own box applies through TanStack.
+  const cardRows = needle
+    ? baseRows.filter((r) =>
+        [r.name, r.role, r.department, r.email, r.employee_code].some((s) =>
+          s.toLowerCase().includes(needle),
+        ),
+      )
+    : baseRows;
 
-  const resetFilters = () => {
-    setSearch("");
-    setDepartment("");
-    setStatus("");
-    setWorker("");
-  };
+  const chips: FilterChip[] = [
+    ...(department
+      ? [
+          {
+            id: "department",
+            label: `Department: ${department}`,
+            onRemove: () => setFilter("department", ""),
+          },
+        ]
+      : []),
+    ...(status
+      ? [
+          {
+            id: "status",
+            label: `Status: ${statusLabel("employee", status)}`,
+            onRemove: () => setFilter("status", ""),
+          },
+        ]
+      : []),
+    ...(worker
+      ? [
+          {
+            id: "worker",
+            label: `Worker type: ${WORKER_FILTERS[worker]}`,
+            onRemove: () => setFilter("worker", ""),
+          },
+        ]
+      : []),
+  ];
+
+  // One filter set, rendered by both the table toolbar and the directory toolbar.
+  const filterControls = (
+    <>
+      <FilterField label="Department">
+        <Select
+          value={department}
+          onChange={(e) => setFilter("department", e.target.value)}
+        >
+          <option value="">All departments</option>
+          {departments.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </Select>
+      </FilterField>
+      <FilterField label="Status">
+        <Select
+          value={status}
+          onChange={(e) => setFilter("status", e.target.value)}
+        >
+          <option value="">All statuses</option>
+          {STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {statusLabel("employee", s)}
+            </option>
+          ))}
+        </Select>
+      </FilterField>
+      <FilterField label="Worker type">
+        <Select
+          value={worker}
+          onChange={(e) => setFilter("worker", e.target.value)}
+        >
+          <option value="">All workers</option>
+          <option value="employee">Direct staff</option>
+          <option value="contractor">Contractors</option>
+        </Select>
+      </FilterField>
+    </>
+  );
+
+  const workerPath = (row: Employee) =>
+    `/org/${context.orgId}/employees/${row.id}`;
 
   const columns: ColumnDef<Employee>[] = [
     {
       id: "name",
       accessorFn: employeeDisplayName,
       header: "Worker",
+      meta: { mobileLabel: "Worker" },
       cell: ({ row }) => {
         const emp = row.original;
         const displayName = employeeDisplayName(emp);
         return (
-          <div className="flex items-center gap-3 min-w-[220px]">
+          <div className="worker-identity">
             <WorkerAvatar name={displayName} status={emp.status} size="md" />
-            <div className="min-w-0 flex flex-col">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <Link
-                  to={`/org/${context.orgId}/employees/${emp.id}`}
-                  className="font-semibold text-text-primary hover:underline truncate text-sm"
-                >
-                  {displayName}
-                </Link>
+            <div className="worker-identity-text">
+              <span className="worker-identity-name">
+                <Link to={workerPath(emp)}>{displayName}</Link>
                 {emp.employee_code && (
-                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-surface-subtle border border-border text-text-secondary font-medium">
-                    {emp.employee_code}
-                  </span>
+                  <Badge tone="neutral">{emp.employee_code}</Badge>
                 )}
-                {emp.worker_type !== "employee" && (
-                  <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-warning/10 text-warning  border border-warning/20 uppercase tracking-wide">
-                    {emp.worker_type === "subcontractor" ? "SUB" : "CONTRACTOR"}
-                  </span>
-                )}
-              </div>
-              {emp.email && (
-                <span className="text-xs text-text-secondary truncate mt-0.5">
-                  {emp.email}
-                </span>
-              )}
+                <WorkerBadge worker={emp.worker_type} />
+              </span>
             </div>
           </div>
         );
@@ -191,96 +315,62 @@ export default function EmployeesPage() {
     },
     {
       accessorKey: "role",
-      header: "Role & Department",
+      header: "Role",
+      cell: ({ row }) => row.original.role || "Team Member",
+    },
+    {
+      accessorKey: "department",
+      header: "Department",
+      cell: ({ row }) =>
+        row.original.department || <span className="text-muted">—</span>,
+    },
+    {
+      id: "contact",
+      accessorFn: (r) => r.email,
+      header: "Contact",
       cell: ({ row }) => {
         const emp = row.original;
+        if (!emp.email && !emp.phone && !emp.work_location)
+          return <span className="text-muted">—</span>;
         return (
-          <div className="flex flex-col min-w-[140px]">
-            <span className="font-medium text-text-primary text-sm">
-              {emp.role || "Team Member"}
-            </span>
-            {emp.department && (
-              <span className="text-xs text-text-secondary flex items-center gap-1 mt-0.5">
-                <Building2 className="h-3 w-3 shrink-0 text-text-muted" />
-                {emp.department}
+          <div className="worker-contact">
+            {emp.email && (
+              <span className="worker-contact-line">
+                <Mail aria-hidden="true" />
+                <a href={`mailto:${emp.email}`}>{emp.email}</a>
               </span>
+            )}
+            {emp.phone && (
+              <span className="worker-contact-line">
+                <Phone aria-hidden="true" />
+                <a href={`tel:${emp.phone}`}>{emp.phone}</a>
+              </span>
+            )}
+            {emp.work_location && (
+              <span className="text-muted">{emp.work_location}</span>
             )}
           </div>
         );
       },
     },
     {
-      id: "contact",
-      header: "Contact",
-      cell: ({ row }) => {
-        const emp = row.original;
-        return (
-          <div className="flex flex-col text-xs text-text-secondary gap-1">
-            {emp.phone ? (
-              <a
-                href={`tel:${emp.phone}`}
-                className="hover:text-text-primary inline-flex items-center gap-1.5 truncate"
-              >
-                <Phone className="h-3 w-3 shrink-0 text-text-muted" />
-                <span>{emp.phone}</span>
-              </a>
-            ) : (
-              <span className="text-text-muted">—</span>
-            )}
-            {emp.work_location && (
-              <span className="text-xs text-text-muted truncate">
-                {emp.work_location}
-              </span>
-            )}
-          </div>
-        );
-      },
+      // Hidden: keeps the worker code searchable through the table's search box.
+      id: "code",
+      accessorFn: (r) => r.employee_code,
+      header: "Worker code",
     },
     {
       accessorKey: "joining_date",
       header: "Joined",
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-text-secondary">
-          <DateText value={row.original.joining_date} />
-        </span>
-      ),
+      cell: ({ row }) => <DateText value={row.original.joining_date} />,
     },
     {
       id: "salary",
       header: "Salary / Rate",
       meta: { align: "right" },
-      cell: ({ row }) => {
-        const r = row.original;
-        const cur = employeeCurrency(r, organization.currency);
-        if (piiHidden(r)) {
-          return (
-            <span className="text-xs text-text-muted italic">Hidden (PII)</span>
-          );
-        }
-        if (r.salary != null && r.salary > 0) {
-          const type = r.active_compensation?.pay_type.toLowerCase();
-          const period =
-            type === "annual_salary"
-              ? "/yr"
-              : type === "hourly"
-                ? "/hr"
-                : type === "daily"
-                  ? "/day"
-                  : "/mo";
-          return (
-            <div className="flex flex-col items-end">
-              <span className="font-semibold tabular-nums text-sm text-text-primary">
-                <MoneyText
-                  minor={toMinor(r.salary, exponentForCurrency(cur))}
-                  currency={cur}
-                />
-              </span>
-              <span className="text-xs text-text-secondary">{period}</span>
-            </div>
-          );
-        }
-        return <span className="text-xs text-text-muted">Not configured</span>;
-      },
+      cell: ({ row }) => (
+        <SalaryCell row={row.original} fallback={organization.currency} />
+      ),
     },
     {
       accessorKey: "status",
@@ -293,20 +383,17 @@ export default function EmployeesPage() {
       id: "actions",
       header: "Actions",
       enableSorting: false,
+      meta: { align: "right" },
       cell: ({ row }) => (
-        <div className="flex items-center justify-end gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs gap-1 text-text-secondary hover:text-text-primary"
-            onClick={() => setOverview(row.original)}
-            aria-label={`Quick overview for ${employeeDisplayName(row.original)}`}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>Overview</span>
-          </Button>
-          <EmployeeActions employee={row.original} compact />
-        </div>
+        <RowActions
+          subject={employeeDisplayName(row.original)}
+          primary={{
+            label: "Overview",
+            icon: <Eye />,
+            onSelect: () => setOverview(row.original),
+          }}
+          items={actions.rowItems(row.original)}
+        />
       ),
     },
   ];
@@ -315,62 +402,27 @@ export default function EmployeesPage() {
     setAdding(null);
     navigate(`/org/${context.orgId}/employees/${row.id}`);
   };
+  const canAdd = role !== "viewer";
+  const addButton = canAdd ? (
+    <Button onClick={() => setAdding("quick")}>
+      <Plus aria-hidden="true" />
+      Add employee
+    </Button>
+  ) : undefined;
+  const showTable = view === "table" || query.isPending || query.isError;
 
   return (
     <ListPage
       title="Employees"
       description="Manage workforce records, roles, compensation, and compliance records."
       actions={
-        <div className="flex items-center gap-2 flex-wrap">
-          <Link
-            to={`/org/${context.orgId}/payroll`}
-            className={cn(buttonVariants({ variant: "secondary" }), "gap-2")}
-          >
-            <Banknote className="h-4 w-4" />
-            Payroll & Payslips
-          </Link>
-
-          {/* Table / Directory View Toggle */}
-          <div className="inline-flex items-center rounded-lg border border-border bg-surface-subtle p-0.5 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setView("table")}
-              className={cn(
-                "px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1.5",
-                view === "table"
-                  ? "bg-surface text-text-primary shadow-xs font-semibold"
-                  : "text-text-secondary hover:text-text-primary",
-              )}
-              title="Table view"
-              aria-label="Table view"
-            >
-              <TableIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Table</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("directory")}
-              className={cn(
-                "px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1.5",
-                view === "directory"
-                  ? "bg-surface text-text-primary shadow-xs font-semibold"
-                  : "text-text-secondary hover:text-text-primary",
-              )}
-              title="Directory cards view"
-              aria-label="Directory cards view"
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Cards</span>
-            </button>
-          </div>
-
-          {role !== "viewer" && (
-            <Button onClick={() => setAdding("quick")} className="gap-2">
-              <Plus className="h-4 w-4" />
-              Add employee
-            </Button>
-          )}
-        </div>
+        <Link
+          to={`/org/${context.orgId}/payroll`}
+          className={cn(buttonVariants({ variant: "secondary" }))}
+        >
+          <Banknote aria-hidden="true" />
+          Payroll & Payslips
+        </Link>
       }
       metrics={
         <div className="metric-grid">
@@ -420,271 +472,179 @@ export default function EmployeesPage() {
           />
         </div>
       }
+      filters={
+        <ListHeader
+          icon={<Users />}
+          objectLabel="Employees"
+          title="All workers"
+          primaryAction={addButton}
+          actions={
+            <ButtonGroup label="Employee view">
+              <Button
+                variant="secondary"
+                aria-pressed={view === "table"}
+                aria-label="Table view"
+                onClick={() => setView("table")}
+              >
+                <TableIcon aria-hidden="true" />
+                Table
+              </Button>
+              <Button
+                variant="secondary"
+                aria-pressed={view === "cards"}
+                aria-label="Cards view"
+                onClick={() => setView("cards")}
+              >
+                <LayoutGrid aria-hidden="true" />
+                Cards
+              </Button>
+            </ButtonGroup>
+          }
+          resultCount={
+            showTable
+              ? undefined
+              : `${cardRows.length} ${cardRows.length === 1 ? "worker" : "workers"}${search ? ` · Search: “${search}”` : ""}`
+          }
+          chips={chips}
+          onClearChips={resetFilters}
+        />
+      }
     >
-      {(view === "table" || query.isPending || query.isError) && (
+      {showTable && (
         <DataTable
           mode="client"
           label="Employees"
-          data={rows}
+          data={baseRows}
           columns={columns}
           getRowId={(r) => String(r.id)}
+          state={tableState}
+          onStateChange={changeTable}
+          defaultColumnVisibility={{ code: false }}
           loading={query.isPending}
           error={query.isError ? safeMessage(query.error) : undefined}
           onRetry={() => void query.refetch()}
+          isFiltered={filtered}
           onResetFilters={resetFilters}
-          filters={
-            <>
-              <SearchBar
-                label="Search employees"
-                value={search}
-                onValueChange={setSearch}
-              />
-              <label>
-                Department
-                <Select
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                >
-                  <option value="">All departments</option>
-                  {[
-                    ...new Set(all.map((r) => r.department).filter(Boolean)),
-                  ].map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </Select>
-              </label>
-              <label>
-                Status
-                <Select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <option value="">All statuses</option>
-                  {[
-                    "Active",
-                    "On leave",
-                    "Notice Period",
-                    "Terminated",
-                    "Archived",
-                  ].map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </Select>
-              </label>
-              <label htmlFor="workforce-worker-type">
-                Worker type
-                <Select
-                  id="workforce-worker-type"
-                  value={worker}
-                  onChange={(e) => setWorker(e.target.value)}
-                >
-                  <option value="">All workers</option>
-                  <option value="employee">Direct staff</option>
-                  <option value="contractor">Contractors</option>
-                </Select>
-              </label>
-            </>
-          }
+          emptyTitle="No employees yet"
+          emptyDescription="Add your first employee to track roles, pay and compliance documents."
+          emptyAction={addButton}
+          resultCount
+          itemLabel={["worker", "workers"]}
+          filters={filterControls}
         />
       )}
 
-      {view === "directory" && !query.isPending && !query.isError && (
+      {!showTable && (
         <div className="space-y-4">
-          <FilterBar onReset={resetFilters}>
+          <FilterBar onReset={filtered || search ? clearAll : undefined}>
             <SearchBar
               label="Search employees"
               value={search}
               onValueChange={setSearch}
             />
-            <label>
-              Department
-              <Select
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-              >
-                <option value="">All departments</option>
-                {[
-                  ...new Set(all.map((r) => r.department).filter(Boolean)),
-                ].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              Status
-              <Select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-              >
-                <option value="">All statuses</option>
-                {[
-                  "Active",
-                  "On leave",
-                  "Notice Period",
-                  "Terminated",
-                  "Archived",
-                ].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </Select>
-            </label>
-            <label htmlFor="workforce-worker-type-dir">
-              Worker type
-              <Select
-                id="workforce-worker-type-dir"
-                value={worker}
-                onChange={(e) => setWorker(e.target.value)}
-              >
-                <option value="">All workers</option>
-                <option value="employee">Direct staff</option>
-                <option value="contractor">Contractors</option>
-              </Select>
-            </label>
-            {hasActiveFilters && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={resetFilters}
-                className="gap-1.5 text-xs text-text-secondary hover:text-text-primary"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset filters
-              </Button>
-            )}
+            {filterControls}
           </FilterBar>
 
-          {rows.length === 0 ? (
-            <EmptyState
-              title="No matching employees"
-              description="Try adjusting your workforce search filters."
-              filtered={hasActiveFilters}
-            />
+          {cardRows.length === 0 ? (
+            filtered || search ? (
+              <EmptyState
+                variant="filtered"
+                title="No matching employees"
+                description="No workers match the current search and filters."
+                onClear={clearAll}
+              />
+            ) : (
+              <EmptyState
+                title="No employees yet"
+                description="Add your first employee to track roles, pay and compliance documents."
+                action={addButton}
+              />
+            )
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {rows.map((r) => {
+            <div className="worker-directory">
+              {cardRows.map((r) => {
                 const displayName = employeeDisplayName(r);
                 const cur = employeeCurrency(r, organization.currency);
                 return (
-                  <div
-                    key={r.id}
-                    className="rounded-xl border border-border bg-surface p-4 flex flex-col justify-between hover:border-border-hover transition-all duration-150 shadow-xs group"
-                  >
-                    <div>
-                      {/* Card Header: Avatar + Status + Action Menu */}
-                      <div className="flex items-start justify-between gap-2">
-                        <WorkerAvatar
-                          name={displayName}
-                          status={r.status}
-                          size="lg"
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge domain="employee" value={r.status} />
-                          <EmployeeActions employee={r} compact />
-                        </div>
-                      </div>
-
-                      {/* Name & Worker Badges */}
-                      <div className="mt-3">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <Link
-                            to={`/org/${context.orgId}/employees/${r.id}`}
-                            className="font-semibold text-text-primary hover:underline text-base truncate block"
-                          >
-                            {displayName}
-                          </Link>
-                          {r.employee_code && (
-                            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-surface-subtle border border-border text-text-secondary font-medium">
-                              {r.employee_code}
-                            </span>
-                          )}
-                          {r.worker_type !== "employee" && (
-                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-warning/10 text-warning  border border-warning/20 uppercase tracking-wide">
-                              {r.worker_type === "subcontractor" ? "SUB" : "CONTRACTOR"}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs font-medium text-text-secondary mt-0.5 truncate">
-                          {r.role || "Team Member"}
-                        </p>
-                        {r.department && (
-                          <p className="text-xs text-text-muted flex items-center gap-1 mt-1 truncate">
-                            <Building2 className="h-3 w-3 shrink-0" />
-                            {r.department}
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Contact Details */}
-                      <div className="mt-3.5 pt-3 border-t border-border/60 space-y-1.5 text-xs text-text-secondary">
-                        {r.email && (
-                          <a
-                            href={`mailto:${r.email}`}
-                            className="flex items-center gap-2 hover:text-text-primary truncate"
-                          >
-                            <Mail className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-                            <span className="truncate">{r.email}</span>
-                          </a>
-                        )}
-                        {r.phone && (
-                          <a
-                            href={`tel:${r.phone}`}
-                            className="flex items-center gap-2 hover:text-text-primary truncate"
-                          >
-                            <Phone className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-                            <span>{r.phone}</span>
-                          </a>
-                        )}
-                        {r.joining_date && (
-                          <div className="flex items-center gap-2 text-text-muted">
-                            <Calendar className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              Joined <DateText value={r.joining_date} />
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Financial Snippet */}
-                      <div className="mt-3 pt-2.5 border-t border-border/40 flex items-center justify-between text-xs">
-                        <span className="text-text-muted">Compensation:</span>
-                        {piiHidden(r) ? (
-                          <span className="text-text-muted italic">Hidden</span>
-                        ) : r.salary != null && r.salary > 0 ? (
-                          <span className="font-semibold tabular-nums text-text-primary">
-                            <MoneyText
-                              minor={toMinor(r.salary, exponentForCurrency(cur))}
-                              currency={cur}
-                            />
-                          </span>
-                        ) : (
-                          <span className="text-text-muted">Not set</span>
-                        )}
-                      </div>
+                  <article key={r.id} className="worker-card">
+                    <div className="worker-card-top">
+                      <WorkerAvatar
+                        name={displayName}
+                        status={r.status}
+                        size="lg"
+                      />
+                      <StatusBadge domain="employee" value={r.status} />
                     </div>
-
-                    {/* Card Footer CTAs */}
-                    <div className="mt-4 pt-3 border-t border-border/60 flex items-center justify-between gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 px-2.5 text-xs gap-1 text-text-secondary hover:text-text-primary"
-                        onClick={() => setOverview(r)}
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        Overview
-                      </Button>
+                    <div className="worker-identity-text">
+                      <span className="worker-identity-name">
+                        <Link to={workerPath(r)}>{displayName}</Link>
+                        {r.employee_code && (
+                          <Badge tone="neutral">{r.employee_code}</Badge>
+                        )}
+                        <WorkerBadge worker={r.worker_type} />
+                      </span>
+                      <span className="worker-card-meta">
+                        <span className="worker-card-role">
+                          {r.role || "Team Member"}
+                        </span>
+                        {r.department && <span>{r.department}</span>}
+                      </span>
+                    </div>
+                    <div className="worker-contact">
+                      {r.email && (
+                        <span className="worker-contact-line">
+                          <Mail aria-hidden="true" />
+                          <a href={`mailto:${r.email}`}>{r.email}</a>
+                        </span>
+                      )}
+                      {r.phone && (
+                        <span className="worker-contact-line">
+                          <Phone aria-hidden="true" />
+                          <a href={`tel:${r.phone}`}>{r.phone}</a>
+                        </span>
+                      )}
+                      {r.joining_date && (
+                        <span className="worker-contact-line">
+                          <Calendar aria-hidden="true" />
+                          Joined <DateText value={r.joining_date} />
+                        </span>
+                      )}
+                    </div>
+                    <div className="worker-card-pay">
+                      <span className="text-muted">Compensation</span>
+                      {piiHidden(r) ? (
+                        <span className="text-muted">Hidden</span>
+                      ) : r.salary != null && r.salary > 0 ? (
+                        <MoneyText
+                          minor={toMinor(r.salary, exponentForCurrency(cur))}
+                          currency={cur}
+                        />
+                      ) : (
+                        <span className="text-muted">Not set</span>
+                      )}
+                    </div>
+                    <div className="worker-card-footer">
+                      <RowActions
+                        subject={displayName}
+                        primary={{
+                          label: "Overview",
+                          icon: <Eye />,
+                          onSelect: () => setOverview(r),
+                        }}
+                        items={actions.rowItems(r)}
+                      />
                       <Link
-                        to={`/org/${context.orgId}/employees/${r.id}`}
+                        to={workerPath(r)}
                         className={cn(
-                          buttonVariants({ variant: "secondary", size: "sm" }),
-                          "h-8 px-3 text-xs gap-1.5 font-medium",
+                          buttonVariants({ variant: "ghost", size: "sm" }),
                         )}
                       >
                         View profile
-                        <ArrowRight className="h-3.5 w-3.5" />
+                        <ArrowRight aria-hidden="true" />
+                        <span className="sr-only">for {displayName}</span>
                       </Link>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
@@ -692,6 +652,7 @@ export default function EmployeesPage() {
         </div>
       )}
 
+      {actions.dialogs}
       {adding === "quick" && (
         <QuickAddEmployeeDialog
           close={() => setAdding(null)}
@@ -705,25 +666,24 @@ export default function EmployeesPage() {
       {overview && (
         <Dialog
           open
+          size="lg"
           title="Quick overview"
           description={employeeDisplayName(overview)}
           onOpenChange={(open) => {
             if (!open) setOverview(undefined);
           }}
+          footer={
+            <Link
+              to={`/org/${context.orgId}/employees/${overview.id}`}
+              onClick={() => setOverview(undefined)}
+              className={cn(buttonVariants({ variant: "primary" }))}
+            >
+              Open full profile
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          }
         >
-          <div className="space-y-4">
-            <EmployeeOverview key={overview.id} employee={overview} />
-            <div className="flex justify-end pt-2 border-t border-border">
-              <Link
-                to={`/org/${context.orgId}/employees/${overview.id}`}
-                onClick={() => setOverview(undefined)}
-                className={cn(buttonVariants({ variant: "primary" }), "gap-2")}
-              >
-                Open full profile
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
+          <EmployeeOverview key={overview.id} employee={overview} />
         </Dialog>
       )}
     </ListPage>

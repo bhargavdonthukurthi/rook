@@ -33,11 +33,12 @@ export function DocumentTableView({
         <h3 className="text-sm font-bold text-foreground">{table.label}</h3>
       )}
       <div
-        className="w-full max-w-full overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface"
+        className="document-editor-grid-scroll w-full max-w-full overflow-x-auto"
         tabIndex={0}
         role="region"
         aria-label="Document table"
       >
+        {/* design-standard §7 exemption: merged-cell document grid */}
         <table
           className="border-collapse border border-border/80 text-xs table-fixed"
           style={{ minWidth: "100%", width: `${totalTableWidth}px` }}

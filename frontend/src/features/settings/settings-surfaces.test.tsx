@@ -11,11 +11,7 @@ afterAll(() => server.close());
 test.each([
   ["notifications", "notification-drafts", "No pending notification drafts."],
   ["security", "events", "No audit events in the selected date range."],
-  [
-    "api",
-    "api-keys",
-    "No API keys yet.",
-  ],
+  ["api", "api-keys", "No API keys yet."],
 ])(
   "%s shows a compact loaded empty state without pagination",
   async (route, endpoint, message) => {

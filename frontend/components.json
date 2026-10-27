@@ -11,7 +11,7 @@
   },
   "aliases": {
     "components": "./src/design-system",
-    "ui": "./src/design-system/ui",
+    "ui": "./src/design-system",
     "utils": "./src/design-system/utils",
     "lib": "./src/design-system",
     "hooks": "./src/design-system"

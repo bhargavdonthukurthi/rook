@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseOrganization } from "./fixtures/org-switcher";
 test("blocked storage getter announces temporary persistence and still permits login/logout", async ({
   page,
 }) => {
@@ -44,13 +45,22 @@ test("real login, tenant shell, role controls and form clearing stay usable on d
     page.getByRole("heading", { name: "Choose an organization" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Open Alpha Workspace" }).click();
+  // The org root lands on the first enabled module in registry order (Projects here), so open
+  // Team & Accounts explicitly.
+  await page.goto("/org/21/team");
   await expect(
     page.getByRole("heading", { name: "Team & Accounts" }),
   ).toBeVisible();
   const owner = page.getByRole("row").filter({ hasText: "Browser Owner" });
+  // Member actions are a kebab named after the member; the sole owner cannot be removed.
+  await owner
+    .getByRole("button", { name: "Actions for Browser Owner" })
+    .click();
   await expect(
-    owner.getByRole("button", { name: "Remove member" }),
-  ).toBeDisabled();
+    page.getByRole("menuitem", { name: "Remove member" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await page.getByRole("button", { name: "Add member", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByLabel("Full name").fill("Private Draft");
@@ -84,7 +94,9 @@ test("real login, tenant shell, role controls and form clearing stay usable on d
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await chooseOrganization(page, "Beta Workspace");
+  await expect(page).toHaveURL(/\/org\/22(\/|$)/);
+  await page.goto("/org/22/team");
   await expect(
     page.getByRole("heading", { name: "Team & Accounts" }),
   ).toBeVisible();
@@ -93,7 +105,7 @@ test("real login, tenant shell, role controls and form clearing stay usable on d
   ).not.toBeVisible();
   await expect(page.locator('input[value="Private Draft"]')).not.toBeVisible();
   await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(
     page.getByRole("heading", { name: "Sign in to SoloHQ" }),
   ).toBeVisible();

@@ -3,27 +3,22 @@ import {
   weekRecoveryKey,
   type RecoveryReceipt,
 } from "../employee-finance/recovery";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
+import { Check } from "lucide-react";
 import {
-  CalendarDays,
-  Calendar,
-  Zap,
-  RotateCcw,
-  Folder,
-  Plus,
-  Calculator,
-  Check,
-  Trash2,
-} from "lucide-react";
-import {
+  ConfirmDialog,
   Dialog,
+  DialogClose,
   Button,
+  FormField,
   InlineAlert,
   LoadingState,
   ErrorState,
+  Select,
+  Textarea,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -43,28 +38,17 @@ import {
   weekOperations,
   weekFormSchema,
   dayNames,
+  formatShortDate,
   type Timesheet,
   type WeekRow,
 } from "./model";
 import { executeWeek, type WeekReceipt } from "./workflow";
-import { localCalendarDate } from "../../domain/dates";
-import { cn } from "../../design-system/utils";
+import { WeekGrid } from "./week-grid";
+import { formatHours } from "../../domain/number-format";
 
 function formatWeekRange(week: string) {
   const dates = weekDates(week);
-  const start = new Date(`${dates[0]}T00:00:00Z`);
-  const end = new Date(`${dates[6]}T00:00:00Z`);
-  const sStr = start.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-  const eStr = end.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-  return `${sStr} – ${eStr} · 7-Day Matrix`;
+  return `${formatShortDate(dates[0]!)} – ${formatShortDate(dates[6]!)} ${dates[6]!.slice(0, 4)}`;
 }
 
 export function Receipts({
@@ -74,16 +58,13 @@ export function Receipts({
 }) {
   if (!receipts.length) return null;
   return (
-    <div
-      role="status"
-      className="p-3 rounded-xl border border-border/70 bg-surface-subtle text-xs space-y-1.5"
-    >
-      <p className="font-medium text-text-primary">
+    <div role="status" className="week-receipts">
+      <p className="week-receipts-title">
         {receipts.some((r) => !r.ok)
           ? "Some entries failed. Persisted rows are reloaded; re-enter only missing changes."
           : "Every entry saved successfully."}
       </p>
-      <ul className="space-y-0.5 text-text-secondary text-xs">
+      <ul>
         {receipts.map((r, i) => (
           <li key={i}>
             {r.operation.label}:{" "}
@@ -115,36 +96,47 @@ export function WeekDialog({
   const [employeeId, setEmployeeId] = useState(
     initialEmployeeId ?? employees[0]?.id ?? 0,
   );
+  const [dirty, setDirty] = useState(false);
+  const [pendingWorker, setPendingWorker] = useState<number>();
   const { context } = useWorkspace();
 
   return (
-    <Dialog
-      open
-      title="Weekly Timesheet"
-      description={formatWeekRange(week)}
-      icon={
-        <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-          <CalendarDays className="h-5 w-5" />
-        </div>
-      }
-      className="w-[min(940px,calc(100vw-32px))] p-6"
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <div className="space-y-4 pt-1">
+    <>
+      <Dialog
+        open
+        size="lg"
+        dirty={dirty}
+        title="Weekly Timesheet"
+        description={formatWeekRange(week)}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
         {employees.length === 0 ? (
           <InlineAlert>
             No selectable workers. Enable Employees to load the roster, or use a
             worker already present in this week.
           </InlineAlert>
         ) : (
-          <>
-            <label htmlFor="week-worker" className="text-xs font-semibold text-text-primary block mb-1.5">Worker *</label>
-            <select id="week-worker" value={employeeId || ""} onChange={(event) => setEmployeeId(Number(event.target.value))} className="w-full h-9 px-3 text-xs font-medium rounded-xl border border-border/80 bg-surface text-text-primary">
-              <option value="">Select worker...</option>
-              {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
-            </select>
+          <div className="week-dialog-body">
+            <FormField label="Worker" required>
+              <Select
+                value={employeeId || ""}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  // Unsaved hours belong to the current worker; ask before replacing them.
+                  if (dirty) setPendingWorker(next);
+                  else setEmployeeId(next);
+                }}
+              >
+                <option value="">Select worker...</option>
+                {employees.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
             <LoadEditor
               key={`${context.sessionKey}:${context.generation}:${context.orgId}:${week}:${employeeId}`}
               week={week}
@@ -155,11 +147,26 @@ export function WeekDialog({
               projects={projects}
               initialProjectId={initialProjectId}
               close={close}
+              onDirtyChange={setDirty}
             />
-          </>
+          </div>
         )}
-      </div>
-    </Dialog>
+      </Dialog>
+      <ConfirmDialog
+        open={pendingWorker !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setPendingWorker(undefined);
+        }}
+        title="Switch worker?"
+        description="Hours you have not saved for this worker will be discarded."
+        confirmLabel="Discard and switch"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          if (pendingWorker !== undefined) setEmployeeId(pendingWorker);
+          setPendingWorker(undefined);
+        }}
+      />
+    </>
   );
 }
 
@@ -172,6 +179,7 @@ function LoadEditor(props: {
   projects: Pick<Project, "id" | "name">[];
   initialProjectId?: number;
   close: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const query = useTimesheets({
     employee_id: props.employeeId,
@@ -188,7 +196,7 @@ function LoadEditor(props: {
 
   if (!ready)
     return (
-      <div className="space-y-3">
+      <div className="week-dialog-body">
         <Receipts receipts={recovery.state.receipts} />
         <InlineAlert tone="error">
           Reload persisted rows before saving again. Cached rows cannot
@@ -233,6 +241,7 @@ function WeekEditor({
   close,
   entries,
   reload,
+  onDirtyChange,
 }: {
   week: string;
   employeeId: number;
@@ -242,6 +251,7 @@ function WeekEditor({
   close: () => void;
   entries: Timesheet[];
   reload: () => Promise<Timesheet[]>;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
@@ -277,6 +287,16 @@ function WeekEditor({
 
   const invalidStandards = s.daily < 0 || s.weekly < 0;
   const immutable = role === "viewer";
+  const structureLocked = action.pending || immutable || needsReload;
+  const inputsLocked = structureLocked || invalidStandards;
+
+  // After a write the typed hours are already persisted (or retained in receipts), so only
+  // genuinely unsaved edits make the dialog ask before closing.
+  const isDirty = form.formState.isDirty;
+  useEffect(() => {
+    onDirtyChange(isDirty && !needsReload);
+    return () => onDirtyChange(false);
+  }, [isDirty, needsReload, onDirtyChange]);
 
   const restrictedIds = new Set(
     persisted
@@ -318,8 +338,6 @@ function WeekEditor({
     }
   };
 
-  const hoursNum = (v: string | undefined) => Number(v?.trim() || 0) || 0;
-
   return (
     <form
       onSubmit={form.handleSubmit(async (v) => {
@@ -347,76 +365,47 @@ function WeekEditor({
             close();
         });
       })}
-      className="space-y-4"
+      className="week-dialog-body"
     >
-      {/* 1. Quick Fill Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        {/* Quick Action Buttons */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={action.pending || immutable || needsReload || invalidStandards}
-            className="h-9 gap-1.5 text-xs text-text-secondary hover:text-text-primary shadow-xs"
-            onClick={() => {
-              for (let d = 0; d < 7; d++) {
-                if (!restrictedCell(0, d)) {
-                  const val = d < count ? String(s.daily) : "";
-                  form.setValue(`rows.0.hours.${d}`, val, {
+      <div className="week-toolbar">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={inputsLocked}
+          onClick={() => {
+            // The first row takes the standard day on every working day and is blank on rest days.
+            for (let d = 0; d < 7; d++) {
+              if (!restrictedCell(0, d)) {
+                form.setValue(
+                  `rows.0.hours.${d}`,
+                  d < count ? String(s.daily) : "",
+                  { shouldDirty: true },
+                );
+              }
+            }
+          }}
+        >
+          Fill first row: {formatHours(s.daily)}{" "}
+          {count === 1 ? "Mon" : `Mon–${dayNames[count - 1]}`}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={inputsLocked}
+          onClick={() => {
+            rows.forEach((_, r) => {
+              days.forEach((__, d) => {
+                if (!restrictedCell(r, d)) {
+                  form.setValue(`rows.${r}.hours.${d}`, "", {
                     shouldDirty: true,
                   });
                 }
-              }
-            }}
-          >
-            <Calendar className="h-3.5 w-3.5 text-text-tertiary" />
-            {s.weekly}h/wk
-          </Button>
-
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={action.pending || immutable || needsReload || invalidStandards}
-            className="h-9 gap-1.5 text-xs text-text-secondary hover:text-text-primary shadow-xs"
-            onClick={() => {
-              for (let d = 0; d < 7; d++) {
-                if (!restrictedCell(0, d)) {
-                  const val = d < count ? String(s.daily) : "";
-                  form.setValue(`rows.0.hours.${d}`, val, {
-                    shouldDirty: true,
-                  });
-                }
-              }
-            }}
-          >
-            <Zap className="h-3.5 w-3.5 text-(--warning-fg)" />
-            {s.daily}h {count === 1 ? "Mon" : `Mon–${dayNames[count - 1]}`}
-          </Button>
-
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={action.pending || immutable || needsReload || invalidStandards}
-            className="h-9 gap-1.5 text-xs text-text-secondary hover:text-text-primary shadow-xs"
-            onClick={() => {
-              rows.forEach((_, r) => {
-                days.forEach((__, d) => {
-                  if (!restrictedCell(r, d)) {
-                    form.setValue(`rows.${r}.hours.${d}`, "", {
-                      shouldDirty: true,
-                    });
-                  }
-                });
               });
-            }}
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-text-tertiary" />
-            Clear
-          </Button>
-        </div>
+            });
+          }}
+        >
+          Clear all hours
+        </Button>
       </div>
 
       {restrictedIds.size > 0 && (
@@ -433,257 +422,75 @@ function WeekEditor({
         </InlineAlert>
       )}
 
-      {/* 2. 7-Day Matrix Table */}
-      <div className="rounded-xl border border-border/80 bg-surface overflow-x-auto shadow-xs">
-        <table className="w-full text-xs border-collapse">
-          <thead className="bg-surface-subtle/50 text-text-tertiary border-b border-border/60">
-            <tr>
-              <th className="py-2.5 px-3 text-left font-semibold uppercase tracking-wider text-xs w-48 sm:w-56">
-                PROJECT
-              </th>
-              {days.map((date, d) => {
-                const isToday = date === localCalendarDate(new Date());
-                const dayNum = date.slice(8);
-                return (
-                  <th
-                    key={date}
-                    className="py-2 px-1 text-center font-medium min-w-11 w-12"
-                  >
-                    <div className="flex flex-col items-center">
-                      <span className="uppercase text-xs text-text-tertiary">
-                        {dayNames[d]}
-                      </span>
-                      <span
-                        className={cn(
-                          "text-xs mt-0.5",
-                          isToday
-                            ? "bg-primary/15 text-primary font-bold px-1.5 py-0.5 rounded-md"
-                            : "text-text-secondary"
-                        )}
-                      >
-                        {dayNum}
-                      </span>
-                    </div>
-                  </th>
-                );
-              })}
-              <th className="py-2.5 px-3 text-center font-semibold uppercase tracking-wider text-xs w-14">
-                TOTAL
-              </th>
-              <th className="w-8 py-2.5 px-1"></th>
-            </tr>
-          </thead>
+      <WeekGrid
+        form={form}
+        fields={fields}
+        rows={rows}
+        days={days}
+        standards={s}
+        projects={projects}
+        preview={preview}
+        locked={structureLocked}
+        inputsLocked={inputsLocked}
+        restrictedCell={restrictedCell}
+        restrictedRow={restrictedRow}
+        onAddRow={() => append(emptyRow())}
+        onAppendRows={(newRows) => append(newRows)}
+        onRemoveRow={(r) => {
+          setRemoved((ids) => [
+            ...ids,
+            ...Object.values(rows[r]!.existing).map((e) => e.id),
+          ]);
+          remove(r);
+        }}
+      />
 
-          <tbody className="divide-y divide-border/40">
-            {fields.map((field, r) => {
-              const rowTotal = days.reduce(
-                (sum, _, d) => sum + hoursNum(rows[r]?.hours[d]),
-                0,
-              );
-              const isRowRestricted = restrictedRow(r);
-
-              return (
-                <tr key={field.fieldId} className="hover:bg-surface-subtle/30">
-                  {/* Project Selector Cell */}
-                  <td className="py-2 px-3">
-                    <div className="relative flex items-center">
-                      <Folder className="absolute left-2.5 h-3.5 w-3.5 text-text-tertiary pointer-events-none" />
-                      <select
-                        value={rows[r]?.projectId ?? ""}
-                        disabled={
-                          isRowRestricted ||
-                          action.pending ||
-                          immutable ||
-                          needsReload
-                        }
-                        onChange={(e) =>
-                          form.setValue(
-                            `rows.${r}.projectId`,
-                            e.target.value ? Number(e.target.value) : null,
-                            { shouldDirty: true },
-                          )
-                        }
-                        className="w-full h-8 pl-8 pr-6 text-xs font-medium rounded-lg border border-border/80 bg-surface text-text-primary shadow-xs truncate focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer disabled:opacity-60"
-                      >
-                        <option value="">General / Overhead (None)</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </td>
-
-                  {/* 7 Daily Hour Input Cells */}
-                  {days.map((date, d) => {
-                    const isRest = d >= count;
-                    const isCellRestricted = restrictedCell(r, d);
-
-                    return (
-                      <td key={date} className="py-2 px-1 text-center">
-                        <input
-                          type="text"
-                          aria-label={`Row ${r + 1} ${dayNames[d]} hours`}
-                          aria-invalid={!!form.formState.errors.rows?.[r]?.hours?.[d]}
-                          inputMode="decimal"
-                          placeholder="—"
-                          disabled={
-                            isCellRestricted ||
-                            action.pending ||
-                            immutable ||
-                            needsReload ||
-                            invalidStandards
-                          }
-                          {...form.register(`rows.${r}.hours.${d}`)}
-                          className={cn(
-                            "h-8 w-11 text-center text-xs font-medium rounded-lg border border-border/80 shadow-xs transition-colors focus:ring-2 focus:ring-primary/20 focus:border-primary",
-                            isRest
-                              ? "bg-surface-subtle/50 text-text-secondary"
-                              : "bg-surface text-text-primary",
-                            isCellRestricted && "opacity-50 cursor-not-allowed",
-                          )}
-                        />
-                      </td>
-                    );
-                  })}
-
-                  {/* Row Total Cell */}
-                  <td className="py-2 px-3 text-center font-semibold text-text-secondary text-xs">
-                    {rowTotal > 0
-                      ? `${rowTotal.toFixed(1).replace(/\.0$/, "")}h`
-                      : "—"}
-                  </td>
-
-                  {/* Remove Row Button */}
-                  <td className="py-2 px-1 text-center">
-                    {fields.length > 1 && !isRowRestricted && (
-                      <button
-                        type="button"
-                        disabled={action.pending || immutable || needsReload}
-                        onClick={() => {
-                          setRemoved((ids) => [
-                            ...ids,
-                            ...Object.values(rows[r]!.existing).map((e) => e.id),
-                          ]);
-                          remove(r);
-                        }}
-                        className="text-text-tertiary hover:text-destructive p-1 rounded transition-colors"
-                        title="Remove project row"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-
-            {/* + Add Project Row Action */}
-            <tr className="border-t border-border/40">
-              <td colSpan={10} className="py-2 px-3">
-                <button
-                  type="button"
-                  disabled={action.pending || immutable || needsReload}
-                  onClick={() => append(emptyRow())}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:text-primary/80 transition-colors cursor-pointer py-1"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Project Row
-                </button>
-              </td>
-            </tr>
-
-            {/* DAILY TOTALS Summary Row */}
-            <tr className="border-t border-border/60 bg-surface-subtle/30 font-semibold">
-              <td className="py-2.5 px-3">
-                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-text-secondary">
-                  <Calculator className="h-3.5 w-3.5 text-text-tertiary" />
-                  DAILY TOTALS
-                </div>
-              </td>
-              {preview.days.map((dTotal, d) => (
-                <td
-                  key={d}
-                  className="py-2.5 px-1 text-center text-xs text-text-secondary"
-                >
-                  {dTotal > 0
-                    ? `${dTotal.toFixed(1).replace(/\.0$/, "")}h`
-                    : "—"}
-                </td>
-              ))}
-              <td className="py-2.5 px-3 text-center text-xs text-text-primary font-bold">
-                {preview.total > 0
-                  ? `${preview.total.toFixed(1).replace(/\.0$/, "")}h`
-                  : "0h"}
-              </td>
-              <td></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      {Array.isArray(form.formState.errors.rows) && form.formState.errors.rows.some((row) => Array.isArray(row?.hours) && row.hours.some((cell: { message?: string }) => cell?.message === "Use hours from 0 to 24.")) && (
-        <InlineAlert tone="error">Use hours from 0 to 24.</InlineAlert>
-      )}
-
-      {/* 3. Work Description / Notes */}
-      <div className="space-y-1.5">
-        <label htmlFor="week-notes" className="text-xs font-medium text-text-primary block">
+      <div className="form-field">
+        <label htmlFor="week-notes" className="field-label">
           Work Description / Notes (Optional)
         </label>
-        <textarea
+        <Textarea
           id="week-notes"
           {...form.register("notes")}
           rows={2}
-          placeholder="e.g. Electrical wiring, foundation inspection, sprint tasks..."
-          className="w-full text-xs rounded-xl border border-border/80 bg-surface p-3 placeholder:text-text-tertiary focus:ring-2 focus:ring-primary/20 focus:border-primary resize-none shadow-xs"
+          aria-describedby="week-notes-hint"
         />
+        <p id="week-notes-hint" className="field-hint">
+          Saved on every day entered in this week for this worker.
+        </p>
       </div>
 
-      {/* Receipts & Feedback */}
       <Receipts receipts={receipts} />
       {needsReload && (
-        <Button
-          type="button"
-          disabled={action.pending}
-          onClick={() => void load()}
-        >
+        <Button disabled={action.pending} onClick={() => void load()}>
           Reload persisted rows
         </Button>
       )}
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 
-      {/* 4. Modal Footer */}
-      <div className="flex items-center justify-between pt-3 border-t border-border/60">
-        <div className="text-xs text-text-secondary font-medium">
-          Total:{" "}
-          <span className="text-sm font-bold text-text-primary">
-            {preview.total.toFixed(1).replace(/\.0$/, "")} hrs
-          </span>
+      <div className="week-footer">
+        <p className="week-footer-total">
+          Total <strong>{formatHours(preview.total)}</strong>
           {preview.overtime > 0 && (
-            <span className="text-xs text-text-tertiary ml-2">
-              ({preview.regular.toFixed(1).replace(/\.0$/, "")}h reg +{" "}
-              {preview.overtime.toFixed(1).replace(/\.0$/, "")}h OT)
+            <span className="field-hint">
+              {" "}
+              ({formatHours(preview.regular)} regular +{" "}
+              {formatHours(preview.overtime)} overtime)
             </span>
           )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={action.pending}
-            onClick={close}
-          >
-            Cancel
-          </Button>
+        </p>
+        <div className="week-footer-actions">
+          <DialogClose>
+            <Button variant="secondary" disabled={action.pending}>
+              Cancel
+            </Button>
+          </DialogClose>
           <Button
             type="submit"
             pending={action.pending}
             disabled={immutable || needsReload || invalidStandards}
-            className="gap-1.5"
           >
-            <Check className="h-4 w-4" />
+            <Check aria-hidden="true" />
             Save Timesheet
           </Button>
         </div>

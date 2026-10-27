@@ -75,8 +75,9 @@ test("existing quote can explicitly become rates only across editor, detail, lis
     fullPage: true,
   });
   await page.goto("/org/21/quotes/88");
+  // The record highlights panel is the region "<reference> summary".
   const summary = page.getByRole("region", {
-    name: "Document summary",
+    name: "Q-RATES summary",
     exact: true,
   });
   await expect(summary).toContainText("Rates only");

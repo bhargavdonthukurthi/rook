@@ -3,9 +3,11 @@ import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, FormField, Input, Select, InlineAlert, Dialog, RHFTextarea } from "../../design-system";
+import { useSearchParams } from "react-router-dom";
+import { BulkActionBar, Button, DateText, FilterField, FormDialog, FormField, IconButton, Input, Select, InlineAlert, RHFTextarea, TabsContent, statusLabel } from "../../design-system";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { ListPage, FormPage } from "../../layouts";
+import { ListPage } from "../../layouts";
+import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
@@ -17,7 +19,9 @@ import { timesheetsApi } from "../../api/timesheets";
 import { safeMessage } from "../../api/errors";
 import { useWriteRecovery } from "../employee-finance/recovery";
 import { useMonthlyTimesheets, timesheetResources } from "./hooks";
-import { weekDates, type Timesheet } from "./model";
+import { sumHours, weekDates, type Timesheet } from "./model";
+import { MONTH_PARAM, parseMonthParam, patchParams } from "./url-state";
+import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
 import { monthRange, buildMonthlyRoster, submittedEntryIds, type MonthlyEmployeeRow } from "./monthly-model";
 import { MonthlyReviewTable } from "./monthly-review";
 import { MonthlyDetail } from "./monthly-detail";
@@ -33,7 +37,11 @@ function shiftMonth(month: string, amount: number) {
 export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: ReactNode; onEditWeek: (request: WeeklyNavigation) => void }) {
   const { role, modules, context } = useWorkspace();
   const { store } = useAuth();
-  const [month, setMonth] = useState(localCalendarDate(new Date()).slice(0, 7));
+  const [params, setParams] = useSearchParams();
+  const today = localCalendarDate(new Date());
+  const month = parseMonthParam(params.get(MONTH_PARAM), today);
+  const setMonth = (next: string) =>
+    setParams((current) => patchParams(current, { [MONTH_PARAM]: next === today.slice(0, 7) ? null : next }), { replace: true });
   const [project, setProject] = useState("");
   const [status, setStatus] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -100,9 +108,9 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
       throw error;
     }
   };
-  const total = rows.reduce((sum, row) => sum + row.total, 0);
-  const regular = rows.reduce((sum, row) => sum + row.regular, 0);
-  const overtime = rows.reduce((sum, row) => sum + row.overtime, 0);
+  const total = sumHours(rows.map((row) => row.total));
+  const regular = sumHours(rows.map((row) => row.regular));
+  const overtime = sumHours(rows.map((row) => row.overtime));
   const submittedCount = rows.reduce((sum, row) => sum + (row.statusCounts.SUBMITTED ?? 0), 0);
   return (
     <ListPage
@@ -114,29 +122,30 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
       </div>}
     >
       {viewSwitch}
+      <TabsContent value="monthly" className="timesheets-view">
       <div className="timesheets-toolbar">
         <div className="timesheets-month-nav">
-          <Button variant="secondary" size="sm" aria-label="Previous month" onClick={() => { setMonth(shiftMonth(month, -1)); resetScope(); }}><ChevronLeft className="h-4 w-4" /></Button>
+          <IconButton label="Previous month" variant="secondary" onClick={() => { setMonth(shiftMonth(month, -1)); resetScope(); }}><ChevronLeft aria-hidden="true" /></IconButton>
           <FormField label="Month"><Input type="month" value={month} onChange={(event) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) { setMonth(event.target.value); resetScope(); } }} /></FormField>
-          <Button variant="secondary" size="sm" aria-label="Next month" onClick={() => { setMonth(shiftMonth(month, 1)); resetScope(); }}><ChevronRight className="h-4 w-4" /></Button>
-          <span className="timesheets-period">{range.start} – {range.end}</span>
+          <IconButton label="Next month" variant="secondary" onClick={() => { setMonth(shiftMonth(month, 1)); resetScope(); }}><ChevronRight aria-hidden="true" /></IconButton>
+          <span className="timesheets-period"><DateText value={range.start} /> – <DateText value={range.end} /></span>
         </div>
         <div className="timesheets-filters">
-          <FormField label="Project"><Select value={project} onChange={(event) => { setProject(event.target.value); resetScope(); }}>
+          <FilterField label="Project"><Select value={project} onChange={(event) => { setProject(event.target.value); resetScope(); }}>
             <option value="">All projects</option>
             {(projects.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </Select></FormField>
-          <FormField label="Status"><Select value={status} onChange={(event) => { setStatus(event.target.value); resetScope(); }}>
+          </Select></FilterField>
+          <FilterField label="Status"><Select value={status} onChange={(event) => { setStatus(event.target.value); resetScope(); }}>
             <option value="">All statuses</option>
-            {["DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "LOCKED"].map((value) => <option key={value} value={value}>{value}</option>)}
-          </Select></FormField>
+            {TIMESHEET_STATUSES.map((value) => <option key={value} value={value}>{statusLabel("timesheet", value)}</option>)}
+          </Select></FilterField>
         </div>
       </div>
       <div className="timesheets-metrics" aria-label="Filtered monthly totals">
-        <span><strong>{total}h</strong> recorded</span><span><strong>{regular}h</strong> regular</span><span><strong>{overtime}h</strong> overtime</span><span><strong>{submittedCount}</strong> submitted entries</span>
+        <span><strong>{formatHours(total)}</strong> recorded</span><span><strong>{formatHours(regular)}</strong> regular</span><span><strong>{formatHours(overtime)}</strong> overtime</span><span><strong>{submittedCount}</strong> submitted entries</span>
         <small>Totals reflect the current project and status filters.</small>
       </div>
-      {notice && <InlineAlert>{notice}</InlineAlert>}
+      {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
       {!rosterEnabled && <InlineAlert tone="error">The Employees module is needed to review the full roster and use monthly bulk actions.</InlineAlert>}
       {roster.isError && <InlineAlert tone="error">Employee roster could not load: {safeMessage(roster.error)}</InlineAlert>}
       {projects.isError && <InlineAlert tone="error">Projects could not load: {safeMessage(projects.error)}</InlineAlert>}
@@ -144,21 +153,24 @@ export function MonthlyTimesheets({ viewSwitch, onEditWeek }: { viewSwitch: Reac
         onReview={setDetail} loading={query.isPending || (rosterEnabled && roster.isPending)} error={query.isError ? safeMessage(query.error) : rosterEnabled && roster.isError ? `Employee roster: ${safeMessage(roster.error)}` : projects.isError ? `Projects: ${safeMessage(projects.error)}` : undefined}
         onRetry={() => { void query.refetch(); void roster.refetch(); void projects.refetch(); }} selectionDisabled={!ready || role === "viewer"}
         onFilterChange={() => { setSearchFiltered(true); resetScope(); }} />
-      {canManage(role) && (selectedIds.length > 0 || statusRecovery.state.required || recoveryError ? <div className="timesheets-selection" role="region" aria-label="Monthly selection">
-        <span>{selectedIds.length} employees selected · {submittedIds.length} submitted entries eligible for review</span>
+      {canManage(role) && (statusRecovery.state.required || recoveryError) && <InlineAlert tone="error" title="Reload the month before reviewing again"
+        action={statusRecovery.state.required ? <Button variant="secondary" onClick={() => { void reloadPersisted().catch(() => {}); }}>Reload persisted month</Button> : undefined}>
+        {statusRecovery.state.required && <>The last approval or rejection may not have been saved. Reload the saved month to see what changed before approving or rejecting again.</>}
+        {recoveryError && <p>{recoveryError}</p>}
+      </InlineAlert>}
+      {canManage(role) && (selectedIds.length > 0 ? <BulkActionBar count={selectedIds.length} label="Monthly selection" onClear={() => setSelectedIds([])}>
+        <span>{submittedIds.length} submitted {submittedIds.length === 1 ? "entry" : "entries"} ({formatHours(sumHours(selectedEntries.map((entry) => entry.total_hours)))}) ready to review</span>
         <Button disabled={!ready || !submittedIds.length || statusRecovery.state.required} onClick={() => startAction("APPROVED")}>Approve submitted hours</Button>
         <Button variant="secondary" disabled={!ready || !submittedIds.length || statusRecovery.state.required} onClick={() => startAction("REJECTED")}>Reject submitted hours</Button>
         {modules.includes("employees") && <Button variant="secondary" disabled={!ready || !eligible.length || !!ineligible.length} onClick={() => setPayroll(true)}>Prepare payroll</Button>}
         {ineligible.length > 0 && <p role="status">{ineligible.length} selected employees cannot be prepared for payroll. Only active direct employees whose employment overlaps this month are eligible. Deselect them before preparing payroll.</p>}
-        {selectedIds.length > 0 && eligible.length === 0 && ineligible.length === 0 && <p role="status">Select an eligible employee to prepare payroll.</p>}
-        {statusRecovery.state.required && <p role="alert">Review outcome requires a persisted full-month reload before another approval or rejection.</p>}
-        {statusRecovery.state.required && <Button variant="secondary" onClick={() => { void reloadPersisted().catch(() => {}); }}>Reload persisted month</Button>}
-        {recoveryError && <InlineAlert tone="error">{recoveryError}</InlineAlert>}
-        <p>Payroll preparation covers all selected employees’ time for {range.start} through {range.end}, including projects and statuses hidden by table filters. It creates a draft only.</p>
-      </div> : <p className="timesheets-selection-hint">Select employees to review submitted hours or prepare payroll.</p>)}
+        {eligible.length === 0 && ineligible.length === 0 && <p role="status">Select an eligible employee to prepare payroll.</p>}
+        <p>Payroll preparation covers all selected employees’ time for <DateText value={range.start} /> through <DateText value={range.end} />, including projects and statuses hidden by table filters. It creates a draft only.</p>
+      </BulkActionBar> : <p className="timesheets-selection-hint">Select employees to review submitted hours or prepare payroll.</p>)}
       {detail && <MonthlyDetail row={detail} close={() => setDetail(undefined)} onEditWeek={(entry) => { setDetail(undefined); onEditWeek({ week: weekDates(entry.work_date)[0]!, employee: entry.employee_id, project: entry.project_id ?? undefined }); }} />}
-      {action && <MonthlyStatusAction key={`${month}:${action.kind}:${action.entries.map((entry) => entry.id).join(",")}`} selected={action} recovery={statusRecovery.recovery} reloadPersisted={reloadPersisted} isScopeCurrent={() => mounted.current && scopeEpoch.current === action.scopeEpoch && store.isCurrent(context)} onUpdated={(count, nextStatus) => setNotice(`${count} entries updated to ${nextStatus}.`)} close={() => setAction(undefined)} />}
+      {action && <MonthlyStatusAction key={`${month}:${action.kind}:${action.entries.map((entry) => entry.id).join(",")}`} selected={action} recovery={statusRecovery.recovery} reloadPersisted={reloadPersisted} isScopeCurrent={() => mounted.current && scopeEpoch.current === action.scopeEpoch && store.isCurrent(context)} onUpdated={(count, nextStatus) => setNotice(updatedNotice(count, nextStatus))} close={() => setAction(undefined)} />}
       {payroll && <PreparePayrollDialog periodStart={range.start} periodEnd={range.end} employeeIds={eligible} employeeNames={selectedNames} filteredSource={!!project || !!status || searchFiltered} close={() => setPayroll(false)} />}
+      </TabsContent>
     </ListPage>
   );
 }
@@ -223,14 +235,13 @@ function MonthlyStatusAction({ selected, recovery, reloadPersisted, isScopeCurre
       if (mounted.current && isScopeCurrent()) setPending(false);
     }
   });
-  return <Dialog open title={`${verb[0]!.toUpperCase() + verb.slice(1)} submitted hours`} description={`${selected.entries.length} submitted entries will be processed. The server enforces current status and permissions.`} onOpenChange={(open) => { if (!open && !pending) close(); }}>
-    <FormPage title="Confirm action" onSubmit={submit} saveActions={<>
-      <Button type="submit" pending={pending} disabled={sent}>Confirm {verb}</Button>
-      <Button variant="secondary" disabled={pending} onClick={close}>Close</Button>
-    </>}>
-      {selected.kind === "REJECTED" && <RHFTextarea control={form.control} name="reason" label="Rejection reason" />}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
-    </FormPage>
-  </Dialog>;
+  const hours = sumHours(selected.entries.map((entry) => entry.total_hours));
+  return <FormDialog open title={`${verb[0]!.toUpperCase() + verb.slice(1)} submitted hours`}
+    description={`${verb[0]!.toUpperCase() + verb.slice(1)} ${entriesText(selected.entries.length, hours)}? The server enforces current status and permissions.`}
+    submitLabel={`Confirm ${verb}`} cancelLabel="Close" destructive={selected.kind === "REJECTED"}
+    pending={pending} submitDisabled={sent} error={error} dirty={form.formState.isDirty && !sent}
+    onOpenChange={(open) => { if (!open && !pending) close(); }} onSubmit={submit}>
+    {selected.kind === "REJECTED" && <RHFTextarea control={form.control} name="reason" label="Rejection reason" />}
+  </FormDialog>;
 }
 

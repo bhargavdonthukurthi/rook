@@ -50,7 +50,8 @@ test("module toggle and direct URLs block shadow-success workflows; shared dates
   await page.getByLabel(/^Password/).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Open Alpha Workspace" }).click();
-  await page.goto("/org/21/clients/4");
+  // Invoice and quote dates live in the client's Related tab.
+  await page.goto("/org/21/clients/4?tab=related");
   await expect(page.locator('time[datetime="2026-10-10"]').first()).toHaveText(
     "Oct 10, 2026",
   );
@@ -58,9 +59,10 @@ test("module toggle and direct URLs block shadow-success workflows; shared dates
   await expect(page.locator('time[datetime="2026-10-10"]').first()).toHaveText(
     "Oct 10, 2026",
   );
+  // Details tab: a project without an end date reads "Not set" under "Target end date".
   await expect(
-    page.getByText("Target: Not set", { exact: false }),
-  ).toBeVisible();
+    page.locator(".detail-field").filter({ hasText: "Target end date" }),
+  ).toContainText("Not set");
   await page.goto("/org/21/settings/api");
   await expect(
     page.locator('time[datetime="2026-10-10T00:30:00Z"]'),
@@ -68,11 +70,12 @@ test("module toggle and direct URLs block shadow-success workflows; shared dates
   await expect(page.getByText("Never used", { exact: true })).toBeVisible();
   for (const module of ["clients", "projects"]) {
     await page.goto("/org/21/settings/modules");
+    const moduleName = module === "clients" ? "Clients" : "Projects";
+    // Modules are switches; hiding one is confirmed first (data is kept), nothing is sent before.
+    await page.getByRole("switch", { name: moduleName, exact: true }).click();
     await page
-      .getByRole("checkbox", {
-        name: module === "clients" ? "Clients" : "Projects",
-        exact: true,
-      })
+      .getByRole("alertdialog", { name: `Hide ${moduleName}?` })
+      .getByRole("button", { name: "Hide module" })
       .click();
     await expect(
       page.getByText("Modules updated.", { exact: true }),
@@ -89,17 +92,13 @@ test("module toggle and direct URLs block shadow-success workflows; shared dates
       expect(featureReads).toBe(reads);
       await expect(
         page.getByRole("button", {
-          name: /Add client|Create project|Edit client|Edit project/,
+          name: /Add client|Create project|New project|Edit client|Edit project|^Edit Short Client$/,
         }),
       ).toHaveCount(0);
     }
     await page.goto("/org/21/settings/modules");
-    await page
-      .getByRole("checkbox", {
-        name: module === "clients" ? "Clients" : "Projects",
-        exact: true,
-      })
-      .click();
+    // Turning a module back on needs no confirmation.
+    await page.getByRole("switch", { name: moduleName, exact: true }).click();
     await expect(
       page.getByText("Modules updated.", { exact: true }),
     ).toBeVisible();

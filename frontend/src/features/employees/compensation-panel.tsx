@@ -1,14 +1,17 @@
 import { localCalendarDate } from "../../domain/dates";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  Badge,
   Button,
-  Dialog,
   ConfirmDialog,
   DataTable,
+  DateField,
   DateText,
+  FilterField,
+  FormDialog,
   MoneyText,
   StatusBadge,
   RHFField,
@@ -17,9 +20,12 @@ import {
   RHFTextarea,
   InlineAlert,
   DetailPanel,
+  RowActions,
 } from "../../design-system";
-import { Plus, Pencil, Trash2, Calendar, Clock } from "lucide-react";
-import { FormPage, FormSection } from "../../layouts";
+import { Plus, Pencil, Trash2 } from "lucide-react";
+import { FormSection } from "../../layouts";
+import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
+import "./employees.css";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
@@ -29,6 +35,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { useEmployeeResource, workforceResources } from "./hooks";
 import {
   activeCompensation,
+  currencyChoices,
   compensationWindow,
   compensationDefaults,
   compensationPayload,
@@ -74,58 +81,43 @@ export function CompensationDialog({
     retry: false,
   });
   return (
-    <Dialog
+    <FormDialog
       open
+      size="lg"
       title={
         current ? "Edit compensation revision" : "Add compensation revision"
       }
       description="Effective pay agreement and all components."
+      dirty={form.formState.isDirty}
+      submitLabel="Save revision"
+      submitDisabled={!!window.error}
+      pending={action.pending}
+      error={action.error}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-    >
-      <FormPage
-        title="Compensation revision"
-        unsaved={form.formState.isDirty}
-        onSubmit={form.handleSubmit(async (v) => {
-          if (window.error) {
-            form.setError("effective_from", { message: window.error });
-            return;
-          }
-          await action.run(async () => {
-            await employeesApi.saveCompensation(
-              store.api,
-              context,
-              employeeId,
-              compensationPayload(v, current),
-              current?.id,
-            );
-            if (store.isCurrent(context)) {
-              form.reset(v);
-              close();
-            }
-          }, workforceResources);
-        })}
-        saveActions={
-          <>
-            <Button
-              disabled={action.pending}
-              variant="secondary"
-              onClick={close}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              pending={action.pending}
-              disabled={!!window.error}
-            >
-              Save revision
-            </Button>
-          </>
+      onSubmit={form.handleSubmit(async (v) => {
+        if (window.error) {
+          form.setError("effective_from", { message: window.error });
+          return;
         }
-      >
-        <fieldset disabled={action.pending} className="field-stack">
+        await action.run(async () => {
+          await employeesApi.saveCompensation(
+            store.api,
+            context,
+            employeeId,
+            compensationPayload(v, current),
+            current?.id,
+          );
+          if (store.isCurrent(context)) {
+            form.reset(v);
+            close();
+          }
+        }, workforceResources);
+      })}
+    >
+      <UnsavedChangesGuard unsaved={form.formState.isDirty} />
+      <div className="field-stack">
           <FormSection title="Rate and agreement">
             <RHFSelect
               control={form.control}
@@ -149,22 +141,21 @@ export function CompensationDialog({
             />
             {(payType === "monthly_timesheet_hours" ||
               payType === "monthly_hourly_prorated") && (
-              <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 text-xs text-text-secondary space-y-1">
-                <div className="font-semibold text-text-primary flex items-center gap-1.5">
-                  <Clock className="h-4 w-4 text-primary shrink-0" />
-                  <span>Timesheet Hours Proration Active</span>
-                </div>
-                <p>
-                  Monthly base salary will be divided by standard period hours
-                  (business days × standard hours/day) and multiplied by
-                  approved timesheet hours.
-                </p>
-              </div>
+              <InlineAlert tone="info" title="Timesheet hours proration is active">
+                Monthly base salary will be divided by standard period hours
+                (business days × standard hours/day) and multiplied by
+                approved timesheet hours.
+              </InlineAlert>
             )}
+            <RHFSelect
+              control={form.control}
+              name="currency"
+              label="Currency"
+              options={currencyChoices(current?.currency || organization.currency)}
+            />
             {(
               [
                 "rate",
-                "currency",
                 "overtime_rate",
                 "overtime_multiplier",
                 "standard_hours_per_day",
@@ -178,7 +169,6 @@ export function CompensationDialog({
                 label={
                   {
                     rate: "Base rate",
-                    currency: "Currency",
                     overtime_rate: "Overtime rate",
                     overtime_multiplier: "Overtime multiplier",
                     standard_hours_per_day: "Standard hours per day",
@@ -294,7 +284,7 @@ export function CompensationDialog({
           </FormSection>
           <FormSection title="Compensation components">
             {fields.fields.map((field, i) => (
-              <div key={field.id} className="detail-panel">
+              <div key={field.id} className="component-block">
                 <RHFField
                   control={form.control}
                   name={`components.${i}.name`}
@@ -354,17 +344,18 @@ export function CompensationDialog({
               Add component
             </Button>
           </FormSection>
-        </fieldset>
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </FormPage>
-    </Dialog>
+      </div>
+    </FormDialog>
   );
 }
 export function CompensationPanel({ employeeId }: { employeeId: number }) {
   const query = useEmployeeResource("compensations", employeeId);
   const { store } = useAuth();
   const { context } = useWorkspace();
-  const action = useResourceAction();
+  const failure = useRef("");
+  const action = useResourceAction((e) => {
+    failure.current = safeMessage(e);
+  });
   const [editing, setEditing] = useState<Compensation | null | undefined>();
   const [removing, setRemoving] = useState<Compensation>();
   const [date, setDate] = useState<string>(localCalendarDate(new Date()));
@@ -372,118 +363,103 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
   const current = activeCompensation(rows, date);
 
   return (
-    <div className="space-y-6">
+    <div className="page-content">
+      {action.error && !removing && (
+        <InlineAlert tone="error">{action.error}</InlineAlert>
+      )}
       <DetailPanel
         title="Compensation & pay agreements"
         actions={
           <Button
             disabled={query.isPending || query.isError}
             onClick={() => setEditing(null)}
-            className="gap-1.5"
             size="sm"
           >
-            <Plus className="h-4 w-4" />
+            <Plus aria-hidden="true" />
             Add revision
           </Button>
         }
       >
-        <div className="space-y-4">
-          {/* Active Agreement Summary Card */}
-          <div className="p-4 rounded-xl border border-border bg-surface-subtle/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
-                Applicable Agreement
-              </span>
+        <div className="page-content">
+          <div className="compensation-summary">
+            <div className="field-stack">
+              <span className="text-secondary">Applicable agreement</span>
               {current ? (
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-xl font-bold tabular-nums text-text-primary">
+                <div className="compensation-summary-line">
+                  <span className="compensation-summary-amount">
                     <MoneyText
                       minor={current.rate_minor}
                       currency={current.currency}
                     />
                   </span>
-                  <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-surface border border-border text-text-primary uppercase tracking-wide">
+                  <Badge tone="neutral">
                     {current.pay_type.replaceAll("_", " ")}
-                  </span>
-                  <span className="text-xs text-text-muted flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5" />
+                  </Badge>
+                  <span className="text-secondary">
                     Effective from <DateText value={current.effective_from} />
                     {current.effective_to ? (
-                      <> to <DateText value={current.effective_to} /></>
+                      <>
+                        {" "}
+                        to <DateText value={current.effective_to} />
+                      </>
                     ) : (
-                      " (Ongoing)"
+                      " (ongoing)"
                     )}
                   </span>
                 </div>
               ) : (
-                <p className="text-xs text-text-muted italic">
+                <p className="text-secondary">
                   No compensation agreement applies on the selected date.
                 </p>
               )}
             </div>
-
-            {/* Date Inspector */}
-            <div className="flex items-center gap-2 shrink-0">
-              <label
-                htmlFor="comp-as-of-date"
-                className="text-xs font-medium text-text-secondary whitespace-nowrap flex items-center gap-1.5"
-              >
-                <Calendar className="h-3.5 w-3.5 text-text-muted" />
-                Agreement as of:
-              </label>
-              <input
-                id="comp-as-of-date"
-                className="input h-8 text-xs px-2.5 py-1 rounded-md border border-border bg-surface"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-              />
-            </div>
+            <FilterField label="Agreement as of">
+              <DateField value={date} onValueChange={setDate} />
+            </FilterField>
           </div>
 
-          {/* Revisions DataTable */}
           <DataTable
             mode="client"
+            variant="embedded"
             label="Compensation revisions"
             data={rows}
             loading={query.isPending}
             error={query.isError ? safeMessage(query.error) : undefined}
             onRetry={() => void query.refetch()}
             getRowId={(r) => String(r.id)}
+            emptyTitle="No compensation revisions"
+            emptyDescription="Add a revision to record this worker's pay agreement."
+            emptyAction={
+              <Button onClick={() => setEditing(null)}>Add revision</Button>
+            }
             columns={[
               {
                 accessorKey: "pay_type",
                 header: "Pay type",
-                cell: ({ row }) => (
-                  <span className="font-medium text-text-primary capitalize text-xs">
-                    {row.original.pay_type.replaceAll("_", " ")}
-                  </span>
-                ),
+                cell: ({ row }) => row.original.pay_type.replaceAll("_", " "),
               },
               {
                 id: "rate",
                 header: "Rate",
                 meta: { align: "right" },
                 cell: ({ row }) => (
-                  <span className="font-semibold tabular-nums text-sm text-text-primary">
-                    <MoneyText
-                      minor={row.original.rate_minor}
-                      currency={row.original.currency}
-                    />
-                  </span>
+                  <MoneyText
+                    minor={row.original.rate_minor}
+                    currency={row.original.currency}
+                  />
                 ),
               },
               {
                 id: "window",
-                header: "Effective Period",
+                header: "Effective period",
                 cell: ({ row }) => (
-                  <span className="text-xs text-text-secondary tabular-nums flex items-center gap-1">
+                  <span>
                     <DateText value={row.original.effective_from} />
-                    <span className="text-text-muted">→</span>
+                    {" → "}
                     {row.original.effective_to ? (
                       <DateText value={row.original.effective_to} />
                     ) : (
-                      <span className="text-text-muted">Ongoing</span>
+                      <span className="text-muted">Ongoing</span>
                     )}
                   </span>
                 ),
@@ -501,28 +477,21 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                 cell: ({ row }) => {
                   const comps = row.original.components;
                   if (!comps.length)
-                    return <span className="text-xs text-text-muted">None</span>;
+                    return <span className="text-muted">None</span>;
                   return (
-                    <div className="flex flex-wrap gap-1 max-w-xs">
+                    <div className="component-chips">
                       {comps.map((c, i) => (
-                        <span
-                          key={i}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-surface-subtle border border-border text-text-secondary"
-                        >
-                          <span className="font-medium text-text-primary">
-                            {c.name}
-                          </span>
-                          <span>
-                            {c.amount_minor > 0 ? (
-                              <MoneyText
-                                minor={c.amount_minor}
-                                currency={row.original.currency}
-                              />
-                            ) : (
-                              `${c.percentage}%`
-                            )}
-                          </span>
-                        </span>
+                        <Badge key={i} tone="neutral">
+                          {c.name}{" "}
+                          {c.amount_minor > 0 ? (
+                            <MoneyText
+                              minor={c.amount_minor}
+                              currency={row.original.currency}
+                            />
+                          ) : (
+                            `${c.percentage}%`
+                          )}
+                        </Badge>
                       ))}
                     </div>
                   );
@@ -531,37 +500,30 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
               {
                 accessorKey: "notes",
                 header: "Notes",
-                cell: ({ row }) => (
-                  <span className="text-xs text-text-muted line-clamp-1">
-                    {row.original.notes || "—"}
-                  </span>
-                ),
+                cell: ({ row }) => row.original.notes || "—",
               },
               {
                 id: "actions",
                 header: "Actions",
                 enableSorting: false,
+                meta: { align: "right" },
                 cell: ({ row }) => (
-                  <div className="flex items-center justify-end gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs gap-1 text-text-secondary hover:text-text-primary"
-                      onClick={() => setEditing(row.original)}
-                    >
-                      <Pencil className="h-3 w-3" />
-                      Edit
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs gap-1 text-destructive hover:text-destructive"
-                      onClick={() => setRemoving(row.original)}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      Delete
-                    </Button>
-                  </div>
+                  <RowActions
+                    subject={`${row.original.pay_type.replaceAll("_", " ")} revision from ${row.original.effective_from}`}
+                    primary={{
+                      label: "Edit",
+                      icon: <Pencil />,
+                      onSelect: () => setEditing(row.original),
+                    }}
+                    items={[
+                      {
+                        label: "Delete",
+                        icon: <Trash2 />,
+                        destructive: true,
+                        onSelect: () => setRemoving(row.original),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -586,6 +548,7 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
               if (!open) setRemoving(undefined);
             }}
             onConfirm={async () => {
+              failure.current = "";
               if (
                 !(await action.run(async () => {
                   await employeesApi.deleteCompensation(
@@ -597,11 +560,10 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                   if (store.isCurrent(context)) setRemoving(undefined);
                 }, workforceResources))
               )
-                throw Error("Deletion failed.");
+                throw Error(failure.current || "Deletion failed.");
             }}
           />
         )}
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       </DetailPanel>
     </div>
   );

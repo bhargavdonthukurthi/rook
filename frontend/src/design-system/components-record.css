@@ -1,0 +1,324 @@
+/* Record components (design-standard.md 3, 4.2-4.3). Tokens only; no raw colours or sizes. */
+
+/* ---- RecordPage / FormPage layout hooks ---- */
+.page.page-record {
+  gap: var(--space-16);
+}
+.page-record .page-content {
+  gap: var(--space-16);
+}
+.form-page-body {
+  min-width: 0;
+  max-width: 100%;
+  /* Room for the sticky form-actions bar. */
+  padding-bottom: calc(var(--space-64) + var(--space-48));
+}
+
+/* ---- RecordHeader / HighlightsPanel ---- */
+.highlights-panel {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.record-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.record-header-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.record-header-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-lg);
+  height: var(--control-lg);
+  border-radius: var(--radius-control);
+  background: var(--brand-subtle);
+  color: var(--brand);
+}
+.record-header-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.record-header-heading {
+  display: grid;
+  min-width: 0;
+}
+.record-header-heading h1 {
+  overflow-wrap: anywhere;
+}
+.record-header-object {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.record-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.highlights-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: var(--space-16);
+  margin: 0;
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--border);
+}
+.highlights-field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.highlights-field dt {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.highlights-field dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.highlights-toggle {
+  justify-self: start;
+}
+/* .button.highlights-toggle: needs the extra class to beat .button { display: inline-flex } in tokens.css. */
+@media (min-width: 600px) {
+  .button.highlights-toggle {
+    display: none;
+  }
+}
+@media (max-width: 599px) {
+  .highlights-panel {
+    padding: var(--space-12);
+  }
+  .highlights-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-12);
+  }
+  .highlights-panel[data-expanded="false"] .highlights-field-extra {
+    display: none;
+  }
+  .record-header-actions {
+    width: 100%;
+  }
+}
+
+/* ---- Path ---- */
+.path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.path-steps {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+}
+.path-step {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  min-height: var(--control-lg);
+  padding: 0 var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.path-step[data-state="completed"] {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-fg);
+}
+.path-step[data-state="current"] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+/* Unavailable is shown by a dashed border (and sr-only text), not colour alone. */
+.path-step[data-disabled] {
+  border-style: dashed;
+}
+.path-advance {
+  flex: 0 0 auto;
+}
+@media (pointer: coarse) {
+  .path-step,
+  .highlights-toggle,
+  .path-advance {
+    min-height: var(--touch-target);
+  }
+}
+
+/* ---- RelatedList ---- */
+.related-list {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.related-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-16);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  min-height: var(--control-lg);
+}
+.related-list-count {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.related-list-body {
+  min-width: 0;
+  padding: var(--space-16);
+  overflow-x: auto;
+}
+.related-list-body.is-flush {
+  padding: 0;
+}
+.related-list-slot {
+  padding: var(--space-16);
+}
+.related-list-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  color: var(--danger-fg);
+}
+.related-list-footer {
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+@media (pointer: coarse) {
+  .related-list-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
+}
+
+/* ---- DetailGrid (semantic dl) ---- */
+.detail-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-16) var(--space-24);
+  margin: 0;
+}
+.detail-fields.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.detail-field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+.detail-field dt {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.detail-field dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.detail-field-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.detail-field-masked {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+@media (max-width: 599px) {
+  .detail-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- FormErrorSummary ---- */
+.form-error-summary {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-panel);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+.form-error-summary-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+}
+.form-error-summary ul {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-24);
+}
+.form-error-summary a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  .form-error-summary a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
+}
+
+/* A form or section header inside a page that already has an h1 (headingLevel={2}). */
+.page-subheading {
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+  font-weight: 600;
+}
+
+/* A form nested under a page that already supplies the gutter and title (headingLevel={2}). */
+.page.page-embedded {
+  padding: 0;
+  margin-inline: 0;
+}

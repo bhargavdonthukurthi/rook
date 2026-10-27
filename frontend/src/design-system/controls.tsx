@@ -28,7 +28,13 @@ export const buttonVariants = cva("button", {
       ghost: "button-ghost",
       destructive: "button-destructive",
     },
-    size: { sm: "control-sm", md: "control-md", lg: "control-lg" },
+    size: {
+      xs: "control-xs",
+      sm: "control-sm",
+      md: "control-md",
+      lg: "control-lg",
+      "icon-sm": "control-icon-sm",
+    },
   },
   defaultVariants: { variant: "primary", size: "md" },
 });
@@ -135,6 +141,7 @@ export function FormField({
       {cloneElement(Children.only(children), {
         id,
         required,
+        "aria-required": required ? true : undefined,
         "aria-invalid": error ? true : undefined,
         "aria-describedby": describedBy,
       })}
@@ -260,6 +267,27 @@ export function FilterBar({
   );
 }
 
+/**
+ * One labelled filter control for list toolbars: visible label to the left of the control (the pattern
+ * most lists already used). The label is the control's accessible name (wraps it), so pass a bare Select/Input.
+ */
+export function FilterField({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={cn("filter-field", className)}>
+      <span className="filter-field-label">{label}</span>
+      {children}
+    </label>
+  );
+}
+
 /** Native select consumer: settings templates, client/project status and tenant entity choices. */
 export function RHFSelect<T extends FieldValues>({
   control,
@@ -347,6 +375,12 @@ export function RHFCheckbox<T extends FieldValues>({
               checked={!!field.value}
               onChange={(e) => field.onChange(e.target.checked)}
               disabled={disabled}
+              aria-invalid={fieldState.error ? true : undefined}
+              aria-describedby={
+                [hint ? `${id}-hint` : null, fieldState.error ? `${id}-error` : null]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               className="h-4 w-4 rounded border-border text-primary accent-primary focus:ring-2 focus:ring-ring focus:ring-offset-1 cursor-pointer transition-all"
             />
             <span>{label}</span>

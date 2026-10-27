@@ -115,7 +115,7 @@ test("an existing UAE tax can be changed to zero while its organization is missi
     undefined,
     { ...coreOrg, tax_id: "", meta_json: { country: "AE" } },
   );
-  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await user.click(await screen.findByRole("button", { name: "Edit VAT" }));
   const dialog = screen.getByRole("dialog");
   await user.clear(within(dialog).getByLabelText(/^Percent/));
   await user.type(within(dialog).getByLabelText(/^Percent/), "0");

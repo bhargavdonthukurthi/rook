@@ -1,18 +1,23 @@
 import { SettingsSection } from "../../layouts";
-import { DateText } from "../../design-system";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RefreshCw, Mail, Copy, Check, X } from "lucide-react";
+import { localCalendarDate } from "../../domain/dates";
 import {
+  Badge,
   Button,
   DataTable,
+  DateText,
   EmptyState,
+  FilterField,
   InlineAlert,
   FormField,
   Input,
+  RowActions,
   Select,
   StatusBadge,
+  type RowActionItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -41,31 +46,26 @@ export function NotificationsSection() {
       accessorKey: "title",
       header: "Title",
       cell: ({ row }) => (
-        <span className="font-medium text-primary">{row.original.title}</span>
+        <span className="font-medium">{row.original.title}</span>
       ),
     },
     {
       accessorKey: "body",
       header: "Message",
       cell: ({ row }) => (
-        <span className="text-xs text-secondary line-clamp-2 max-w-sm">
-          {row.original.body}
-        </span>
+        <span className="settings-clamp">{row.original.body}</span>
       ),
     },
     {
       accessorKey: "recipient",
       header: "Recipient",
       cell: ({ row }) => (
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-secondary">
-            {row.original.recipient}
-          </span>
+        <div className="settings-icon-text">
+          <code>{row.original.recipient}</code>
           {row.original.recipient && (
             <a
               href={`mailto:${encodeURIComponent(row.original.recipient)}?subject=${encodeURIComponent(row.original.title)}`}
               aria-label="Open email"
-              className="text-xs text-primary hover:underline inline-flex items-center gap-1 font-medium"
             >
               Open email
             </a>
@@ -84,87 +84,76 @@ export function NotificationsSection() {
       id: "actions",
       header: "Actions",
       enableSorting: false,
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          {row.original.status === "pending" && canManage(role) && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={action.pending}
-                className="h-8 px-2 text-(--success-fg) hover:bg-(--success-bg) hover:text-(--success-fg) gap-1"
-                aria-label="Approve"
-                title="Approve"
-                onClick={() =>
-                  void action.run(
-                    () =>
-                      settingsApi.decideNotification(
-                        store.api,
-                        context,
-                        row.original.id,
-                        "approve",
-                      ),
-                    ["notifications"],
-                    "Approval recorded.",
-                  )
-                }
-              >
-                <Check className="h-4 w-4" />
-                <span>Approve</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={action.pending}
-                className="h-8 w-8 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                title="Dismiss notification"
-                onClick={() =>
-                  void action.run(
-                    () =>
-                      settingsApi.decideNotification(
-                        store.api,
-                        context,
-                        row.original.id,
-                        "dismiss",
-                      ),
-                    ["notifications"],
-                    "Dismissal recorded.",
-                  )
-                }
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </>
-          )}
-
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 w-8 p-0 text-secondary hover:text-primary"
-            title="Copy draft message"
-            onClick={() =>
+      cell: ({ row }) => {
+        const draft = row.original;
+        const decide = (decision: "approve" | "dismiss", message: string) =>
+          void action.run(
+            () =>
+              settingsApi.decideNotification(
+                store.api,
+                context,
+                draft.id,
+                decision,
+              ),
+            ["notifications"],
+            message,
+          );
+        const reviewable = draft.status === "pending" && canManage(role);
+        const items: RowActionItem[] = [
+          ...(reviewable
+            ? [
+                {
+                  label: "Dismiss",
+                  icon: <X />,
+                  disabled: action.pending,
+                  disabledReason: "Another action is in progress.",
+                  onSelect: () => decide("dismiss", "Dismissal recorded."),
+                },
+              ]
+            : []),
+          {
+            label: "Copy draft message",
+            icon: <Copy />,
+            onSelect: () =>
               void action.run(
                 () =>
                   navigator.clipboard.writeText(
-                    `${row.original.title}\n\n${row.original.body}`,
+                    draft.title + "\n\n" + draft.body,
                   ),
                 [],
                 "Copied to clipboard.",
-              )
+              ),
+          },
+          {
+            label: "Open in email app",
+            icon: <Mail />,
+            href:
+              "mailto:" +
+              encodeURIComponent(draft.recipient) +
+              "?subject=" +
+              encodeURIComponent(draft.title) +
+              "&body=" +
+              encodeURIComponent(draft.body),
+          },
+        ];
+        return (
+          <RowActions
+            subject={draft.title}
+            primary={
+              reviewable
+                ? {
+                    label: "Approve",
+                    icon: <Check />,
+                    disabled: action.pending,
+                    disabledReason: "Another action is in progress.",
+                    onSelect: () => decide("approve", "Approval recorded."),
+                  }
+                : undefined
             }
-          >
-            <Copy className="h-3.5 w-3.5" />
-          </Button>
-
-          <a
-            href={`mailto:${encodeURIComponent(row.original.recipient)}?subject=${encodeURIComponent(row.original.title)}&body=${encodeURIComponent(row.original.body)}`}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-secondary hover:text-primary hover:bg-surface-subtle transition-colors"
-            title="Open email in default client"
-          >
-            <Mail className="h-3.5 w-3.5" />
-          </a>
-        </div>
-      ),
+            items={items}
+          />
+        );
+      },
     },
   ];
 
@@ -175,29 +164,30 @@ export function NotificationsSection() {
         description="Review and authorize transactional notification drafts before dispatching."
         actions={
           <div className="settings-inline-actions">
-            <Select
-              aria-label="Notification status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-            >
-              <option value="pending">Pending Drafts</option>
-              <option value="approved">Approved</option>
-              <option value="dismissed">Dismissed</option>
-            </Select>
+            <FilterField label="Status">
+              <Select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+              >
+                <option value="pending">Pending Drafts</option>
+                <option value="approved">Approved</option>
+                <option value="dismissed">Dismissed</option>
+              </Select>
+            </FilterField>
             <Button variant="secondary" onClick={() => void query.refetch()}>
-              <RefreshCw className="h-3.5 w-3.5" /> Refresh
+              <RefreshCw aria-hidden="true" /> Refresh
             </Button>
           </div>
         }
       >
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-        {action.notice && (
-          <InlineAlert tone="success">{action.notice}</InlineAlert>
-        )}
 
         {query.isSuccess && query.data.length === 0 ? (
           <div className="settings-empty" role="status">
-            <EmptyState title={`No ${status} notification drafts.`} description="New drafts appear here for review before they are sent." />
+            <EmptyState
+              title={`No ${status} notification drafts.`}
+              description="New drafts appear here for review before they are sent."
+            />
           </div>
         ) : (
           <DataTable
@@ -213,7 +203,7 @@ export function NotificationsSection() {
         )}
         <p className="settings-muted">
           Showing up to 100 recent notifications for status:{" "}
-          <span className="font-semibold">{status}</span>.
+          <strong>{status}</strong>.
         </p>
       </SettingsSection>
     </div>
@@ -223,11 +213,13 @@ export function NotificationsSection() {
 export function SecuritySection() {
   const { store } = useAuth();
   const { context } = useWorkspace();
-  const now = new Date();
-  const [since, setSince] = useState(
-    new Date(now.getTime() - 30 * 86400000).toLocaleDateString("en-CA"),
+  // Local calendar dates (YYYY-MM-DD) for the default range: the last 30 days up to today.
+  const [since, setSince] = useState<string>(() =>
+    localCalendarDate(new Date(Date.now() - 30 * 86400000)),
   );
-  const [until, setUntil] = useState(now.toLocaleDateString("en-CA"));
+  const [until, setUntil] = useState<string>(() =>
+    localCalendarDate(new Date()),
+  );
   const [eventType, setEventType] = useState("");
   const [actor, setActor] = useState("");
 
@@ -250,16 +242,16 @@ export function SecuritySection() {
       accessorKey: "event_type",
       header: "Event",
       cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-primary bg-surface-subtle px-2 py-0.5 rounded border border-border/60">
-          {row.original.event_type}
-        </span>
+        <Badge>
+          <code>{row.original.event_type}</code>
+        </Badge>
       ),
     },
     {
       accessorKey: "actor_name",
       header: "Actor",
       cell: ({ row }) => (
-        <span className="text-xs font-medium text-primary">
+        <span className="font-medium">
           {row.original.actor_name || "System"}
         </span>
       ),
@@ -268,12 +260,12 @@ export function SecuritySection() {
       accessorKey: "entity_type",
       header: "Target Entity",
       cell: ({ row }) => (
-        <div className="text-xs text-secondary">
-          <span className="capitalize">{row.original.entity_type}</span>
+        <div className="text-secondary">
+          <span className="settings-capitalize">
+            {row.original.entity_type}
+          </span>
           {row.original.entity_id && (
-            <span className="text-muted font-mono ml-1">
-              #{row.original.entity_id}
-            </span>
+            <code className="text-muted"> #{row.original.entity_id}</code>
           )}
         </div>
       ),
@@ -282,18 +274,14 @@ export function SecuritySection() {
       accessorKey: "ip_address",
       header: "IP Address",
       cell: ({ row }) => (
-        <code className="text-xs font-mono text-muted">
-          {row.original.ip_address || "—"}
-        </code>
+        <code className="text-muted">{row.original.ip_address || "—"}</code>
       ),
     },
     {
       accessorKey: "created_at",
       header: "Timestamp",
       cell: ({ row }) => (
-        <div className="text-xs text-secondary">
-          <DateText value={row.original.created_at} kind="timestamp" />
-        </div>
+        <DateText value={row.original.created_at} kind="timestamp" />
       ),
     },
   ];
@@ -357,7 +345,10 @@ export function SecuritySection() {
 
         {query.isSuccess && query.data.length === 0 ? (
           <div className="settings-empty" role="status">
-            <EmptyState title={`No audit events in the selected date range${eventType ? " for this event type" : ""}.`} description="Adjust the date range or event filters to review more activity." />
+            <EmptyState
+              title={`No audit events in the selected date range${eventType ? " for this event type" : ""}.`}
+              description="Adjust the date range or event filters to review more activity."
+            />
           </div>
         ) : (
           <DataTable
@@ -382,9 +373,8 @@ export function SecuritySection() {
             variant="ghost"
             size="sm"
             onClick={() => void query.refetch()}
-            className="gap-1.5 text-xs text-secondary"
           >
-            <RefreshCw className="h-3 w-3" />
+            <RefreshCw aria-hidden="true" />
             Refresh Audit Trail
           </Button>
         </div>

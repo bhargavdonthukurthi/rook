@@ -1,5 +1,12 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { LayoutDashboard, Users } from "lucide-react";
@@ -169,7 +176,9 @@ test("one organization control moves between desktop sidebar and header, with me
   expect(listeners.size).toBe(0);
 });
 
-test("account disclosure exposes real identity, theme and logout, closes on Escape and outside interaction", async () => {
+// Changed with the global header (design-standard 4.7): the account control is now a real
+// role=menu (Radix DropdownMenu) instead of a disclosure region, and shows a capitalised role label.
+test("account menu exposes identity with a role label, theme and sign out, closes on Escape and outside interaction", async () => {
   const user = userEvent.setup();
   const onSignOut = vi.fn();
   render(
@@ -199,32 +208,82 @@ test("account disclosure exposes real identity, theme and logout, closes on Esca
   expect(
     within(header).getByRole("link", { name: "Notifications" }),
   ).toHaveAttribute("href", "/org/21/settings/notifications");
-  expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Sign out" })).toBeNull();
   const trigger = within(header).getByRole("button", { name: "Account menu" });
+  expect(trigger).toHaveAttribute("aria-haspopup", "menu");
   await user.click(trigger);
-  const menu = screen.getByRole("region", { name: "Account menu" });
+  const menu = await screen.findByRole("menu", { name: "Account menu" });
   expect(within(menu).getByText("A User")).toBeVisible();
-  expect(within(menu).getByText("owner")).toBeVisible();
+  expect(within(menu).getByText("Owner")).toBeVisible();
+  expect(within(menu).queryByText("owner")).toBeNull();
   expect(
-    within(menu).getByRole("link", { name: "All organizations" }),
-  ).toHaveFocus();
-  await user.selectOptions(
-    within(menu).getByRole("combobox", { name: "Theme" }),
-    "dark",
+    within(menu).getByRole("menuitem", { name: "All organizations" }),
+  ).toHaveAttribute("href", "/organizations");
+  await user.click(
+    within(menu).getByRole("menuitemradio", { name: "Dark theme" }),
   );
   expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(trigger).toHaveFocus();
+  await user.click(trigger);
+  expect(
+    within(await screen.findByRole("menu")).getByRole("menuitemradio", {
+      name: "Dark theme",
+    }),
+  ).toHaveAttribute("aria-checked", "true");
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("region", { name: "Account menu" })).toBeNull();
+  expect(screen.queryByRole("menu")).toBeNull();
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   await user.click(trigger);
-  await user.click(screen.getByRole("button", { name: "Outside action" }));
-  expect(screen.queryByRole("region", { name: "Account menu" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Outside action" })).toHaveFocus();
+  await screen.findByRole("menu");
+  // A modal menu hides and blocks the page behind it; a pointer press outside dismisses it.
+  fireEvent.pointerDown(document.body);
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   await user.click(trigger);
-  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
   expect(onSignOut).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("region", { name: "Account menu" })).toBeNull();
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("account menu is operable with the keyboard only: Enter opens, arrows move, Escape returns focus", async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <ThemeProvider>
+        <AppShell
+          navigation={items}
+          workspace="Alpha"
+          account={{
+            name: "A User",
+            role: "viewer",
+            organizationsHref: "/organizations",
+            onSignOut: vi.fn(),
+          }}
+        >
+          <p>Content</p>
+        </AppShell>
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+  const trigger = screen.getByRole("button", { name: "Account menu" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const menu = await screen.findByRole("menu", { name: "Account menu" });
+  expect(within(menu).getByText("Viewer")).toBeVisible();
+  const first = within(menu).getByRole("menuitem", {
+    name: "All organizations",
+  });
+  await waitFor(() => expect(first).toHaveFocus());
+  await user.keyboard("{ArrowDown}");
+  expect(
+    within(menu).getByRole("menuitemradio", { name: "System theme" }),
+  ).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(first).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(trigger).toHaveFocus();
 });
 
 test("restricted notification utility has a role hint and no navigation destination", () => {

@@ -8,6 +8,12 @@ import {
   weeklyStatus,
   buildRows,
   timesheetSchema,
+  parseHours,
+  sumHours,
+  isRestDay,
+  weekFormSchema,
+  formatDayHeading,
+  formatShortDate,
 } from "./model";
 const row = (hours: string[], projectId: number | null = 5) => ({
   key: String(projectId),
@@ -174,4 +180,39 @@ test("weekly status precedence rejected draft submitted all approved all locked 
     [["LOCKED", "APPROVED"], "LOCKED"],
   ] as const)
     expect(weeklyStatus(values.map((status) => ({ status })))).toBe(result);
+});
+test("cell hours accept decimal and HH:MM, reject everything else", () => {
+  expect(parseHours("")).toBe(0);
+  expect(parseHours(" 7.25 ")).toBe(7.25);
+  expect(parseHours("7:30")).toBe(7.5);
+  expect(parseHours("07:15")).toBe(7.25);
+  expect(parseHours("7:20")).toBeCloseTo(7.3333, 4);
+  for (const bad of ["-1", "abc", "7:60", "7:5", "1e1", "7,5", "1:2:3"])
+    expect(parseHours(bad)).toBeNull();
+});
+test("HH:MM cells validate against the 0-24 range in the form schema", () => {
+  const rows = (value: string) => ({
+    notes: "",
+    rows: [{ key: "a", projectId: null, hours: [value, "", "", "", "", "", ""] }],
+  });
+  expect(weekFormSchema.safeParse(rows("7:30")).success).toBe(true);
+  expect(weekFormSchema.safeParse(rows("25:00")).success).toBe(false);
+  expect(weekFormSchema.safeParse(rows("abc")).success).toBe(false);
+});
+test("hour sums are integer-scaled so float noise never reaches the screen", () => {
+  expect(0.1 + 0.2).not.toBe(0.3);
+  expect(sumHours([0.1, 0.2])).toBe(0.3);
+  expect(sumHours([7.25, 7.25, 7.25])).toBe(21.75);
+  expect(previewWeek([row(["7:30", "0.1"]), row(["0.2"])], { daily: 8, weekly: 40 }).days[1]).toBe(0.1);
+  expect(previewWeek([row(["0.1"]), row(["0.2"])], { daily: 8, weekly: 40 }).total).toBe(0.3);
+});
+test("rest days follow the organization working-day setting", () => {
+  expect(Array.from({ length: 7 }, (_, i) => isRestDay(i, { daily: 8, weekly: 40 }))).toEqual([false, false, false, false, false, true, true]);
+  // Saturday is a working day when the workweek is 48 h of 8 h days.
+  expect(Array.from({ length: 7 }, (_, i) => isRestDay(i, { daily: 8, weekly: 48 }))).toEqual([false, false, false, false, false, false, true]);
+});
+test("day headings include the month and use no locale APIs", () => {
+  expect(formatDayHeading("2026-10-12", 0)).toBe("Mon 12 Oct");
+  expect(formatDayHeading("2027-01-03", 6)).toBe("Sun 3 Jan");
+  expect(formatShortDate("2026-10-04")).toBe("4 Oct");
 });

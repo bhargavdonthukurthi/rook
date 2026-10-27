@@ -62,7 +62,17 @@ test("project edit preserves metadata, dates and client relationship; milestone 
     start_date: "2026-10-10",
     meta_json: { keep: 1, po_number: "PO" },
   });
-  await user.click(screen.getByRole("button", { name: "Approve milestone" }));
+  // Milestone and expense tables moved into record tabs; row actions are now a kebab menu with a confirm for Approve.
+  await user.click(screen.getByRole("tab", { name: /^Milestones/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Actions for Stage" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Approve" }));
+  await user.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Approve",
+    }),
+  );
   await waitFor(() =>
     expect(bodies[1]).toMatchObject({
       amount: 24.999,
@@ -70,7 +80,8 @@ test("project edit preserves metadata, dates and client relationship; milestone 
       meta_json: { keep: 1 },
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Edit expense" }));
+  await user.click(screen.getByRole("tab", { name: /^Expenses/ }));
+  await user.click(await screen.findByRole("button", { name: "Edit Workers" }));
   const dialog = screen.getByRole("dialog");
   await user.clear(within(dialog).getByLabelText(/^Amount/));
   await user.type(within(dialog).getByLabelText(/^Amount/), "4.001");
@@ -86,12 +97,20 @@ test("project edit preserves metadata, dates and client relationship; milestone 
   );
 }, 10000);
 test("viewer reads project details but cannot change project/milestone/expense; member may edit but cannot delete", async () => {
-  await coreSetup("/org/21/projects/5", "viewer");
+  const { user } = await coreSetup("/org/21/projects/5", "viewer");
   await screen.findByRole("heading", { name: "Site" });
   expect(screen.queryByRole("button", { name: "Edit project" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Add milestone" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Log expense" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete project" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for Site" })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: /^Milestones/ }));
+  await screen.findByRole("row", { name: /Stage/ });
+  expect(screen.queryByRole("button", { name: /^Add milestone/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit Stage" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Actions for Stage" }),
+  ).toBeNull();
+  await user.click(screen.getByRole("tab", { name: /^Expenses/ }));
+  await screen.findByRole("row", { name: /Workers/ });
+  expect(screen.queryByRole("button", { name: /^Log expense/ })).toBeNull();
 });
 
 test("unrecognized organization currency never relabels project minors as INR", async () => {
@@ -127,9 +146,7 @@ test("member creates project using existing client, source defaults and three-de
       return HttpResponse.json({ id: 10, org_id: 21, ...saved });
     }),
   );
-  await user.click(
-    await screen.findByRole("button", { name: "Create project" }),
-  );
+  await user.click(await screen.findByRole("button", { name: "New project" }));
   await user.type(screen.getByLabelText(/^Project name/), "New Site");
   await user.type(screen.getByLabelText(/^Short description/), "Scope");
   await user.selectOptions(screen.getByLabelText(/^Client profile/), "4");

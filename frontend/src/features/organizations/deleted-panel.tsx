@@ -4,11 +4,12 @@ import { useNavigate } from "react-router-dom";
 import {
   InlineAlert,
   Button,
+  DateText,
+  DetailPanel,
   ErrorState,
   LoadingState,
   EmptyState,
 } from "../../design-system";
-import { DetailPanel } from "../../design-system";
 import { organizationsApi } from "../../api/organizations";
 import { isAbort, safeMessage } from "../../api/errors";
 import { queryKey } from "../../auth/session";
@@ -72,7 +73,7 @@ export function DeletedOrganizations() {
                 {org.purge_after && (
                   <p className="text-secondary">
                     Permanently deleted after{" "}
-                    {new Date(org.purge_after).toLocaleDateString()}
+                    <DateText value={org.purge_after} />
                   </p>
                 )}
               </div>

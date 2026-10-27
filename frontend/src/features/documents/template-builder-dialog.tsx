@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, type CSSProperties, type DragEvent } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import type { Organization } from "../../api/contracts";
 import type { DocumentForm } from "./schemas";
@@ -10,13 +10,33 @@ import {
   type TotalsStyle,
   type HeaderLayout,
   type TemplateBlockId,
+  ACCENT_SWATCHES,
   DEFAULT_TEMPLATE_CONFIG,
   DEFAULT_BLOCK_ORDER,
   TEMPLATE_BLOCKS,
   TEMPLATE_PRESETS,
   getTemplateConfig,
 } from "./template-customization";
-import { Button } from "../../design-system/controls";
+import {
+  Button,
+  FormField,
+  IconButton,
+  Input,
+  Select,
+} from "../../design-system/controls";
+import { Dialog, DialogClose } from "../../design-system/dialogs";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "../../design-system/tabs";
+import { Badge } from "../../design-system/badge";
+import { ButtonGroup } from "../../design-system/button-group";
+import {
+  documentBrandColor,
+  documentBrandStyle,
+} from "../../design-system/document-brand-style";
 import {
   Building2,
   HardHat,
@@ -45,17 +65,175 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import "./template-builder.css";
 
-const ACCENT_COLORS = [
-  { label: "Teal", hex: "#0f766e" },
-  { label: "Navy Blue", hex: "#1e3a8a" },
-  { label: "Amber Contractor", hex: "#b45309" },
-  { label: "Crimson Red", hex: "#be123c" },
-  { label: "Royal Purple", hex: "#6b21a8" },
-  { label: "Emerald Green", hex: "#047857" },
-  { label: "Slate Gray", hex: "#334155" },
-  { label: "Charcoal Dark", hex: "#18181b" },
+type TabId = "layout" | "brand" | "titles" | "table" | "totals" | "signatures";
+type PreviewKind = "quote" | "invoice";
+type ToggleKey = {
+  [
+    K in keyof DocumentTemplateConfig
+  ]-?: DocumentTemplateConfig[K] extends boolean ? K : never;
+}[keyof DocumentTemplateConfig];
+
+const TABS: { id: TabId; label: string; icon: typeof Layers }[] = [
+  { id: "layout", label: "Sections", icon: Layers },
+  { id: "brand", label: "Branding", icon: Palette },
+  { id: "titles", label: "Titles", icon: Heading },
+  { id: "table", label: "Table", icon: TableIcon },
+  { id: "totals", label: "Totals", icon: Calculator },
+  { id: "signatures", label: "Stamps", icon: PenTool },
 ];
+
+const PRESET_ICONS: Record<string, typeof Building2> = {
+  classic_corporate: Building2,
+  construction_subcontractor: HardHat,
+  modern_agency: Palette,
+  clean_minimal: FileCheck,
+  letterhead: FileText,
+};
+
+const BLOCK_ICONS: Record<TemplateBlockId, typeof Building2> = {
+  header: Building2,
+  meta: Calendar,
+  recipient: User,
+  scope: Briefcase,
+  items: TableIcon,
+  notes: FileText,
+  terms: CreditCard,
+  totals: Calculator,
+  signatures: PenTool,
+};
+
+const HEADER_TOGGLES: { key: ToggleKey; label: string }[] = [
+  { key: "showLogo", label: "Show Company Logo" },
+  { key: "showArabicName", label: "Show Arabic / Secondary Legal Name" },
+  { key: "showTaxId", label: "Show Tax Identification (TRN)" },
+  { key: "showRegistration", label: "Show Commercial Registration (CR)" },
+  { key: "showContactInfo", label: "Show Phone, Email & Address" },
+  { key: "showTagline", label: "Show Company Tagline" },
+];
+
+const RECIPIENT_TOGGLES: { key: ToggleKey; label: string }[] = [
+  { key: "showClientAddress", label: "Show Client Address & Location" },
+  { key: "showClientEmail", label: "Show Client Email Address" },
+  { key: "showProject", label: "Show Project Name / Site Reference" },
+  { key: "showSubject", label: "Show Subject / Scope of Works" },
+];
+
+const TOTALS_TOGGLES: { key: ToggleKey; label: string }[] = [
+  { key: "showSubtotal", label: "Show Subtotal before tax & discounts" },
+  { key: "showTaxBreakdown", label: "Show Tax (TRN / VAT) breakdown" },
+  {
+    key: "showRetention",
+    label: "Show Retention Withholding (Milestone & Subcontracting)",
+  },
+];
+
+/** Sample line items shown in the preview sheet. */
+const SAMPLE_ROWS = [
+  {
+    name: "GI CABLE TRAY WITH COVER",
+    size: "150 X 50 MM",
+    qty: "1,000",
+    rate: "23.76",
+    amount: "23,760.00",
+  },
+  {
+    name: "GI CABLE TRAY WITH COVER",
+    size: "225 X 50 MM",
+    qty: "300",
+    rate: "25.92",
+    amount: "7,776.00",
+  },
+  {
+    name: "GI CABLE LADDER HEAVY DUTY",
+    size: "300 X 50 MM",
+    qty: "500",
+    rate: "29.16",
+    amount: "14,580.00",
+  },
+];
+
+function cssVars(vars: Record<string, string | number | undefined>) {
+  return vars as unknown as CSSProperties;
+}
+
+function configsEqual(a: DocumentTemplateConfig, b: DocumentTemplateConfig) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    const k = key as keyof DocumentTemplateConfig;
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+  }
+  return true;
+}
+
+type OrgPreview = {
+  name: string;
+  arabic: string;
+  address: string;
+  email: string;
+  phone: string;
+  taxId: string;
+  cr: string;
+  tagline: string;
+};
+
+function previewOrg(organization: Organization): OrgPreview {
+  return {
+    name: organization.name || "SoloHQ Contracting LLC",
+    arabic:
+      typeof organization.name_arabic === "string"
+        ? organization.name_arabic
+        : "شركة سولو إتش كيو للمقاولات ذ.م.م",
+    address:
+      typeof organization.address === "string"
+        ? organization.address
+        : "Business Bay, Tower B, Dubai, UAE",
+    email:
+      typeof organization.email === "string"
+        ? organization.email
+        : "billing@contracting.ae",
+    phone:
+      typeof organization.phone === "string"
+        ? organization.phone
+        : "+971 4 398 2211",
+    taxId:
+      typeof organization.tax_id === "string" && organization.tax_id.trim()
+        ? organization.tax_id.trim()
+        : "100234567800003",
+    cr:
+      typeof organization.registration_number === "string" &&
+      organization.registration_number.trim()
+        ? organization.registration_number.trim()
+        : "CR-98231/DXB",
+    tagline:
+      typeof organization.tagline === "string"
+        ? organization.tagline
+        : "Electromechanical & Civil Engineering Specialists",
+  };
+}
+
+function ToggleField({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="tb-check">
+      <FormField label={label}>
+        <Input
+          type="checkbox"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+      </FormField>
+    </div>
+  );
+}
 
 export function TemplateBuilderDialog({
   open,
@@ -68,58 +246,69 @@ export function TemplateBuilderDialog({
   onOpenChange: (open: boolean) => void;
   form: UseFormReturn<DocumentForm>;
   organization: Organization;
-  kind?: "quote" | "invoice";
+  kind?: PreviewKind;
 }) {
-  const [activeTab, setActiveTab] = useState<
-    "layout" | "brand" | "titles" | "table" | "totals" | "signatures"
-  >("layout");
+  // The studio owns its draft state and is mounted only while open, so every
+  // opening starts from the document's current customisation.
+  if (!open) return null;
+  return (
+    <TemplateStudio
+      onOpenChange={onOpenChange}
+      form={form}
+      organization={organization}
+      kind={kind}
+    />
+  );
+}
 
-  const [previewKind, setPreviewKind] = useState<"quote" | "invoice">(kind);
+function TemplateStudio({
+  onOpenChange,
+  form,
+  organization,
+  kind,
+}: {
+  onOpenChange: (open: boolean) => void;
+  form: UseFormReturn<DocumentForm>;
+  organization: Organization;
+  kind: PreviewKind;
+}) {
+  const [activeTab, setActiveTab] = useState<TabId>("layout");
+  const [previewKind, setPreviewKind] = useState<PreviewKind>(kind);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
-  const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(null);
-  const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
+  const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(
+    null,
+  );
+  const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(
+    null,
+  );
 
   const currentCustomization = form.watch("templateCustomization");
 
-  // Read current draft config from form or fallback
-  const initialConfig = getTemplateConfig(
-    currentCustomization
-      ? { template_customization: currentCustomization }
-      : null,
-    organization,
-    previewKind,
+  // Read the current draft config from the form (or fall back to organisation defaults).
+  function loadConfig(forKind: PreviewKind): DocumentTemplateConfig {
+    return getTemplateConfig(
+      currentCustomization
+        ? { template_customization: currentCustomization }
+        : null,
+      organization,
+      forKind,
+    );
+  }
+
+  const [baseline, setBaseline] = useState<DocumentTemplateConfig>(() =>
+    loadConfig(kind),
   );
+  const [config, setConfig] = useState<DocumentTemplateConfig>(baseline);
+  const dirty = !configsEqual(config, baseline);
 
-  const [config, setConfig] = useState<DocumentTemplateConfig>(initialConfig);
-
-  // Sync initialConfig when modal opens
-  useEffect(() => {
-    if (open) {
-      const cfg = getTemplateConfig(
-        currentCustomization
-          ? { template_customization: currentCustomization }
-          : null,
-        organization,
-        previewKind,
-      );
-      setConfig(cfg);
-    }
-  }, [open, previewKind]);
-
-  // Handle ESC key to exit studio
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onOpenChange(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onOpenChange]);
-
-  if (!open) return null;
+  function changePreviewKind(next: PreviewKind) {
+    if (next === previewKind) return;
+    // Switching the document type reloads the draft from the form, as before.
+    const cfg = loadConfig(next);
+    setPreviewKind(next);
+    setBaseline(cfg);
+    setConfig(cfg);
+  }
 
   function update<K extends keyof DocumentTemplateConfig>(
     key: K,
@@ -171,10 +360,11 @@ export function TemplateBuilderDialog({
     });
   }
 
-  // Drag and drop block reordering logic
-  const currentBlockOrder = config.blockOrder && config.blockOrder.length > 0
-    ? config.blockOrder
-    : DEFAULT_BLOCK_ORDER;
+  // Block reordering: drag and drop plus keyboard-operable move up/down buttons.
+  const currentBlockOrder =
+    config.blockOrder && config.blockOrder.length > 0
+      ? config.blockOrder
+      : DEFAULT_BLOCK_ORDER;
 
   const hiddenBlocks = new Set(config.hiddenBlocks || []);
 
@@ -198,13 +388,13 @@ export function TemplateBuilderDialog({
     update("hiddenBlocks", newHidden);
   }
 
-  function handleDragStart(index: number, e: React.DragEvent) {
+  function handleDragStart(index: number, e: DragEvent) {
     setDraggedBlockIndex(index);
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", String(index));
   }
 
-  function handleDragOver(index: number, e: React.DragEvent) {
+  function handleDragOver(index: number, e: DragEvent) {
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     if (dragOverBlockIndex !== index) {
@@ -212,7 +402,7 @@ export function TemplateBuilderDialog({
     }
   }
 
-  function handleDrop(targetIndex: number, e: React.DragEvent) {
+  function handleDrop(targetIndex: number, e: DragEvent) {
     e.preventDefault();
     if (draggedBlockIndex === null || draggedBlockIndex === targetIndex) {
       setDraggedBlockIndex(null);
@@ -229,252 +419,181 @@ export function TemplateBuilderDialog({
     setDragOverBlockIndex(null);
   }
 
-  const presetIcons: Record<string, typeof Building2> = {
-    classic_corporate: Building2,
-    construction_subcontractor: HardHat,
-    modern_agency: Palette,
-    clean_minimal: FileCheck,
-    letterhead: FileText,
-  };
-
-  const blockIconMap: Record<TemplateBlockId, typeof Building2> = {
-    header: Building2,
-    meta: Calendar,
-    recipient: User,
-    scope: Briefcase,
-    items: TableIcon,
-    notes: FileText,
-    terms: CreditCard,
-    totals: Calculator,
-    signatures: PenTool,
-  };
-
-  const orgName = organization.name || "SoloHQ Contracting LLC";
-  const orgArabic =
-    typeof organization.name_arabic === "string"
-      ? organization.name_arabic
-      : "شركة سولو إتش كيو للمقاولات ذ.م.م";
-  const orgAddress =
-    typeof organization.address === "string"
-      ? organization.address
-      : "Business Bay, Tower B, Dubai, UAE";
-  const orgEmail =
-    typeof organization.email === "string"
-      ? organization.email
-      : "billing@contracting.ae";
-  const orgPhone =
-    typeof organization.phone === "string"
-      ? organization.phone
-      : "+971 4 398 2211";
-  const orgTaxId =
-    typeof organization.tax_id === "string" && organization.tax_id.trim()
-      ? organization.tax_id.trim()
-      : "100234567800003";
-  const orgCr =
-    typeof organization.registration_number === "string" &&
-    organization.registration_number.trim()
-      ? organization.registration_number.trim()
-      : "CR-98231/DXB";
-  const orgTagline =
-    typeof organization.tagline === "string"
-      ? organization.tagline
-      : "Electromechanical & Civil Engineering Specialists";
+  const org = previewOrg(organization);
+  const brand = documentBrandStyle(config.accentColor, "badge");
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Document Template Studio"
-      className="fixed inset-0 z-50 bg-[#090d16] text-slate-100 flex flex-col overflow-hidden animate-in fade-in duration-150 select-none font-sans"
+    <Dialog
+      open
+      onOpenChange={onOpenChange}
+      title="Document Template Studio"
+      description="Customise the layout, branding, titles, table and totals of the document template, then apply it to the document."
+      size="full"
+      className="template-builder"
+      dirty={dirty}
     >
-      {/* 1. TOP STUDIO APP BAR */}
-      <header className="h-14 border-b border-slate-800 bg-[#0d131f] px-4 flex items-center justify-between gap-3 shrink-0 z-20">
-        {/* Left: Exit Studio & Document Badge */}
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            className="text-slate-300 hover:text-white hover:bg-slate-800 gap-1.5 h-8 px-2.5 text-xs font-semibold cursor-pointer"
-            title="Exit Template Studio (Esc)"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Back to Editor</span>
-          </Button>
+      <div className="tb-studio">
+        {/* 1. TOP STUDIO APP BAR */}
+        <header className="tb-appbar">
+          {/* Left: Exit Studio & Document Badge */}
+          <div className="tb-appbar-group">
+            <DialogClose>
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Exit Template Studio (Esc)"
+                aria-label="Back to Editor"
+              >
+                <ArrowLeft aria-hidden="true" />
+                <span className="tb-label-wide">Back to Editor</span>
+              </Button>
+            </DialogClose>
 
-          <div className="h-4 w-px bg-slate-800 hidden sm:block" />
+            <span className="tb-divider" aria-hidden="true" />
 
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-md bg-teal-500/10 border border-teal-500/30 text-teal-400 flex items-center justify-center shrink-0">
-              <LayoutTemplate className="h-3.5 w-3.5" />
-            </div>
-            <div className="leading-tight">
-              <span className="text-xs font-bold text-white tracking-wide block">
-                Template Studio
+            <div className="tb-appbar-group">
+              <span className="tb-title-icon" aria-hidden="true">
+                <LayoutTemplate />
               </span>
-              <span className="text-[10px] text-slate-400 block truncate max-w-[180px] sm:max-w-[240px]">
-                {previewKind === "invoice" ? "Tax Invoice / Bill" : "Quotation & BOQ"} · {orgName}
-              </span>
+              <div>
+                <span className="tb-title">Template Studio</span>
+                <span className="tb-subtitle">
+                  {previewKind === "invoice"
+                    ? "Tax Invoice / Bill"
+                    : "Quotation & BOQ"}{" "}
+                  · {org.name}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Center: Style Presets Dropdown */}
-        <div className="hidden md:flex items-center gap-2">
-          <span className="text-[11px] font-medium text-slate-400">Preset:</span>
-          <div className="flex items-center gap-1 bg-slate-900/90 border border-slate-800 p-0.5 rounded-lg">
-            {TEMPLATE_PRESETS.map((p) => {
-              const IconComp = presetIcons[p.id] || LayoutTemplate;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyPreset(p.id)}
-                  title={p.description}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  <IconComp className="h-3 w-3 text-teal-400" />
-                  <span className="font-medium">{p.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right: Kind Toggle, Zoom, Reset, and Save */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Document Preview Kind Switcher */}
-          <div className="hidden lg:flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setPreviewKind("quote")}
-              className={`px-2.5 py-1 rounded-md transition-colors font-medium cursor-pointer ${
-                previewKind === "quote"
-                  ? "bg-slate-800 text-white shadow-xs"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Quote
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewKind("invoice")}
-              className={`px-2.5 py-1 rounded-md transition-colors font-medium cursor-pointer ${
-                previewKind === "invoice"
-                  ? "bg-slate-800 text-white shadow-xs"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Invoice
-            </button>
+          {/* Center: Style Presets */}
+          <div className="tb-presets">
+            <span className="tb-presets-label">Preset:</span>
+            <div className="tb-preset-list">
+              {TEMPLATE_PRESETS.map((p) => {
+                const IconComp = PRESET_ICONS[p.id] || LayoutTemplate;
+                return (
+                  <Button
+                    key={p.id}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => applyPreset(p.id)}
+                    title={p.description}
+                  >
+                    <IconComp className="tb-preset-icon" aria-hidden="true" />
+                    <span>{p.name}</span>
+                  </Button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Zoom Selector */}
-          <div className="hidden xl:flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg px-1.5 py-0.5 text-xs text-slate-400">
-            <button
-              type="button"
-              onClick={() => setZoomLevel((z) => Math.max(60, z - 10))}
-              className="p-1 hover:text-white cursor-pointer"
-              title="Zoom Out"
+          {/* Right: Kind Toggle, Zoom, Reset, and Save */}
+          <div className="tb-appbar-group">
+            <ButtonGroup label="Preview document type" className="tb-kind">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-pressed={previewKind === "quote"}
+                onClick={() => changePreviewKind("quote")}
+              >
+                Quote
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-pressed={previewKind === "invoice"}
+                onClick={() => changePreviewKind("invoice")}
+              >
+                Invoice
+              </Button>
+            </ButtonGroup>
+
+            <div className="tb-zoom" role="group" aria-label="Preview zoom">
+              <IconButton
+                label="Zoom out"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setZoomLevel((z) => Math.max(60, z - 10))}
+              >
+                <ZoomOut aria-hidden="true" />
+              </IconButton>
+              <span className="tb-zoom-value" aria-live="polite">
+                {zoomLevel}%
+              </span>
+              <IconButton
+                label="Zoom in"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setZoomLevel((z) => Math.min(140, z + 10))}
+              >
+                <ZoomIn aria-hidden="true" />
+              </IconButton>
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleReset}
+              title="Reset template to defaults"
+              aria-label="Reset template to defaults"
             >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </button>
-            <span className="font-mono text-[11px] w-9 text-center text-slate-300">
-              {zoomLevel}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoomLevel((z) => Math.min(140, z + 10))}
-              className="p-1 hover:text-white cursor-pointer"
-              title="Zoom In"
+              <RotateCcw aria-hidden="true" />
+              <span className="tb-label-wide">Reset</span>
+            </Button>
+
+            <Button variant="primary" size="sm" onClick={handleSave}>
+              <Check aria-hidden="true" />
+              <span>Apply to Document</span>
+            </Button>
+          </div>
+        </header>
+
+        {/* 2. MAIN WORKSPACE: LEFT INSPECTOR + CENTER CANVAS */}
+        <div className="tb-workspace">
+          {/* LEFT CONTROL PANEL */}
+          <aside className="tb-aside">
+            <Tabs
+              className="tb-tabs"
+              value={activeTab}
+              onValueChange={(value) => setActiveTab(value as TabId)}
             >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
-          </div>
+              <TabsList label="Template settings">
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  return (
+                    <TabsTrigger key={tab.id} value={tab.id}>
+                      <Icon aria-hidden="true" />
+                      {tab.label}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
 
-          {/* Reset Button */}
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 rounded-lg transition-colors cursor-pointer"
-            title="Reset template to defaults"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Reset</span>
-          </button>
-
-          {/* Primary Save Button */}
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={handleSave}
-            className="gap-1.5 h-8 px-3 text-xs font-bold shadow-md cursor-pointer"
-          >
-            <Check className="h-4 w-4" />
-            <span>Apply to Document</span>
-          </Button>
-        </div>
-      </header>
-
-      {/* 2. MAIN WORKSPACE: LEFT INSPECTOR + CENTER CANVAS */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* LEFT CONTROL PANEL (390px) */}
-        <aside className="w-full sm:w-[390px] bg-[#0d131f] border-r border-slate-800 flex flex-col min-h-0 shrink-0 z-10">
-          {/* Tabs Navigation */}
-          <div className="flex items-center px-2 pt-2 border-b border-slate-800 bg-[#0a0e17] overflow-x-auto shrink-0 scrollbar-none">
-            {[
-              { id: "layout", label: "Sections", icon: Layers },
-              { id: "brand", label: "Branding", icon: Palette },
-              { id: "titles", label: "Titles", icon: Heading },
-              { id: "table", label: "Table", icon: TableIcon },
-              { id: "totals", label: "Totals", icon: Calculator },
-              { id: "signatures", label: "Stamps", icon: PenTool },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all whitespace-nowrap cursor-pointer ${
-                    active
-                      ? "border-teal-400 text-teal-400 bg-slate-800/40"
-                      : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Tab Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs text-slate-200">
-            {/* TAB 1: DRAG & DROP SECTIONS & LAYOUT */}
-            {activeTab === "layout" && (
-              <div className="space-y-3.5">
-                <div className="p-3 rounded-lg bg-teal-500/10 border border-teal-500/20 text-teal-200 text-[11px] leading-relaxed">
-                  <span className="font-semibold text-teal-300 block mb-0.5">
-                    Drag & Drop Block Reordering
-                  </span>
-                  Grab handles (<GripVertical className="inline h-3 w-3" />) to reorder document blocks. Toggle the eye icon to show or hide optional sections. Changes reflect instantly on the canvas and in generated PDFs.
+              {/* TAB 1: DRAG & DROP SECTIONS & LAYOUT */}
+              <TabsContent value="layout" className="tb-tab-panel">
+                <div className="tb-note">
+                  <strong>Drag & Drop Block Reordering</strong>
+                  Grab handles (<GripVertical aria-hidden="true" />) to reorder
+                  document blocks, or use the arrow buttons. Toggle the eye icon
+                  to show or hide optional sections. Changes reflect instantly
+                  on the canvas and in generated PDFs.
                 </div>
 
-                <div className="space-y-1.5">
+                <ol className="tb-block-list" aria-label="Document sections">
                   {currentBlockOrder.map((blockId, index) => {
-                    const blockInfo = TEMPLATE_BLOCKS.find((b) => b.id === blockId);
+                    const blockInfo = TEMPLATE_BLOCKS.find(
+                      (b) => b.id === blockId,
+                    );
                     if (!blockInfo) return null;
-                    const IconComp = blockIconMap[blockId] || FileText;
+                    const IconComp = BLOCK_ICONS[blockId] || FileText;
                     const isHidden = hiddenBlocks.has(blockId);
                     const isDragged = draggedBlockIndex === index;
                     const isOver = dragOverBlockIndex === index;
 
                     return (
-                      <div
+                      <li
                         key={blockId}
                         draggable={true}
                         onDragStart={(e) => handleDragStart(index, e)}
@@ -484,167 +603,127 @@ export function TemplateBuilderDialog({
                           setDraggedBlockIndex(null);
                           setDragOverBlockIndex(null);
                         }}
-                        className={`group flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-all ${
-                          isDragged
-                            ? "opacity-40 border-teal-500 bg-teal-950/30"
-                            : isOver
-                              ? "border-teal-400 bg-teal-900/30 scale-[1.01]"
-                              : isHidden
-                                ? "border-slate-800/60 bg-slate-950/40 opacity-60 text-slate-500"
-                                : "border-slate-800 bg-[#111827] hover:border-slate-700 text-slate-200"
-                        }`}
+                        className={`tb-block-row${isHidden ? " is-hidden" : ""}${
+                          isDragged ? " is-dragged" : ""
+                        }${isOver ? " is-over" : ""}`}
                       >
                         {/* Drag Handle & Info */}
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <button
-                            type="button"
-                            className="text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5"
-                            title="Drag to reorder"
-                          >
-                            <GripVertical className="h-4 w-4" />
-                          </button>
-
-                          <div className="w-5 h-5 rounded-md bg-slate-800 text-slate-400 text-[10px] font-bold flex items-center justify-center shrink-0">
+                        <div className="tb-block-main">
+                          <span className="tb-grip" aria-hidden="true">
+                            <GripVertical />
+                          </span>
+                          <Badge variant="count" tone="neutral">
                             {index + 1}
-                          </div>
-
-                          <div className="w-6 h-6 rounded-md bg-slate-800/80 border border-slate-700/60 text-teal-400 flex items-center justify-center shrink-0">
-                            <IconComp className="h-3.5 w-3.5" />
-                          </div>
-
-                          <div className="min-w-0">
-                            <div className="font-semibold text-xs truncate flex items-center gap-1.5">
-                              <span className={isHidden ? "line-through text-slate-500" : "text-white"}>
-                                {blockInfo.label}
-                              </span>
-                              {isHidden && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400">
-                                  Hidden
-                                </span>
-                              )}
+                          </Badge>
+                          <span className="tb-icon-chip" aria-hidden="true">
+                            <IconComp />
+                          </span>
+                          <div className="tb-block-text">
+                            <div className="tb-block-name">
+                              <span>{blockInfo.label}</span>
+                              {isHidden && <Badge tone="neutral">Hidden</Badge>}
                             </div>
-                            <div className="text-[10px] text-slate-400 truncate max-w-[170px]">
+                            <div className="tb-block-desc">
                               {blockInfo.description}
                             </div>
                           </div>
                         </div>
 
                         {/* Controls: Up/Down & Hide */}
-                        <div className="flex items-center gap-1 shrink-0">
-                          {/* Move Up */}
-                          <button
-                            type="button"
+                        <div className="tb-block-actions">
+                          <IconButton
+                            label={`Move ${blockInfo.label} up`}
+                            variant="ghost"
+                            size="icon-sm"
                             disabled={index === 0}
                             onClick={() => moveBlock(index, "up")}
-                            title="Move section up"
-                            className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-20 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
                           >
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          </button>
-
-                          {/* Move Down */}
-                          <button
-                            type="button"
+                            <ChevronUp aria-hidden="true" />
+                          </IconButton>
+                          <IconButton
+                            label={`Move ${blockInfo.label} down`}
+                            variant="ghost"
+                            size="icon-sm"
                             disabled={index === currentBlockOrder.length - 1}
                             onClick={() => moveBlock(index, "down")}
-                            title="Move section down"
-                            className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-20 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
                           >
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          </button>
-
-                          {/* Visibility Eye */}
+                            <ChevronDown aria-hidden="true" />
+                          </IconButton>
                           {blockInfo.canHide ? (
-                            <button
-                              type="button"
+                            <IconButton
+                              label={`${isHidden ? "Show" : "Hide"} ${blockInfo.label}`}
+                              variant="ghost"
+                              size="icon-sm"
                               onClick={() => toggleBlockVisibility(blockId)}
-                              title={isHidden ? "Show section" : "Hide section"}
-                              className={`p-1 rounded cursor-pointer transition-colors ${
-                                isHidden
-                                  ? "text-slate-600 hover:text-slate-300 hover:bg-slate-800"
-                                  : "text-teal-400 hover:text-teal-300 hover:bg-slate-800"
-                              }`}
                             >
                               {isHidden ? (
-                                <EyeOff className="h-3.5 w-3.5" />
+                                <EyeOff aria-hidden="true" />
                               ) : (
-                                <Eye className="h-3.5 w-3.5" />
+                                <Eye aria-hidden="true" />
                               )}
-                            </button>
+                            </IconButton>
                           ) : (
-                            <div className="w-5" />
+                            <span className="tb-spacer" aria-hidden="true" />
                           )}
                         </div>
-                      </div>
+                      </li>
                     );
                   })}
-                </div>
-              </div>
-            )}
+                </ol>
+              </TabsContent>
 
-            {/* TAB 2: BRANDING & COLORS */}
-            {activeTab === "brand" && (
-              <div className="space-y-4">
-                {/* Accent Color */}
-                <div>
-                  <label className="font-semibold text-white block mb-1.5">
-                    Brand Accent Color
-                  </label>
-                  <div className="grid grid-cols-4 gap-2 mb-2.5">
-                    {ACCENT_COLORS.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        onClick={() => update("accentColor", c.hex)}
-                        title={c.label}
-                        className="h-8 rounded-lg border flex items-center justify-center transition-transform hover:scale-105 cursor-pointer shadow-xs"
-                        style={{
-                          backgroundColor: c.hex,
-                          borderColor:
-                            config.accentColor.toLowerCase() === c.hex.toLowerCase()
-                              ? "#ffffff"
-                              : "transparent",
-                          outline:
-                            config.accentColor.toLowerCase() === c.hex.toLowerCase()
-                              ? `2px solid ${c.hex}`
-                              : "none",
-                          outlineOffset: "2px",
-                        }}
-                      >
-                        {config.accentColor.toLowerCase() === c.hex.toLowerCase() && (
-                          <Check className="h-4 w-4 text-white drop-shadow-xs" />
-                        )}
-                      </button>
-                    ))}
+              {/* TAB 2: BRANDING & COLORS */}
+              <TabsContent value="brand" className="tb-tab-panel">
+                <fieldset className="tb-group">
+                  <legend className="tb-group-title">Brand Accent Color</legend>
+                  <div className="tb-swatches">
+                    {ACCENT_SWATCHES.map((c) => {
+                      const selected =
+                        config.accentColor.toLowerCase() ===
+                        c.hex.toLowerCase();
+                      const swatch = documentBrandStyle(c.hex, "badge");
+                      return (
+                        <Button
+                          key={c.hex}
+                          variant="ghost"
+                          className="tb-swatch"
+                          onClick={() => update("accentColor", c.hex)}
+                          title={c.label}
+                          aria-label={c.label}
+                          aria-pressed={selected}
+                          style={cssVars({
+                            "--swatch": swatch.backgroundColor,
+                            "--swatch-ink": swatch.color,
+                          })}
+                        >
+                          {selected && <Check aria-hidden="true" />}
+                        </Button>
+                      );
+                    })}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
+                  <div className="tb-accent-controls">
+                    <Input
                       type="color"
-                      value={config.accentColor}
+                      aria-label="Pick a custom accent color"
+                      value={documentBrandColor(config.accentColor)}
                       onChange={(e) => update("accentColor", e.target.value)}
-                      className="w-8 h-8 rounded border border-slate-700 cursor-pointer p-0.5 bg-slate-800"
                     />
-                    <input
+                    <Input
                       type="text"
+                      aria-label="Accent color hex value"
                       value={config.accentColor}
                       onChange={(e) => update("accentColor", e.target.value)}
-                      placeholder="#0f766e"
-                      className="w-28 text-xs font-mono h-8 px-2 rounded-lg border border-slate-700 bg-slate-900 text-white"
+                      placeholder={DEFAULT_TEMPLATE_CONFIG.accentColor}
                     />
                   </div>
-                </div>
+                </fieldset>
 
-                {/* Header Layout */}
-                <div>
-                  <label className="font-semibold text-white block mb-1">
-                    Header Layout
-                  </label>
-                  <select
+                <FormField label="Header Layout">
+                  <Select
                     value={config.headerLayout}
                     onChange={(e) =>
                       update("headerLayout", e.target.value as HeaderLayout)
                     }
-                    className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                   >
                     <option value="standard">
                       Standard Split (Logo left, details right)
@@ -656,68 +735,31 @@ export function TemplateBuilderDialog({
                     <option value="letterhead">
                       Official Letterhead (Reserved top margin)
                     </option>
-                  </select>
-                </div>
+                  </Select>
+                </FormField>
 
-                {/* Header Field Toggles */}
-                <div className="border border-slate-800 rounded-xl p-3 space-y-2 bg-slate-900/40">
-                  <span className="font-semibold text-white block mb-1">
+                <fieldset className="tb-group">
+                  <legend className="tb-group-title">
                     Organization Header Details
-                  </span>
-                  {[
-                    { key: "showLogo", label: "Show Company Logo" },
-                    {
-                      key: "showArabicName",
-                      label: "Show Arabic / Secondary Legal Name",
-                    },
-                    {
-                      key: "showTaxId",
-                      label: "Show Tax Identification (TRN)",
-                    },
-                    {
-                      key: "showRegistration",
-                      label: "Show Commercial Registration (CR)",
-                    },
-                    {
-                      key: "showContactInfo",
-                      label: "Show Phone, Email & Address",
-                    },
-                    { key: "showTagline", label: "Show Company Tagline" },
-                  ].map((item) => (
-                    <label
+                  </legend>
+                  {HEADER_TOGGLES.map((item) => (
+                    <ToggleField
                       key={item.key}
-                      className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={
-                          Boolean(
-                            config[item.key as keyof DocumentTemplateConfig],
-                          )
-                        }
-                        onChange={(e) =>
-                          update(
-                            item.key as keyof DocumentTemplateConfig,
-                            e.target.checked as never,
-                          )
-                        }
-                        className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                      />
-                      <span>{item.label}</span>
-                    </label>
+                      label={item.label}
+                      checked={config[item.key]}
+                      onChange={(checked) => update(item.key, checked)}
+                    />
                   ))}
-                </div>
-              </div>
-            )}
+                </fieldset>
+              </TabsContent>
 
-            {/* TAB 3: TITLES & META */}
-            {activeTab === "titles" && (
-              <div className="space-y-3.5">
-                <div>
-                  <label className="font-semibold text-white block mb-1">
-                    Document Title Heading
-                  </label>
-                  <input
+              {/* TAB 3: TITLES & META */}
+              <TabsContent value="titles" className="tb-tab-panel">
+                <FormField
+                  label="Document Title Heading"
+                  hint={`Custom heading (e.g. "TAX INVOICE", "PROFORMA", "QUOTATION / BOQ", "PROGRESS CLAIM").`}
+                >
+                  <Input
                     type="text"
                     value={config.documentTitle}
                     onChange={(e) => update("documentTitle", e.target.value)}
@@ -726,101 +768,51 @@ export function TemplateBuilderDialog({
                         ? "TAX INVOICE / BILL"
                         : "QUOTATION / BOQ"
                     }
-                    className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                   />
-                  <p className="text-[10.5px] text-slate-400 mt-1">
-                    Custom heading (e.g. "TAX INVOICE", "PROFORMA", "QUOTATION / BOQ", "PROGRESS CLAIM").
-                  </p>
-                </div>
+                </FormField>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="font-semibold text-white block mb-1">
-                      Reference Prefix
-                    </label>
-                    <input
+                <div className="tb-grid-2">
+                  <FormField label="Reference Prefix">
+                    <Input
                       type="text"
                       value={config.referencePrefix}
                       onChange={(e) =>
                         update("referencePrefix", e.target.value)
                       }
                       placeholder="Ref: / QTN- / INV-"
-                      className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                     />
-                  </div>
-                  <div>
-                    <label className="font-semibold text-white block mb-1">
-                      Recipient Prefix
-                    </label>
-                    <input
+                  </FormField>
+                  <FormField label="Recipient Prefix">
+                    <Input
                       type="text"
                       value={config.recipientPrefix}
                       onChange={(e) =>
                         update("recipientPrefix", e.target.value)
                       }
                       placeholder="To, / Attn:"
-                      className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                     />
-                  </div>
+                  </FormField>
                 </div>
 
-                {/* Recipient Toggles */}
-                <div className="border border-slate-800 rounded-xl p-3 space-y-2 bg-slate-900/40">
-                  <span className="font-semibold text-white block mb-1">
+                <fieldset className="tb-group">
+                  <legend className="tb-group-title">
                     Recipient / Client Details
-                  </span>
-                  {[
-                    {
-                      key: "showClientAddress",
-                      label: "Show Client Address & Location",
-                    },
-                    {
-                      key: "showClientEmail",
-                      label: "Show Client Email Address",
-                    },
-                    {
-                      key: "showProject",
-                      label: "Show Project Name / Site Reference",
-                    },
-                    {
-                      key: "showSubject",
-                      label: "Show Subject / Scope of Works",
-                    },
-                  ].map((item) => (
-                    <label
+                  </legend>
+                  {RECIPIENT_TOGGLES.map((item) => (
+                    <ToggleField
                       key={item.key}
-                      className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={
-                          Boolean(
-                            config[item.key as keyof DocumentTemplateConfig],
-                          )
-                        }
-                        onChange={(e) =>
-                          update(
-                            item.key as keyof DocumentTemplateConfig,
-                            e.target.checked as never,
-                          )
-                        }
-                        className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                      />
-                      <span>{item.label}</span>
-                    </label>
+                      label={item.label}
+                      checked={config[item.key]}
+                      onChange={(checked) => update(item.key, checked)}
+                    />
                   ))}
-                </div>
-              </div>
-            )}
+                </fieldset>
+              </TabsContent>
 
-            {/* TAB 4: TABLE & GRID */}
-            {activeTab === "table" && (
-              <div className="space-y-3.5">
-                <div>
-                  <label className="font-semibold text-white block mb-1">
-                    Table Header Style
-                  </label>
-                  <select
+              {/* TAB 4: TABLE & GRID */}
+              <TabsContent value="table" className="tb-tab-panel">
+                <FormField label="Table Header Style">
+                  <Select
                     value={config.tableHeaderStyle}
                     onChange={(e) =>
                       update(
@@ -828,7 +820,6 @@ export function TemplateBuilderDialog({
                         e.target.value as TableHeaderStyle,
                       )
                     }
-                    className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                   >
                     <option value="solid">
                       Solid Accent (Filled with Brand Accent Color)
@@ -840,80 +831,56 @@ export function TemplateBuilderDialog({
                     <option value="clean">
                       Clean White (Minimalist Dividers)
                     </option>
-                  </select>
-                </div>
+                  </Select>
+                </FormField>
 
-                <div>
-                  <label className="font-semibold text-white block mb-1">
-                    Grid Borders
-                  </label>
-                  <select
+                <FormField label="Grid Borders">
+                  <Select
                     value={config.tableGridStyle}
                     onChange={(e) =>
                       update("tableGridStyle", e.target.value as TableGridStyle)
                     }
-                    className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                   >
                     <option value="bordered">
                       Fully Bordered (Complete Grid Lines for BOQs)
                     </option>
-                    <option value="horizontal">
-                      Horizontal Dividers Only
-                    </option>
+                    <option value="horizontal">Horizontal Dividers Only</option>
                     <option value="minimal">Minimal (Borderless Cells)</option>
-                  </select>
-                </div>
+                  </Select>
+                </FormField>
 
-                <div>
-                  <label className="font-semibold text-white block mb-1">
-                    Row Density
-                  </label>
-                  <select
+                <FormField label="Row Density">
+                  <Select
                     value={config.tableDensity}
                     onChange={(e) =>
                       update("tableDensity", e.target.value as TableDensity)
                     }
-                    className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                   >
                     <option value="compact">
                       Compact (Dense multi-item BOQs)
                     </option>
                     <option value="standard">Standard Balanced</option>
                     <option value="relaxed">Relaxed Spacious</option>
-                  </select>
-                </div>
+                  </Select>
+                </FormField>
 
-                <div className="border border-slate-800 rounded-xl p-3 space-y-2 bg-slate-900/40">
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white">
-                    <input
-                      type="checkbox"
-                      checked={config.hideTableHeaders}
-                      onChange={(e) =>
-                        update("hideTableHeaders", e.target.checked)
-                      }
-                      className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                    />
-                    <span>
-                      Hide Table Headers (For pre-printed letterhead)
-                    </span>
-                  </label>
+                <div className="tb-group">
+                  <ToggleField
+                    label="Hide Table Headers (For pre-printed letterhead)"
+                    checked={config.hideTableHeaders}
+                    onChange={(checked) => update("hideTableHeaders", checked)}
+                  />
                 </div>
-              </div>
-            )}
+              </TabsContent>
 
-            {/* TAB 5: TOTALS & TAX */}
-            {activeTab === "totals" && (
-              <div className="space-y-3.5">
-                <div>
-                  <label className="font-semibold text-white block mb-1">
-                    Totals Presentation
-                  </label>
-                  <select
+              {/* TAB 5: TOTALS & TAX */}
+              <TabsContent value="totals" className="tb-tab-panel">
+                <FormField label="Totals Presentation">
+                  <Select
                     value={config.totalsStyle}
                     onChange={(e) =>
                       update("totalsStyle", e.target.value as TotalsStyle)
                     }
-                    className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                   >
                     <option value="boxed">
                       Formal Boxed (Outlined card with distinct total)
@@ -921,627 +888,465 @@ export function TemplateBuilderDialog({
                     <option value="inline">
                       Clean Inline (Minimal right-aligned list)
                     </option>
-                  </select>
-                </div>
+                  </Select>
+                </FormField>
 
-                <div className="border border-slate-800 rounded-xl p-3 space-y-2 bg-slate-900/40">
-                  <span className="font-semibold text-white block mb-1">
+                <fieldset className="tb-group">
+                  <legend className="tb-group-title">
                     Financial Lines Breakdown
-                  </span>
-                  {[
-                    {
-                      key: "showSubtotal",
-                      label: "Show Subtotal before tax & discounts",
-                    },
-                    {
-                      key: "showTaxBreakdown",
-                      label: "Show Tax (TRN / VAT) breakdown",
-                    },
-                    {
-                      key: "showRetention",
-                      label:
-                        "Show Retention Withholding (Milestone & Subcontracting)",
-                    },
-                  ].map((item) => (
-                    <label
+                  </legend>
+                  {TOTALS_TOGGLES.map((item) => (
+                    <ToggleField
                       key={item.key}
-                      className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={
-                          Boolean(
-                            config[item.key as keyof DocumentTemplateConfig],
-                          )
-                        }
-                        onChange={(e) =>
-                          update(
-                            item.key as keyof DocumentTemplateConfig,
-                            e.target.checked as never,
-                          )
-                        }
-                        className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                      />
-                      <span>{item.label}</span>
-                    </label>
+                      label={item.label}
+                      checked={config[item.key]}
+                      onChange={(checked) => update(item.key, checked)}
+                    />
                   ))}
-                </div>
-              </div>
-            )}
+                </fieldset>
+              </TabsContent>
 
-            {/* TAB 6: SIGNATURES & STAMPS */}
-            {activeTab === "signatures" && (
-              <div className="space-y-3.5">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="font-semibold text-white block mb-1">
-                      Notes Heading
-                    </label>
-                    <input
+              {/* TAB 6: SIGNATURES & STAMPS */}
+              <TabsContent value="signatures" className="tb-tab-panel">
+                <div className="tb-grid-2">
+                  <FormField label="Notes Heading">
+                    <Input
                       type="text"
                       value={config.notesTitle}
                       onChange={(e) => update("notesTitle", e.target.value)}
                       placeholder="Notes & Remarks"
-                      className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                     />
-                  </div>
-                  <div>
-                    <label className="font-semibold text-white block mb-1">
-                      Terms Heading
-                    </label>
-                    <input
+                  </FormField>
+                  <FormField label="Terms Heading">
+                    <Input
                       type="text"
                       value={config.termsTitle}
                       onChange={(e) => update("termsTitle", e.target.value)}
                       placeholder="Commercial & Payment Terms"
-                      className="w-full text-xs h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                     />
-                  </div>
+                  </FormField>
                 </div>
 
-                <div className="border border-slate-800 rounded-xl p-3 space-y-3 bg-slate-900/40">
-                  <label className="flex items-center gap-2 cursor-pointer font-semibold text-white">
-                    <input
-                      type="checkbox"
-                      checked={config.showSignatoryBlock}
-                      onChange={(e) =>
-                        update("showSignatoryBlock", e.target.checked)
-                      }
-                      className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                    />
-                    <span>Show Authorized Signatory Line</span>
-                  </label>
-
+                <div className="tb-group">
+                  <ToggleField
+                    label="Show Authorized Signatory Line"
+                    checked={config.showSignatoryBlock}
+                    onChange={(checked) =>
+                      update("showSignatoryBlock", checked)
+                    }
+                  />
                   {config.showSignatoryBlock && (
-                    <div className="grid grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Signatory Name
-                        </label>
-                        <input
+                    <div className="tb-grid-2">
+                      <FormField label="Signatory Name">
+                        <Input
                           type="text"
                           value={config.signatoryName}
                           onChange={(e) =>
                             update("signatoryName", e.target.value)
                           }
                           placeholder="Authorized Signatory"
-                          className="w-full text-xs h-8 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                         />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Signatory Title
-                        </label>
-                        <input
+                      </FormField>
+                      <FormField label="Signatory Title">
+                        <Input
                           type="text"
                           value={config.signatoryTitle}
                           onChange={(e) =>
                             update("signatoryTitle", e.target.value)
                           }
                           placeholder="Managing Director / Project Director"
-                          className="w-full text-xs h-8 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                         />
-                      </div>
+                      </FormField>
                     </div>
                   )}
                 </div>
 
-                <div className="border border-slate-800 rounded-xl p-3 space-y-2 bg-slate-900/40">
-                  <label className="flex items-center gap-2 cursor-pointer font-semibold text-white">
-                    <input
-                      type="checkbox"
-                      checked={config.showStampBox}
-                      onChange={(e) =>
-                        update("showStampBox", e.target.checked)
-                      }
-                      className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                    />
-                    <span>Show Official Contractor Stamp / Seal Box</span>
-                  </label>
-
+                <div className="tb-group">
+                  <ToggleField
+                    label="Show Official Contractor Stamp / Seal Box"
+                    checked={config.showStampBox}
+                    onChange={(checked) => update("showStampBox", checked)}
+                  />
                   {config.showStampBox && (
-                    <div>
-                      <label className="text-slate-400 block mb-1">
-                        Stamp Box Label
-                      </label>
-                      <input
+                    <FormField label="Stamp Box Label">
+                      <Input
                         type="text"
                         value={config.stampBoxLabel}
                         onChange={(e) =>
                           update("stampBoxLabel", e.target.value)
                         }
                         placeholder="Official Company Stamp"
-                        className="w-full text-xs h-8 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-white"
                       />
-                    </div>
+                    </FormField>
                   )}
                 </div>
 
-                <div className="border border-slate-800 rounded-xl p-3 bg-slate-900/40">
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white">
-                    <input
-                      type="checkbox"
-                      checked={config.showBankDetails}
-                      onChange={(e) =>
-                        update("showBankDetails", e.target.checked)
-                      }
-                      className="rounded border-slate-700 bg-slate-800 text-teal-500 focus:ring-teal-500"
-                    />
-                    <span>Show Bank Wire Transfer Details (Invoices)</span>
-                  </label>
+                <div className="tb-group">
+                  <ToggleField
+                    label="Show Bank Wire Transfer Details (Invoices)"
+                    checked={config.showBankDetails}
+                    onChange={(checked) => update("showBankDetails", checked)}
+                  />
+                </div>
+              </TabsContent>
+            </Tabs>
+          </aside>
+
+          {/* CENTER STAGE: DOCUMENT PREVIEW CANVAS (design-standard section 7 exemption) */}
+          <section className="tb-canvas" aria-label="Template preview">
+            <div className="tb-canvas-head">
+              <span className="tb-live">
+                <span className="tb-live-dot" aria-hidden="true" />
+                Live Document Paper Sheet (A4 Portrait)
+              </span>
+              <span>Drag sections directly on canvas or in left panel</span>
+            </div>
+
+            {/* Scalable Container */}
+            <div
+              className="tb-zoom-stage"
+              style={cssVars({ "--tb-zoom": zoomLevel / 100 })}
+            >
+              {/* A4 Paper Sheet */}
+              <div
+                className="tb-paper"
+                role="group"
+                aria-label="Document preview with sample data"
+                style={cssVars({
+                  "--tb-accent": brand.backgroundColor,
+                  "--tb-on-accent": brand.color,
+                })}
+              >
+                {/* Dynamic Blocks Rendering in blockOrder sequence */}
+                {currentBlockOrder.map((blockId, index) => {
+                  if (hiddenBlocks.has(blockId)) return null;
+                  const blockLabel =
+                    TEMPLATE_BLOCKS.find((b) => b.id === blockId)?.label ??
+                    blockId;
+
+                  return (
+                    <div
+                      key={blockId}
+                      draggable={true}
+                      onDragStart={(e) => handleDragStart(index, e)}
+                      onDragOver={(e) => handleDragOver(index, e)}
+                      onDrop={(e) => handleDrop(index, e)}
+                      className="tb-block"
+                    >
+                      {/* Hover / focus pill bar for canvas block */}
+                      <div className="tb-pill">
+                        <span className="tb-pill-handle">
+                          <GripVertical aria-hidden="true" />
+                          <span>{blockId.toUpperCase()}</span>
+                        </span>
+                        <IconButton
+                          label={`Move ${blockLabel} up (canvas)`}
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={index === 0}
+                          onClick={() => moveBlock(index, "up")}
+                        >
+                          <ChevronUp aria-hidden="true" />
+                        </IconButton>
+                        <IconButton
+                          label={`Move ${blockLabel} down (canvas)`}
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={index === currentBlockOrder.length - 1}
+                          onClick={() => moveBlock(index, "down")}
+                        >
+                          <ChevronDown aria-hidden="true" />
+                        </IconButton>
+                      </div>
+
+                      <PreviewBlock
+                        blockId={blockId}
+                        config={config}
+                        previewKind={previewKind}
+                        org={org}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function PreviewBlock({
+  blockId,
+  config,
+  previewKind,
+  org,
+}: {
+  blockId: TemplateBlockId;
+  config: DocumentTemplateConfig;
+  previewKind: PreviewKind;
+  org: OrgPreview;
+}) {
+  switch (blockId) {
+    case "header":
+      return (
+        <div className="tb-head">
+          <div className="tb-head-org">
+            {config.showLogo && (
+              <div className="tb-logo">{org.name[0]?.toUpperCase() || "S"}</div>
+            )}
+            <div className="tb-org-name">{org.name}</div>
+            {config.showArabicName && org.arabic && (
+              <div className="tb-org-arabic">{org.arabic}</div>
+            )}
+            {config.showTagline && org.tagline && (
+              <div className="tb-org-tagline">{org.tagline}</div>
+            )}
+          </div>
+
+          {config.showContactInfo && (
+            <div className="tb-head-contact">
+              <div>{org.address}</div>
+              <div>{org.email}</div>
+              <div>{org.phone}</div>
+              {config.showTaxId && org.taxId && (
+                <div className="tb-strong">TRN: {org.taxId}</div>
+              )}
+              {config.showRegistration && org.cr && <div>CR: {org.cr}</div>}
+            </div>
+          )}
+        </div>
+      );
+
+    case "meta":
+      return (
+        <div className="tb-meta">
+          <div>
+            <div className="tb-doc-title">
+              {config.documentTitle?.trim() ||
+                (previewKind === "invoice" ? "TAX INVOICE" : "QUOTATION / BOQ")}
+            </div>
+            <div className="tb-doc-ref">
+              {config.referencePrefix || "Ref:"}{" "}
+              {previewKind === "invoice" ? "INV-2026-001" : "Q-0001"}
+            </div>
+          </div>
+          <div className="tb-meta-dates">
+            <div>
+              <span className="tb-meta-key">Date:</span> 26 Oct 2026
+            </div>
+            <div>
+              <span className="tb-meta-key">
+                {previewKind === "invoice" ? "Due Date:" : "Valid until:"}
+              </span>{" "}
+              02 Nov 2026
+            </div>
+          </div>
+        </div>
+      );
+
+    case "recipient":
+      return (
+        <div className="tb-recipient">
+          <div className="tb-recipient-name">
+            {config.recipientPrefix ? `${config.recipientPrefix} ` : "To, "}
+            Azizi Developments LLC
+          </div>
+          {config.showClientAddress && (
+            <div>Dubai South, Meydan One, Dubai, UAE</div>
+          )}
+          {config.showClientEmail && (
+            <div className="tb-fine">
+              procurement@azizi.ae · +971 4 456 7890
+            </div>
+          )}
+        </div>
+      );
+
+    case "scope":
+      return (
+        <div className="tb-scope">
+          {config.showProject && (
+            <div className="tb-strong">
+              Project: Dubai South - Azizi Venice Phase 1
+            </div>
+          )}
+          {config.showSubject && (
+            <div className="tb-scope-line">
+              Subject: Electrical Sub Contract Works - Cable Tray Installation
+            </div>
+          )}
+          <div className="tb-fine">Tender / RFQ Ref: AZ-2026-ELEC-091</div>
+        </div>
+      );
+
+    case "items":
+      return (
+        <div className="tb-table-frame">
+          <div
+            className="tb-table"
+            role="table"
+            aria-label="Sample line items"
+            data-grid={config.tableGridStyle}
+            data-density={config.tableDensity}
+          >
+            {!config.hideTableHeaders && (
+              <div
+                className="tb-thead"
+                role="rowgroup"
+                data-style={config.tableHeaderStyle}
+              >
+                <div className="tb-row" role="row">
+                  <div className="tb-th tb-c tb-w-sno" role="columnheader">
+                    S.No.
+                  </div>
+                  <div className="tb-th tb-l" role="columnheader">
+                    Description
+                  </div>
+                  <div className="tb-th tb-c tb-w-size" role="columnheader">
+                    Size mm
+                  </div>
+                  <div className="tb-th tb-c tb-w-qty" role="columnheader">
+                    QTY
+                  </div>
+                  <div className="tb-th tb-c tb-w-uom" role="columnheader">
+                    UOM
+                  </div>
+                  <div className="tb-th tb-r tb-w-rate" role="columnheader">
+                    Rate (AED)
+                  </div>
+                  <div className="tb-th tb-r tb-w-amount" role="columnheader">
+                    Amount (AED)
+                  </div>
                 </div>
               </div>
             )}
-          </div>
-        </aside>
-
-        {/* CENTER STAGE: REALISTIC A4 DOCUMENT CANVAS */}
-        <main className="flex-1 bg-[#060910] overflow-y-auto p-4 sm:p-8 flex flex-col items-center min-h-0 relative">
-          <div className="w-full max-w-[760px] flex items-center justify-between text-slate-500 text-[11px] mb-3 px-1">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse" />
-              <span className="font-medium text-slate-400">
-                Live Document Paper Sheet (A4 Portrait)
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-500">
-              Drag sections directly on canvas or in left panel
-            </div>
-          </div>
-
-          {/* Scalable Container */}
-          <div
-            style={{
-              transform: `scale(${zoomLevel / 100})`,
-              transformOrigin: "top center",
-              transition: "transform 150ms ease-out",
-            }}
-            className="w-full max-w-[760px]"
-          >
-            {/* White A4 Paper Sheet */}
-            <div
-              className="bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200/90 p-8 sm:p-12 space-y-6 min-h-[980px] text-[11px] leading-normal font-sans"
-              style={{
-                fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
-              }}
-            >
-              {/* Dynamic Blocks Rendering in blockOrder sequence */}
-              {currentBlockOrder.map((blockId, index) => {
-                if (hiddenBlocks.has(blockId)) return null;
-
-                return (
-                  <div
-                    key={blockId}
-                    draggable={true}
-                    onDragStart={(e) => handleDragStart(index, e)}
-                    onDragOver={(e) => handleDragOver(index, e)}
-                    onDrop={(e) => handleDrop(index, e)}
-                    className="relative group rounded-lg transition-all hover:ring-2 hover:ring-teal-500/40 p-1.5 -m-1.5 cursor-default"
-                  >
-                    {/* Hover Pill Bar for Canvas Block */}
-                    <div className="absolute -top-3 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900 text-white rounded-md shadow-md text-[10px] font-semibold flex items-center gap-1 px-1.5 py-0.5 z-10 pointer-events-auto">
-                      <span className="flex items-center gap-1 cursor-grab active:cursor-grabbing text-slate-300">
-                        <GripVertical className="h-3 w-3" />
-                        <span>{blockId.toUpperCase()}</span>
-                      </span>
-                      <div className="w-px h-3 bg-slate-700 mx-0.5" />
-                      <button
-                        type="button"
-                        disabled={index === 0}
-                        onClick={() => moveBlock(index, "up")}
-                        title="Move Up"
-                        className="hover:text-teal-400 disabled:opacity-20 cursor-pointer"
-                      >
-                        ▲
-                      </button>
-                      <button
-                        type="button"
-                        disabled={index === currentBlockOrder.length - 1}
-                        onClick={() => moveBlock(index, "down")}
-                        title="Move Down"
-                        className="hover:text-teal-400 disabled:opacity-20 cursor-pointer"
-                      >
-                        ▼
-                      </button>
-                    </div>
-
-                    {/* BLOCK 1: HEADER & BRANDING */}
-                    {blockId === "header" && (
-                      <div className="flex items-start justify-between border-b border-slate-200 pb-4 gap-4">
-                        <div className="space-y-1 min-w-0">
-                          {config.showLogo && (
-                            <div
-                              className="w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm text-white mb-2 shadow-sm"
-                              style={{ backgroundColor: config.accentColor }}
-                            >
-                              {orgName[0]?.toUpperCase() || "S"}
-                            </div>
-                          )}
-                          <div className="font-extrabold text-slate-900 text-base tracking-tight truncate">
-                            {orgName}
-                          </div>
-                          {config.showArabicName && orgArabic && (
-                            <div className="text-slate-600 font-medium text-xs dir-rtl">
-                              {orgArabic}
-                            </div>
-                          )}
-                          {config.showTagline && orgTagline && (
-                            <div className="text-slate-500 text-[10.5px] italic truncate">
-                              {orgTagline}
-                            </div>
-                          )}
-                        </div>
-
-                        {config.showContactInfo && (
-                          <div className="text-right text-slate-600 space-y-0.5 text-[10px]">
-                            <div>{orgAddress}</div>
-                            <div>{orgEmail}</div>
-                            <div>{orgPhone}</div>
-                            {config.showTaxId && orgTaxId && (
-                              <div className="font-bold text-slate-800">
-                                TRN: {orgTaxId}
-                              </div>
-                            )}
-                            {config.showRegistration && orgCr && (
-                              <div className="text-slate-600">CR: {orgCr}</div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* BLOCK 2: DOCUMENT DETAILS & META */}
-                    {blockId === "meta" && (
-                      <div className="flex items-end justify-between pt-1">
-                        <div>
-                          <div
-                            className="font-extrabold text-lg uppercase tracking-wide"
-                            style={{ color: config.accentColor }}
-                          >
-                            {config.documentTitle?.trim() ||
-                              (previewKind === "invoice"
-                                ? "TAX INVOICE"
-                                : "QUOTATION / BOQ")}
-                          </div>
-                          <div className="text-slate-600 text-xs font-semibold mt-0.5">
-                            {config.referencePrefix || "Ref:"}{" "}
-                            {previewKind === "invoice" ? "INV-2026-001" : "Q-0001"}
-                          </div>
-                        </div>
-                        <div className="text-right text-[10px] text-slate-600 space-y-0.5">
-                          <div>
-                            <span className="font-medium text-slate-500">Date:</span> 26 Oct 2026
-                          </div>
-                          <div>
-                            <span className="font-medium text-slate-500">
-                              {previewKind === "invoice" ? "Due Date:" : "Valid until:"}
-                            </span>{" "}
-                            02 Nov 2026
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* BLOCK 3: RECIPIENT & CLIENT */}
-                    {blockId === "recipient" && (
-                      <div className="bg-slate-50/80 rounded-lg p-3 text-[10.5px] space-y-0.5 border border-slate-200/80">
-                        <div className="font-bold text-slate-900 text-xs">
-                          {config.recipientPrefix ? `${config.recipientPrefix} ` : "To, "}
-                          Azizi Developments LLC
-                        </div>
-                        {config.showClientAddress && (
-                          <div className="text-slate-700">
-                            Dubai South, Meydan One, Dubai, UAE
-                          </div>
-                        )}
-                        {config.showClientEmail && (
-                          <div className="text-slate-500">
-                            procurement@azizi.ae · +971 4 456 7890
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* BLOCK 4: PROJECT & SCOPE */}
-                    {blockId === "scope" && (
-                      <div className="p-2.5 rounded-lg bg-teal-50/60 border border-teal-200/60 space-y-1 text-[10.5px]">
-                        {config.showProject && (
-                          <div className="font-bold text-slate-900">
-                            Project: Dubai South - Azizi Venice Phase 1
-                          </div>
-                        )}
-                        {config.showSubject && (
-                          <div className="text-slate-700 font-medium">
-                            Subject: Electrical Sub Contract Works - Cable Tray Installation
-                          </div>
-                        )}
-                        <div className="text-slate-500 text-[10px]">
-                          Tender / RFQ Ref: AZ-2026-ELEC-091
-                        </div>
-                      </div>
-                    )}
-
-                    {/* BLOCK 5: LINE ITEMS & BOQ TABLE */}
-                    {blockId === "items" && (
-                      <div className="border border-slate-300 rounded-lg overflow-hidden">
-                        <table className="w-full border-collapse text-[10px]">
-                          {!config.hideTableHeaders && (
-                            <thead
-                              style={{
-                                backgroundColor:
-                                  config.tableHeaderStyle === "solid"
-                                    ? config.accentColor
-                                    : config.tableHeaderStyle === "charcoal"
-                                      ? "#18181b"
-                                      : config.tableHeaderStyle === "subtle"
-                                        ? "#f1f5f9"
-                                        : "#ffffff",
-                                color:
-                                  config.tableHeaderStyle === "solid" ||
-                                  config.tableHeaderStyle === "charcoal"
-                                    ? "#ffffff"
-                                    : "#0f172a",
-                              }}
-                            >
-                              <tr
-                                className={
-                                  config.tableGridStyle !== "minimal"
-                                    ? "border-b border-slate-300"
-                                    : ""
-                                }
-                              >
-                                <th className="py-2 px-2 text-center font-bold w-9">
-                                  S.No.
-                                </th>
-                                <th className="py-2 px-2 text-left font-bold">
-                                  Description
-                                </th>
-                                <th className="py-2 px-2 text-center font-bold w-16">
-                                  Size mm
-                                </th>
-                                <th className="py-2 px-2 text-center font-bold w-14">
-                                  QTY
-                                </th>
-                                <th className="py-2 px-2 text-center font-bold w-12">
-                                  UOM
-                                </th>
-                                <th className="py-2 px-2 text-right font-bold w-18">
-                                  Rate (AED)
-                                </th>
-                                <th className="py-2 px-2 text-right font-bold w-20">
-                                  Amount (AED)
-                                </th>
-                              </tr>
-                            </thead>
-                          )}
-                          <tbody
-                            className={
-                              config.tableDensity === "compact"
-                                ? "[&_td]:py-1"
-                                : config.tableDensity === "relaxed"
-                                  ? "[&_td]:py-2.5"
-                                  : "[&_td]:py-1.5"
-                            }
-                          >
-                            <tr
-                              className={`bg-slate-50/40 ${
-                                config.tableGridStyle === "bordered"
-                                  ? "border-b border-slate-200 divide-x divide-slate-200"
-                                  : config.tableGridStyle === "horizontal"
-                                    ? "border-b border-slate-200"
-                                    : ""
-                              }`}
-                            >
-                              <td className="px-2 text-center text-slate-500">1</td>
-                              <td className="px-2 font-medium text-slate-900">
-                                GI CABLE TRAY WITH COVER
-                              </td>
-                              <td className="px-2 text-center text-slate-600">
-                                150 X 50 MM
-                              </td>
-                              <td className="px-2 text-center text-slate-700">
-                                1,000
-                              </td>
-                              <td className="px-2 text-center text-slate-600">
-                                Mtrs
-                              </td>
-                              <td className="px-2 text-right text-slate-700">
-                                23.76
-                              </td>
-                              <td className="px-2 text-right font-semibold text-slate-900">
-                                23,760.00
-                              </td>
-                            </tr>
-                            <tr
-                              className={`bg-white ${
-                                config.tableGridStyle === "bordered"
-                                  ? "border-b border-slate-200 divide-x divide-slate-200"
-                                  : config.tableGridStyle === "horizontal"
-                                    ? "border-b border-slate-200"
-                                    : ""
-                              }`}
-                            >
-                              <td className="px-2 text-center text-slate-500">2</td>
-                              <td className="px-2 font-medium text-slate-900">
-                                GI CABLE TRAY WITH COVER
-                              </td>
-                              <td className="px-2 text-center text-slate-600">
-                                225 X 50 MM
-                              </td>
-                              <td className="px-2 text-center text-slate-700">
-                                300
-                              </td>
-                              <td className="px-2 text-center text-slate-600">
-                                Mtrs
-                              </td>
-                              <td className="px-2 text-right text-slate-700">
-                                25.92
-                              </td>
-                              <td className="px-2 text-right font-semibold text-slate-900">
-                                7,776.00
-                              </td>
-                            </tr>
-                            <tr
-                              className={`bg-slate-50/40 ${
-                                config.tableGridStyle === "bordered"
-                                  ? "border-b border-slate-200 divide-x divide-slate-200"
-                                  : config.tableGridStyle === "horizontal"
-                                    ? "border-b border-slate-200"
-                                    : ""
-                              }`}
-                            >
-                              <td className="px-2 text-center text-slate-500">3</td>
-                              <td className="px-2 font-medium text-slate-900">
-                                GI CABLE LADDER HEAVY DUTY
-                              </td>
-                              <td className="px-2 text-center text-slate-600">
-                                300 X 50 MM
-                              </td>
-                              <td className="px-2 text-center text-slate-700">
-                                500
-                              </td>
-                              <td className="px-2 text-center text-slate-600">
-                                Mtrs
-                              </td>
-                              <td className="px-2 text-right text-slate-700">
-                                29.16
-                              </td>
-                              <td className="px-2 text-right font-semibold text-slate-900">
-                                14,580.00
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {/* BLOCK 6: NOTES & REMARKS */}
-                    {blockId === "notes" && (
-                      <div className="bg-slate-50/70 rounded-lg p-3 border border-slate-200/70 text-[10px] space-y-1">
-                        <div className="font-bold text-slate-800">
-                          {config.notesTitle || "Notes & Remarks"}
-                        </div>
-                        <div className="text-slate-600 leading-relaxed">
-                          1. All cable tray & ladder materials comply with BS EN 61537 standards.
-                          <br />
-                          2. Unit rates include supply, delivery to site, scaffolding, and installation as per consultant approval.
-                        </div>
-                      </div>
-                    )}
-
-                    {/* BLOCK 7: PAYMENT TERMS & BANK DETAILS */}
-                    {blockId === "terms" && (
-                      <div className="bg-slate-50/70 rounded-lg p-3 border border-slate-200/70 text-[10px] space-y-1">
-                        <div className="font-bold text-slate-800">
-                          {config.termsTitle || "Commercial & Payment Terms"}
-                        </div>
-                        <div className="text-slate-600 leading-relaxed">
-                          1. 30 days from submission of approved monthly progress certificate.
-                          <br />
-                          2. Validity: 30 days from date of issuance.
-                        </div>
-                        {config.showBankDetails && (
-                          <div className="pt-1.5 border-t border-slate-200 text-slate-700 flex items-center gap-3 text-[9.5px]">
-                            <span className="font-semibold">Bank: First Abu Dhabi Bank (FAB)</span>
-                            <span>IBAN: AE210330000000000000123</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* BLOCK 8: FINANCIAL TOTALS */}
-                    {blockId === "totals" && (
-                      <div className="flex justify-end pt-1">
-                        <div
-                          className={`w-56 text-[10px] space-y-1.5 ${
-                            config.totalsStyle === "boxed"
-                              ? "p-3 rounded-lg border border-slate-300 bg-slate-50/80 shadow-xs"
-                              : "pl-3 border-l-2 border-slate-200"
-                          }`}
-                        >
-                          {config.showSubtotal && (
-                            <div className="flex justify-between text-slate-600">
-                              <span>Subtotal:</span>
-                              <span className="font-semibold">AED 46,116.00</span>
-                            </div>
-                          )}
-                          {config.showTaxBreakdown && (
-                            <div className="flex justify-between text-slate-600">
-                              <span>VAT (5%):</span>
-                              <span className="font-semibold">+AED 2,305.80</span>
-                            </div>
-                          )}
-                          <div
-                            className="flex justify-between font-extrabold text-xs pt-1.5 border-t border-slate-300"
-                            style={{ color: config.accentColor }}
-                          >
-                            <span>Total Quote:</span>
-                            <span>AED 48,421.80</span>
-                          </div>
-                          {config.showRetention && (
-                            <div className="flex justify-between text-amber-700 text-[9.5px] font-semibold pt-0.5">
-                              <span>Retention Withheld (10%):</span>
-                              <span>-AED 4,842.18</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* BLOCK 9: SIGNATURES & STAMPS */}
-                    {blockId === "signatures" && (
-                      <div className="pt-3 border-t border-slate-200 flex items-end justify-between">
-                        {config.showStampBox ? (
-                          <div className="w-24 h-16 border-2 border-slate-300 border-dashed rounded-lg flex flex-col items-center justify-center text-center text-slate-400 text-[8px] p-1 font-semibold">
-                            <Stamp className="h-4 w-4 mb-0.5 text-slate-400" />
-                            <span>{config.stampBoxLabel || "Official Stamp"}</span>
-                          </div>
-                        ) : (
-                          <div />
-                        )}
-
-                        {config.showSignatoryBlock && (
-                          <div className="text-right space-y-1">
-                            <div className="h-8 flex items-end justify-end">
-                              <div className="w-32 border-b border-slate-400 border-dashed" />
-                            </div>
-                            <div className="font-bold text-slate-900 text-[10px]">
-                              {config.signatoryName || "Authorized Signatory"}
-                            </div>
-                            <div className="text-slate-500 text-[9px]">
-                              {config.signatoryTitle || "Managing Director"}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
+            <div className="tb-tbody" role="rowgroup">
+              {SAMPLE_ROWS.map((row, i) => (
+                <div className="tb-row" role="row" key={row.size}>
+                  <div className="tb-td tb-c tb-td-muted" role="cell">
+                    {i + 1}
                   </div>
-                );
-              })}
+                  <div className="tb-td tb-td-name" role="cell">
+                    {row.name}
+                  </div>
+                  <div className="tb-td tb-c tb-td-body" role="cell">
+                    {row.size}
+                  </div>
+                  <div className="tb-td tb-c tb-td-body" role="cell">
+                    {row.qty}
+                  </div>
+                  <div className="tb-td tb-c tb-td-body" role="cell">
+                    Mtrs
+                  </div>
+                  <div className="tb-td tb-r tb-td-body" role="cell">
+                    {row.rate}
+                  </div>
+                  <div className="tb-td tb-r tb-td-total" role="cell">
+                    {row.amount}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-        </main>
-      </div>
-    </div>
-  );
+        </div>
+      );
+
+    case "notes":
+      return (
+        <div className="tb-note-box">
+          <div className="tb-note-title">
+            {config.notesTitle || "Notes & Remarks"}
+          </div>
+          <div className="tb-note-text">
+            1. All cable tray & ladder materials comply with BS EN 61537
+            standards.
+            <br />
+            2. Unit rates include supply, delivery to site, scaffolding, and
+            installation as per consultant approval.
+          </div>
+        </div>
+      );
+
+    case "terms":
+      return (
+        <div className="tb-note-box">
+          <div className="tb-note-title">
+            {config.termsTitle || "Commercial & Payment Terms"}
+          </div>
+          <div className="tb-note-text">
+            1. 30 days from submission of approved monthly progress certificate.
+            <br />
+            2. Validity: 30 days from date of issuance.
+          </div>
+          {config.showBankDetails && (
+            <div className="tb-bank">
+              <span className="tb-strong">
+                Bank: First Abu Dhabi Bank (FAB)
+              </span>
+              <span>IBAN: AE210330000000000000123</span>
+            </div>
+          )}
+        </div>
+      );
+
+    case "totals":
+      return (
+        <div className="tb-totals-wrap">
+          <div className="tb-totals" data-style={config.totalsStyle}>
+            {config.showSubtotal && (
+              <div className="tb-totals-line">
+                <span>Subtotal:</span>
+                <span>AED 46,116.00</span>
+              </div>
+            )}
+            {config.showTaxBreakdown && (
+              <div className="tb-totals-line">
+                <span>VAT (5%):</span>
+                <span>+AED 2,305.80</span>
+              </div>
+            )}
+            <div className="tb-totals-grand">
+              <span>Total Quote:</span>
+              <span>AED 48,421.80</span>
+            </div>
+            {config.showRetention && (
+              <div className="tb-totals-retention">
+                <span>Retention Withheld (10%):</span>
+                <span>-AED 4,842.18</span>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+
+    case "signatures":
+      return (
+        <div className="tb-sign">
+          {config.showStampBox ? (
+            <div className="tb-stamp">
+              <Stamp aria-hidden="true" />
+              <span>{config.stampBoxLabel || "Official Stamp"}</span>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          {config.showSignatoryBlock && (
+            <div className="tb-signatory">
+              <div className="tb-sign-line">
+                <span />
+              </div>
+              <div className="tb-signatory-name">
+                {config.signatoryName || "Authorized Signatory"}
+              </div>
+              <div className="tb-signatory-title">
+                {config.signatoryTitle || "Managing Director"}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+  }
 }

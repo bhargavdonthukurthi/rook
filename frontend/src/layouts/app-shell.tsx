@@ -9,33 +9,27 @@ import {
 } from "react";
 import {
   Bell,
-  ChevronDown,
   ChevronRight,
-  LogOut,
   Menu,
   Settings,
   PanelLeft,
   type LucideIcon,
 } from "lucide-react";
+import { Dialog, IconButton, cn } from "../design-system";
 import {
-  Button,
-  Dialog,
-  IconButton,
-  Select,
-  useTheme,
-  cn,
-} from "../design-system";
+  AccountMenu,
+  GlobalSearchButton,
+  OfflineBanner,
+  ThemeControl,
+  type WorkspaceAccount,
+} from "./global-header";
+import { CommandPalette, type WorkspaceSearch } from "./command-palette";
+import "./shell.css";
 export type NavigationItem = {
   label: string;
   href: string;
   icon: LucideIcon;
   current?: boolean;
-};
-export type WorkspaceAccount = {
-  name: string;
-  role: string;
-  organizationsHref: string;
-  onSignOut: () => void;
 };
 export type SidebarProps = {
   items: NavigationItem[];
@@ -114,131 +108,6 @@ export function Sidebar({
     </aside>
   );
 }
-function ThemeControl({ showLabel = false }: { showLabel?: boolean }) {
-  const { preference, setPreference } = useTheme();
-  const id = useId();
-  return (
-    <label className="theme-control" htmlFor={id}>
-      <span className={showLabel ? undefined : "sr-only"}>Theme</span>
-      <Select
-        id={id}
-        aria-label="Theme"
-        value={preference}
-        onChange={(event) =>
-          setPreference(event.target.value as "system" | "light" | "dark")
-        }
-      >
-        <option value="system">System theme</option>
-        <option value="light">Light theme</option>
-        <option value="dark">Dark theme</option>
-      </Select>
-    </label>
-  );
-}
-function AccountMenu({ account }: { account: WorkspaceAccount }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const firstLink = useRef<HTMLAnchorElement>(null);
-  const id = useId();
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return;
-    firstLink.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !root.current?.contains(event.target)
-      ) {
-        setOpen(false);
-        // Return focus only if it would otherwise remain in the removed disclosure.
-        if (root.current?.contains(document.activeElement))
-          trigger.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [open]);
-  const initials = account.name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => Array.from(part)[0] ?? "")
-    .join("")
-    .toUpperCase();
-  return (
-    <div
-      className="account-control"
-      ref={root}
-      onBlur={(event) => {
-        if (
-          event.relatedTarget instanceof Node &&
-          !event.currentTarget.contains(event.relatedTarget)
-        )
-          setOpen(false);
-      }}
-    >
-      <Button
-        ref={trigger}
-        variant="ghost"
-        className="account-trigger"
-        aria-label="Account menu"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span className="account-avatar" aria-hidden="true">
-          {initials}
-        </span>
-        <ChevronDown className="account-chevron" aria-hidden="true" />
-      </Button>
-      {open && (
-        <div
-          id={id}
-          className="account-menu"
-          role="region"
-          aria-label="Account menu"
-        >
-          <div className="account-identity">
-            <strong>{account.name}</strong>
-            <span>{account.role}</span>
-          </div>
-          <Link ref={firstLink} to={account.organizationsHref} onClick={close}>
-            All organizations
-          </Link>
-          <div className="account-theme">
-            <ThemeControl showLabel />
-          </div>
-          <Button
-            variant="ghost"
-            className="account-sign-out"
-            onClick={() => {
-              close();
-              account.onSignOut();
-            }}
-          >
-            <LogOut aria-hidden="true" />
-            Sign out
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
 export type AppHeaderProps = {
   workspace?: ReactNode;
   actions?: ReactNode;
@@ -249,6 +118,8 @@ export type AppHeaderProps = {
   notificationsDisabledReason?: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  /** Record source for the global search palette; navigation entries are always searchable. */
+  search?: WorkspaceSearch;
 };
 export function AppHeader({
   workspace,
@@ -260,11 +131,34 @@ export function AppHeader({
   notificationsDisabledReason,
   collapsed = false,
   onToggleCollapse,
+  search,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const firstNavigationLink = useRef<HTMLAnchorElement | null>(null);
   const disabledHint = useId();
   const current = navigation.find((item) => item.current);
+  // Ctrl/Cmd+K toggles global search. It never opens over another modal dialog.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "k"
+      )
+        return;
+      if (
+        !searchOpen &&
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      )
+        return;
+      event.preventDefault();
+      setSearchOpen((value) => !value);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [searchOpen]);
   return (
     <header className="app-header">
       <div className="header-actions header-context">
@@ -319,6 +213,15 @@ export function AppHeader({
             <strong>{current?.label ?? "Overview"}</strong>
           </div>
         )}
+      </div>
+      <div className="header-search-slot">
+        <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+        <CommandPalette
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          navigation={navigation}
+          search={search}
+        />
       </div>
       <div className="header-actions header-utilities">
         {actions}
@@ -390,6 +293,7 @@ export type AppShellProps = {
   | "settingsHref"
   | "notificationsHref"
   | "notificationsDisabledReason"
+  | "search"
 >;
 export function AppShell({
   children,
@@ -402,6 +306,7 @@ export function AppShell({
   settingsHref,
   notificationsHref,
   notificationsDisabledReason,
+  search,
 }: AppShellProps) {
   const [savedCollapsed, setSavedCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -469,7 +374,9 @@ export function AppShell({
             notificationsDisabledReason={notificationsDisabledReason}
             collapsed={collapsed}
             onToggleCollapse={toggleCollapse}
+            search={search}
           />
+          <OfflineBanner />
           <main id="main-content" tabIndex={-1}>
             {children}
           </main>

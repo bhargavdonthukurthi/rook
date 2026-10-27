@@ -70,6 +70,8 @@ import {
 import { TableImportDialog } from "./table-import-dialog";
 
 /** Shared with PDF generation; persisted user widths take precedence. */
+const EMPTY_HISTORY: CustomTable[] = [];
+
 export function getColumnWidth(table: CustomTable, index: number): number {
   const width = table.columnWidths?.[index];
   return width != null && Number.isFinite(width) && width > 0
@@ -410,8 +412,9 @@ export function DocumentTableEditor({
   const [storedFuture, setFuture] = useState<CustomTable[]>([]);
   // Parent replacements (restore/import/remove another table) must never inherit this grid's history.
   const [historyTable, setHistoryTable] = useState(table);
-  const past = historyTable === table ? storedPast : [];
-  const future = historyTable === table ? storedFuture : [];
+  // Stable empty history so memoised callbacks below do not change on every render.
+  const past = historyTable === table ? storedPast : EMPTY_HISTORY;
+  const future = historyTable === table ? storedFuture : EMPTY_HISTORY;
   const section = useRef<HTMLElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
@@ -505,25 +508,33 @@ export function DocumentTableEditor({
     onChange(restored);
     setError("");
   }
-  function commit(next: CustomTable) {
-    if (disabled) return;
-    setPast([...past.slice(-99), structuredClone(table)]);
-    setFuture([]);
-    setHistoryTable(next);
-    onChange(next);
-  }
+  const commit = useCallback(
+    (next: CustomTable) => {
+      if (disabled) return;
+      setPast([...past.slice(-99), structuredClone(table)]);
+      setFuture([]);
+      setHistoryTable(next);
+      onChange(next);
+    },
+    [disabled, past, table, onChange],
+  );
 
-  function change(action: (next: CustomTable) => void) {
-    if (disabled) return;
-    try {
-      const next = structuredClone(table);
-      action(next);
-      commit(next);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Table could not be changed.");
-    }
-  }
+  const change = useCallback(
+    (action: (next: CustomTable) => void) => {
+      if (disabled) return;
+      try {
+        const next = structuredClone(table);
+        action(next);
+        commit(next);
+        setError("");
+      } catch (e) {
+        setError(
+          e instanceof Error ? e.message : "Table could not be changed.",
+        );
+      }
+    },
+    [disabled, table, commit],
+  );
 
   function addColumn(atIndex?: number) {
     change((t) => {
@@ -673,46 +684,53 @@ export function DocumentTableEditor({
     });
   }
 
-  function focus(row: number, col: number) {
+  const focus = useCallback((row: number, col: number) => {
     const next = grid.current?.querySelector<HTMLTextAreaElement>(
       `[data-cell="${row}:${col}"]`,
     );
     next?.focus();
     next?.select();
-  }
+  }, []);
 
-  function navigate(row: number, col: number, key: string, shift: boolean) {
-    let rr = row,
-      cc = col;
-    for (let n = 0; n <= table.headers.length * (table.rows.length + 1); n++) {
-      if (key === "Enter" || key === "ArrowDown") rr += shift ? -1 : 1;
-      else if (key === "ArrowUp") rr--;
-      else {
-        cc += shift ? -1 : 1;
-        if (cc >= table.headers.length) {
-          cc = 0;
-          rr++;
+  const navigate = useCallback(
+    (row: number, col: number, key: string, shift: boolean) => {
+      let rr = row,
+        cc = col;
+      for (
+        let n = 0;
+        n <= table.headers.length * (table.rows.length + 1);
+        n++
+      ) {
+        if (key === "Enter" || key === "ArrowDown") rr += shift ? -1 : 1;
+        else if (key === "ArrowUp") rr--;
+        else {
+          cc += shift ? -1 : 1;
+          if (cc >= table.headers.length) {
+            cc = 0;
+            rr++;
+          }
+          if (cc < 0) {
+            cc = table.headers.length - 1;
+            rr--;
+          }
         }
-        if (cc < 0) {
-          cc = table.headers.length - 1;
-          rr--;
+        if (rr < 0) return;
+        if (rr >= table.rows.length) {
+          change((t) => {
+            t.rows.push(t.headers.map(() => ""));
+            t.rowHeights?.push(40);
+          });
+          requestAnimationFrame(() => focus(rr, cc));
+          return;
+        }
+        if (isEditable(table, rr, cc)) {
+          focus(rr, cc);
+          return;
         }
       }
-      if (rr < 0) return;
-      if (rr >= table.rows.length) {
-        change((t) => {
-          t.rows.push(t.headers.map(() => ""));
-          t.rowHeights?.push(40);
-        });
-        requestAnimationFrame(() => focus(rr, cc));
-        return;
-      }
-      if (isEditable(table, rr, cc)) {
-        focus(rr, cc);
-        return;
-      }
-    }
-  }
+    },
+    [table, change, focus],
+  );
 
   function separator(axis: "column" | "row", index: number) {
     return (

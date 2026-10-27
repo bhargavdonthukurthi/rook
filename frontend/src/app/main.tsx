@@ -7,7 +7,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Settings } from "lucide-react";
-import { ThemeProvider } from "../design-system";
+import { ThemeProvider, ToastProvider } from "../design-system";
 import { AppShell, DashboardPage } from "../layouts";
 import { AuthProvider, browserPersistence } from "../auth/provider";
 import { SessionStore } from "../auth/session";
@@ -62,15 +62,18 @@ if (!root) throw new Error("Root element is missing");
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      {store ? (
-        <AuthProvider store={store}>
-          <RouterProvider router={router} />
-        </AuthProvider>
-      ) : (
-        <ThemeProvider>
-          <RouterProvider router={router} />
-        </ThemeProvider>
-      )}
+      {/* One toast viewport for the whole app; ToastTenantGuard clears it on org/session change. */}
+      <ToastProvider>
+        {store ? (
+          <AuthProvider store={store}>
+            <RouterProvider router={router} />
+          </AuthProvider>
+        ) : (
+          <ThemeProvider>
+            <RouterProvider router={router} />
+          </ThemeProvider>
+        )}
+      </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

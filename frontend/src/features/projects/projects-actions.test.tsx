@@ -15,7 +15,7 @@ test("project children create and delete with captured tenant,parent, dates and 
   let milestones = [coreMilestone],
     expenses = [coreExpense];
   const writes: unknown[] = [];
-  const { user } = await coreSetup("/org/21/projects/5");
+  const { user } = await coreSetup("/org/21/projects/5?tab=milestones");
   server.use(
     http.get(`${base}/organizations/21/projects/5/milestones`, () =>
       HttpResponse.json(milestones),
@@ -47,7 +47,7 @@ test("project children create and delete with captured tenant,parent, dates and 
     ),
   );
   await user.click(
-    await screen.findByRole("button", { name: "Add Milestone" }),
+    await screen.findByRole("button", { name: /^Add milestone/ }),
   );
   let dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText(/^Milestone title/), "Finish");
@@ -65,11 +65,15 @@ test("project children create and delete with captured tenant,parent, dates and 
   });
   const row = screen.getByRole("row", { name: /Finish/ });
   await user.click(
-    within(row).getByRole("button", { name: "Delete milestone" }),
+    within(row).getByRole("button", { name: "Actions for Finish" }),
   );
-  await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Confirm deletion" }),
+  );
   await waitFor(() => expect(screen.queryByText("Finish")).toBeNull());
-  await user.click(screen.getByRole("button", { name: "Log Expense" }));
+  await user.click(screen.getByRole("tab", { name: /^Expenses/ }));
+  await user.click(await screen.findByRole("button", { name: /^Log expense/ }));
   dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText(/^Description/), "Cement");
   await user.type(within(dialog).getByLabelText(/^Amount/), "3.001");
@@ -85,9 +89,24 @@ test("project children create and delete with captured tenant,parent, dates and 
   expect(coreProject.meta_json.keep).toBe(1);
 });
 test("member edits but has no manage-only deletion actions", async () => {
-  await coreSetup("/org/21/projects/5", "member");
+  const { user } = await coreSetup("/org/21/projects/5", "member");
   await screen.findByRole("heading", { name: "Site" });
   expect(screen.getByRole("button", { name: "Edit project" })).toBeVisible();
-  for (const name of ["Delete project", "Delete milestone", "Delete expense"])
-    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for Site" })).toBeNull();
+  // Pending milestone: a member may edit and approve it (kebab) but there is no Delete item.
+  await user.click(screen.getByRole("tab", { name: /^Milestones/ }));
+  await user.click(
+    await screen.findByRole("button", { name: "Actions for Stage" }),
+  );
+  expect(screen.getByRole("menuitem", { name: "Approve" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("tab", { name: /^Expenses/ }));
+  // Member has the primary Edit but no kebab at all (Delete is the only kebab item and is manage-only).
+  expect(
+    await screen.findByRole("button", { name: "Edit Workers" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Actions for Workers" }),
+  ).toBeNull();
 });

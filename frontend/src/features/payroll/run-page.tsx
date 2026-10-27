@@ -3,66 +3,59 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { Banknote, Calculator, CreditCard, ShieldCheck } from "lucide-react";
+import type { OnChangeFn, RowSelectionState } from "@tanstack/react-table";
 import {
-  Calendar,
-  CheckCircle2,
-  Calculator,
-  ShieldCheck,
-  CreditCard,
-  AlertTriangle,
-} from "lucide-react";
-import {
+  Badge,
+  Breadcrumbs,
   Button,
+  buttonVariants,
+  ConfirmDialog,
   DataTable,
-  StatusBadge,
-  MoneyText,
   DateText,
+  DetailGrid,
+  DetailPanel,
+  ErrorState,
+  FormDialog,
+  HighlightsPanel,
   InlineAlert,
   LoadingState,
-  ErrorState,
-  ConfirmDialog,
-  Dialog,
+  MoneyText,
+  Path,
   RHFTextarea,
-  FormField,
-  Input,
-  StatCard,
+  RowActions,
+  StatusBadge,
+  selectionColumn,
 } from "../../design-system";
-import { DetailPage, FormPage } from "../../layouts";
+import { DetailPage, RecordPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { payrollApi } from "../../api/payroll";
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
+import { formatHours } from "../../domain/number-format";
+import { useMonthlyTimesheets } from "../timesheets/hooks";
 import { usePayrollRun, usePayslips, usePayrollCommand } from "./hooks";
 import {
+  exceptionLabel,
+  formatDateOnly,
   payrollActions,
   overridePayload,
+  resolveEntries,
+  type EntryRef,
   type PayrollRun,
   type Payslip,
 } from "./model";
 import { RunDialog, PayDialog } from "./run-dialogs";
+import { ApproveDialog } from "./approve-dialog";
 
-const STAGES = [
-  { key: "DRAFT", label: "1. Draft Setup" },
-  { key: "CALCULATED", label: "2. Calculated" },
-  { key: "APPROVED", label: "3. Approved" },
-  { key: "PAID", label: "4. Disbursed" },
+/** Presentation only: which action is available still comes from the server-driven `payrollActions`. */
+const PATH_STEPS = [
+  { id: "DRAFT", label: "Draft" },
+  { id: "CALCULATED", label: "Calculated" },
+  { id: "APPROVED", label: "Approved" },
+  { id: "PAID", label: "Disbursed" },
 ];
-
-function stageIndex(status: string) {
-  switch (status) {
-    case "DRAFT":
-      return 0;
-    case "CALCULATED":
-      return 1;
-    case "APPROVED":
-      return 2;
-    case "PAID":
-      return 3;
-    default:
-      return 0;
-  }
-}
 
 export default function RunPage() {
   const { runId } = useParams(),
@@ -75,6 +68,58 @@ export default function RunPage() {
   );
 }
 
+function RunStateShell({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  const { context } = useWorkspace();
+  return (
+    <DetailPage
+      title={title}
+      breadcrumbs={
+        <Breadcrumbs
+          bare
+          items={[
+            { label: "Payroll", href: `/org/${context.orgId}/payroll` },
+            { label: "Pay run" },
+          ]}
+        />
+      }
+    >
+      {children}
+    </DetailPage>
+  );
+}
+
+function EntryList({
+  entries,
+  showEmployee = false,
+}: {
+  entries: readonly EntryRef[];
+  showEmployee?: boolean;
+}) {
+  if (entries.length === 0) return <span className="text-muted">None</span>;
+  return (
+    <ul>
+      {entries.map((entry) => (
+        <li key={entry.id}>
+          {showEmployee && entry.employee ? `${entry.employee}, ` : ""}
+          {entry.date ? (
+            <DateText value={entry.date} />
+          ) : (
+            <span className="text-muted">Date unavailable</span>
+          )}
+          {entry.hours !== null && <> · {formatHours(entry.hours)}</>}{" "}
+          <span className="text-muted">(entry #{entry.id})</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function RunOwner({ id }: { id: number }) {
   const { context, role } = useWorkspace(),
     { store } = useAuth(),
@@ -84,19 +129,49 @@ function RunOwner({ id }: { id: number }) {
     cmd = usePayrollCommand(`run:${id}`);
   const [dialog, setDialog] = useState(""),
     [review, setReview] = useState("");
+  const run = q.data;
+  const hasEntries = !!run?.exceptions.some((e) => e.entry_ids.length > 0);
+  const timesheets = useMonthlyTimesheets(
+    { start_date: run?.period_start, end_date: run?.period_end },
+    hasEntries || !!run?.overrides.some((o) => o.entry_ids.length > 0),
+  );
 
-  if (q.isLoading) return <LoadingState />;
-  if (!q.data || q.isError)
-    return <ErrorState onRetry={() => void q.refetch()} />;
+  if (q.isLoading)
+    return (
+      <RunStateShell title="Pay run">
+        <LoadingState label="Loading pay run" />
+      </RunStateShell>
+    );
+  if (!run || q.isError)
+    return (
+      <RunStateShell title="Pay run">
+        <ErrorState
+          title={
+            q.error instanceof ApiError && q.error.status === 404
+              ? "Pay run not found"
+              : "Could not load this pay run"
+          }
+          description={safeMessage(q.error)}
+          onRetry={() => void q.refetch()}
+          action={
+            <Link
+              to={`/org/${context.orgId}/payroll`}
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              Back to payroll
+            </Link>
+          }
+        />
+      </RunStateShell>
+    );
 
-  const run = q.data,
-    actions = payrollActions(run.status, role),
-    blocked = cmd.state.required;
+  const actions = payrollActions(run.status, role),
+    blocked = cmd.state.required,
+    isCancelled = run.status === "CANCELLED",
+    canApprove = actions.includes("approve");
 
-  const perform = async (
-    kind: "calculate" | "approve" | "cancel" | "delete",
-  ) => {
-    await cmd.execute<unknown>(
+  const perform = (kind: "calculate" | "approve" | "cancel" | "delete") =>
+    cmd.execute<unknown>(
       kind,
       () =>
         kind === "delete"
@@ -106,7 +181,6 @@ function RunOwner({ id }: { id: number }) {
         if (kind === "delete") void nav(`/org/${context.orgId}/payroll`);
       },
     );
-  };
 
   const reload = async () => {
     const version = cmd.recovery.snapshot().version;
@@ -127,189 +201,136 @@ function RunOwner({ id }: { id: number }) {
         fresh.status !== "PAID"
       ) {
         setReview(
-          "Payout remains blocked until the server confirms payment. Ask an administrator to reconcile the banking and ledger outcome.",
+          "The payout is still blocked because the server has not confirmed payment. Ask an administrator to check the bank and ledger records.",
         );
         return;
       }
       cmd.recovery.accept(version);
-      setReview("Persisted payroll reviewed.");
+      setReview("The saved pay run has been checked. You can continue.");
     } catch (e) {
       if (cmd.current()) setReview(safeMessage(e));
     }
   };
 
-  const currentIdx = stageIndex(run.status);
-  const isCancelled = run.status === "CANCELLED";
+  const scope =
+    run.employee_ids === null
+      ? "All eligible employees"
+      : `Selected employees (${run.employee_ids.length})`;
+  const runsPath = `/org/${context.orgId}/payroll`;
+
+  const exceptionRows = run.exceptions.map((e, key) => ({
+    key,
+    label: exceptionLabel(e.type),
+    employee: e.employee_name,
+    message: e.message,
+    entries: resolveEntries(e.entry_ids, e.employee_name, timesheets.data),
+  }));
+  const overrideRows = run.overrides.map((o, key) => ({
+    key,
+    reason: o.reason,
+    timestamp: o.timestamp,
+    entries: resolveEntries(o.entry_ids, "", timesheets.data),
+  }));
+  const canOverride =
+    canManage(role) &&
+    actions.includes("calculate") &&
+    !blocked &&
+    run.exceptions.some((e) => e.type === "UNAPPROVED_HOURS");
+
+  // Cancel and delete are destructive: they live in the overflow menu, like every other record page.
+  const destructiveItems = blocked
+    ? []
+    : (["cancel", "delete"] as const)
+        .filter((a) => actions.includes(a))
+        .map((kind) => ({
+          label: kind === "cancel" ? "Cancel payroll" : "Delete payroll",
+          destructive: true,
+          disabled: cmd.pending,
+          onSelect: () => setDialog(kind),
+        }));
+  const headerActions = (
+    <>
+      <Button
+        variant="secondary"
+        onClick={() => void q.refetch()}
+        disabled={cmd.pending}
+      >
+        Refresh payroll
+      </Button>
+      {!blocked && actions.includes("edit") && (
+        <Button variant="secondary" onClick={() => setDialog("edit")}>
+          Edit payroll
+        </Button>
+      )}
+      {!blocked && actions.includes("calculate") && (
+        <Button
+          variant={canApprove ? "secondary" : "primary"}
+          pending={cmd.pending}
+          onClick={() => void perform("calculate")}
+        >
+          <Calculator aria-hidden="true" />
+          Calculate payroll
+        </Button>
+      )}
+      {!blocked && canApprove && (
+        <Button disabled={cmd.pending} onClick={() => setDialog("approve")}>
+          <ShieldCheck aria-hidden="true" />
+          Approve payroll
+        </Button>
+      )}
+      {!blocked && actions.includes("pay") && (
+        <Button onClick={() => setDialog("pay")}>
+          <CreditCard aria-hidden="true" />
+          Disburse payroll
+        </Button>
+      )}
+    </>
+  );
 
   return (
-    <DetailPage
-      title={run.title}
-      description={`Pay Run #${run.run_number}`}
-      breadcrumbs={<Link to={`/org/${context.orgId}/payroll`}>Payroll</Link>}
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => void q.refetch()}
-            disabled={cmd.pending}
-          >
-            Refresh payroll
-          </Button>
-          {!blocked && actions.includes("edit") && (
-            <Button variant="secondary" onClick={() => setDialog("edit")}>
-              Edit payroll
-            </Button>
-          )}
-          {!blocked && actions.includes("calculate") && (
-            <Button
-              pending={cmd.pending}
-              onClick={() => void perform("calculate")}
-              className="gap-1.5 shadow-xs"
-            >
-              <Calculator className="h-4 w-4" />
-              Calculate payroll
-            </Button>
-          )}
-          {!blocked && actions.includes("approve") && (
-            <ConfirmDialog
-              trigger={
-                <Button
-                  disabled={cmd.pending}
-                  className="gap-1.5 shadow-xs bg-(--success-fg) hover:bg-(--success-fg)/90 text-(--surface)"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  Approve payroll
-                </Button>
-              }
-              title="Approve Payroll Run?"
-              description="Locks calculated earnings, deductions, hourly prorations, and payslips for payout."
-              confirmLabel="Confirm approve"
-              destructive={false}
-              onConfirm={() => perform("approve")}
-            />
-          )}
-          {!blocked && actions.includes("pay") && (
-            <Button
-              onClick={() => setDialog("pay")}
-              className="gap-1.5 shadow-xs bg-primary hover:bg-primary/90 text-white"
-            >
-              <CreditCard className="h-4 w-4" />
-              Disburse payroll
-            </Button>
-          )}
-          {!blocked &&
-            (["cancel", "delete"] as const)
-              .filter((a) => actions.includes(a))
-              .map((kind) => (
-                <ConfirmDialog
-                  key={kind}
-                  trigger={
-                    <Button variant="destructive" disabled={cmd.pending}>
-                      {kind === "cancel" ? "Cancel payroll" : "Delete payroll"}
-                    </Button>
-                  }
-                  title={`${kind === "cancel" ? "Cancel" : "Delete"} payroll?`}
-                  description={
-                    kind === "cancel"
-                      ? "Cancels the run and every associated payslip. This action cannot be reversed."
-                      : "Permanently deletes this pay run and all associated generated payslips."
-                  }
-                  confirmLabel={`Confirm ${kind}`}
-                  destructive
-                  onConfirm={() => perform(kind)}
-                />
-              ))}
-        </div>
+    <RecordPage
+      breadcrumbs={
+        <Breadcrumbs
+          bare
+          items={[{ label: "Payroll", href: runsPath }, { label: run.title }]}
+        />
       }
-    >
-      <div className="space-y-6 w-full">
-        {/* Payroll Progress Stepper */}
-        {!isCancelled && (
-          <div className="p-4 rounded-2xl bg-surface border border-border shadow-xs">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-              {STAGES.map((stage, idx) => {
-                const isPassed = currentIdx > idx;
-                const isCurrent = currentIdx === idx;
-                return (
-                  <div
-                    key={stage.key}
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition-colors ${
-                      isCurrent
-                        ? "bg-primary/5 border-primary/30 text-primary font-semibold"
-                        : isPassed
-                          ? "bg-surface-subtle border-border/80 text-text-secondary"
-                          : "bg-surface border-transparent text-text-tertiary"
-                    }`}
-                  >
-                    <div
-                      className={`h-5 w-5 rounded-full flex items-center justify-center text-(length:--font-small) font-bold shrink-0 ${
-                        isCurrent
-                          ? "bg-primary text-white"
-                          : isPassed
-                            ? "bg-(--success-fg) text-(--surface)"
-                            : "bg-border text-text-tertiary"
-                      }`}
-                    >
-                      {isPassed ? "✓" : idx + 1}
-                    </div>
-                    <span className="text-xs truncate">{stage.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Pay Run Overview Banner */}
-        <div className="p-6 rounded-2xl bg-surface border border-border shadow-xs space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/80">
-            <div className="flex flex-wrap items-center gap-3">
-              <StatusBadge domain="payroll" value={run.status} />
-              <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-                <Calendar className="h-3.5 w-3.5 text-text-tertiary" />
-                <span>
-                  Period: <DateText value={run.period_start} /> –{" "}
+      highlights={
+        <HighlightsPanel
+          icon={<Banknote />}
+          objectLabel={`Pay run ${run.run_number}`}
+          title={run.title}
+          status={<StatusBadge domain="payroll" value={run.status} />}
+          actions={headerActions}
+          overflow={
+            destructiveItems.length > 0 ? (
+              <RowActions subject={run.title} items={destructiveItems} />
+            ) : undefined
+          }
+          fields={[
+            {
+              label: "Pay period",
+              value: (
+                <>
+                  <DateText value={run.period_start} /> –{" "}
                   <DateText value={run.period_end} />
-                </span>
-              </div>
-              <span className="text-xs text-text-secondary">
-                {run.employee_ids === null
-                  ? "All eligible employees"
-                  : `Selected employees (${run.employee_ids.length})`}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs text-text-secondary">
-              <span>
-                Pay Date:{" "}
-                <strong className="text-text-primary">
-                  <DateText value={run.pay_date} />
-                </strong>
-              </span>
-              {run.payment_reference && (
-                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full tone-success text-xs font-medium">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Ref: {run.payment_reference}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* 4 Financial Stat Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <StatCard
-              label="Gross Pay"
-              value={
+                </>
+              ),
+            },
+            { label: "Pay date", value: <DateText value={run.pay_date} /> },
+            { label: "Workers", value: run.employees_count },
+            {
+              label: "Gross pay",
+              value: (
                 <MoneyText
                   minor={run.total_gross_minor}
                   currency={run.currency}
                 />
-              }
-              scope={`${run.employees_count} active workers`}
-            />
-            <StatCard
-              label="Total Deductions"
-              value={
+              ),
+            },
+            {
+              label: "Deductions",
+              value: (
                 <span className="text-destructive">
                   {run.total_deductions_minor > 0 ? "-" : ""}
                   <MoneyText
@@ -317,263 +338,334 @@ function RunOwner({ id }: { id: number }) {
                     currency={run.currency}
                   />
                 </span>
-              }
-              scope="Taxes, LOP, and missing hours"
-            />
-            <StatCard
-              label="Reimbursements"
-              value={
+              ),
+            },
+            {
+              label: "Reimbursements",
+              value: (
                 <MoneyText
                   minor={run.total_reimbursements_minor}
                   currency={run.currency}
                 />
-              }
-              scope="Approved expense claims"
-            />
-            <StatCard
-              label="Net Payout Obligation"
-              value={
-                <span className="text-(--success-fg) font-bold">
+              ),
+            },
+            {
+              label: "Net pay",
+              value: (
+                <strong>
                   <MoneyText
                     minor={run.total_net_minor}
                     currency={run.currency}
                   />
-                </span>
-              }
-              scope="Payable to workforce accounts"
-            />
-          </div>
+                </strong>
+              ),
+            },
+          ]}
+        />
+      }
+      path={
+        isCancelled ? undefined : (
+          <Path
+            steps={PATH_STEPS}
+            currentId={run.status}
+            label="Pay run progress"
+          />
+        )
+      }
+    >
+      {isCancelled && (
+        <InlineAlert tone="warning">
+          This pay run was cancelled, and so were its payslips.
+        </InlineAlert>
+      )}
+      {blocked && (
+        <InlineAlert tone="warning">
+          We could not confirm the result of your last action, so changes are
+          paused. Check the saved pay run to continue.
+          <Button
+            disabled={cmd.state.pending}
+            variant="secondary"
+            size="sm"
+            onClick={() => void reload()}
+          >
+            Check saved pay run
+          </Button>
+        </InlineAlert>
+      )}
+      {review && <InlineAlert>{review}</InlineAlert>}
+      {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
 
-          {run.notes && (
-            <p className="pt-3 border-t border-border/60 text-xs text-text-secondary italic">
-              Note: {run.notes}
-            </p>
-          )}
-        </div>
-
-        {blocked && (
-          <InlineAlert tone="warning">
-            The command outcome is uncertain. Writes are blocked until
-            persisted state is reviewed.
-            <Button
-              disabled={cmd.state.pending}
-              variant="secondary"
-              size="sm"
-              onClick={() => void reload()}
-              className="ml-2"
-            >
-              Review server state
-            </Button>
-          </InlineAlert>
-        )}
-        {review && <InlineAlert>{review}</InlineAlert>}
-        {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
-
-        {/* Exceptions & Admin Overrides Panel */}
-        {(run.exceptions.length > 0 || run.overrides.length > 0) && (
-          <div className="p-5 rounded-2xl bg-(--warning-bg) border border-(--warning-border) shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-(--warning-fg) font-semibold text-xs uppercase tracking-wider">
-                <AlertTriangle className="h-4 w-4" />
-                <span>
-                  Exceptions & Audit Overrides ({run.exceptions.length}{" "}
-                  exceptions)
-                </span>
-              </div>
-              {canManage(role) &&
-                actions.includes("calculate") &&
-                !blocked &&
-                run.exceptions.some((e) => e.type === "UNAPPROVED_HOURS") && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setDialog("override")}
-                    className="text-xs"
-                  >
-                    Override unapproved hours
-                  </Button>
-                )}
-            </div>
-
-            <div className="space-y-2 text-xs text-text-secondary">
-              {run.exceptions.map((e, i) => (
-                <div
-                  key={i}
-                  className="p-2.5 rounded-xl bg-surface border border-border/60"
-                >
-                  <strong className="text-text-primary">{e.type}</strong>:{" "}
-                  {e.message}{" "}
-                  {e.entry_ids.length > 0 && (
-                    <span className="text-text-tertiary">
-                      (Entries: {e.entry_ids.join(", ")})
-                    </span>
-                  )}
-                </div>
-              ))}
-              {run.overrides.map((o, i) => (
-                <div
-                  key={i}
-                  className="p-2.5 rounded-xl bg-surface border border-border/60 text-xs"
-                >
-                  <strong className="text-text-primary">Admin Override</strong>:{" "}
-                  {o.reason} · Entries: {o.entry_ids.join(", ")} ·{" "}
-                  <DateText value={o.timestamp} kind="timestamp" />
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Payslips Roster Table */}
-        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
-          <div className="p-5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-text-primary">
-                Workforce Payslips ({slips.data?.length ?? 0})
-              </h3>
-              <p className="text-xs text-text-secondary">
-                Hours-prorated base earnings, overtime additions, and statutory
-                deductions.
-              </p>
-            </div>
-          </div>
-
-          <DataTable<Payslip>
+      {exceptionRows.length > 0 && (
+        <DetailPanel
+          title="Exceptions"
+          count={exceptionRows.length}
+          actions={
+            canOverride ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setDialog("override")}
+              >
+                Override unapproved hours
+              </Button>
+            ) : undefined
+          }
+        >
+          <p className="text-secondary">
+            Review these before approving the pay run.
+          </p>
+          <DataTable
+            variant="embedded"
             mode="client"
-            label="Payslips"
-            data={slips.data ?? []}
-            getRowId={(r) => String(r.id)}
-            loading={slips.isLoading}
-            error={slips.isError ? "Unable to load payslips." : undefined}
-            onRetry={() => void slips.refetch()}
+            label="Pay run exceptions"
+            data={exceptionRows}
+            getRowId={(r) => String(r.key)}
             columns={[
               {
-                accessorKey: "employee_name",
+                id: "issue",
+                header: "Issue",
+                cell: ({ row }) => (
+                  <Badge tone="warning">{row.original.label}</Badge>
+                ),
+              },
+              {
+                id: "employee",
                 header: "Employee",
+                cell: ({ row }) =>
+                  row.original.employee || (
+                    <span className="text-muted">—</span>
+                  ),
+              },
+              {
+                id: "message",
+                header: "Details",
+                cell: ({ row }) => row.original.message,
+              },
+              {
+                id: "entries",
+                header: "Time entries",
+                cell: ({ row }) => <EntryList entries={row.original.entries} />,
+              },
+            ]}
+          />
+        </DetailPanel>
+      )}
+
+      {overrideRows.length > 0 && (
+        <DetailPanel title="Admin overrides" count={overrideRows.length}>
+          <DataTable
+            variant="embedded"
+            mode="client"
+            label="Admin overrides"
+            data={overrideRows}
+            getRowId={(r) => String(r.key)}
+            columns={[
+              {
+                id: "reason",
+                header: "Reason",
+                cell: ({ row }) => row.original.reason,
+              },
+              {
+                id: "entries",
+                header: "Included entries",
                 cell: ({ row }) => (
-                  <div>
-                    <Link
-                      to={`/org/${context.orgId}/payroll/${id}/payslips/${row.original.id}`}
-                      className="font-medium text-text-primary hover:text-primary transition-colors text-xs block"
-                    >
-                      {row.original.employee_name ||
-                        `Employee #${row.original.employee_id}`}
-                    </Link>
-                    <span className="text-(length:--font-small) text-text-tertiary">
-                      {row.original.department} · {row.original.employee_role}
-                    </span>
-                  </div>
+                  <EntryList entries={row.original.entries} showEmployee />
                 ),
               },
               {
-                accessorKey: "employee_code",
-                header: "Code",
+                id: "when",
+                header: "Recorded",
                 cell: ({ row }) => (
-                  <span className="text-xs font-mono text-text-secondary">
-                    {row.original.employee_code || "—"}
-                  </span>
-                ),
-              },
-              {
-                accessorKey: "regular_hours",
-                header: "Logged Hours",
-                meta: { align: "right" },
-                cell: ({ row }) => {
-                  const reg = row.original.regular_hours;
-                  const ot = row.original.overtime_hours;
-                  return (
-                    <div className="text-xs font-mono tabular-nums">
-                      <span>{reg}h reg</span>
-                      {ot > 0 && (
-                        <span className="text-(--warning-fg) ml-1">
-                          +{ot}h OT
-                        </span>
-                      )}
-                    </div>
-                  );
-                },
-              },
-              {
-                accessorKey: "basic_salary_minor",
-                header: "Basic Pay",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <span className="text-xs font-mono tabular-nums text-text-secondary">
-                    <MoneyText
-                      minor={row.original.basic_salary_minor}
-                      currency={row.original.currency}
-                    />
-                  </span>
-                ),
-              },
-              {
-                accessorKey: "gross_pay_minor",
-                header: "Gross Pay",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <span className="text-xs font-mono tabular-nums text-text-secondary">
-                    <MoneyText
-                      minor={row.original.gross_pay_minor}
-                      currency={row.original.currency}
-                    />
-                  </span>
-                ),
-              },
-              {
-                accessorKey: "total_deductions_minor",
-                header: "Deductions",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <span className="text-xs font-mono tabular-nums text-destructive">
-                    {row.original.total_deductions_minor > 0 ? "-" : ""}
-                    <MoneyText
-                      minor={row.original.total_deductions_minor}
-                      currency={row.original.currency}
-                    />
-                  </span>
-                ),
-              },
-              {
-                accessorKey: "net_pay_minor",
-                header: "Net Pay",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <span className="text-xs font-mono font-semibold tabular-nums text-(--success-fg)">
-                    <MoneyText
-                      minor={row.original.net_pay_minor}
-                      currency={row.original.currency}
-                    />
-                  </span>
-                ),
-              },
-              {
-                accessorKey: "status",
-                header: "Status",
-                cell: ({ row }) => (
-                  <StatusBadge domain="payroll" value={row.original.status} />
-                ),
-              },
-              {
-                id: "actions",
-                header: "",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <Link
-                    to={`/org/${context.orgId}/payroll/${id}/payslips/${row.original.id}`}
-                  >
-                    <Button variant="ghost" size="sm" className="h-7 text-xs">
-                      View Payslip
-                    </Button>
-                  </Link>
+                  <DateText value={row.original.timestamp} kind="timestamp" />
                 ),
               },
             ]}
           />
-        </div>
-      </div>
+        </DetailPanel>
+      )}
 
+      <DetailPanel title="Payslips" count={slips.data?.length ?? 0}>
+        <p className="text-secondary">
+          Hours-based earnings, overtime and deductions for each worker.
+        </p>
+        <DataTable<Payslip>
+          mode="client"
+          label="Payslips"
+          data={slips.data ?? []}
+          getRowId={(r) => String(r.id)}
+          loading={slips.isLoading}
+          error={slips.isError ? safeMessage(slips.error) : undefined}
+          onRetry={() => void slips.refetch()}
+          emptyTitle="No payslips yet"
+          emptyDescription="Payslips appear here after the pay run is calculated."
+          columns={[
+            {
+              accessorKey: "employee_name",
+              header: "Employee",
+              cell: ({ row }) => (
+                <div>
+                  <Link to={`${runsPath}/${id}/payslips/${row.original.id}`}>
+                    {row.original.employee_name ||
+                      `Employee #${row.original.employee_id}`}
+                  </Link>
+                  <p className="text-muted">
+                    {[row.original.department, row.original.employee_role]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+              ),
+            },
+            {
+              accessorKey: "employee_code",
+              header: "Code",
+              cell: ({ row }) => row.original.employee_code || "—",
+            },
+            {
+              accessorKey: "regular_hours",
+              header: "Logged hours",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <span className="tabular-nums">
+                  {formatHours(row.original.regular_hours)}
+                  {row.original.overtime_hours > 0 && (
+                    <>
+                      {" "}
+                      <span className="text-muted">
+                        + {formatHours(row.original.overtime_hours)} overtime
+                      </span>
+                    </>
+                  )}
+                </span>
+              ),
+            },
+            {
+              accessorKey: "basic_salary_minor",
+              header: "Basic pay",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <MoneyText
+                  minor={row.original.basic_salary_minor}
+                  currency={row.original.currency}
+                />
+              ),
+            },
+            {
+              accessorKey: "gross_pay_minor",
+              header: "Gross pay",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <MoneyText
+                  minor={row.original.gross_pay_minor}
+                  currency={row.original.currency}
+                />
+              ),
+            },
+            {
+              accessorKey: "total_deductions_minor",
+              header: "Deductions",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <span className="text-destructive">
+                  {row.original.total_deductions_minor > 0 ? "-" : ""}
+                  <MoneyText
+                    minor={row.original.total_deductions_minor}
+                    currency={row.original.currency}
+                  />
+                </span>
+              ),
+            },
+            {
+              accessorKey: "net_pay_minor",
+              header: "Net pay",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <strong>
+                  <MoneyText
+                    minor={row.original.net_pay_minor}
+                    currency={row.original.currency}
+                  />
+                </strong>
+              ),
+            },
+            {
+              accessorKey: "status",
+              header: "Status",
+              cell: ({ row }) => (
+                <StatusBadge domain="payroll" value={row.original.status} />
+              ),
+            },
+            {
+              id: "actions",
+              header: "",
+              meta: { align: "right", mobileLabel: "Actions" },
+              cell: ({ row }) => (
+                <RowActions
+                  subject={
+                    row.original.employee_name || `payslip ${row.original.id}`
+                  }
+                  primary={{
+                    label: "View payslip",
+                    href: `${runsPath}/${id}/payslips/${row.original.id}`,
+                  }}
+                />
+              ),
+            },
+          ]}
+        />
+      </DetailPanel>
+
+      <DetailPanel title="Pay run details">
+        <DetailGrid
+          aria-label="Pay run details"
+          items={[
+            { label: "Run number", value: run.run_number, mono: true },
+            { label: "Employee scope", value: scope },
+            { label: "Currency", value: run.currency },
+            {
+              label: "Payment reference",
+              value: run.payment_reference,
+              mono: true,
+            },
+            {
+              label: "Paid on",
+              value: run.paid_date ? <DateText value={run.paid_date} /> : null,
+            },
+            { label: "Notes", value: run.notes },
+          ]}
+        />
+      </DetailPanel>
+
+      {(dialog === "cancel" || dialog === "delete") && !blocked && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDialog("");
+          }}
+          title={`${dialog === "cancel" ? "Cancel" : "Delete"} payroll?`}
+          description={
+            dialog === "cancel"
+              ? "Cancels the pay run and every payslip in it. This cannot be undone."
+              : "Permanently deletes this pay run and all payslips generated from it."
+          }
+          confirmLabel={`Confirm ${dialog}`}
+          destructive
+          onConfirm={async () => {
+            await perform(dialog);
+          }}
+        />
+      )}
       {dialog === "edit" && (
         <RunDialog current={run} close={() => setDialog("")} />
+      )}
+      {dialog === "approve" && !blocked && (
+        <ApproveDialog
+          run={run}
+          pending={cmd.pending}
+          error={cmd.error || undefined}
+          onConfirm={() => perform("approve")}
+          onClose={() => setDialog("")}
+        />
       )}
       {dialog === "pay" && (
         <PayDialog
@@ -583,9 +675,13 @@ function RunOwner({ id }: { id: number }) {
         />
       )}
       {dialog === "override" && (
-        <OverrideDialog run={run} close={() => setDialog("")} />
+        <OverrideDialog
+          run={run}
+          timesheets={timesheets.data}
+          close={() => setDialog("")}
+        />
       )}
-    </DetailPage>
+    </RecordPage>
   );
 }
 
@@ -596,41 +692,61 @@ const overrideForm = z.object({
 
 function OverrideDialog({
   run,
+  timesheets,
   close,
 }: {
   run: PayrollRun;
+  timesheets: Parameters<typeof resolveEntries>[2];
   close: () => void;
 }) {
   const { store } = useAuth(),
     { context } = useWorkspace(),
     cmd = usePayrollCommand(`run:${run.id}`),
-    ids = [
-      ...new Set(
+    rows: EntryRef[] = [
+      ...new Map(
         run.exceptions
           .filter((e) => e.type === "UNAPPROVED_HOURS")
-          .flatMap((e) => e.entry_ids),
-      ),
-    ];
+          .flatMap((e) =>
+            resolveEntries(e.entry_ids, e.employee_name, timesheets),
+          )
+          .map((entry) => [entry.id, entry] as const),
+      ).values(),
+    ],
+    ids = rows.map((row) => row.id);
 
   const form = useForm<z.infer<typeof overrideForm>>({
       resolver: zodResolver(overrideForm),
       defaultValues: { reason: "", ids },
     }),
     selected = form.watch("ids");
+  const rowSelection: RowSelectionState = Object.fromEntries(
+    selected.map((id) => [String(id), true]),
+  );
+  const changeSelection: OnChangeFn<RowSelectionState> = (update) => {
+    const next = typeof update === "function" ? update(rowSelection) : update;
+    form.setValue(
+      "ids",
+      ids.filter((id) => next[String(id)]),
+      { shouldValidate: true, shouldDirty: true },
+    );
+  };
 
   return (
-    <Dialog
+    <FormDialog
       open
+      size="lg"
       title="Override unapproved hours"
-      description="Includes only selected unapproved timesheet entries in recalculation. Other exceptions remain visible."
+      description="Includes only the selected unapproved timesheet entries when the pay run is recalculated. Other exceptions stay visible."
+      submitLabel="Recalculate with override"
+      pending={cmd.pending}
+      submitDisabled={cmd.state.required}
+      dirty={form.formState.isDirty && !cmd.pending}
+      error={cmd.error || undefined}
       onOpenChange={(v) => {
         if (!v && !cmd.pending) close();
       }}
-    >
-      <FormPage
-        noValidate
-        title="Admin override"
-        onSubmit={form.handleSubmit(async (v) => {
+      onSubmit={(event) =>
+        form.handleSubmit(async (v) => {
           await cmd.execute(
             "calculate",
             () =>
@@ -642,52 +758,73 @@ function OverrideDialog({
               ),
             close,
           );
-        })}
-        saveActions={
-          <Button
-            type="submit"
-            pending={cmd.pending}
-            disabled={cmd.state.required}
-          >
-            Recalculate with override
-          </Button>
-        }
-      >
-        <div className="space-y-4">
-          <p className="text-xs text-text-secondary">
-            Select unapproved entries to override ({ids.length} entries):
-          </p>
-          {ids.map((id) => (
-            <FormField key={id} label={`Include entry ${id}`}>
-              <Input
-                type="checkbox"
-                checked={selected.includes(id)}
-                onChange={(e) =>
-                  form.setValue(
-                    "ids",
-                    e.target.checked
-                      ? [...selected, id]
-                      : selected.filter((i) => i !== id),
-                    { shouldValidate: true },
-                  )
-                }
-              />
-            </FormField>
-          ))}
-          {form.formState.errors.ids?.message && (
-            <InlineAlert tone="error">
-              {form.formState.errors.ids.message}
-            </InlineAlert>
-          )}
-          <RHFTextarea
-            control={form.control}
-            name="reason"
-            label="Override reason"
-            required
-          />
-          {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
-        </div>
-      </FormPage>
-    </Dialog>
+        })(event)
+      }
+    >
+      <p className="text-secondary">
+        Select the unapproved entries to include ({selected.length} of{" "}
+        {ids.length} selected).
+      </p>
+      <DataTable<EntryRef>
+        variant="embedded"
+        mode="client"
+        label="Unapproved timesheet entries"
+        data={rows}
+        getRowId={(r) => String(r.id)}
+        rowSelection={rowSelection}
+        onRowSelectionChange={changeSelection}
+        columns={[
+          selectionColumn<EntryRef>(
+            (r) =>
+              `${r.employee || "employee"}${r.date ? ` ${formatDateOnly(r.date)}` : ""} (entry ${r.id})`,
+          ),
+          {
+            id: "employee",
+            header: "Employee",
+            cell: ({ row }) =>
+              row.original.employee || <span className="text-muted">—</span>,
+          },
+          {
+            id: "date",
+            header: "Date",
+            cell: ({ row }) =>
+              row.original.date ? (
+                <DateText value={row.original.date} />
+              ) : (
+                <span className="text-muted">Unavailable</span>
+              ),
+          },
+          {
+            id: "hours",
+            header: "Hours",
+            meta: { align: "right" },
+            cell: ({ row }) =>
+              row.original.hours === null ? (
+                <span className="text-muted">—</span>
+              ) : (
+                formatHours(row.original.hours)
+              ),
+          },
+          {
+            id: "entry",
+            header: "Entry",
+            cell: ({ row }) => (
+              <span className="text-muted">#{row.original.id}</span>
+            ),
+          },
+        ]}
+      />
+      {form.formState.errors.ids?.message && (
+        <InlineAlert tone="error">
+          {form.formState.errors.ids.message}
+        </InlineAlert>
+      )}
+      <RHFTextarea
+        control={form.control}
+        name="reason"
+        label="Override reason"
+        required
+      />
+    </FormDialog>
   );
 }

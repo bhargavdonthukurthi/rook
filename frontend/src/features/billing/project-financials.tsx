@@ -2,20 +2,22 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  Badge,
   DataTable,
+  DetailGrid,
   MoneyText,
   DateText,
   StatusBadge,
   InlineAlert,
-  LoadingState,
-  ErrorState,
+  RelatedList,
+  type DetailGridItem,
 } from "../../design-system";
-import { FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { billingApi } from "../../api/billing";
 import { safeMessage } from "../../api/errors";
+import { formatHours, formatNumber } from "../../domain/number-format";
 import { useDocuments } from "../documents/hooks";
 import {
   effectiveCurrency,
@@ -24,6 +26,7 @@ import {
 } from "../documents/model";
 import { DocumentBillingActions } from "./document-actions";
 import { useContracts } from "./hooks";
+import "../projects/projects.css";
 export function ProjectFinancials({ projectId }: { projectId: number }) {
   const { modules, context } = useWorkspace();
   return (
@@ -135,19 +138,31 @@ function LinkedDocuments({ projectId }: { projectId: number }) {
       cell: ({ row }) => <DocumentBillingActions row={row.original} />,
     },
   ];
+  const rows = (query.data ?? []).filter((r) => r.project_id === projectId);
   return (
-    <FormSection title="Linked invoices and retention">
-      <DataTable
-        mode="client"
-        label="Project invoices"
-        data={(query.data ?? []).filter((r) => r.project_id === projectId)}
-        columns={columns}
-        getRowId={(r) => String(r.id)}
-        loading={query.isPending}
-        error={query.isError ? safeMessage(query.error) : undefined}
-        onRetry={() => void query.refetch()}
-      />
-    </FormSection>
+    <RelatedList
+      title="Linked invoices and retention"
+      count={query.data ? rows.length : undefined}
+      flush
+    >
+      <div className="sticky-first-column">
+        <DataTable
+          mode="client"
+          variant="embedded"
+          pageSize={10}
+          label="Project invoices"
+          itemLabel={["invoice", "invoices"]}
+          data={rows}
+          columns={columns}
+          getRowId={(r) => String(r.id)}
+          loading={query.isPending}
+          error={query.isError ? safeMessage(query.error) : undefined}
+          onRetry={() => void query.refetch()}
+          emptyTitle="No linked invoices yet"
+          emptyDescription="Invoices raised against this project appear here."
+        />
+      </div>
+    </RelatedList>
   );
 }
 const moneyMetrics = [
@@ -170,6 +185,11 @@ const metrics = [
   ["invoiced_progress_percent", "Invoiced progress"],
   ["cash_realization_percent", "Cash realization"],
 ] as const;
+/** "cost_of_labor" -> "Cost of labor". */
+function sentence(key: string): string {
+  const text = key.replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 function Profitability({ projectId }: { projectId: number }) {
   const { store } = useAuth();
   const { context } = useWorkspace();
@@ -181,32 +201,51 @@ function Profitability({ projectId }: { projectId: number }) {
     retry: false,
   });
   if (query.isPending || contracts.isPending)
-    return (
-      <FormSection title="Job profitability">
-        <LoadingState />
-      </FormSection>
-    );
+    return <RelatedList title="Job profitability" state="loading" />;
   if (query.isError || contracts.isError)
     return (
-      <FormSection title="Job profitability">
-        <ErrorState
-          description={safeMessage(query.error ?? contracts.error)}
-          onRetry={() => {
-            void query.refetch();
-            void contracts.refetch();
-          }}
-        />
-      </FormSection>
+      <RelatedList
+        title="Job profitability"
+        state="error"
+        errorText={safeMessage(query.error ?? contracts.error)}
+        onRetry={() => {
+          void query.refetch();
+          void contracts.refetch();
+        }}
+      />
     );
   const p = query.data;
   const unsafe = contracts.data.some(
     (c) => c.status !== "TERMINATED" && c.currency !== p.currency,
   );
+  const moneyItems: DetailGridItem[] = moneyMetrics.flatMap(([key, label]) => {
+    const minor = p[key];
+    return minor === undefined
+      ? []
+      : [{ label, value: <MoneyText currency={p.currency} minor={minor} /> }];
+  });
+  const percentItems: DetailGridItem[] = metrics.flatMap(([key, label]) => {
+    const value = p[key];
+    return value === undefined
+      ? []
+      : [{ label, value: `${formatNumber(value)}%` }];
+  });
+  const costItems: DetailGridItem[] = Object.entries(p.cost_breakdown ?? {})
+    .filter(([key]) => key.endsWith("_minor"))
+    .map(([key, value]) => ({
+      label: sentence(key.replace(/_minor$/, "")),
+      value: <MoneyText currency={p.currency} minor={value} />,
+    }));
+  const laborItems: DetailGridItem[] = Object.entries(p.labor_hours ?? {}).map(
+    ([key, value]) => ({ label: sentence(key), value: formatHours(value) }),
+  );
+  const count = (value: number | undefined) =>
+    value === undefined ? undefined : formatNumber(value);
   return (
-    <FormSection
-      title="Job profitability"
-      description={`Server report in ${p.currency}. Revenue includes issued invoices in this currency only; no FX conversion.`}
-    >
+    <RelatedList title="Job profitability">
+      <p className="text-secondary">
+        {`Server report in ${p.currency}. Revenue includes issued invoices in this currency only; no FX conversion.`}
+      </p>
       {unsafe ? (
         <InlineAlert tone="warning">
           Mixed contract currencies cannot be reliably attributed by this
@@ -220,51 +259,32 @@ function Profitability({ projectId }: { projectId: number }) {
               {p.is_over_budget ? "Job is over budget." : "Job is at risk."}
             </InlineAlert>
           )}
-          <div className="metric-grid">
-            {moneyMetrics.map(
-              ([key, label]) =>
-                p[key] !== undefined && (
-                  <p key={key}>
-                    {label}: <MoneyText currency={p.currency} minor={p[key]} />
-                  </p>
-                ),
-            )}
-          </div>
-          <div className="metric-grid">
-            {metrics.map(
-              ([key, label]) =>
-                p[key] !== undefined && (
-                  <p key={key}>
-                    {label}: {p[key]}%
-                  </p>
-                ),
-            )}
-          </div>
-          <FormSection title="Cost composition">
-            {Object.entries(p.cost_breakdown ?? {})
-              .filter(([key]) => key.endsWith("_minor"))
-              .map(([key, value]) => (
-                <p key={key}>
-                  {key.replace(/_minor$/, "").replaceAll("_", " ")}:{" "}
-                  <MoneyText currency={p.currency} minor={value} />
-                </p>
-              ))}
-          </FormSection>
+          <DetailGrid aria-label="Job financials" items={moneyItems} />
+          <DetailGrid aria-label="Job health metrics" items={percentItems} />
+          {costItems.length > 0 && (
+            <>
+              <h3>Cost composition</h3>
+              <DetailGrid aria-label="Cost composition" items={costItems} />
+            </>
+          )}
         </>
       )}
-      <FormSection title="Labor hours">
-        {Object.entries(p.labor_hours ?? {}).map(([key, value]) => (
-          <p key={key}>
-            {key.replaceAll("_", " ")}: {value}
-          </p>
-        ))}
-      </FormSection>
-      <p>
-        Invoices: {p.invoices_count ?? "—"} · Expenses:{" "}
-        {p.expenses_count ?? "—"} · Timesheets: {p.timesheets_count ?? "—"} ·
-        Reimbursements: {p.reimbursements_count ?? "—"}
-      </p>
-    </FormSection>
+      {laborItems.length > 0 && (
+        <>
+          <h3>Labor hours</h3>
+          <DetailGrid aria-label="Labor hours" items={laborItems} />
+        </>
+      )}
+      <DetailGrid
+        aria-label="Record counts"
+        items={[
+          { label: "Invoices", value: count(p.invoices_count) },
+          { label: "Expenses", value: count(p.expenses_count) },
+          { label: "Timesheets", value: count(p.timesheets_count) },
+          { label: "Reimbursements", value: count(p.reimbursements_count) },
+        ]}
+      />
+    </RelatedList>
   );
 }
 export function PortfolioProfitability() {
@@ -277,22 +297,18 @@ export function PortfolioProfitability() {
     retry: false,
   });
   if (query.isPending || contracts.isPending)
-    return (
-      <FormSection title="Portfolio profitability">
-        <LoadingState />
-      </FormSection>
-    );
+    return <RelatedList title="Portfolio profitability" state="loading" />;
   if (query.isError || contracts.isError)
     return (
-      <FormSection title="Portfolio profitability">
-        <ErrorState
-          description={safeMessage(query.error ?? contracts.error)}
-          onRetry={() => {
-            void query.refetch();
-            void contracts.refetch();
-          }}
-        />
-      </FormSection>
+      <RelatedList
+        title="Portfolio profitability"
+        state="error"
+        errorText={safeMessage(query.error ?? contracts.error)}
+        onRetry={() => {
+          void query.refetch();
+          void contracts.refetch();
+        }}
+      />
     );
   const p = query.data,
     unsafeIds = new Set(
@@ -328,7 +344,7 @@ export function PortfolioProfitability() {
       ] as const
     ).map((key) => ({
       accessorKey: key,
-      header: key.replace(/_minor$/, "").replaceAll("_", " "),
+      header: sentence(key.replace(/_minor$/, "")),
       meta: { align: "right" as const },
       cell: ({ row }: { row: { original: Row } }) =>
         unsafeIds.has(row.original.id) ? (
@@ -346,20 +362,22 @@ export function PortfolioProfitability() {
       id: "health",
       header: "Health",
       cell: ({ row }) =>
-        unsafeIds.has(row.original.id)
-          ? "Unavailable"
-          : row.original.is_over_budget
-            ? "Over budget"
-            : row.original.is_at_risk
-              ? "At risk"
-              : "On track",
+        unsafeIds.has(row.original.id) ? (
+          "Unavailable"
+        ) : row.original.is_over_budget ? (
+          <Badge tone="danger">Over budget</Badge>
+        ) : row.original.is_at_risk ? (
+          <Badge tone="warning">At risk</Badge>
+        ) : (
+          <Badge tone="success">On track</Badge>
+        ),
     },
   ];
   return (
-    <FormSection
-      title="Portfolio profitability"
-      description={`Server portfolio in ${p.currency}. Issued same-currency invoice revenue only.`}
-    >
+    <RelatedList title="Portfolio profitability">
+      <p className="text-secondary">
+        {`Server portfolio in ${p.currency}. Issued same-currency invoice revenue only.`}
+      </p>
       {unsafeIds.size > 0 ? (
         <InlineAlert tone="warning">
           Mixed contract currencies make portfolio financial aggregates and
@@ -367,59 +385,94 @@ export function PortfolioProfitability() {
           in their own currencies.
         </InlineAlert>
       ) : (
-        <div className="metric-grid">
-          <p>
-            Scope:{" "}
-            <MoneyText
-              currency={p.currency}
-              minor={p.portfolio_revised_contract_value_minor}
-            />
-          </p>
-          <p>
-            Revenue:{" "}
-            <MoneyText
-              currency={p.currency}
-              minor={p.portfolio_revenue_minor}
-            />
-          </p>
-          <p>
-            Job costs:{" "}
-            <MoneyText currency={p.currency} minor={p.portfolio_cost_minor} />
-          </p>
-          <p>
-            Profit:{" "}
-            <MoneyText currency={p.currency} minor={p.portfolio_profit_minor} />
-          </p>
-          <p>
-            Cash:{" "}
-            <MoneyText
-              currency={p.currency}
-              minor={p.portfolio_cash_collected_minor}
-            />
-          </p>
-          <p>
-            Gross margin: {p.portfolio_margin_percent}% · Cost burn:{" "}
-            {p.portfolio_burn_rate_percent}%
-          </p>
-        </div>
+        <DetailGrid
+          aria-label="Portfolio totals"
+          items={[
+            {
+              label: "Scope",
+              value: (
+                <MoneyText
+                  currency={p.currency}
+                  minor={p.portfolio_revised_contract_value_minor}
+                />
+              ),
+            },
+            {
+              label: "Revenue",
+              value: (
+                <MoneyText
+                  currency={p.currency}
+                  minor={p.portfolio_revenue_minor}
+                />
+              ),
+            },
+            {
+              label: "Job costs",
+              value: (
+                <MoneyText
+                  currency={p.currency}
+                  minor={p.portfolio_cost_minor}
+                />
+              ),
+            },
+            {
+              label: "Profit",
+              value: (
+                <MoneyText
+                  currency={p.currency}
+                  minor={p.portfolio_profit_minor}
+                />
+              ),
+            },
+            {
+              label: "Cash",
+              value: (
+                <MoneyText
+                  currency={p.currency}
+                  minor={p.portfolio_cash_collected_minor}
+                />
+              ),
+            },
+            {
+              label: "Gross margin",
+              value: `${formatNumber(p.portfolio_margin_percent)}%`,
+            },
+            {
+              label: "Cost burn",
+              value: `${formatNumber(p.portfolio_burn_rate_percent)}%`,
+            },
+          ]}
+        />
       )}
-      <p>
-        Projects: {p.total_projects} · Active: {p.active_projects}
-        {unsafeIds.size === 0 && (
-          <>
-            {" "}
-            · At risk: {p.at_risk_projects_count} · Over budget:{" "}
-            {p.over_budget_projects_count}
-          </>
-        )}
-      </p>
+      <DetailGrid
+        aria-label="Portfolio project counts"
+        items={[
+          { label: "Projects", value: formatNumber(p.total_projects) },
+          { label: "Active", value: formatNumber(p.active_projects) },
+          ...(unsafeIds.size === 0
+            ? [
+                {
+                  label: "At risk",
+                  value: formatNumber(p.at_risk_projects_count),
+                },
+                {
+                  label: "Over budget",
+                  value: formatNumber(p.over_budget_projects_count),
+                },
+              ]
+            : []),
+        ]}
+      />
       <DataTable
         mode="client"
+        variant="embedded"
+        pageSize={10}
         label="Portfolio jobs"
+        itemLabel={["job", "jobs"]}
         data={p.projects}
         columns={columns}
         getRowId={(r) => String(r.id)}
       />
-    </FormSection>
+    </RelatedList>
   );
 }

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { SessionStore } from "../auth/session";
+import { ToastProvider } from "../design-system";
 import { AuthProvider } from "../auth/provider";
 import { createAppRoutes } from "../app/router";
 import { base, identity, memoryStorage, server } from "./identity-fixtures";
@@ -157,9 +158,11 @@ export async function coreSetup(
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <AuthProvider store={store} bootstrap={false}>
-        <RouterProvider router={router} />
-      </AuthProvider>
+      <ToastProvider>
+        <AuthProvider store={store} bootstrap={false}>
+          <RouterProvider router={router} />
+        </AuthProvider>
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return { user: userEvent.setup(), queryClient, store, storage, router };

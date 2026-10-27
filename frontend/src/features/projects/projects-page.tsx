@@ -1,23 +1,33 @@
 import { PortfolioProfitability } from "../billing/project-financials";
-import { DateText } from "../../design-system";
-import { useState, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { useState, useMemo, useRef, useEffect } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
+import { FolderKanban, Plus, Trash2 } from "lucide-react";
 import {
   Button,
   DataTable,
+  DateText,
   ConfirmDialog,
+  FilterField,
   InlineAlert,
-  StatusBadge,
+  ListHeader,
   MoneyText,
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
+  RowActions,
+  Select,
+  StatusBadge,
+  readTableState,
+  statusLabel,
+  statusRegistry,
+  writeTableState,
+  type DataTableState,
+  type FilterChip,
 } from "../../design-system";
-import { MoreHorizontal, Trash2, Plus } from "lucide-react";
 import { ListPage } from "../../layouts";
-import { useProjects, useResourceAction } from "../../api/resource-hooks";
+import {
+  useClients,
+  useProjects,
+  useResourceAction,
+} from "../../api/resource-hooks";
 import { projectsApi } from "../../api/projects";
 import type { Project } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
@@ -26,15 +36,66 @@ import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
 import { savedMinor } from "../clients/statement";
+import { clientDisplayName } from "../clients/schemas";
 import { ProjectDialog } from "./project-dialog";
+import "./projects.css";
+const STATUS_PARAM = "status";
 export default function ProjectsPage() {
   const { store } = useAuth();
-  const { context, role, organization } = useWorkspace();
+  const { context, role, organization, modules } = useWorkspace();
   const query = useProjects();
+  const clients = useClients(modules.includes("clients"));
   const action = useResourceAction();
+  const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Project | "new" | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
   const currency = normalizeCurrency(organization.currency);
+  const status = params.get(STATUS_PARAM) ?? "";
+  // DataTable clears its search and our status filter in the same event; the ref keeps the second
+  // URL write from restoring a status that the first write just removed.
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+  function writeUrl(state: DataTableState, nextStatus: string) {
+    statusRef.current = nextStatus;
+    const next = writeTableState(params, state);
+    if (nextStatus) next.set(STATUS_PARAM, nextStatus);
+    else next.delete(STATUS_PARAM);
+    setParams(next, { replace: true });
+  }
+  const tableState = readTableState(params);
+  const clientNames = useMemo(
+    () =>
+      new Map((clients.data ?? []).map((c) => [c.id, clientDisplayName(c)])),
+    [clients.data],
+  );
+  const statuses = useMemo(
+    () => [
+      ...new Set([
+        ...Object.keys(statusRegistry.project ?? {}),
+        ...(query.data ?? []).map((p) => p.status),
+      ]),
+    ],
+    [query.data],
+  );
+  const rows = useMemo(
+    () =>
+      (query.data ?? []).filter(
+        (project) => !status || project.status === status,
+      ),
+    [query.data, status],
+  );
+  const chips: FilterChip[] = status
+    ? [
+        {
+          id: STATUS_PARAM,
+          label: `Status: ${statusLabel("project", status)}`,
+          onRemove: () => writeUrl(tableState, ""),
+        },
+      ]
+    : [];
+  const canClientLink = modules.includes("clients");
   const columns = useMemo<ColumnDef<Project>[]>(
     () => [
       {
@@ -45,6 +106,23 @@ export default function ProjectsPage() {
             {row.original.name}
           </Link>
         ),
+      },
+      {
+        id: "client",
+        header: "Client",
+        accessorFn: (project) =>
+          project.client_id ? (clientNames.get(project.client_id) ?? "") : "",
+        cell: ({ row }) => {
+          const clientId = row.original.client_id;
+          if (!clientId) return "—";
+          const name = clientNames.get(clientId);
+          if (!name) return clients.isPending ? "—" : `Client #${clientId}`;
+          return canClientLink ? (
+            <Link to={`/org/${context.orgId}/clients/${clientId}`}>{name}</Link>
+          ) : (
+            name
+          );
+        },
       },
       { accessorKey: "tagline", header: "Scope" },
       {
@@ -78,46 +156,42 @@ export default function ProjectsPage() {
         id: "actions",
         header: "Actions",
         enableSorting: false,
+        meta: { align: "right" },
         cell: ({ row }) => (
-          <div className="flex items-center justify-end gap-1">
-            {role !== "viewer" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={() => setEditing(row.original)}
-              >
-                Edit
-              </Button>
-            )}
-            {canManage(role) && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 w-7 p-0 text-text-secondary hover:text-text-primary"
-                    aria-label={`Actions for ${row.original.name}`}
-                  >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => setDeleting(row.original)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete project
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
+          <RowActions
+            subject={row.original.name}
+            primary={
+              role !== "viewer"
+                ? {
+                    label: "Edit",
+                    onSelect: () => setEditing(row.original),
+                  }
+                : undefined
+            }
+            items={
+              canManage(role)
+                ? [
+                    {
+                      label: "Delete project",
+                      icon: <Trash2 />,
+                      destructive: true,
+                      onSelect: () => setDeleting(row.original),
+                    },
+                  ]
+                : []
+            }
+          />
         ),
       },
     ],
-    [currency, context.orgId, role],
+    [
+      currency,
+      context.orgId,
+      role,
+      clientNames,
+      clients.isPending,
+      canClientLink,
+    ],
   );
   if (!currency)
     return (
@@ -126,37 +200,78 @@ export default function ProjectsPage() {
         displaying amounts.
       </InlineAlert>
     );
+  const newProject =
+    role !== "viewer" ? (
+      <Button onClick={() => setEditing("new")}>
+        <Plus aria-hidden="true" />
+        New project
+      </Button>
+    ) : undefined;
   return (
     <ListPage
       title="Projects"
-      description="Track active contracts, scope deliverables, milestones, and site expenses."
-      actions={
-        role !== "viewer" && (
-          <Button onClick={() => setEditing("new")} className="gap-2">
-            <Plus className="h-4 w-4" />
-            Create project
-          </Button>
-        )
+      description="Track contracts, sites, milestones and billing for every client project."
+      filters={
+        <ListHeader
+          icon={<FolderKanban />}
+          objectLabel="Contracts and sites"
+          title="All projects"
+          primaryAction={newProject}
+          chips={chips}
+          onClearChips={() => writeUrl(tableState, "")}
+        />
       }
     >
+      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       <DataTable
         mode="client"
         label="Projects"
-        data={query.data ?? []}
+        itemLabel={["project", "projects"]}
+        resultCount
+        data={rows}
         columns={columns}
         getRowId={(r) => String(r.id)}
+        state={tableState}
+        onStateChange={(state) => writeUrl(state, statusRef.current)}
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
+        isFiltered={status !== ""}
+        onResetFilters={() => writeUrl(tableState, "")}
+        emptyTitle="No projects yet"
+        emptyDescription="Create a project to track its contract, milestones and expenses."
+        emptyAction={newProject}
+        filters={
+          <FilterField label="Status">
+            <Select
+              value={status}
+              onChange={(event) =>
+                writeUrl(
+                  {
+                    ...tableState,
+                    pagination: { ...tableState.pagination, pageIndex: 0 },
+                  },
+                  event.target.value,
+                )
+              }
+            >
+              <option value="">All statuses</option>
+              {statuses.map((value) => (
+                <option key={value} value={value}>
+                  {statusLabel("project", value)}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+        }
       />
-      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       <PortfolioProfitability />
       {editing && (
         <ProjectDialog
           current={editing === "new" ? undefined : editing}
           close={() => setEditing(null)}
         />
-      )}{" "}
+      )}
       {deleting && (
         <ConfirmDialog
           open
@@ -164,14 +279,21 @@ export default function ProjectsPage() {
           description={`Delete ${deleting.name}? Linked documents may prevent deletion.`}
           confirmLabel="Confirm deletion"
           onConfirm={async () => {
-            if (
-              !(await action.run(
-                () => projectsApi.remove(store.api, context, deleting.id),
-                ["projects"],
-                "Project deleted.",
-              ))
-            )
-              throw Error("delete failed");
+            let failure = "";
+            const ok = await action.run(
+              async () => {
+                try {
+                  await projectsApi.remove(store.api, context, deleting.id);
+                } catch (error) {
+                  failure = safeMessage(error);
+                  throw error;
+                }
+              },
+              ["projects"],
+              "Project deleted.",
+            );
+            if (!ok)
+              throw new Error(failure || "Project could not be deleted.");
             setDeleting(null);
           }}
           onOpenChange={(open) => {

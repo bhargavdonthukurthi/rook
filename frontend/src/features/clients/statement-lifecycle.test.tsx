@@ -60,7 +60,12 @@ test.each(["client", "exit", "tenant"])(
       ),
     );
     if (destination === "client")
-      await screen.findByRole("heading", { name: "Other legal client" });
+      // The client record page imports a heavy chain; give the first render room under full-suite load.
+      await screen.findByRole(
+        "heading",
+        { name: "Other legal client" },
+        { timeout: 8000 },
+      );
     await act(async () => {
       pending.resolve(new Blob(["PDF"], { type: "application/pdf" }));
     });

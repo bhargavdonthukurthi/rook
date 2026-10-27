@@ -1,27 +1,34 @@
 import { ContractsPanel } from "../billing/contracts-panel";
 import { ProjectFinancials } from "../billing/project-financials";
-import { DateText } from "../../design-system";
 import { useState, useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
+import { FolderKanban, Trash2 } from "lucide-react";
 import {
-  Calendar,
-  Building2,
-  Plus,
-} from "lucide-react";
-import {
+  Breadcrumbs,
   Button,
-  DataTable,
   ConfirmDialog,
-  InlineAlert,
-  StatusBadge,
-  MoneyText,
-  LoadingState,
+  DataTable,
+  DateText,
+  DetailGrid,
+  DetailPanel,
   ErrorState,
+  HighlightsPanel,
+  InlineAlert,
+  LoadingState,
+  MoneyText,
+  RelatedList,
+  RowActions,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  useTabParam,
 } from "../../design-system";
-import { DetailPage } from "../../layouts";
-import { useResourceAction } from "../../api/resource-hooks";
+import { DetailPage, RecordPage } from "../../layouts";
+import { useClients, useResourceAction } from "../../api/resource-hooks";
 import { projectsApi } from "../../api/projects";
 import type { Milestone, Expense } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
@@ -30,15 +37,28 @@ import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
 import { savedMinor } from "../clients/statement";
+import { clientDisplayName } from "../clients/schemas";
 import { ProjectDialog } from "./project-dialog";
 import { MilestoneDialog, ExpenseDialog } from "./child-dialogs";
 import { milestonePayload } from "./schemas";
+import "./projects.css";
 type Removal = {
   kind: "milestone" | "expense" | "project";
   id: number;
   name: string;
 };
+const PROJECT_TABS = [
+  "details",
+  "milestones",
+  "expenses",
+  "contracts",
+  "financials",
+] as const;
+type ProjectTab = (typeof PROJECT_TABS)[number];
+const isProjectTab = (value: string): value is ProjectTab =>
+  (PROJECT_TABS as readonly string[]).includes(value);
 export default function ProjectPage() {
   const { projectId } = useParams();
   const id = Number(projectId);
@@ -48,6 +68,7 @@ export default function ProjectPage() {
   const navigate = useNavigate();
   const { pending, run } = action;
   const valid = Number.isSafeInteger(id) && id > 0;
+  const [tab, setTab] = useTabParam(PROJECT_TABS, "details");
   const project = useQuery({
     queryKey: queryKey(context, "project", id),
     queryFn: ({ signal }) => projectsApi.get(store.api, context, id, signal),
@@ -68,12 +89,15 @@ export default function ProjectPage() {
     enabled: valid,
     retry: false,
   });
+  const clients = useClients(modules.includes("clients"));
   const [edit, setEdit] = useState(false);
   const [milestone, setMilestone] = useState<Milestone | "new" | null>(null);
   const [expense, setExpense] = useState<Expense | "new" | null>(null);
+  const [approving, setApproving] = useState<Milestone | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const currency = normalizeCurrency(organization.currency);
   const editable = role !== "viewer";
+  const invoicesEnabled = modules.includes("invoices");
   const milestoneColumns = useMemo<ColumnDef<Milestone>[]>(
     () => [
       { accessorKey: "title", header: "Milestone" },
@@ -81,6 +105,7 @@ export default function ProjectPage() {
         accessorKey: "billing_percentage",
         header: "Billing %",
         meta: { align: "right" },
+        cell: ({ row }) => `${formatNumber(row.original.billing_percentage)}%`,
       },
       {
         accessorKey: "amount",
@@ -108,94 +133,69 @@ export default function ProjectPage() {
         id: "actions",
         header: "Actions",
         enableSorting: false,
-        cell: ({ row }) => (
-          <div className="page-actions">
-            {editable && (
-              <Button
-                variant="ghost"
-                disabled={pending}
-                onClick={() => setMilestone(row.original)}
-              >
-                Edit milestone
-              </Button>
-            )}
-            {editable && row.original.status === "Pending" && (
-              <Button
-                variant="ghost"
-                disabled={pending}
-                onClick={() =>
-                  void run(
-                    () =>
-                      projectsApi.saveMilestone(
-                        store.api,
-                        context,
-                        id,
-                        milestonePayload(
-                          {
-                            title: row.original.title,
-                            billing_percentage: String(
-                              row.original.billing_percentage,
-                            ),
-                            status: "Approved",
-                          },
-                          project.data!.contract_value,
-                          row.original,
-                        ),
-                        row.original.id,
-                      ),
-                    ["milestones"],
-                  )
-                }
-              >
-                Approve milestone
-              </Button>
-            )}
-            {editable &&
-              modules.includes("invoices") &&
-              row.original.status === "Approved" && (
-                <Link
-                  to={`/org/${context.orgId}/invoices/linked/milestone/${row.original.id}?projectId=${id}`}
-                >
-                  Invoice milestone
-                </Link>
-              )}
-            {row.original.invoice_id && modules.includes("invoices") && (
-              <Link
-                to={`/org/${context.orgId}/invoices/${row.original.invoice_id}`}
-              >
-                Open milestone invoice
-              </Link>
-            )}
-            {canManage(role) && (
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  setRemoval({
-                    kind: "milestone",
-                    id: row.original.id,
-                    name: row.original.title,
-                  })
-                }
-              >
-                Delete milestone
-              </Button>
-            )}
-          </div>
-        ),
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <RowActions
+              subject={m.title}
+              primary={
+                editable
+                  ? {
+                      label: "Edit",
+                      disabled: pending,
+                      onSelect: () => setMilestone(m),
+                    }
+                  : undefined
+              }
+              items={[
+                ...(editable && m.status === "Pending"
+                  ? [
+                      {
+                        label: "Approve",
+                        disabled: pending,
+                        onSelect: () => setApproving(m),
+                      },
+                    ]
+                  : []),
+                ...(editable && invoicesEnabled && m.status === "Approved"
+                  ? [
+                      {
+                        label: "Invoice",
+                        href: `/org/${context.orgId}/invoices/linked/milestone/${m.id}?projectId=${id}`,
+                      },
+                    ]
+                  : []),
+                ...(m.invoice_id && invoicesEnabled
+                  ? [
+                      {
+                        label: "Open invoice",
+                        href: `/org/${context.orgId}/invoices/${m.invoice_id}`,
+                      },
+                    ]
+                  : []),
+                ...(canManage(role)
+                  ? [
+                      {
+                        label: "Delete",
+                        icon: <Trash2 />,
+                        destructive: true,
+                        onSelect: () =>
+                          setRemoval({
+                            kind: "milestone",
+                            id: m.id,
+                            name: m.title,
+                          }),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          );
+        },
       },
     ],
-    [
-      editable,
-      pending,
-      run,
-      currency,
-      role,
-      store,
-      context,
-      id,
-      project.data,
-      modules,
-    ],
+    [editable, pending, currency, role, context.orgId, id, invoicesEnabled],
   );
   const expenseColumns = useMemo<ColumnDef<Expense>[]>(
     () => [
@@ -225,33 +225,39 @@ export default function ProjectPage() {
         id: "actions",
         header: "Actions",
         enableSorting: false,
+        meta: { align: "right" },
         cell: ({ row }) => (
-          <div className="page-actions">
-            {editable && (
-              <Button variant="ghost" onClick={() => setExpense(row.original)}>
-                Edit expense
-              </Button>
-            )}
-            {canManage(role) && (
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  setRemoval({
-                    kind: "expense",
-                    id: row.original.id,
-                    name: row.original.description,
-                  })
-                }
-              >
-                Delete expense
-              </Button>
-            )}
-          </div>
+          <RowActions
+            subject={row.original.description}
+            primary={
+              editable
+                ? { label: "Edit", onSelect: () => setExpense(row.original) }
+                : undefined
+            }
+            items={
+              canManage(role)
+                ? [
+                    {
+                      label: "Delete",
+                      icon: <Trash2 />,
+                      destructive: true,
+                      onSelect: () =>
+                        setRemoval({
+                          kind: "expense",
+                          id: row.original.id,
+                          name: row.original.description,
+                        }),
+                    },
+                  ]
+                : []
+            }
+          />
         ),
       },
     ],
     [editable, role, currency],
   );
+  const projectsPath = `/org/${context.orgId}/projects`;
   if (!currency)
     return (
       <InlineAlert tone="error">
@@ -261,7 +267,18 @@ export default function ProjectPage() {
     );
   if (!valid || project.isError)
     return (
-      <DetailPage title="Project unavailable">
+      <DetailPage
+        title="Project unavailable"
+        breadcrumbs={
+          <Breadcrumbs
+            bare
+            items={[
+              { label: "Projects", href: projectsPath },
+              { label: "Project unavailable" },
+            ]}
+          />
+        }
+      >
         <ErrorState
           description={
             valid ? safeMessage(project.error) : "Invalid project ID."
@@ -277,177 +294,245 @@ export default function ProjectPage() {
       </DetailPage>
     );
   const p = project.data;
+  const client = p.client_id
+    ? (clients.data ?? []).find((c) => c.id === p.client_id)
+    : undefined;
+  const clientLabel = client
+    ? clientDisplayName(client)
+    : `Client #${p.client_id}`;
+  const clientValue = p.client_id ? (
+    <Link to={`/org/${context.orgId}/clients/${p.client_id}`}>
+      {clientLabel}
+    </Link>
+  ) : (
+    "Internal workspace"
+  );
+  const contractValue = (
+    <MoneyText
+      currency={currency}
+      minor={savedMinor(p.contract_value_minor, p.contract_value, currency)}
+    />
+  );
+  const priority = String(p.meta_json.priority ?? "Medium");
+  const poNumber = p.meta_json.po_number ? String(p.meta_json.po_number) : "";
   return (
-    <DetailPage
-      title={p.name}
-      description={p.tagline}
-      breadcrumbs={<Link to={`/org/${context.orgId}/projects`}>Projects</Link>}
-      actions={
-        <>
-          {editable && (
-            <Button onClick={() => setEdit(true)}>Edit project</Button>
-          )}
-          {canManage(role) && (
-            <Button
-              variant="destructive"
-              onClick={() => setRemoval({ kind: "project", id, name: p.name })}
-            >
-              Delete project
-            </Button>
-          )}
-        </>
-      }
+    <Tabs
+      value={tab}
+      onValueChange={(value) => {
+        if (isProjectTab(value)) setTab(value);
+      }}
     >
-      <div className="space-y-6 w-full">
-        {/* Project Overview Card */}
-        <div className="p-6 rounded-2xl bg-surface border border-border shadow-xs">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-border/80">
-            <div>
-              <div className="flex items-center gap-3">
-                <StatusBadge domain="project" value={p.status} />
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-surface-subtle border border-border/70 text-text-secondary font-medium">
-                  Priority: {String(p.meta_json.priority ?? "Medium")}
-                </span>
-                {Boolean(p.meta_json.po_number) && (
-                  <span className="text-xs font-mono text-text-tertiary">
-                    PO #{String(p.meta_json.po_number)}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 text-xs text-text-secondary">
-              <Calendar className="h-3.5 w-3.5 text-text-tertiary" />
-              <span>
-                <DateText value={p.start_date} /> – <DateText value={p.end_date} />
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 pt-5">
-            <div>
-              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
-                Contract Value
-              </span>
-              <div className="text-2xl font-bold text-text-primary tabular-nums">
-                <MoneyText
-                  currency={currency!}
-                  minor={savedMinor(
-                    p.contract_value_minor,
-                    p.contract_value,
-                    currency!,
-                  )}
+      <RecordPage
+        breadcrumbs={
+          <Breadcrumbs
+            bare
+            items={[
+              { label: "Projects", href: projectsPath },
+              { label: p.name },
+            ]}
+          />
+        }
+        highlights={
+          <HighlightsPanel
+            icon={<FolderKanban />}
+            objectLabel="Project"
+            title={p.name}
+            status={<StatusBadge domain="project" value={p.status} />}
+            actions={
+              editable ? (
+                <Button onClick={() => setEdit(true)}>Edit project</Button>
+              ) : undefined
+            }
+            overflow={
+              canManage(role) ? (
+                <RowActions
+                  subject={p.name}
+                  items={[
+                    {
+                      label: "Delete project",
+                      icon: <Trash2 />,
+                      destructive: true,
+                      onSelect: () =>
+                        setRemoval({ kind: "project", id, name: p.name }),
+                    },
+                  ]}
                 />
-              </div>
-            </div>
-
-            <div>
-              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
-                Client Organization
-              </span>
-              {p.client_id ? (
-                <Link
-                  to={`/org/${context.orgId}/clients/${p.client_id}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline mt-1"
-                >
-                  <Building2 className="h-4 w-4" />
-                  View Client Profile
-                </Link>
-              ) : (
-                <span className="text-sm text-text-tertiary">Internal Workspace</span>
-              )}
-            </div>
-
-            <div>
-              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
-                Scope & Deliverables
-              </span>
-              <p className="text-xs text-text-secondary leading-relaxed line-clamp-2 mt-0.5">
-                {p.tagline || "Standard contract scope"}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Milestones Card */}
-        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
-          <div className="flex items-center justify-between p-5 border-b border-border">
-            <div>
-              <h3 className="text-base font-semibold text-text-primary">
-                Contract Milestones
-              </h3>
-              <p className="text-xs text-text-secondary">
-                Track deliverables, completion sign-offs, and generate progress invoices.
-              </p>
-            </div>
-            {editable && (
-              <Button onClick={() => setMilestone("new")} className="gap-2">
-                <Plus className="h-4 w-4" />
-                Add Milestone
-              </Button>
-            )}
-          </div>
-          <DataTable
-            mode="client"
-            label="Milestones"
-            data={milestones.data ?? []}
-            columns={milestoneColumns}
-            getRowId={(r) => String(r.id)}
-            loading={milestones.isPending}
-            error={milestones.isError ? safeMessage(milestones.error) : undefined}
-            onRetry={() => void milestones.refetch()}
+              ) : undefined
+            }
+            fields={[
+              { label: "Client", value: clientValue },
+              { label: "Contract value", value: contractValue },
+              { label: "Start date", value: <DateText value={p.start_date} /> },
+              {
+                label: "Target end date",
+                value: <DateText value={p.end_date} />,
+              },
+              { label: "Priority", value: priority },
+              { label: "Client PO", value: poNumber },
+            ]}
           />
-        </div>
-
-        {/* Expenses Card */}
-        <div className="rounded-2xl bg-surface border border-border shadow-xs overflow-hidden">
-          <div className="flex items-center justify-between p-5 border-b border-border">
-            <div>
-              <h3 className="text-base font-semibold text-text-primary">
-                Site & Operational Expenses
-              </h3>
-              <p className="text-xs text-text-secondary">
-                Direct material costs, vendor disbursements, and logged project charges.
-              </p>
-            </div>
-            {editable && (
-              <Button onClick={() => setExpense("new")} className="gap-2">
-                <Plus className="h-4 w-4" />
-                Log Expense
-              </Button>
-            )}
-          </div>
-          <DataTable
-            mode="client"
-            label="Expenses"
-            data={expenses.data ?? []}
-            columns={expenseColumns}
-            getRowId={(r) => String(r.id)}
-            loading={expenses.isPending}
-            error={expenses.isError ? safeMessage(expenses.error) : undefined}
-            onRetry={() => void expenses.refetch()}
-          />
-        </div>
-
-        <ContractsPanel projectId={id} />
-        <ProjectFinancials projectId={id} />
+        }
+        tabs={
+          <TabsList label="Project sections">
+            <TabsTrigger value="details">Details</TabsTrigger>
+            <TabsTrigger value="milestones" count={milestones.data?.length}>
+              Milestones
+            </TabsTrigger>
+            <TabsTrigger value="expenses" count={expenses.data?.length}>
+              Expenses
+            </TabsTrigger>
+            <TabsTrigger value="contracts">Contracts</TabsTrigger>
+            <TabsTrigger value="financials">Financials</TabsTrigger>
+          </TabsList>
+        }
+      >
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </div>
-      {edit && <ProjectDialog current={p} close={() => setEdit(false)} />}{" "}
+        <TabsContent value="details" className="project-tab-panel">
+          <DetailPanel title="Project details">
+            <DetailGrid
+              aria-label="Project details"
+              items={[
+                { label: "Scope & deliverables", value: p.tagline },
+                { label: "Client", value: clientValue },
+                {
+                  label: "Status",
+                  value: <StatusBadge domain="project" value={p.status} />,
+                },
+                { label: "Priority", value: priority },
+                { label: "Client PO / contract reference", value: poNumber },
+                { label: "Contract value", value: contractValue },
+                {
+                  label: "Start date",
+                  value: <DateText value={p.start_date} />,
+                },
+                {
+                  label: "Target end date",
+                  value: <DateText value={p.end_date} />,
+                },
+              ]}
+            />
+          </DetailPanel>
+        </TabsContent>
+        <TabsContent value="milestones" className="project-tab-panel">
+          <RelatedList
+            title="Milestones"
+            count={milestones.data?.length}
+            flush
+            onNew={editable ? () => setMilestone("new") : undefined}
+            newLabel="Add milestone"
+          >
+            <DataTable
+              mode="client"
+              variant="embedded"
+              pageSize={10}
+              label="Milestones"
+              itemLabel={["milestone", "milestones"]}
+              data={milestones.data ?? []}
+              columns={milestoneColumns}
+              getRowId={(r) => String(r.id)}
+              loading={milestones.isPending}
+              error={
+                milestones.isError ? safeMessage(milestones.error) : undefined
+              }
+              onRetry={() => void milestones.refetch()}
+              emptyTitle="No milestones yet"
+              emptyDescription="Add milestones to bill percentages of the contract value."
+            />
+          </RelatedList>
+        </TabsContent>
+        <TabsContent value="expenses" className="project-tab-panel">
+          <RelatedList
+            title="Expenses"
+            count={expenses.data?.length}
+            flush
+            onNew={editable ? () => setExpense("new") : undefined}
+            newLabel="Log expense"
+          >
+            <DataTable
+              mode="client"
+              variant="embedded"
+              pageSize={10}
+              label="Expenses"
+              itemLabel={["expense", "expenses"]}
+              data={expenses.data ?? []}
+              columns={expenseColumns}
+              getRowId={(r) => String(r.id)}
+              loading={expenses.isPending}
+              error={expenses.isError ? safeMessage(expenses.error) : undefined}
+              onRetry={() => void expenses.refetch()}
+              emptyTitle="No expenses yet"
+              emptyDescription="Logged site and operational expenses appear here."
+            />
+          </RelatedList>
+        </TabsContent>
+        <TabsContent value="contracts" className="project-tab-panel">
+          <ContractsPanel projectId={id} />
+        </TabsContent>
+        <TabsContent value="financials" className="project-tab-panel">
+          <ProjectFinancials projectId={id} />
+        </TabsContent>
+      </RecordPage>
+      {edit && <ProjectDialog current={p} close={() => setEdit(false)} />}
       {milestone && (
         <MilestoneDialog
           project={p}
           current={milestone === "new" ? undefined : milestone}
           close={() => setMilestone(null)}
         />
-      )}{" "}
+      )}
       {expense && (
         <ExpenseDialog
           project={p}
           current={expense === "new" ? undefined : expense}
           close={() => setExpense(null)}
         />
-      )}{" "}
+      )}
+      {approving && (
+        <ConfirmDialog
+          open
+          destructive={false}
+          title="Approve milestone"
+          description={`Approve ${approving.title}? Approved milestones can be invoiced.`}
+          confirmLabel="Approve"
+          onOpenChange={(open) => {
+            if (!open) setApproving(null);
+          }}
+          onConfirm={async () => {
+            let failure = "";
+            const ok = await run(
+              async () => {
+                try {
+                  await projectsApi.saveMilestone(
+                    store.api,
+                    context,
+                    id,
+                    milestonePayload(
+                      {
+                        title: approving.title,
+                        billing_percentage: String(
+                          approving.billing_percentage,
+                        ),
+                        status: "Approved",
+                      },
+                      p.contract_value,
+                      approving,
+                    ),
+                    approving.id,
+                  );
+                } catch (error) {
+                  failure = safeMessage(error);
+                  throw error;
+                }
+              },
+              ["milestones"],
+              "Milestone approved.",
+            );
+            if (!ok)
+              throw new Error(failure || "Milestone could not be approved.");
+            setApproving(null);
+          }}
+        />
+      )}
       {removal && (
         <ConfirmDialog
           open
@@ -458,23 +543,31 @@ export default function ProjectPage() {
             if (!open) setRemoval(null);
           }}
           onConfirm={async () => {
+            let failure = "";
             const ok = await action.run(
-              () =>
-                removal.kind === "project"
-                  ? projectsApi.remove(store.api, context, id)
-                  : removal.kind === "milestone"
-                    ? projectsApi.removeMilestone(
-                        store.api,
-                        context,
-                        id,
-                        removal.id,
-                      )
-                    : projectsApi.removeExpense(
-                        store.api,
-                        context,
-                        id,
-                        removal.id,
-                      ),
+              async () => {
+                try {
+                  if (removal.kind === "project")
+                    await projectsApi.remove(store.api, context, id);
+                  else if (removal.kind === "milestone")
+                    await projectsApi.removeMilestone(
+                      store.api,
+                      context,
+                      id,
+                      removal.id,
+                    );
+                  else
+                    await projectsApi.removeExpense(
+                      store.api,
+                      context,
+                      id,
+                      removal.id,
+                    );
+                } catch (error) {
+                  failure = safeMessage(error);
+                  throw error;
+                }
+              },
               [
                 removal.kind === "project"
                   ? "projects"
@@ -484,13 +577,12 @@ export default function ProjectPage() {
               ],
               "Deleted.",
             );
-            if (!ok) throw Error("Delete failed");
-            if (removal.kind === "project")
-              void navigate(`/org/${context.orgId}/projects`);
+            if (!ok) throw new Error(failure || "Delete failed");
+            if (removal.kind === "project") void navigate(projectsPath);
             setRemoval(null);
           }}
         />
       )}
-    </DetailPage>
+    </Tabs>
   );
 }

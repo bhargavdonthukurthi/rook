@@ -1,17 +1,26 @@
 import { useWriteRecovery, financeRecoveryKey } from "./recovery";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   DataTable,
   DateText,
-  MoneyText,
-  StatusBadge,
+  DetailGrid,
+  DetailPanel,
+  EmptyState,
+  ErrorState,
+  FilterField,
   InlineAlert,
   LoadingState,
-  ErrorState,
-  FormField,
+  MoneyText,
   Select,
-  DetailPanel,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  statusLabel,
+  useTabParam,
+  type DetailGridItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { safeMessage } from "../../api/errors";
@@ -30,6 +39,50 @@ import {
   type FinanceRecord,
   type FinanceAction,
 } from "./model";
+
+const SECTIONS = ["overview", "advances", "loans", "reimbursements"] as const;
+type Section = (typeof SECTIONS)[number];
+const CLAIM_STATUSES = ["DRAFT", "SUBMITTED", "APPROVED", "PAID", "REJECTED"];
+const typeLabel = (value: string) =>
+  value
+    ? value[0]!.toUpperCase() + value.slice(1).toLowerCase().replaceAll("_", " ")
+    : "";
+
+/** Minimal shape shared by the TanStack queries the hub reads. */
+type QueryLike<T> = {
+  isPending: boolean;
+  data: T | undefined;
+  error: unknown;
+  refetch: () => unknown;
+};
+
+/**
+ * Gates one tab's content on its own queries: a failed or slow query only affects the
+ * sections that need it, never the whole hub.
+ */
+function Gate({
+  queries,
+  label,
+  children,
+}: {
+  queries: readonly QueryLike<unknown>[];
+  label: string;
+  children: () => ReactNode;
+}) {
+  if (queries.some((q) => q.isPending))
+    return <LoadingState label={`Loading ${label}`} />;
+  const failed = queries.find((q) => !q.data);
+  if (failed)
+    return (
+      <ErrorState
+        title={`Could not load ${label}`}
+        description={safeMessage(failed.error)}
+        onRetry={() => queries.forEach((q) => void q.refetch())}
+      />
+    );
+  return <>{children()}</>;
+}
+
 export function EmployeeFinancialHub({
   employeeId,
   currency,
@@ -56,6 +109,121 @@ export function EmployeeFinancialHub({
     />
   );
 }
+
+const hasBadCurrency = (rows: readonly FinanceRecord[]) =>
+  rows.some((r) => {
+    const value = recordText(r, "currency");
+    return !!value && !normalizeCurrency(value);
+  });
+
+const recordName = (row: FinanceRecord) =>
+  "advance_number" in row
+    ? row.advance_number || `Advance #${row.id}`
+    : "loan_number" in row
+      ? row.loan_number || `Loan #${row.id}`
+      : row.claim_number || `Claim #${row.id}`;
+
+const actLabel: Record<FinanceAction, string> = {
+  create: "New",
+  edit: "Edit",
+  delete: "Delete",
+  disburse: "Disburse",
+  repay: "Repay",
+  submit: "Submit",
+  approve: "Approve",
+  reject: "Reject",
+  pay: "Pay",
+};
+
+const money = (minor: number, currency: string) => (
+  <MoneyText minor={minor} currency={currency} />
+);
+
+/** Plain-language record details shown under each row. */
+function recordDetails(r: FinanceRecord, currency: string): DetailGridItem[] {
+  const c = financeCurrency(r, currency);
+  const common: DetailGridItem[] = [
+    {
+      label: "Requested",
+      value: <DateText value={recordText(r, "request_date")} />,
+    },
+    { label: "Disbursed", value: <DateText value={r.disbursed_date} /> },
+    {
+      label: "Payment reference",
+      value: recordText(r, "payment_reference"),
+    },
+  ];
+  if ("principal_minor" in r)
+    return [
+      { label: "Purpose", value: recordText(r, "purpose") },
+      { label: "Notes", value: r.notes },
+      { label: "Annual interest", value: `${r.interest_rate}%` },
+      { label: "Term", value: `${r.term_months} months` },
+      { label: "Monthly installment", value: money(r.monthly_installment_minor, c) },
+      {
+        label: "Total repayable",
+        value:
+          r.total_repayable_minor == null
+            ? "Not available"
+            : money(r.total_repayable_minor, c),
+      },
+      { label: "Repaid", value: money(r.total_repaid_minor, c) },
+      { label: "Outstanding principal", value: money(r.balance_minor, c) },
+      {
+        label: "Deduction starts",
+        value: <DateText value={recordText(r, "start_deduction_date")} />,
+      },
+      ...common,
+    ];
+  if ("repaid_amount_minor" in r)
+    return [
+      { label: "Purpose", value: recordText(r, "purpose") },
+      { label: "Notes", value: r.notes },
+      { label: "Repaid", value: money(r.repaid_amount_minor, c) },
+      { label: "Remaining", value: money(outstanding(r), c) },
+      {
+        label: "Recovery",
+        value: `${typeLabel(r.recovery_method)} · ${
+          r.installments_count ??
+          (r.meta_json.installments_count as string) ??
+          1
+        } installment(s)`,
+      },
+      {
+        label: "Needed by",
+        value: <DateText value={recordText(r, "needed_by_date")} />,
+      },
+      ...common,
+    ];
+  return [
+    { label: "Title", value: r.title },
+    { label: "Description", value: r.description },
+    {
+      label: "Project",
+      value: r.project_name || r.project_id || "General / Overhead",
+    },
+    { label: "Billing", value: r.is_billable ? "Billable" : "Nonbillable" },
+    { label: "Receipt link", value: r.receipt_url || "None attached" },
+    { label: "Expense date", value: <DateText value={r.expense_date} /> },
+    { label: "Rejection reason", value: r.rejection_reason },
+    {
+      label: "Payment",
+      value: (
+        <>
+          {r.payment_method ? typeLabel(r.payment_method) : "Not paid"}
+          {(r.paid_date || r.paid_at) && (
+            <>
+              {" · "}
+              <DateText value={r.paid_date || r.paid_at} />
+            </>
+          )}
+        </>
+      ),
+    },
+    ...common,
+  ];
+}
+
 function FinancialHub({
   employeeId,
   currency,
@@ -81,7 +249,7 @@ function FinancialHub({
   const needsReview = [advanceRecovery, loanRecovery, claimRecovery].some(
     (r) => r.state.required,
   );
-  const [tab, setTab] = useState<"overview" | FinanceKind>("overview"),
+  const [tab, setTab] = useTabParam<Section>(SECTIONS, "overview", "section"),
     [direction, setDirection] = useState(""),
     [status, setStatus] = useState(""),
     [dialog, setDialog] = useState<{
@@ -91,74 +259,370 @@ function FinancialHub({
     }>();
   const queries = [advances, loans, claims, summary, ledger],
     refresh = () => queries.forEach((q) => void q.refetch());
-  if (queries.some((q) => q.isPending))
-    return <LoadingState label="Loading employee financials" />;
-  if (queries.some((q) => !q.data))
-    return (
-      <ErrorState
-        description={safeMessage(queries.find((q) => q.error)?.error)}
-        onRetry={refresh}
-      />
-    );
-  if (
-    [...advances.data!, ...loans.data!, ...claims.data!].some((r) => {
-      const value = recordText(r, "currency");
-      return !!value && !normalizeCurrency(value);
-    }) ||
-    ledger.data!.some((r) => !!r.currency && !normalizeCurrency(r.currency))
-  )
-    return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
-  const groupedRows = currencySummary(
+  const kindQuery = { advances, loans, reimbursements: claims } as const;
+
+  const renderOverview = () => {
+    const [a, l, c, s] = [
       advances.data!,
       loans.data!,
       claims.data!,
-      currency,
-    ),
-    allCurrencies = new Set(
-      [...advances.data!, ...loans.data!, ...claims.data!].map((r) =>
-        financeCurrency(r, currency),
+      summary.data!,
+    ];
+    if (hasBadCurrency([...a, ...l, ...c]))
+      return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
+    const groupedRows = currencySummary(a, l, c, currency),
+      allCurrencies = new Set(
+        [...a, ...l, ...c].map((r) => financeCurrency(r, currency)),
       ),
-    ),
-    mixed = allCurrencies.size > 1;
-  const summaryCurrency =
-    allCurrencies.values().next().value ?? financeCurrency(undefined, currency);
-  const groups = mixed
-    ? groupedRows
-    : [
-        {
-          currency: summaryCurrency,
-          advances: summary.data!.total_advance_balance_minor,
-          loans: summary.data!.total_loan_balance_minor,
-          claims: summary.data!.total_pending_reimbursement_minor,
-          net: summary.data!.net_receivable_minor,
-        },
-      ];
-  const balances = ledgerBalances(ledger.data!, currency),
-    rows =
-      tab === "advances"
-        ? advances.data!
-        : tab === "loans"
-          ? loans.data!
-          : claims.data!;
-  const name = (row: FinanceRecord) =>
-    "advance_number" in row
-      ? row.advance_number || `Advance #${row.id}`
-      : "loan_number" in row
-        ? row.loan_number || `Loan #${row.id}`
-        : row.claim_number || `Claim #${row.id}`;
-  const actLabel: Record<FinanceAction, string> = {
-    create: "New",
-    edit: "Edit",
-    delete: "Delete",
-    disburse: "Disburse",
-    repay: "Repay",
-    submit: "Submit",
-    approve: "Approve",
-    reject: "Reject",
-    pay: "Pay",
+      mixed = allCurrencies.size > 1;
+    const summaryCurrency =
+      allCurrencies.values().next().value ??
+      financeCurrency(undefined, currency);
+    const groups = mixed
+      ? groupedRows
+      : [
+          {
+            currency: summaryCurrency,
+            advances: s.total_advance_balance_minor,
+            loans: s.total_loan_balance_minor,
+            claims: s.total_pending_reimbursement_minor,
+            net: s.net_receivable_minor,
+          },
+        ];
+    return (
+      <>
+        {a.some(
+          (row) => row.status === "PARTIALLY_REPAID" && outstanding(row) > 0,
+        ) && (
+          <InlineAlert tone="warning">
+            Partially repaid advances are not included in these totals. See
+            Advances for their remaining balances.
+          </InlineAlert>
+        )}
+        <p>
+          {s.active_advances_count} active advances ·{" "}
+          {s.active_loans_count} active loans ·{" "}
+          {s.pending_reimbursements_count} approved claims ·{" "}
+          {s.pending_requests_count} pending requests
+        </p>
+        {mixed && (
+          <InlineAlert>
+            Records use different currencies. Balances are shown separately for
+            each currency and are never added together.
+          </InlineAlert>
+        )}
+        {groups.length === 0 ? (
+          <EmptyState
+            title="No outstanding balances"
+            description="There are no outstanding advances, loans or approved claims."
+          />
+        ) : (
+          <div className="metric-grid">
+            {groups.map((group) => (
+              <DetailPanel key={group.currency} title={group.currency}>
+                <DetailGrid
+                  columns={1}
+                  items={[
+                    {
+                      label: "Advances balance",
+                      value: money(group.advances, group.currency),
+                    },
+                    {
+                      label: "Loans balance",
+                      value: money(group.loans, group.currency),
+                    },
+                    {
+                      label: "Approved claims payable",
+                      value: money(group.claims, group.currency),
+                    },
+                    {
+                      label:
+                        group.net < 0
+                          ? "Net company payable"
+                          : "Net debt receivable",
+                      value: money(Math.abs(group.net), group.currency),
+                    },
+                  ]}
+                />
+              </DetailPanel>
+            ))}
+          </div>
+        )}
+      </>
+    );
   };
+
+  const renderLedger = () => {
+    const rows = ledger.data!;
+    if (rows.some((r) => !!r.currency && !normalizeCurrency(r.currency)))
+      return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
+    const balances = ledgerBalances(rows, currency);
+    return (
+      <>
+        {balances.some((b) => b === null) && (
+          <InlineAlert>
+            Running net balance is unavailable for this mixed-currency ledger.
+            Each transaction retains its original currency.
+          </InlineAlert>
+        )}
+        <DataTable
+          mode="client"
+          label="Employee financial ledger"
+          data={rows
+            .map((r, i) => ({ ...r, balance: balances[i] }))
+            .filter((r) => !direction || r.direction === direction)}
+          getRowId={(r) => String(r.id)}
+          isFiltered={!!direction}
+          onResetFilters={() => setDirection("")}
+          emptyTitle="No ledger entries yet"
+          emptyDescription="Advances, loans, claims and payroll postings for this worker appear here."
+          filters={
+            <FilterField label="Direction">
+              <Select
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+              >
+                <option value="">All transactions</option>
+                <option value="DEBIT">Debits</option>
+                <option value="CREDIT">Credits</option>
+                <option value="PAYOUT">Salary payouts</option>
+              </Select>
+            </FilterField>
+          }
+          columns={[
+            {
+              accessorKey: "entry_date",
+              header: "Date",
+              cell: ({ row }) => <DateText value={row.original.entry_date} />,
+            },
+            {
+              accessorKey: "entry_type",
+              header: "Event type",
+              cell: ({ row }) => (
+                <StatusBadge
+                  domain="employee_ledger"
+                  value={row.original.entry_type}
+                />
+              ),
+            },
+            {
+              id: "description",
+              header: "Description",
+              accessorFn: (r) => r.description || r.notes,
+            },
+            {
+              accessorKey: "direction",
+              header: "Direction",
+              cell: ({ row }) => (
+                <StatusBadge
+                  domain="ledger_direction"
+                  value={row.original.direction}
+                />
+              ),
+            },
+            {
+              id: "amount",
+              header: "Amount",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <MoneyText
+                  minor={row.original.amount_minor}
+                  currency={normalizeCurrency(row.original.currency) ?? currency}
+                />
+              ),
+            },
+            {
+              id: "balance",
+              header: "Net balance",
+              meta: { align: "right" },
+              cell: ({ row }) =>
+                row.original.balance == null ? (
+                  "Unavailable"
+                ) : (
+                  <MoneyText
+                    minor={row.original.balance}
+                    currency={
+                      normalizeCurrency(row.original.currency) ?? currency
+                    }
+                  />
+                ),
+            },
+            {
+              id: "reference",
+              header: "Reference",
+              accessorFn: (r) =>
+                r.reference_type
+                  ? `${typeLabel(r.reference_type)} #${r.reference_id ?? ""}`
+                  : "",
+            },
+          ]}
+        />
+      </>
+    );
+  };
+
+  const renderKind = (kind: FinanceKind) => {
+    const all = kindQuery[kind].data!;
+    if (hasBadCurrency(all))
+      return <ErrorState description={financeCurrencyError} onRetry={refresh} />;
+    const filtered = (all as FinanceRecord[]).filter(
+      (r) => !status || r.status === status,
+    );
+    return (
+      <>
+        {financeActions(kind, role).includes("create") && (
+          <div className="page-actions">
+            <Button onClick={() => setDialog({ kind, action: "create" })}>
+              {kind === "advances"
+                ? "Request advance"
+                : kind === "loans"
+                  ? "New loan"
+                  : "New claim"}
+            </Button>
+          </div>
+        )}
+        <DataTable
+          mode="client"
+          label={
+            kind === "advances"
+              ? "Employee advances"
+              : kind === "loans"
+                ? "Employee loans"
+                : "Employee reimbursements"
+          }
+          data={filtered}
+          getRowId={(r) => String(r.id)}
+          isFiltered={!!status}
+          onResetFilters={() => setStatus("")}
+          emptyTitle={
+            kind === "advances"
+              ? "No advances yet"
+              : kind === "loans"
+                ? "No loans yet"
+                : "No reimbursement claims yet"
+          }
+          emptyDescription="Requests for this worker will be listed here."
+          filters={
+            kind === "reimbursements" ? (
+              <FilterField label="Status">
+                <Select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value="">All statuses</option>
+                  {CLAIM_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {statusLabel("reimbursement", s)}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+            ) : undefined
+          }
+          columns={[
+            { id: "number", header: "Reference", accessorFn: recordName },
+            {
+              id: "type",
+              header: "Type",
+              accessorFn: (r) =>
+                typeLabel(
+                  recordText(r, "advance_type") ||
+                    recordText(r, "loan_type") ||
+                    recordText(r, "category"),
+                ),
+            },
+            {
+              id: "amount",
+              header: kind === "loans" ? "Principal" : "Amount",
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <MoneyText
+                  minor={
+                    "principal_minor" in row.original
+                      ? row.original.principal_minor
+                      : row.original.amount_minor
+                  }
+                  currency={financeCurrency(row.original, currency)}
+                />
+              ),
+            },
+            {
+              id: "status",
+              header: "Status",
+              cell: ({ row }) => (
+                <StatusBadge
+                  domain={
+                    kind === "advances"
+                      ? "advance"
+                      : kind === "loans"
+                        ? "loan"
+                        : "reimbursement"
+                  }
+                  value={row.original.status}
+                />
+              ),
+            },
+            {
+              id: "details",
+              header: "Details",
+              enableSorting: false,
+              cell: ({ row }) => (
+                <details>
+                  <summary>View details {recordName(row.original)}</summary>
+                  <DetailGrid
+                    columns={1}
+                    items={recordDetails(row.original, currency)}
+                  />
+                  {"principal_minor" in row.original && (
+                    <p className="text-secondary">
+                      The balance shown is the outstanding principal; a
+                      repayment cannot exceed it.
+                    </p>
+                  )}
+                </details>
+              ),
+            },
+            {
+              id: "actions",
+              header: "Actions",
+              enableSorting: false,
+              cell: ({ row }) => (
+                <div className="row-actions">
+                  {financeActions(
+                    kind,
+                    role,
+                    row.original.status,
+                    outstanding(row.original),
+                  ).map((a) => (
+                    <Button
+                      key={a}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setDialog({ kind, action: a, row: row.original })
+                      }
+                    >
+                      {actLabel[a]} {recordName(row.original)}
+                    </Button>
+                  ))}
+                </div>
+              ),
+            },
+          ]}
+        />
+      </>
+    );
+  };
+
   return (
-    <DetailPanel title="Employee financials">
+    <DetailPanel
+      title="Employee financials"
+      actions={
+        <Button variant="ghost" size="sm" onClick={refresh}>
+          Refresh financials
+        </Button>
+      }
+    >
       {needsReview && (
         <InlineAlert tone="error">
           A financial write requires persisted review. Refresh financials
@@ -166,431 +630,45 @@ function FinancialHub({
           request.
         </InlineAlert>
       )}
-      <div
-        className="page-actions"
-        role="group"
-        aria-label="Financial sections"
-      >
-        {(["overview", "advances", "loans", "reimbursements"] as const).map(
-          (t) => (
-            <Button
-              key={t}
-              variant={tab === t ? "primary" : "secondary"}
-              onClick={() => {
-                setTab(t);
-                setStatus("");
-              }}
-            >
-              {t === "overview"
-                ? "Overview & ledger"
-                : t[0]!.toUpperCase() + t.slice(1)}
-            </Button>
-          ),
-        )}
-        <Button variant="ghost" onClick={refresh}>
-          Refresh financials
-        </Button>
-      </div>
       {queries
-        .filter((q) => q.isError)
+        .filter((q) => q.isError && q.data)
         .map((q, i) => (
           <InlineAlert tone="error" key={i}>
             {safeMessage(q.error)}
           </InlineAlert>
         ))}
-      {advances.data!.some(
-        (row) => row.status === "PARTIALLY_REPAID" && outstanding(row) > 0,
-      ) && (
-        <InlineAlert tone="warning">
-          The summary excludes partially repaid advances. See Advances for their
-          remaining balances.
-        </InlineAlert>
-      )}
-      {tab === "overview" ? (
-        <>
-          <p>
-            {summary.data!.active_advances_count} active advances ·{" "}
-            {summary.data!.active_loans_count} active loans ·{" "}
-            {summary.data!.pending_reimbursements_count} approved claims ·{" "}
-            {summary.data!.pending_requests_count} pending requests
-          </p>
-          {mixed && (
-            <InlineAlert>
-              Records use different currencies. Balances below are grouped from
-              persisted records; the server aggregate has no currency breakdown
-              and is not displayed as a grand total.
-            </InlineAlert>
-          )}
-          <div className="metric-grid">
-            {groups.map((group) => (
-              <DetailPanel key={group.currency} title={group.currency}>
-                <dl>
-                  <dt>Advances balance</dt>
-                  <dd>
-                    <MoneyText
-                      minor={group.advances}
-                      currency={group.currency}
-                    />
-                  </dd>
-                  <dt>Loans balance</dt>
-                  <dd>
-                    <MoneyText minor={group.loans} currency={group.currency} />
-                  </dd>
-                  <dt>Approved claims payable</dt>
-                  <dd>
-                    <MoneyText minor={group.claims} currency={group.currency} />
-                  </dd>
-                  <dt>
-                    {group.net < 0
-                      ? "Net company payable"
-                      : "Net debt receivable"}
-                  </dt>
-                  <dd>
-                    <MoneyText
-                      minor={Math.abs(group.net)}
-                      currency={group.currency}
-                    />
-                  </dd>
-                </dl>
-              </DetailPanel>
-            ))}
-            {!groups.length && (
-              <p>No outstanding advances, loans or approved claims.</p>
-            )}
-          </div>
-          <FormField label="Ledger direction">
-            <Select
-              value={direction}
-              onChange={(e) => setDirection(e.target.value)}
-            >
-              <option value="">All transactions</option>
-              <option value="DEBIT">Debits</option>
-              <option value="CREDIT">Credits</option>
-              <option value="PAYOUT">Salary payouts</option>
-            </Select>
-          </FormField>
-          {balances.some((b) => b === null) && (
-            <InlineAlert>
-              Running net balance is unavailable for this mixed-currency ledger.
-              Each transaction retains its original currency.
-            </InlineAlert>
-          )}
-          <DataTable
-            mode="client"
-            label="Employee financial ledger"
-            data={ledger
-              .data!.map((r, i) => ({ ...r, balance: balances[i] }))
-              .filter((r) => !direction || r.direction === direction)}
-            getRowId={(r) => String(r.id)}
-            columns={[
-              {
-                accessorKey: "entry_date",
-                header: "Date",
-                cell: ({ row }) => <DateText value={row.original.entry_date} />,
-              },
-              {
-                accessorKey: "entry_type",
-                header: "Event type",
-                cell: ({ row }) => (
-                  <StatusBadge
-                    domain="employee_ledger"
-                    value={row.original.entry_type}
-                  />
-                ),
-              },
-              {
-                id: "description",
-                header: "Description",
-                accessorFn: (r) => r.description || r.notes,
-              },
-              {
-                accessorKey: "direction",
-                header: "Direction",
-                cell: ({ row }) => (
-                  <StatusBadge
-                    domain="ledger_direction"
-                    value={row.original.direction}
-                  />
-                ),
-              },
-              {
-                id: "amount",
-                header: "Amount",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <MoneyText
-                    minor={row.original.amount_minor}
-                    currency={
-                      normalizeCurrency(row.original.currency) ?? currency
-                    }
-                  />
-                ),
-              },
-              {
-                id: "balance",
-                header: "Net balance",
-                meta: { align: "right" },
-                cell: ({ row }) =>
-                  row.original.balance == null ? (
-                    "Unavailable"
-                  ) : (
-                    <MoneyText
-                      minor={row.original.balance}
-                      currency={
-                        normalizeCurrency(row.original.currency) ?? currency
-                      }
-                    />
-                  ),
-              },
-              {
-                id: "reference",
-                header: "Reference",
-                accessorFn: (r) =>
-                  r.reference_type
-                    ? `${r.reference_type} #${r.reference_id ?? ""}`
-                    : "",
-              },
-            ]}
-          />
-        </>
-      ) : (
-        <>
-          <div className="page-actions">
-            {financeActions(tab, role).includes("create") && (
-              <Button
-                onClick={() => setDialog({ kind: tab, action: "create" })}
-              >
-                {tab === "advances"
-                  ? "Request advance"
-                  : tab === "loans"
-                    ? "New loan"
-                    : "New claim"}
-              </Button>
-            )}
-            {tab === "reimbursements" && (
-              <FormField label="Claim status">
-                <Select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <option value="">All statuses</option>
-                  {["DRAFT", "SUBMITTED", "APPROVED", "PAID", "REJECTED"].map(
-                    (s) => (
-                      <option key={s}>{s}</option>
-                    ),
-                  )}
-                </Select>
-              </FormField>
-            )}
-          </div>
-          <DataTable
-            mode="client"
-            label={
-              tab === "advances"
-                ? "Employee advances"
-                : tab === "loans"
-                  ? "Employee loans"
-                  : "Employee reimbursements"
-            }
-            data={(rows as FinanceRecord[]).filter(
-              (r) => !status || r.status === status,
-            )}
-            getRowId={(r) => String(r.id)}
-            columns={[
-              { id: "number", header: "Reference", accessorFn: name },
-              {
-                id: "type",
-                header: "Type",
-                accessorFn: (r) =>
-                  recordText(r, "advance_type") ||
-                  recordText(r, "loan_type") ||
-                  recordText(r, "category"),
-              },
-              {
-                id: "amount",
-                header: tab === "loans" ? "Principal" : "Amount",
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <MoneyText
-                    minor={
-                      "principal_minor" in row.original
-                        ? row.original.principal_minor
-                        : row.original.amount_minor
-                    }
-                    currency={financeCurrency(row.original, currency)}
-                  />
-                ),
-              },
-              {
-                id: "status",
-                header: "Status",
-                cell: ({ row }) => (
-                  <StatusBadge
-                    domain={
-                      tab === "advances"
-                        ? "advance"
-                        : tab === "loans"
-                          ? "loan"
-                          : "reimbursement"
-                    }
-                    value={row.original.status}
-                  />
-                ),
-              },
-              {
-                id: "details",
-                header: "Details",
-                cell: ({ row }) => {
-                  const r = row.original,
-                    c = financeCurrency(r, currency);
-                  return (
-                    <details>
-                      <summary>View details {name(r)}</summary>
-                      <p>
-                        {recordText(r, "purpose") || recordText(r, "title")}
-                      </p>
-                      <p>{r.notes}</p>
-                      {"principal_minor" in r ? (
-                        <>
-                          <p>
-                            Annual interest: {r.interest_rate}% · Term:{" "}
-                            {r.term_months} months
-                          </p>
-                          <p>
-                            Server monthly EMI:{" "}
-                            <MoneyText
-                              minor={r.monthly_installment_minor}
-                              currency={c}
-                            />
-                          </p>
-                          <p>
-                            Server total repayable:{" "}
-                            {r.total_repayable_minor == null ? (
-                              "Not supplied by backend"
-                            ) : (
-                              <MoneyText
-                                minor={r.total_repayable_minor}
-                                currency={c}
-                              />
-                            )}
-                          </p>
-                          <p>
-                            Repaid:{" "}
-                            <MoneyText
-                              minor={r.total_repaid_minor}
-                              currency={c}
-                            />
-                          </p>
-                          <p>
-                            Balance:{" "}
-                            <MoneyText minor={r.balance_minor} currency={c} />
-                          </p>
-                          <p>
-                            Deduction starts:{" "}
-                            <DateText
-                              value={recordText(r, "start_deduction_date")}
-                            />
-                          </p>
-                          <p>
-                            The current backend balance tracks principal; the
-                            server repayment cap is authoritative.
-                          </p>
-                        </>
-                      ) : "repaid_amount_minor" in r ? (
-                        <>
-                          <p>
-                            Repaid:{" "}
-                            <MoneyText
-                              minor={r.repaid_amount_minor}
-                              currency={c}
-                            />
-                          </p>
-                          <p>
-                            Remaining:{" "}
-                            <MoneyText minor={outstanding(r)} currency={c} />
-                          </p>
-                          <p>
-                            Recovery: {r.recovery_method} ·{" "}
-                            {r.installments_count ??
-                              (r.meta_json.installments_count as string) ??
-                              1}{" "}
-                            installment(s)
-                          </p>
-                          <p>
-                            Needed by:{" "}
-                            <DateText value={recordText(r, "needed_by_date")} />
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <p>
-                            {r.title} · {r.description}
-                          </p>
-                          <p>
-                            Project:{" "}
-                            {r.project_name ||
-                              r.project_id ||
-                              "General / Overhead"}{" "}
-                            · {r.is_billable ? "Billable" : "Nonbillable"}
-                          </p>
-                          <p>Receipt: {r.receipt_url || "None attached"}</p>
-                          <p>
-                            Expense date: <DateText value={r.expense_date} />
-                          </p>
-                          {r.rejection_reason && (
-                            <p>Rejection reason: {r.rejection_reason}</p>
-                          )}
-                          <p>
-                            Payment: {r.payment_method || "Not paid"} ·{" "}
-                            <DateText value={r.paid_date || r.paid_at} />
-                          </p>
-                        </>
-                      )}
-                      <p>
-                        Requested:{" "}
-                        <DateText value={recordText(r, "request_date")} />
-                      </p>
-                      <p>
-                        Disbursed: <DateText value={r.disbursed_date} />
-                      </p>
-                      {recordText(r, "payment_reference") && (
-                        <p>
-                          Payment reference:{" "}
-                          {recordText(r, "payment_reference")}
-                        </p>
-                      )}
-                    </details>
-                  );
-                },
-              },
-              {
-                id: "actions",
-                header: "Actions",
-                cell: ({ row }) => (
-                  <div className="page-actions">
-                    {financeActions(
-                      tab,
-                      role,
-                      row.original.status,
-                      outstanding(row.original),
-                    ).map((a) => (
-                      <Button
-                        key={a}
-                        variant="ghost"
-                        onClick={() =>
-                          setDialog({ kind: tab, action: a, row: row.original })
-                        }
-                      >
-                        {actLabel[a]} {name(row.original)}
-                      </Button>
-                    ))}
-                  </div>
-                ),
-              },
-            ]}
-          />
-        </>
-      )}
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          setTab(next as Section);
+          setStatus("");
+        }}
+      >
+        <TabsList label="Financial sections">
+          <TabsTrigger value="overview">Overview & ledger</TabsTrigger>
+          <TabsTrigger value="advances">Advances</TabsTrigger>
+          <TabsTrigger value="loans">Loans</TabsTrigger>
+          <TabsTrigger value="reimbursements">Reimbursements</TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview" className="page-content">
+          <Gate
+            queries={[advances, loans, claims, summary]}
+            label="financial balances"
+          >
+            {renderOverview}
+          </Gate>
+          <Gate queries={[ledger]} label="the financial ledger">
+            {renderLedger}
+          </Gate>
+        </TabsContent>
+        {(["advances", "loans", "reimbursements"] as const).map((kind) => (
+          <TabsContent key={kind} value={kind} className="page-content">
+            <Gate queries={[kindQuery[kind]]} label={`employee ${kind}`}>
+              {() => renderKind(kind)}
+            </Gate>
+          </TabsContent>
+        ))}
+      </Tabs>
       {dialog &&
         (dialog.action === "create" || dialog.action === "edit" ? (
           <FinanceDialog

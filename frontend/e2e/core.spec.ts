@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { writeFile } from "node:fs/promises";
+import { chooseOrganization } from "./fixtures/org-switcher";
 test("built core workflows retain scoped secret lifecycle, mixed-currency PDF, keyboard and responsive access", async ({
   page,
 }, testInfo) => {
@@ -14,14 +15,19 @@ test("built core workflows retain scoped secret lifecycle, mixed-currency PDF, k
   await page.getByRole("button", { name: "Open Alpha Workspace" }).click();
   await page.goto("/org/21/clients");
   await expect(page.getByRole("link", { name: "Short Client" })).toBeVisible();
-  await page.getByRole("button", { name: "Edit client", exact: true }).click();
+  // Row actions name the row: "Edit <display name>" (RowActions subject).
+  await page
+    .getByRole("button", { name: "Edit Short Client", exact: true })
+    .click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByLabel(/^Address/).fill("First\nSecond");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Edit client", exact: true }),
+    page.getByRole("button", { name: "Edit Short Client", exact: true }),
   ).toBeFocused();
   await page.getByRole("link", { name: "Short Client" }).click();
+  // The per-currency ledger lives on the Statement tab (Details / Related / Statement).
+  await page.getByRole("tab", { name: "Statement" }).click();
   await expect(page.getByRole("region", { name: "USD summary" })).toContainText(
     "$20.00",
   );
@@ -43,18 +49,19 @@ test("built core workflows retain scoped secret lifecycle, mixed-currency PDF, k
     new Uint8Array(bytes),
   );
   await page.getByRole("button", { name: "Close dialog" }).click();
-  await page.goto("/org/21/projects/5");
+  // Expenses are a tab of the project record; the row's inline Edit names the expense.
+  await page.goto("/org/21/projects/5?tab=expenses");
   await expect(
     page.getByRole("heading", { name: "Site", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Edit expense" }).click();
+  await page.getByRole("button", { name: "Edit Workers" }).click();
   const dialogAudit = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
   expect(dialogAudit.violations).toEqual([]);
   await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(
-    page.getByRole("button", { name: "Edit expense" }),
+    page.getByRole("button", { name: "Edit Workers" }),
   ).toBeFocused();
   await page.goto("/org/21/settings/api");
   await page.getByRole("button", { name: "Create key", exact: true }).click();
@@ -86,7 +93,7 @@ test("built core workflows retain scoped secret lifecycle, mixed-currency PDF, k
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByLabel("Organization", { exact: true }).selectOption("22");
+  await chooseOrganization(page, "Beta Workspace");
   await page.goto("/org/22/projects/5");
   await expect(
     page.getByRole("heading", { name: "Site", exact: true }),

@@ -36,7 +36,7 @@ afterAll(() => server.close());
 test("manager opens monthly roster with one row per employee including no entries", async () => {
   setup();
   await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
-  expect(await screen.findByRole("button", { name: "Monthly review" })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("tab", { name: "Monthly review" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByLabelText("Month")).toBeVisible();
   const table = await screen.findByRole("table", { name: "monthly employees" });
   expect(within(table).getAllByText("Ada Worker")).toHaveLength(1);
@@ -51,9 +51,9 @@ test("monthly entry review opens that employee's existing weekly editor", async 
   const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await user.click(screen.getByRole("button", { name: "Review Ada Worker" }));
-  await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "Open week of 2026-10-12" })[0]!);
+  await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: /Open week of/ })[0]!);
   expect(await screen.findByRole("dialog", { name: "Weekly Timesheet" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Weekly entry", hidden: true })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("tab", { name: "Weekly entry", hidden: true })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   expect(within(screen.getByRole("dialog")).getByLabelText("Worker *")).toHaveValue("7");
 });
@@ -67,13 +67,13 @@ test("approval sends only visible submitted entry IDs and reports authoritative 
   await user.click(screen.getByRole("button", { name: "Approve submitted hours" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm approve" }));
   await waitFor(() => expect(submitted).toEqual([{ timesheet_ids: [1], status: "APPROVED", rejection_reason: "" }]));
-  expect(await screen.findByText("1 entries updated to APPROVED.")).toBeVisible();
+  expect(await screen.findByText("1 entry updated to Approved.")).toBeVisible();
 });
 
 test("viewer gets monthly details without approval or payroll controls", async () => {
   setup();
   const { user } = await coreSetup("/org/21/timesheets", "viewer", ["employees", "projects"]);
-  await user.click(await screen.findByRole("button", { name: "Monthly review" }));
+  await user.click(await screen.findByRole("tab", { name: "Monthly review" }));
   await screen.findByRole("table", { name: "monthly employees" });
   expect(screen.queryByRole("button", { name: "Approve submitted hours" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Prepare payroll" })).not.toBeInTheDocument();
@@ -130,5 +130,7 @@ test("late full-month reload cannot clear review uncertainty after filter scope 
   await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "APPROVED");
   await act(async () => release());
   await waitFor(() => expect(screen.getByRole("button", { name: "Reload persisted month" })).toBeVisible());
-  expect(screen.getByRole("button", { name: "Approve submitted hours" })).toBeDisabled();
+  // The filter change cleared the selection, so the review actions are gone entirely (they used to stay visible but
+  // disabled); the recovery alert and its reload button must remain until a persisted reload succeeds.
+  expect(screen.queryByRole("button", { name: "Approve submitted hours" })).not.toBeInTheDocument();
 });

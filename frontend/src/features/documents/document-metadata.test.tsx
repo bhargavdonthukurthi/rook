@@ -45,7 +45,11 @@ describe("document metadata and bottom adjustments", () => {
     expect(
       table.compareDocumentPosition(tax) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Net 30" }));
+    // The Net 7/15/30 pills became a "Payment terms preset" select (document-editor redesign).
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Payment terms preset" }),
+      { target: { value: "30" } },
+    );
     expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-31");
     expect(screen.getByLabelText("Terms preview")).toHaveTextContent("30 days");
     fireEvent.click(screen.getByRole("button", { name: "Add retention" }));
@@ -62,7 +66,14 @@ describe("document metadata and bottom adjustments", () => {
     expect(screen.getByLabelText("Currency")).toBeDisabled();
     expect(screen.getByLabelText("Issue date")).toBeDisabled();
     expect(screen.getByLabelText("Due date")).not.toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Net 30" }));
+    // The preset select stays enabled on a locked (issued) invoice, like the due date itself.
+    expect(
+      screen.getByRole("combobox", { name: "Payment terms preset" }),
+    ).not.toBeDisabled();
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Payment terms preset" }),
+      { target: { value: "30" } },
+    );
     expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-31");
     expect(
       screen.getByRole("combobox", { name: "Tax rate preset" }),

@@ -4,8 +4,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
-  Dialog,
+  FormDialog,
   Button,
+  StatusBadge,
   RHFField,
   RHFSelect,
   RHFTextarea,
@@ -13,7 +14,7 @@ import {
   InlineAlert,
   MoneyText,
 } from "../../design-system";
-import { FormPage } from "../../layouts";
+import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { useProjects } from "../../api/resource-hooks";
@@ -124,18 +125,19 @@ export function FinanceDialog({
     }
   })();
   return (
-    <Dialog
+    <FormDialog
       open
       title={`${current ? "Edit" : "New"} ${noun}`}
-      description={`Amounts in ${cur}. Saving uses authoritative server calculations.`}
+      description={`Amounts in ${cur}. The final figures are confirmed when you save.`}
+      dirty={form.formState.isDirty}
+      submitLabel={`Save ${noun}`}
+      submitDisabled={reconcile || !available}
+      pending={action.pending}
+      error={action.error}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-    >
-      <FormPage
-        title={`${noun[0]!.toUpperCase() + noun.slice(1)} details`}
-        unsaved={form.formState.isDirty}
-        onSubmit={form.handleSubmit(async (values) => {
+      onSubmit={form.handleSubmit(async (values) => {
           if (kind !== "reimbursements" && !values.purpose.trim()) {
             form.setError("purpose", { message: "Please specify purpose." });
             return;
@@ -169,25 +171,8 @@ export function FinanceDialog({
           );
           if (!ok && action.current()) setReconcile(true);
         })}
-        saveActions={
-          <>
-            <Button
-              type="submit"
-              pending={action.pending}
-              disabled={reconcile || !available}
-            >
-              Save {noun}
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={action.pending}
-              onClick={close}
-            >
-              Cancel
-            </Button>
-          </>
-        }
       >
+        <UnsavedChangesGuard unsaved={form.formState.isDirty} />
         <fieldset
           disabled={action.pending || reconcile || !available}
           className="field-stack"
@@ -227,7 +212,7 @@ export function FinanceDialog({
             }}
             hint={
               kind === "loans" && current
-                ? "The server retains the original principal on existing loans. Create a separate request for a different principal."
+                ? "The principal of an existing loan cannot be changed. Create a separate request for a different principal."
                 : undefined
             }
           />
@@ -279,24 +264,23 @@ export function FinanceDialog({
               />
               {previewMinor === null && (
                 <InlineAlert tone="error">
-                  Preview unavailable: amount exceeds safe minor units.
+                  Preview unavailable: the amount is too large to calculate.
                 </InlineAlert>
               )}
               {previewMinor && (
                 <InlineAlert>
                   <p>
-                    Informational EMI preview:{" "}
+                    Estimated monthly installment:{" "}
                     <MoneyText minor={previewMinor.emi} currency={cur} />
                   </p>
                   <p>
-                    Preview total repayable:{" "}
+                    Estimated total repayable:{" "}
                     <MoneyText minor={previewMinor.total} currency={cur} />
                   </p>
                   <p>
-                    The server calculates saved installments separately.
-                    Zero-rate installment division truncates minor units;
-                    interest installments use server rounding. Repayments are
-                    capped by the returned balance.
+                    This is an estimate. The saved installment is calculated
+                    when you save and can differ slightly because of rounding.
+                    Repayments are capped at the outstanding balance.
                   </p>
                 </InlineAlert>
               )}
@@ -382,7 +366,8 @@ export function FinanceDialog({
               <RHFField
                 control={form.control}
                 name="receipt_url"
-                label="Receipt / invoice attachment URL"
+                label="Receipt link (URL)"
+                hint="Paste a link to the receipt or invoice. Uploading receipt files is not available for claims."
               />
               <RHFTextarea
                 control={form.control}
@@ -390,8 +375,8 @@ export function FinanceDialog({
                 label="Description / item details"
               />
               <p className="text-secondary">
-                The current claim API does not store a separate notes field; use
-                the supported description.
+                Claims have no separate notes field; put any extra detail in
+                the description.
               </p>
             </>
           )}
@@ -423,9 +408,7 @@ export function FinanceDialog({
             </Button>
           </InlineAlert>
         )}
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </FormPage>
-    </Dialog>
+    </FormDialog>
   );
 }
 const actionForm = z.object({
@@ -509,17 +492,19 @@ export function FinanceActionDialog({
     operation,
   );
   return (
-    <Dialog
+    <FormDialog
       open
       title={`${operation[0]!.toUpperCase() + operation.slice(1)} ${labels[kind]}`}
-      description={`Record #${row.id}. The server enforces the current status and balance.`}
+      description={`Record #${row.id}. The current status and balance are checked when you confirm.`}
+      submitLabel={`Confirm ${operation}`}
+      submitDisabled={reconcile || !available}
+      destructive={operation === "delete" || operation === "reject"}
+      pending={action.pending}
+      error={action.error}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-    >
-      <FormPage
-        title="Action details"
-        onSubmit={form.handleSubmit(async (v) => {
+      onSubmit={form.handleSubmit(async (v) => {
           let body: FinanceActionBody = {};
           if (isRepay) {
             let minor: number;
@@ -582,31 +567,25 @@ export function FinanceActionDialog({
           );
           if (!ok && action.current()) setReconcile(true);
         })}
-        saveActions={
-          <>
-            <Button
-              type="submit"
-              pending={action.pending}
-              disabled={reconcile || !available}
-            >
-              Confirm {operation}
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={action.pending}
-              onClick={close}
-            >
-              Cancel
-            </Button>
-          </>
-        }
       >
         {!available && (
           <InlineAlert>
             This action is no longer available for the persisted status.
           </InlineAlert>
         )}
-        <p>Current status: {row.status}</p>
+        <p>
+          Current status:{" "}
+          <StatusBadge
+            domain={
+              kind === "advances"
+                ? "advance"
+                : kind === "loans"
+                  ? "loan"
+                  : "reimbursement"
+            }
+            value={row.status}
+          />
+        </p>
         {isRepay && (
           <p>
             Outstanding balance:{" "}
@@ -664,20 +643,19 @@ export function FinanceActionDialog({
         </fieldset>
         {(isDisburse || isRepay || operation === "pay") && (
           <p className="text-secondary">
-            Payment references are not stored by this action in the current
-            backend.
+            A payment reference is not recorded for this action.
           </p>
         )}
         {isDisburse && (
           <>
             <p className="text-secondary">
-              Additional disbursal notes are not stored by the current backend.
+              Notes are not recorded when disbursing.
             </p>
             {kind === "loans" && (
               <p>
                 Start deduction date:{" "}
-                {recordText(row, "start_deduction_date") || "Not set"}. This
-                action cannot change the stored deduction date.
+                {recordText(row, "start_deduction_date") || "Not set"}. Disbursing
+                does not change the deduction date.
               </p>
             )}
           </>
@@ -701,8 +679,6 @@ export function FinanceActionDialog({
             </Button>
           </InlineAlert>
         )}
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </FormPage>
-    </Dialog>
+    </FormDialog>
   );
 }

@@ -32,16 +32,19 @@ test.each(destinations)(
       }),
     );
     const { router } = await coreSetup("/org/21", "owner", modules);
-    expect(
-      await screen.findByRole("heading", { name: heading }),
-    ).toBeVisible();
+    expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
     expect(router.state.location.pathname).toBe(`/org/21/${route}`);
     expect(dashboardReads).toBe(0);
   },
 );
-test.each(["dashboard", "unknown-child"])(
+// A switched-off module and an unknown address are different states now (design-standard 5):
+// the former keeps "Page unavailable", the latter is a real 404.
+test.each([
+  ["dashboard", "Page unavailable"],
+  ["unknown-child", "Page not found"],
+])(
   "explicit %s denial can return to an available workspace without a loop",
-  async (path) => {
+  async (path, title) => {
     let dashboardReads = 0;
     server.use(
       http.get(`${base}/organizations/:id/employees`, () =>
@@ -56,9 +59,7 @@ test.each(["dashboard", "unknown-child"])(
       "employees",
       "letters",
     ]);
-    expect(
-      await screen.findByRole("heading", { name: "Page unavailable" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
     await user.click(screen.getByRole("link", { name: "Return to workspace" }));
     expect(
       await screen.findByRole("heading", { name: "Employees" }),
