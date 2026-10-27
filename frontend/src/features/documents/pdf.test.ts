@@ -131,8 +131,15 @@ test("PDF spec honors hideTableHeaders option for standard line items and custom
   expect(tableBlock).toBeDefined();
   expect(tableBlock?.table.hideHeaders).toBe(true);
 
-  // Custom table with hideHeaders
+  // Custom table inherits document hideTableHeaders even if table default is false
   d.isCustomTable = true;
+  d.customTable = defaultTable();
+  const inheritedSpec = documentPdfSpec({ id: 21, name: "Alpha" }, d);
+  const inheritedBlock = inheritedSpec.blocks.find((b) => b.type === "table");
+  expect(inheritedBlock?.table.hideHeaders).toBe(true);
+
+  // Custom table with explicit hideHeaders
+  d.hideTableHeaders = false;
   d.customTable = { ...defaultTable(), hideHeaders: true };
   const customSpec = documentPdfSpec({ id: 21, name: "Alpha" }, d);
   const customTableBlock = customSpec.blocks.find((b) => b.type === "table");

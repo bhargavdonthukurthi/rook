@@ -1,6 +1,9 @@
+import { useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import type { Organization } from "../../api/contracts";
 import type { DocumentForm } from "./schemas";
+import { Button } from "../../design-system/controls";
+import { TemplateBuilderDialog } from "./template-builder-dialog";
 import {
   CheckCircle2,
   FileText,
@@ -9,15 +12,19 @@ import {
   HardHat,
   Palette,
   FileCheck,
+  SlidersHorizontal,
 } from "lucide-react";
 
 export function LetterheadTemplateCard({
   form,
   organization,
+  kind = "quote",
 }: {
   form: UseFormReturn<DocumentForm>;
   organization: Organization;
+  kind?: "quote" | "invoice";
 }) {
+  const [builderOpen, setBuilderOpen] = useState(false);
   const currentLayout = form.watch("pdfLayout") || "letterhead";
   const showSubtotal = form.watch("showSubtotal");
   const hideTableHeaders = form.watch("hideTableHeaders");
@@ -66,11 +73,30 @@ export function LetterheadTemplateCard({
           </select>
         </div>
 
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => setBuilderOpen(true)}
+          className="w-full flex items-center justify-center gap-2 font-medium"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5 text-brand" />
+          <span>Customize Template & Branding</span>
+        </Button>
+
+        <TemplateBuilderDialog
+          open={builderOpen}
+          onOpenChange={setBuilderOpen}
+          form={form}
+          organization={organization}
+          kind={kind}
+        />
+
         {/* Dynamic Contextual Guidance */}
         {currentLayout === "letterhead" ? (
           <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs">
             {hasUploadedLetterhead ? (
-              <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">
+              <div className="flex items-center gap-1.5 text-(--success-fg) font-semibold">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Using official company letterhead</span>
               </div>
@@ -80,7 +106,7 @@ export function LetterheadTemplateCard({
                 <span>Default template (No letterhead uploaded)</span>
               </div>
             )}
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-xs text-muted-foreground leading-relaxed">
               {hasUploadedLetterhead
                 ? "Your high-resolution letterhead graphic is applied as the full-bleed background for all PDF pages."
                 : "Falls back to the modern layout until one is uploaded. Upload an official PDF letterhead in Settings → Branding."}
@@ -92,7 +118,7 @@ export function LetterheadTemplateCard({
               <Building2 className="h-3.5 w-3.5 text-primary" />
               <span>Classic Corporate Template</span>
             </div>
-            <p className="text-[11px] leading-relaxed">
+            <p className="text-xs leading-relaxed">
               Features a structured enterprise header, formal boxed totals, and
               traditional contract presentation for corporate B2B clients.
             </p>
@@ -100,10 +126,10 @@ export function LetterheadTemplateCard({
         ) : currentLayout === "construction_subcontractor" ? (
           <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
             <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
-              <HardHat className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              <HardHat className="h-3.5 w-3.5 text-(--warning-fg)" />
               <span>Construction & Subcontractor Template</span>
             </div>
-            <p className="text-[11px] leading-relaxed">
+            <p className="text-xs leading-relaxed">
               Emphasizes project and site references, interim milestone stages,
               and explicit retention held and release lines for AEC trades.
             </p>
@@ -111,10 +137,10 @@ export function LetterheadTemplateCard({
         ) : currentLayout === "creative_studio" ? (
           <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
             <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
-              <Palette className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
+              <Palette className="h-3.5 w-3.5 text-brand" />
               <span>Creative Studio Template</span>
             </div>
-            <p className="text-[11px] leading-relaxed">
+            <p className="text-xs leading-relaxed">
               Presents an asymmetric modern agency layout with sleek margins and
               contemporary typography for digital studios and consultancies.
             </p>
@@ -122,10 +148,10 @@ export function LetterheadTemplateCard({
         ) : currentLayout === "compact_clean" ? (
           <div className="bg-surface-subtle/60 rounded-xl border border-border/70 p-3 space-y-1 text-xs text-muted-foreground">
             <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
-              <FileCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <FileCheck className="h-3.5 w-3.5 text-(--info-fg)" />
               <span>Compact Clean Template</span>
             </div>
-            <p className="text-[11px] leading-relaxed">
+            <p className="text-xs leading-relaxed">
               Uses high information density optimized for 1-page printing,
               direct retail sales, and quick field service tickets.
             </p>
@@ -135,7 +161,7 @@ export function LetterheadTemplateCard({
             <p className="font-semibold text-foreground text-xs">
               Clean Modern Template
             </p>
-            <p className="text-[11px] leading-relaxed">
+            <p className="text-xs leading-relaxed">
               Renders your name, logo, and contact details directly without
               requiring a background image.
             </p>

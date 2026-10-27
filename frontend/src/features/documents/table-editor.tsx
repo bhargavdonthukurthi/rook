@@ -1,5 +1,20 @@
-import { useId, useRef, useState, useEffect, type CSSProperties } from "react";
-import { Button, MoneyText, InlineAlert, Dialog } from "../../design-system";
+import {
+  useId,
+  useRef,
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  memo,
+  type CSSProperties,
+} from "react";
+import {
+  Button,
+  MoneyText,
+  InlineAlert,
+  Dialog,
+  cn,
+} from "../../design-system";
 import {
   ChevronUp,
   ChevronDown,
@@ -14,6 +29,8 @@ import {
   Minimize2,
   MoveHorizontal,
   AlignLeft,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -45,109 +62,23 @@ import {
   verticalMergeSpan,
 } from "../../domain/custom-table";
 import { exponentForCurrency, toMinor } from "../../domain/money";
+import {
+  defaultColumnWeight,
+  resolveTableLayout,
+  type Measure,
+} from "../../document-engine/table-layout";
 import { TableImportDialog } from "./table-import-dialog";
 
-/** Resolves smart default column widths based on header name, column role, and count. */
+/** Shared with PDF generation; persisted user widths take precedence. */
 export function getColumnWidth(table: CustomTable, index: number): number {
-  if (
-    table.columnWidths &&
-    table.columnWidths[index] !== undefined &&
-    table.columnWidths[index] !== null
-  ) {
-    return Math.max(45, table.columnWidths[index]!);
-  }
-  const h = (table.headers[index] ?? "").trim().toUpperCase();
-  // 1. Serial / Row number
-  if (
-    index === 0 &&
-    (h === "#" ||
-      h === "SN" ||
-      h === "S.N." ||
-      h === "S/N" ||
-      h === "NO" ||
-      h === "NO." ||
-      h === "SL" ||
-      h === "SL NO" ||
-      h === "SL. NO." ||
-      h === "SR" ||
-      h === "SR NO" ||
-      h === "SR. NO.")
-  ) {
-    return 55;
-  }
-  if (h === "#" || h === "SN" || h === "S.N." || h === "NO" || h === "SL NO") {
-    return 55;
-  }
-  // 2. Quantity / Units
-  if (
-    h === "QTY" ||
-    h === "QUANTITY" ||
-    h === "QTY." ||
-    h === "NOS" ||
-    h === "UNIT" ||
-    h === "UNITS" ||
-    h === "UOM"
-  ) {
-    return 75;
-  }
-  // 3. Percentage columns (e.g. CURRENT %, PREVIOUS %, CUMULATIVE %, %)
-  if (h === "%" || h.endsWith("%") || h.includes("PERCENT")) {
-    return 95;
-  }
-  // 4. Rate / Price
-  if (
-    h === "RATE" ||
-    h === "UNIT PRICE" ||
-    h === "PRICE" ||
-    h === "UNIT RATE"
-  ) {
-    return 100;
-  }
-  // 5. Amount / Total
-  if (
-    h === "AMOUNT" ||
-    h === "TOTAL" ||
-    h === "NET AMOUNT" ||
-    h === "TOTAL AMOUNT" ||
-    h === "LINE TOTAL"
-  ) {
-    return 125;
-  }
-  // 6. Short codes / classifications (e.g. PHASE, ZONE, TYPE, DATE, STATUS)
-  if (
-    h === "PHASE" ||
-    h === "ZONE" ||
-    h === "TYPE" ||
-    h === "DATE" ||
-    h === "STATUS"
-  ) {
-    return 90;
-  }
-  if (
-    h === "PLEX NUMBER" ||
-    h === "PLEX TYPE" ||
-    h === "VILLA TYPE" ||
-    h === "ITEM CODE" ||
-    h === "CODE"
-  ) {
-    return 110;
-  }
-  if (h === "PLEX NAME") {
-    return 130;
-  }
-  // 7. Long text descriptions (e.g. DESCRIPTION, SCOPE, GROUND FLOOR SOG PIPING)
-  if (
-    h.includes("DESCRIPTION") ||
-    h.includes("PARTICULARS") ||
-    h.includes("SCOPE") ||
-    h.includes("PIPING") ||
-    h.includes("WORK") ||
-    h.includes("ITEM")
-  ) {
-    return 220;
-  }
-  // Fallback: If table has many columns (> 7), keep default compact (120px)
-  return table.headers.length > 7 ? 120 : 160;
+  const width = table.columnWidths?.[index];
+  return width != null && Number.isFinite(width) && width > 0
+    ? Math.max(45, width)
+    : defaultColumnWeight(
+        table.headers[index] ?? "",
+        index,
+        table.headers.length,
+      );
 }
 
 /** Resolves semantic text alignment for headers and cell content. */
@@ -197,6 +128,232 @@ export function getColumnAlignment(
   return { thAlign: "text-left", tdAlign: "text-left" };
 }
 
+type CellSpan = {
+  colSpan: number;
+  rowSpan: number;
+  isHidden: boolean;
+};
+
+const MemoizedTableRow = memo(function TableRow({
+  ri,
+  row,
+  rowHeight,
+  heading,
+  disabled,
+  currency,
+  id,
+  selectedCol,
+  inRangeColMap,
+  spans,
+  alignments,
+  centerMergedCells,
+  headers,
+  hasAutoAmt,
+  amountColIndex,
+  computedMinor,
+  onFocusCell,
+  onClickCell,
+  onChangeCell,
+  onKeyDownCell,
+  onPasteCell,
+  onRowAction,
+  separator,
+  canMoveUp,
+  canMoveDown,
+}: {
+  ri: number;
+  row: string[];
+  rowHeight: number;
+  heading: boolean;
+  disabled: boolean;
+  currency: string;
+  id: string;
+  selectedCol: number | null;
+  inRangeColMap: Record<number, boolean>;
+  spans: CellSpan[];
+  alignments: { tdAlign: string }[];
+  centerMergedCells: boolean;
+  headers: string[];
+  hasAutoAmt: boolean;
+  amountColIndex: number | null;
+  computedMinor: number | null;
+  onFocusCell: (ri: number, ci: number) => void;
+  onClickCell: (ri: number, ci: number, shift: boolean) => void;
+  onChangeCell: (ri: number, ci: number, val: string) => void;
+  onKeyDownCell: (
+    ri: number,
+    ci: number,
+    val: string,
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
+  ) => void;
+  onPasteCell: (
+    ri: number,
+    ci: number,
+    e: React.ClipboardEvent<HTMLTextAreaElement>,
+  ) => void;
+  onRowAction: (action: (next: CustomTable) => void) => void;
+  separator: (axis: "column" | "row", index: number) => React.ReactNode;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+}) {
+  return (
+    <tr
+      style={{ height: rowHeight }}
+      className={heading ? "document-table-heading-row" : undefined}
+    >
+      {row.map((value, ci) => {
+        const span = spans[ci];
+        if (!span || span.isHidden) return null;
+        const computed = hasAutoAmt && ci === amountColIndex && !heading;
+        const tdAlign = alignments[ci]?.tdAlign ?? "";
+        const inRange = Boolean(inRangeColMap[ci]);
+        const isActive = selectedCol === ci;
+
+        return (
+          <td
+            key={ci}
+            colSpan={span.colSpan}
+            rowSpan={span.rowSpan}
+            data-active={isActive ? "" : undefined}
+            data-selected={inRange ? "" : undefined}
+            className={
+              span.rowSpan > 1 && centerMergedCells
+                ? "document-table-merged-center"
+                : undefined
+            }
+          >
+            {computed ? (
+              <div className="document-table-computed">
+                <MoneyText minor={computedMinor ?? 0} currency={currency} />
+              </div>
+            ) : (
+              <textarea
+                disabled={disabled}
+                id={`${id}-${ri}-${ci}`}
+                data-cell={`${ri}:${ci}`}
+                aria-label={`Row ${ri + 1} ${heading ? "Heading" : headers[ci]}`}
+                value={value}
+                rows={1}
+                onFocus={() => onFocusCell(ri, ci)}
+                onClick={(e) => onClickCell(ri, ci, e.shiftKey)}
+                onChange={(e) => onChangeCell(ri, ci, e.target.value)}
+                onKeyDown={(e) => onKeyDownCell(ri, ci, value, e)}
+                onPaste={(e) => onPasteCell(ri, ci, e)}
+                className={`document-table-cell ${tdAlign}`}
+              />
+            )}
+          </td>
+        );
+      })}
+      <td className="document-table-row-actions">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              disabled={disabled}
+              variant="ghost"
+              size="sm"
+              aria-label={`Row ${ri + 1} options`}
+            >
+              <MoreVertical />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="document-table-menu" align="end">
+            <DropdownMenuLabel>Row {ri + 1}</DropdownMenuLabel>
+            <DropdownMenuItem
+              onSelect={() =>
+                onRowAction((t) => {
+                  t.rows.splice(
+                    ri,
+                    0,
+                    t.headers.map(() => ""),
+                  );
+                  t.rowHeights?.splice(ri, 0, 40);
+                })
+              }
+            >
+              Insert above row {ri + 1}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                onRowAction((t) => {
+                  t.rows.splice(ri + 1, 0, [...row]);
+                  t.rowHeights?.splice(ri + 1, 0, t.rowHeights[ri] ?? 40);
+                })
+              }
+            >
+              Duplicate row {ri + 1}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!canMoveUp}
+              onSelect={() =>
+                onRowAction((t) => {
+                  t.rows.splice(ri - 1, 0, t.rows.splice(ri, 1)[0]!);
+                  if (t.rowHeights)
+                    t.rowHeights.splice(
+                      ri - 1,
+                      0,
+                      t.rowHeights.splice(ri, 1)[0]!,
+                    );
+                })
+              }
+            >
+              Move row up
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!canMoveDown}
+              onSelect={() =>
+                onRowAction((t) => {
+                  t.rows.splice(ri + 1, 0, t.rows.splice(ri, 1)[0]!);
+                  if (t.rowHeights)
+                    t.rowHeights.splice(
+                      ri + 1,
+                      0,
+                      t.rowHeights.splice(ri, 1)[0]!,
+                    );
+                })
+              }
+            >
+              Move row down
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                onRowAction((t) => {
+                  if (heading) splitHeaderRow(t, ri);
+                  else {
+                    if (
+                      row.slice(1).some((cell) => cell !== "" && cell !== "<<")
+                    )
+                      throw Error(
+                        "Clear or move populated cells before converting this row to a heading.",
+                      );
+                    convertToHeaderRow(t, ri);
+                  }
+                })
+              }
+            >
+              {heading ? "Split heading row" : "Convert to heading"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() =>
+                onRowAction((t) => {
+                  t.rows.splice(ri, 1);
+                  t.rowHeights?.splice(ri, 1);
+                })
+              }
+            >
+              Delete row {ri + 1}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {separator("row", ri)}
+      </td>
+    </tr>
+  );
+});
+
 /** Domain grid: dimensions are user document data; entity tables use DataTable. */
 export function DocumentTableEditor({
   table,
@@ -204,12 +361,14 @@ export function DocumentTableEditor({
   onChange,
   isLast = true,
   disabled = false,
+  printWidth = 535.28,
 }: {
   table: CustomTable;
   currency: string;
   onChange: (table: CustomTable) => void;
   isLast?: boolean;
   disabled?: boolean;
+  printWidth?: number;
 }) {
   const [selected, setSelected] = useState<[number, number]>([0, 0]);
   const [importing, setImporting] = useState(false);
@@ -218,6 +377,33 @@ export function DocumentTableEditor({
     0, 0,
   ]);
   const [range, setRange] = useState<[number, number, number] | null>(null);
+  const [density, setDensity] = useState<
+    "document" | "compact" | "comfortable"
+  >("compact");
+  const [measure, setMeasure] = useState<Measure | null>(null);
+  const [metricsFailure, setMetricsFailure] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void import("./editor-table-metrics")
+      .then((module) => module.loadEditorTableMeasure())
+      .then((next) => {
+        if (active) setMeasure(() => next);
+      })
+      .catch(() => {
+        if (active) setMetricsFailure(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const printLayout = useMemo(() => {
+    if (!measure) return null;
+    try {
+      return resolveTableLayout(table, printWidth, measure);
+    } catch {
+      return null; // Keep invalid/incomplete cells editable; export remains authoritative.
+    }
+  }, [table, printWidth, measure]);
   const [fit, setFit] = useState<"width" | "content">("width");
   const [expanded, setExpanded] = useState(false);
   const [storedPast, setPast] = useState<CustomTable[]>([]);
@@ -230,6 +416,17 @@ export function DocumentTableEditor({
   const expandButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
   const grid = useRef<HTMLDivElement>(null);
+  const [gridWidth, setGridWidth] = useState(1000);
+  useEffect(() => {
+    const element = grid.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() =>
+      setGridWidth(element.clientWidth),
+    );
+    setGridWidth(element.clientWidth);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const id = useId();
 
   // Reset during render so an externally replaced table never exposes an actionable stale history.
@@ -256,6 +453,13 @@ export function DocumentTableEditor({
   }, [expanded]);
 
   useEffect(() => {
+    // Modern browsers natively auto-size textareas via CSS field-sizing: content
+    if (
+      typeof CSS !== "undefined" &&
+      CSS.supports?.("field-sizing", "content")
+    ) {
+      return;
+    }
     const container = grid.current;
     function autoHeight() {
       const inputs = Array.from(
@@ -549,8 +753,11 @@ export function DocumentTableEditor({
     );
   }
 
-  const weights = table.headers.map((_, i) => getColumnWidth(table, i));
+  const weights =
+    printLayout?.widths ??
+    table.headers.map((_, i) => getColumnWidth(table, i));
   const totalWeight = weights.reduce((sum, width) => sum + width, 0);
+  const displayScale = (fit === "width" ? Math.max(1, gridWidth - 49) : Math.max(totalWeight * 1.5, table.headers.length * 100)) / printWidth;
   const selectedRange =
     range && range[2] < table.headers.length && range[1] < table.rows.length
       ? range
@@ -603,6 +810,118 @@ export function DocumentTableEditor({
       setRange(null);
     }
   }
+
+  const tableSpans = useMemo(() => {
+    const rowCount = table.rows.length;
+    const colCount = table.headers.length;
+    const result: CellSpan[][] = [];
+    for (let r = 0; r < rowCount; r++) {
+      const row = table.rows[r] ?? [];
+      const rowSpans: CellSpan[] = [];
+      for (let c = 0; c < colCount; c++) {
+        const val = row[c];
+        if (val === "<<" || val === "^^") {
+          rowSpans.push({ colSpan: 1, rowSpan: 1, isHidden: true });
+          continue;
+        }
+        let endCol = c;
+        while (endCol + 1 < colCount && row[endCol + 1] === "<<") endCol++;
+        let bottomRow = r;
+        while (
+          bottomRow + 1 < rowCount &&
+          table.rows[bottomRow + 1]?.[c] === "^^"
+        )
+          bottomRow++;
+        rowSpans.push({
+          colSpan: endCol - c + 1,
+          rowSpan: bottomRow - r + 1,
+          isHidden: false,
+        });
+      }
+      result.push(rowSpans);
+    }
+    return result;
+  }, [table.rows, table.headers.length]);
+
+  const changeCell = useCallback(
+    (ri: number, ci: number, val: string) => {
+      if (disabled) return;
+      try {
+        const nextRows = [...table.rows];
+        nextRows[ri] = [...nextRows[ri]!];
+        nextRows[ri]![ci] = val;
+        const next: CustomTable = { ...table, rows: nextRows };
+        setPast((p) => [...p.slice(-30), table]);
+        setFuture([]);
+        setHistoryTable(next);
+        onChange(next);
+        setError("");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to update table.");
+      }
+    },
+    [disabled, table, onChange],
+  );
+
+  const onKeyDownCell = useCallback(
+    (
+      ri: number,
+      ci: number,
+      value: string,
+      e: React.KeyboardEvent<HTMLTextAreaElement>,
+    ) => {
+      if (e.nativeEvent.isComposing || (e.shiftKey && e.key === "Enter"))
+        return;
+      if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const [currentStart, currentEnd] = verticalMergeSpan(table, ri, ci);
+        const candidate = Math.max(
+          0,
+          Math.min(
+            table.rows.length - 1,
+            e.key === "ArrowDown" ? currentEnd + 1 : currentStart - 1,
+          ),
+        );
+        const [target, targetEnd] = verticalMergeSpan(table, candidate, ci);
+        if (!range || range[2] !== ci) setSelectionAnchor([ri, ci]);
+        const anchor = range && range[2] === ci ? selectionAnchor[0] : ri;
+        const [anchorStart, anchorEnd] = verticalMergeSpan(table, anchor, ci);
+        setRange([
+          Math.min(anchorStart, target),
+          Math.max(anchorEnd, targetEnd),
+          ci,
+        ]);
+        focus(target, ci);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.currentTarget.blur();
+        return;
+      }
+      if (
+        e.key === "Tab" ||
+        e.key === "Enter" ||
+        (e.key === "ArrowUp" && e.currentTarget.selectionStart === 0) ||
+        (e.key === "ArrowDown" && e.currentTarget.selectionEnd === value.length)
+      ) {
+        e.preventDefault();
+        navigate(ri, ci, e.key, e.shiftKey);
+      }
+    },
+    [table, range, selectionAnchor, focus, navigate],
+  );
+
+  const onPasteCell = useCallback(
+    (ri: number, ci: number, e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const text = e.clipboardData.getData("text/plain");
+      if (/[\t\n\r]/.test(text)) {
+        e.preventDefault();
+        change((t) => pasteGrid(t, text, ri, ci));
+      }
+    },
+    [change],
+  );
+
   return (
     // The section becomes a modal dialog when expanded; its handler traps descendant focus.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
@@ -704,6 +1023,18 @@ export function DocumentTableEditor({
           </Button>
         </div>
         <div className="document-table-toolbar-group document-table-toolbar-group--view">
+          <label className="document-table-density">
+            <span>View</span>
+            <select
+              aria-label="Table density"
+              value={density}
+              onChange={(e) => setDensity(e.target.value as typeof density)}
+            >
+              <option value="document">Document</option>
+              <option value="compact">Compact</option>
+              <option value="comfortable">Comfortable</option>
+            </select>
+          </label>
           <div
             className="document-table-view-toggle"
             role="group"
@@ -752,6 +1083,39 @@ export function DocumentTableEditor({
           <Button
             type="button"
             disabled={disabled}
+            variant={table.hideHeaders ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={table.hideHeaders}
+            title={
+              table.hideHeaders
+                ? "Table headers hidden in PDF (Click to show)"
+                : "Hide table headers in PDF (Click to hide)"
+            }
+            onClick={() =>
+              change((t) => {
+                t.hideHeaders = !t.hideHeaders;
+              })
+            }
+            className={cn(
+              "gap-1.5 h-8 text-xs font-medium cursor-pointer",
+              table.hideHeaders &&
+                "bg-brand/10 text-brand border border-brand/20 font-semibold",
+            )}
+          >
+            {table.hideHeaders ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {table.hideHeaders
+                ? "Headers Hidden in PDF"
+                : "Hide Headers in PDF"}
+            </span>
+          </Button>
+          <Button
+            type="button"
+            disabled={disabled}
             variant="ghost"
             size="sm"
             aria-label="Columns & Settings"
@@ -783,6 +1147,18 @@ export function DocumentTableEditor({
           Ctrl+Y redoes.
         </p>
       </details>
+      {metricsFailure && (
+        <InlineAlert tone="warning">
+          Document font measurements are unavailable. Column proportions are
+          approximate; PDF preview remains authoritative.
+        </InlineAlert>
+      )}
+      {measure && !printLayout && (
+        <InlineAlert tone="warning">
+          This table does not fit the document layout. Adjust column widths,
+          font size or page orientation in Columns before exporting.
+        </InlineAlert>
+      )}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
       {/* The focusable grid region owns table history shortcuts, while inputs retain native undo. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
@@ -810,9 +1186,35 @@ export function DocumentTableEditor({
           role="grid"
           aria-label="Editable document cells"
           className={`document-table-grid document-table-grid--${fit}`}
+          data-density={density}
           style={
             {
-              ...(fit === "content" ? { width: totalWeight + 48 } : {}),
+              ...(fit === "content"
+                ? {
+                    width:
+                      Math.max(totalWeight * 1.5, table.headers.length * 100) +
+                      48,
+                  }
+                : {}),
+              "--document-table-font-size":
+                density === "document" && printLayout
+                  ? `${printLayout.fontSize * displayScale}px`
+                  : density === "compact"
+                    ? "0.75rem"
+                    : "0.8125rem",
+              "--document-table-padding":
+                density === "document" && printLayout
+                  ? `${printLayout.hPadding * displayScale}px`
+                  : density === "compact"
+                    ? "var(--space-4)"
+                    : "var(--space-8)",
+              "--document-table-v-padding": density === "document" && printLayout ? `${printLayout.vPadding * displayScale}px` : density === "compact" ? "var(--space-4)" : "var(--space-8)",
+              "--document-table-cell-height":
+                density === "document" && printLayout
+                  ? `${(printLayout.fontSize * 1.2 + printLayout.vPadding * 2) * displayScale}px`
+                  : density === "compact"
+                    ? "var(--space-32)"
+                    : "var(--control-md)",
               "--document-table-min-inline-size": `${table.headers.length * 64 + 48}px`,
             } as CSSProperties
           }
@@ -824,8 +1226,13 @@ export function DocumentTableEditor({
                 style={{
                   width:
                     fit === "width"
-                      ? `calc((100% - 48px) * ${weight / totalWeight})`
-                      : weight,
+                      ? (Math.max(0, gridWidth - 49) * weight) / totalWeight
+                      : (Math.max(
+                          totalWeight * 1.5,
+                          table.headers.length * 100,
+                        ) *
+                          weight) /
+                        totalWeight,
                 }}
               />
             ))}
@@ -975,266 +1382,58 @@ export function DocumentTableEditor({
           <tbody>
             {table.rows.map((row, ri) => {
               const heading = isHeaderRow(table, ri);
+              const selectedCol = selected[0] === ri ? selected[1] : null;
+              const inRangeColMap: Record<number, boolean> = {};
+              if (selectedRange) {
+                const ci = selectedRange[2];
+                const span = tableSpans[ri]?.[ci];
+                const bottom = span ? ri + span.rowSpan - 1 : ri;
+                if (ri <= selectedRange[1] && bottom >= selectedRange[0]) {
+                  inRangeColMap[ci] = true;
+                }
+              }
+              const rowAlignments = table.headers.map((_, ci) =>
+                getColumnAlignment(table, ci, heading),
+              );
+              const computedMinor =
+                hasAutoAmount(table) && !heading
+                  ? toMinor(
+                      computedAmountForRow(table, ri),
+                      exponentForCurrency(currency),
+                    )
+                  : null;
+
               return (
-                <tr
+                <MemoizedTableRow
                   key={ri}
-                  style={{ height: table.rowHeights?.[ri] ?? 40 }}
-                  className={heading ? "document-table-heading-row" : undefined}
-                >
-                  {row.map((value, ci) => {
-                    if (value === "<<" || value === "^^") return null;
-                    const [, end] = horizontalMergeSpan(table, ri, ci);
-                    const [, bottom] = verticalMergeSpan(table, ri, ci);
-                    const computed =
-                      hasAutoAmount(table) &&
-                      ci === table.amountColumnIndex &&
-                      !heading;
-                    const { tdAlign } = getColumnAlignment(table, ci, heading);
-                    const inRange =
-                      selectedRange &&
-                      selectedRange[2] === ci &&
-                      ri <= selectedRange[1] &&
-                      bottom >= selectedRange[0];
-                    return (
-                      <td
-                        key={ci}
-                        colSpan={end - ci + 1}
-                        rowSpan={bottom - ri + 1}
-                        data-active={
-                          selected[0] === ri && selected[1] === ci
-                            ? ""
-                            : undefined
-                        }
-                        data-selected={inRange ? "" : undefined}
-                        className={
-                          bottom > ri && table.centerMergedCells
-                            ? "document-table-merged-center"
-                            : undefined
-                        }
-                      >
-                        {computed ? (
-                          <div className="document-table-computed">
-                            <MoneyText
-                              minor={toMinor(
-                                computedAmountForRow(table, ri),
-                                exponentForCurrency(currency),
-                              )}
-                              currency={currency}
-                            />
-                          </div>
-                        ) : (
-                          <textarea
-                            disabled={disabled}
-                            id={`${id}-${ri}-${ci}`}
-                            data-cell={`${ri}:${ci}`}
-                            aria-label={`Row ${ri + 1} ${heading ? "Heading" : table.headers[ci]}`}
-                            value={value}
-                            rows={1}
-                            onFocus={() => setSelected([ri, ci])}
-                            onClick={(e) => selectCell(ri, ci, e.shiftKey)}
-                            onChange={(e) =>
-                              change((t) => {
-                                t.rows[ri]![ci] = e.target.value;
-                              })
-                            }
-                            onKeyDown={(e) => {
-                              if (
-                                e.nativeEvent.isComposing ||
-                                (e.shiftKey && e.key === "Enter")
-                              )
-                                return;
-                              if (
-                                e.shiftKey &&
-                                (e.key === "ArrowDown" || e.key === "ArrowUp")
-                              ) {
-                                e.preventDefault();
-                                const [currentStart, currentEnd] =
-                                  verticalMergeSpan(table, ri, ci);
-                                const candidate = Math.max(
-                                  0,
-                                  Math.min(
-                                    table.rows.length - 1,
-                                    e.key === "ArrowDown"
-                                      ? currentEnd + 1
-                                      : currentStart - 1,
-                                  ),
-                                );
-                                const [target, targetEnd] = verticalMergeSpan(
-                                  table,
-                                  candidate,
-                                  ci,
-                                );
-                                if (!range || range[2] !== ci)
-                                  setSelectionAnchor([ri, ci]);
-                                const anchor =
-                                  range && range[2] === ci
-                                    ? selectionAnchor[0]
-                                    : ri;
-                                const [anchorStart, anchorEnd] =
-                                  verticalMergeSpan(table, anchor, ci);
-                                setRange([
-                                  Math.min(anchorStart, target),
-                                  Math.max(anchorEnd, targetEnd),
-                                  ci,
-                                ]);
-                                focus(target, ci);
-                                return;
-                              }
-                              if (e.key === "Escape") {
-                                e.currentTarget.blur();
-                                return;
-                              }
-                              if (
-                                e.key === "Tab" ||
-                                e.key === "Enter" ||
-                                (e.key === "ArrowUp" &&
-                                  e.currentTarget.selectionStart === 0) ||
-                                (e.key === "ArrowDown" &&
-                                  e.currentTarget.selectionEnd === value.length)
-                              ) {
-                                e.preventDefault();
-                                navigate(ri, ci, e.key, e.shiftKey);
-                              }
-                            }}
-                            onPaste={(e) => {
-                              const text =
-                                e.clipboardData.getData("text/plain");
-                              if (/[\t\n\r]/.test(text)) {
-                                e.preventDefault();
-                                change((t) => pasteGrid(t, text, ri, ci));
-                              }
-                            }}
-                            className={`document-table-cell ${tdAlign}`}
-                          />
-                        )}
-                      </td>
-                    );
-                  })}
-                  <td className="document-table-row-actions">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          disabled={disabled}
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Row ${ri + 1} options`}
-                        >
-                          <MoreVertical />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        className="document-table-menu"
-                        align="end"
-                      >
-                        <DropdownMenuLabel>Row {ri + 1}</DropdownMenuLabel>
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            rowAction((t) => {
-                              t.rows.splice(
-                                ri,
-                                0,
-                                t.headers.map(() => ""),
-                              );
-                              t.rowHeights?.splice(ri, 0, 40);
-                            })
-                          }
-                        >
-                          Insert above row {ri + 1}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            rowAction((t) => {
-                              t.rows.splice(ri + 1, 0, [...row]);
-                              t.rowHeights?.splice(
-                                ri + 1,
-                                0,
-                                t.rowHeights[ri] ?? 40,
-                              );
-                            })
-                          }
-                        >
-                          Duplicate row {ri + 1}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={ri === 0}
-                          onSelect={() =>
-                            rowAction((t) => {
-                              t.rows.splice(
-                                ri - 1,
-                                0,
-                                t.rows.splice(ri, 1)[0]!,
-                              );
-                              if (t.rowHeights)
-                                t.rowHeights.splice(
-                                  ri - 1,
-                                  0,
-                                  t.rowHeights.splice(ri, 1)[0]!,
-                                );
-                            })
-                          }
-                        >
-                          Move row up
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={ri === table.rows.length - 1}
-                          onSelect={() =>
-                            rowAction((t) => {
-                              t.rows.splice(
-                                ri + 1,
-                                0,
-                                t.rows.splice(ri, 1)[0]!,
-                              );
-                              if (t.rowHeights)
-                                t.rowHeights.splice(
-                                  ri + 1,
-                                  0,
-                                  t.rowHeights.splice(ri, 1)[0]!,
-                                );
-                            })
-                          }
-                        >
-                          Move row down
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            rowAction((t) => {
-                              if (heading) splitHeaderRow(t, ri);
-                              else {
-                                if (
-                                  row
-                                    .slice(1)
-                                    .some(
-                                      (cell) => cell !== "" && cell !== "<<",
-                                    )
-                                )
-                                  throw Error(
-                                    "Clear or move populated cells before converting this row to a heading.",
-                                  );
-                                convertToHeaderRow(t, ri);
-                              }
-                            })
-                          }
-                        >
-                          {heading ? "Split heading row" : "Convert to heading"}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() =>
-                            rowAction((t) => {
-                              t.rows.splice(ri, 1);
-                              t.rowHeights?.splice(ri, 1);
-                            })
-                          }
-                        >
-                          Delete row {ri + 1}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    {separator("row", ri)}
-                  </td>
-                </tr>
+                  ri={ri}
+                  row={row}
+                  rowHeight={density === "document" && printLayout
+                    ? (table.rowHeights?.[ri] ?? printLayout.fontSize * 1.2 + printLayout.vPadding * 2) * displayScale
+                    : table.rowHeights?.[ri] ?? (density === "comfortable" ? 40 : 28)}
+                  heading={heading}
+                  disabled={disabled}
+                  currency={currency}
+                  id={id}
+                  selectedCol={selectedCol}
+                  inRangeColMap={inRangeColMap}
+                  spans={tableSpans[ri] ?? []}
+                  alignments={rowAlignments}
+                  centerMergedCells={Boolean(table.centerMergedCells)}
+                  headers={table.headers}
+                  hasAutoAmt={hasAutoAmount(table)}
+                  amountColIndex={table.amountColumnIndex}
+                  computedMinor={computedMinor}
+                  onFocusCell={(r, c) => setSelected([r, c])}
+                  onClickCell={(r, c, shift) => selectCell(r, c, shift)}
+                  onChangeCell={changeCell}
+                  onKeyDownCell={onKeyDownCell}
+                  onPasteCell={onPasteCell}
+                  onRowAction={rowAction}
+                  separator={separator}
+                  canMoveUp={ri > 0}
+                  canMoveDown={ri < table.rows.length - 1}
+                />
               );
             })}
           </tbody>
@@ -1525,7 +1724,7 @@ export function DocumentTableEditor({
                 htmlFor={`${id}-fontSize`}
                 className="block font-medium text-muted-foreground mb-1"
               >
-                PDF Font Size
+                Document font size
               </label>
               <input
                 id={`${id}-fontSize`}
@@ -1549,7 +1748,7 @@ export function DocumentTableEditor({
                 htmlFor={`${id}-cellPadding`}
                 className="block font-medium text-muted-foreground mb-1"
               >
-                PDF Cell Padding
+                Document cell padding
               </label>
               <input
                 id={`${id}-cellPadding`}

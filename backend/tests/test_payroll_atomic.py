@@ -98,3 +98,25 @@ async def test_explicit_atomic_batch_uses_hrana_transaction_even_for_one_stateme
         assert steps[3]["condition"] == {"type": "not", "cond": {"type": "ok", "step": 2}}
     finally:
         await http.aclose()
+
+
+@pytest.mark.parametrize("transactional", [False, True])
+async def test_explicit_atomic_uow_rolls_back_when_event_insert_fails(transactional):
+    db = await _db(transactional)
+    try:
+        await db.execute("""CREATE TRIGGER fail_test_event BEFORE INSERT ON events
+            WHEN NEW.event_type = 'client.updated'
+            BEGIN SELECT RAISE(ABORT, 'injected event failure'); END""")
+        uow = UnitOfWork(db, 1)
+        uow.add("INSERT INTO clients (id, org_id, name) VALUES (700, 1, 'temporary')")
+        uow.event("client.created", entity_type="clients", entity_id=Latest("clients"))
+        uow.event("client.updated", entity_type="clients", entity_id=Latest("clients"))
+
+        with pytest.raises(Exception, match="injected event failure"):
+            await uow.commit(atomic=True)
+
+        assert await db.query("SELECT id FROM clients WHERE id = 700") == []
+        assert await db.query("SELECT id FROM events WHERE org_id = 1") == []
+        assert db.transactional_batches is transactional
+    finally:
+        await db.close()

@@ -40,7 +40,7 @@ type NavGroup = {
 
 const navigationGroups: readonly NavGroup[] = [
   {
-    title: "Organization & Identity",
+    title: "Organization",
     items: [
       {
         id: "profile",
@@ -64,7 +64,7 @@ const navigationGroups: readonly NavGroup[] = [
     ],
   },
   {
-    title: "Operations & Modules",
+    title: "Workspace",
     items: [
       {
         id: "modules",
@@ -81,7 +81,7 @@ const navigationGroups: readonly NavGroup[] = [
     ],
   },
   {
-    title: "Security & Governance",
+    title: "Administration",
     items: [
       {
         id: "security",
@@ -98,7 +98,7 @@ const navigationGroups: readonly NavGroup[] = [
     ],
   },
   {
-    title: "Developers & Data",
+    title: "Developer tools",
     items: [
       {
         id: "api",

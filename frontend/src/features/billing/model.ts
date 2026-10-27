@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { z } from "zod";
 import { idSchema, type Organization } from "../../api/contracts";
 import {
@@ -226,6 +227,10 @@ export function quoteInvoiceDraft(
   today = calendarToday(),
 ): DocumentDraft {
   const d = structuredClone(toDraft(row, orgCurrency));
+  if (isRatesOnly(row.kind, row.meta_json)) {
+    delete d.metaJson.quote_pricing_mode;
+    d.metaJson.source_rates_quote_id = row.id;
+  }
   return {
     ...d,
     id: null,

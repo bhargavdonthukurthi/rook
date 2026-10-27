@@ -175,7 +175,7 @@ function RunOwner({ id }: { id: number }) {
               trigger={
                 <Button
                   disabled={cmd.pending}
-                  className="gap-1.5 shadow-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                  className="gap-1.5 shadow-xs bg-(--success-fg) hover:bg-(--success-fg)/90 text-(--surface)"
                 >
                   <ShieldCheck className="h-4 w-4" />
                   Approve payroll
@@ -242,11 +242,11 @@ function RunOwner({ id }: { id: number }) {
                     }`}
                   >
                     <div
-                      className={`h-5 w-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                      className={`h-5 w-5 rounded-full flex items-center justify-center text-(length:--font-small) font-bold shrink-0 ${
                         isCurrent
                           ? "bg-primary text-white"
                           : isPassed
-                            ? "bg-emerald-600 text-white"
+                            ? "bg-(--success-fg) text-(--surface)"
                             : "bg-border text-text-tertiary"
                       }`}
                     >
@@ -287,7 +287,7 @@ function RunOwner({ id }: { id: number }) {
                 </strong>
               </span>
               {run.payment_reference && (
-                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-medium">
+                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full tone-success text-xs font-medium">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Ref: {run.payment_reference}
                 </span>
@@ -333,7 +333,7 @@ function RunOwner({ id }: { id: number }) {
             <StatCard
               label="Net Payout Obligation"
               value={
-                <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                <span className="text-(--success-fg) font-bold">
                   <MoneyText
                     minor={run.total_net_minor}
                     currency={run.currency}
@@ -371,9 +371,9 @@ function RunOwner({ id }: { id: number }) {
 
         {/* Exceptions & Admin Overrides Panel */}
         {(run.exceptions.length > 0 || run.overrides.length > 0) && (
-          <div className="p-5 rounded-2xl bg-amber-500/5 border border-amber-500/20 shadow-xs space-y-4">
+          <div className="p-5 rounded-2xl bg-(--warning-bg) border border-(--warning-border) shadow-xs space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-semibold text-xs uppercase tracking-wider">
+              <div className="flex items-center gap-2 text-(--warning-fg) font-semibold text-xs uppercase tracking-wider">
                 <AlertTriangle className="h-4 w-4" />
                 <span>
                   Exceptions & Audit Overrides ({run.exceptions.length}{" "}
@@ -459,7 +459,7 @@ function RunOwner({ id }: { id: number }) {
                       {row.original.employee_name ||
                         `Employee #${row.original.employee_id}`}
                     </Link>
-                    <span className="text-[11px] text-text-tertiary">
+                    <span className="text-(length:--font-small) text-text-tertiary">
                       {row.original.department} · {row.original.employee_role}
                     </span>
                   </div>
@@ -485,7 +485,7 @@ function RunOwner({ id }: { id: number }) {
                     <div className="text-xs font-mono tabular-nums">
                       <span>{reg}h reg</span>
                       {ot > 0 && (
-                        <span className="text-amber-600 dark:text-amber-400 ml-1">
+                        <span className="text-(--warning-fg) ml-1">
                           +{ot}h OT
                         </span>
                       )}
@@ -538,7 +538,7 @@ function RunOwner({ id }: { id: number }) {
                 header: "Net Pay",
                 meta: { align: "right" },
                 cell: ({ row }) => (
-                  <span className="text-xs font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                  <span className="text-xs font-mono font-semibold tabular-nums text-(--success-fg)">
                     <MoneyText
                       minor={row.original.net_pay_minor}
                       currency={row.original.currency}

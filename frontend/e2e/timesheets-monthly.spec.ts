@@ -47,6 +47,17 @@ test("monthly review selects submitted hours and prepares payroll for chosen sta
   expect(reviewBounds!.x + reviewBounds!.width).toBeLessThanOrEqual(
     page.viewportSize()!.width,
   );
+  await expect(
+    page.getByRole("checkbox", { name: "Select Aisha Khan", exact: true }),
+  ).toBeEnabled();
+  await page
+    .getByRole("heading", { name: "Workforce timesheets", exact: true })
+    .click();
+  await expect(page).toHaveScreenshot("monthly-review.png", {
+    fullPage: true,
+    animations: "disabled",
+    caret: "hide",
+  });
   await page.screenshot({
     path: info.outputPath("monthly-review.png"),
     fullPage: true,
@@ -177,4 +188,41 @@ test("employee review opens the correct weekly editor and tenant changes clear e
   await expect(
     page.getByRole("button", { name: "Prepare payroll", exact: true }),
   ).toHaveCount(0);
+});
+
+test("monthly roster headings stay visible during actual roster scrolling", async ({
+  page,
+  request,
+}) => {
+  await openMonthly(page, request, { largeRoster: true });
+  const scroll = page.locator(".timesheets-monthly-table .table-scroll");
+  const heading = page
+    .getByRole("columnheader")
+    .filter({
+      has: page.getByRole("button", { name: "Sort by Employee", exact: true }),
+    });
+  await scroll.scrollIntoViewIfNeeded();
+  const before = await heading.boundingBox();
+  expect(before).not.toBeNull();
+  const firstRow = page.getByRole("button", {
+    name: "Review Aisha Khan",
+    exact: true,
+  });
+  const rowBefore = await firstRow.boundingBox();
+  await scroll.hover();
+  await page.mouse.wheel(0, 400);
+  await expect
+    .poll(() => scroll.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(200);
+  const after = await heading.boundingBox();
+  const rowAfter = await firstRow.boundingBox();
+  expect(after).not.toBeNull();
+  expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(1);
+  expect(rowBefore!.y - rowAfter!.y).toBeGreaterThan(200);
+  const bounds = await scroll.boundingBox();
+  expect(after!.y).toBeGreaterThanOrEqual(bounds!.y);
+  expect(after!.y + after!.height).toBeLessThanOrEqual(
+    bounds!.y + bounds!.height,
+  );
+  await expect(heading).toBeVisible();
 });

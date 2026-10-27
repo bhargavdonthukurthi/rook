@@ -28,7 +28,7 @@ export function InvoiceTotalsBox({
     try {
       return formatMoney(minor, safeCurrency);
     } catch {
-      return `${safeCurrency} ${(minor / 100).toFixed(2)}`;
+      return "Amount unavailable";
     }
   }
 
@@ -112,9 +112,9 @@ export function InvoiceTotalsBox({
       <div className="border-t border-border/70 my-2" />
 
       {/* Grand total */}
-      <div className="flex items-center justify-between text-sm font-bold text-primary">
+      <div className="flex items-center justify-between p-2.5 rounded-lg bg-surface-subtle border border-border/80 text-sm font-bold text-foreground">
         <span>Grand total</span>
-        <span className="font-mono tabular-nums text-base">
+        <span className="font-mono tabular-nums text-base text-brand">
           {money(breakdown.total)}
         </span>
       </div>
@@ -122,7 +122,7 @@ export function InvoiceTotalsBox({
       {/* Retention and Payable Now */}
       {hasRetention && (
         <div className="pt-2 border-t border-border/60 space-y-1.5">
-          <div className="flex items-center justify-between text-amber-700 dark:text-amber-400 font-medium">
+          <div className="flex items-center justify-between text-warning font-medium">
             <span>
               Retention held {retentionPercent > 0 ? `(${retentionPercent}%)` : ""}
             </span>
@@ -131,9 +131,9 @@ export function InvoiceTotalsBox({
             </span>
           </div>
 
-          <div className="flex items-center justify-between text-sm font-bold text-emerald-700 dark:text-emerald-400">
+          <div className="flex items-center justify-between p-2 rounded-lg bg-success/10 border border-success/20 text-xs font-bold text-success ">
             <span>Payable now</span>
-            <span className="font-mono tabular-nums text-base">
+            <span className="font-mono tabular-nums text-sm">
               {money(breakdown.balance)}
             </span>
           </div>

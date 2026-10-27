@@ -1,51 +1,264 @@
 /* Document geometry is normalized independently of responsive page gutters. */
+.stamper-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Modern Empty State Container */
+.stamper-empty-container {
+  max-width: 860px;
+  margin: 1.5rem auto 3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+
+/* Modern Drag & Drop Zone */
+.stamper-dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 3.5rem 2rem;
+  background: var(--surface);
+  border: 2px dashed var(--border);
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-2xs);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.stamper-dropzone:hover {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 2%, var(--surface));
+  box-shadow: 0 8px 24px -4px rgb(0 0 0 / 0.05);
+}
+
+.stamper-dropzone.is-dragging {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 6%, var(--surface));
+  box-shadow: 0 12px 32px -4px color-mix(in srgb, var(--brand) 20%, transparent);
+  transform: scale(1.008);
+}
+
+.stamper-dropzone-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin-bottom: 1.25rem;
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 25%, transparent);
+  color: var(--brand);
+  transition: transform 0.2s ease;
+}
+
+.stamper-dropzone:hover .stamper-dropzone-icon {
+  transform: scale(1.08);
+}
+
+/* Two-column split layout on desktop matching isWide */
+.stamper-split-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .stamper-split-layout {
+    grid-template-columns: 360px minmax(0, 1fr);
+  }
+}
+
+/* Sidebar control panel */
+.stamper-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 1.25rem;
+  box-shadow: var(--shadow-2xs);
+}
+
+.stamper-section-header {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.stamper-doc-badge {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+/* Canvas Area */
+.stamp-canvas-wrapper {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 540px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 1.5rem;
+  overflow-x: auto;
+}
+
 .stamp-canvas {
   position: relative;
   width: 100%;
-  max-width: 800px;
+  max-width: 760px;
   margin-inline: auto;
   border: 1px solid var(--border);
-  overflow: hidden;
+  border-radius: 0.75rem;
+  box-shadow: 0 16px 36px -8px rgb(0 0 0 / 0.12), 0 8px 16px -6px rgb(0 0 0 / 0.08);
+  background: #ffffff;
+  overflow: visible;
 }
+
 .stamp-background {
   display: block;
   width: 100%;
   height: auto;
+  border-radius: 0.75rem;
+  user-select: none;
+  -webkit-user-select: none;
 }
+
 .stamp-mark {
   position: absolute;
-  border: 1px solid var(--brand);
+  border-radius: 8px;
+  transition: box-shadow 0.15s ease;
 }
+
+.stamp-mark-stamp {
+  border: 2px dashed #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.25);
+}
+
+.stamp-mark-signature {
+  border: 2px dashed #10b981;
+  background: rgba(16, 185, 129, 0.08);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.25);
+}
+
+.stamp-handle-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #ffffff;
+  border-bottom-right-radius: 6px;
+  border-top-left-radius: 6px;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+}
+
+.stamp-handle-badge.stamp {
+  background: #ef4444;
+}
+
+.stamp-handle-badge.signature {
+  background: #10b981;
+}
+
 .stamp-drag {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   height: 100%;
-  padding: 0;
+  padding: 4px;
   border: 0;
   background: transparent;
-  cursor: move;
+  cursor: grab;
   touch-action: none;
 }
+
+.stamp-drag:active {
+  cursor: grabbing;
+}
+
 .stamp-drag img {
   display: block;
-  width: 100%;
-  height: 100%;
+  max-width: 90%;
+  max-height: 90%;
   object-fit: contain;
   pointer-events: none;
 }
+
 .stamp-resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  min-width: 48px;
-  min-height: 48px;
-  border: 1px solid var(--border);
-  color: var(--text-primary);
-  background: var(--background);
+  right: -8px;
+  bottom: -8px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 9999px;
+  color: #475569;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
   cursor: nwse-resize;
   touch-action: none;
+  font-size: 11px;
+  font-weight: bold;
+  z-index: 3;
 }
+
 .stamp-mark button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.stamper-tip-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
+  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, transparent);
+  border-radius: 0.625rem;
+  font-size: 0.75rem;
+  color: var(--brand);
+  line-height: 1.45;
+}
+
+.stamper-advanced-coordinates summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0.25rem 0;
+}
+
+.stamper-advanced-coordinates summary:hover {
+  color: var(--text-primary);
 }

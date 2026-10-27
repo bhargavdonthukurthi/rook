@@ -40,9 +40,20 @@ export function MonthlyReviewTable({
   const rowSelection: RowSelectionState = Object.fromEntries(
     selectedEmployeeIds.map((id) => [String(id), true]),
   );
+  const nameCounts = new Map<string, number>();
+  for (const row of rows)
+    nameCounts.set(row.name, (nameCounts.get(row.name) ?? 0) + 1);
+  const employeeLabel = (row: MonthlyEmployeeRow) =>
+    (nameCounts.get(row.name) ?? 0) > 1
+      ? `${row.name} (ID ${row.employeeId})`
+      : row.name;
   const columns: ColumnDef<MonthlyEmployeeRow>[] = [
-    selectionColumn((row) => row.name),
-    { accessorKey: "name", header: "Employee" },
+    selectionColumn(employeeLabel),
+    {
+      accessorKey: "name",
+      header: "Employee",
+      cell: ({ row }) => employeeLabel(row.original),
+    },
     ...(["regular", "overtime", "total"] as const).map((key) => ({
       accessorKey: key,
       header:
@@ -73,7 +84,7 @@ export function MonthlyReviewTable({
       cell: ({ row }) => (
         <Button
           variant="ghost"
-          aria-label={`Review ${row.original.name}`}
+          aria-label={`Review ${employeeLabel(row.original)}`}
           onClick={() => onReview(row.original)}
         >
           Review

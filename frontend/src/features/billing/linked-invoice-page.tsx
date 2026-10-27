@@ -182,6 +182,18 @@ function LinkedSource({
           <ErrorState description="Source kind does not match this workflow." />
         );
       if (workflow === "quote") {
+        if (row.status !== "approved")
+          return (
+            <DetailPage title="Quote billing unavailable">
+              <InlineAlert tone="info">
+                Approve this quote before creating an invoice.
+              </InlineAlert>
+              <StatusBadge domain="quote" value={row.status} />
+              <Link to={`/org/${context.orgId}/quotes/${row.id}`}>
+                Open source quote
+              </Link>
+            </DetailPage>
+          );
         initial = quoteInvoiceDraft(row, organization.currency, reference);
         link = () =>
           documentsApi.status(store.api, context, row.id, "approved");

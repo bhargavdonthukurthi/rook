@@ -60,17 +60,17 @@ export function WorkerAvatar({
   const initials = employeeInitials(name);
   const statusColor =
     status === "Active"
-      ? "bg-emerald-500"
+      ? "bg-success"
       : status === "On leave" || status === "Notice Period"
-        ? "bg-amber-500"
-        : "bg-slate-400";
+        ? "bg-warning"
+        : "bg-muted";
 
   const sizeClasses =
     size === "lg"
       ? "w-14 h-14 text-base"
       : size === "md"
         ? "w-10 h-10 text-xs"
-        : "w-8 h-8 text-[11px]";
+        : "w-8 h-8 text-xs";
 
   const dotClasses =
     size === "lg"
@@ -169,12 +169,12 @@ export default function EmployeesPage() {
                   {displayName}
                 </Link>
                 {emp.employee_code && (
-                  <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-surface-subtle border border-border text-text-secondary font-medium">
+                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-surface-subtle border border-border text-text-secondary font-medium">
                     {emp.employee_code}
                   </span>
                 )}
                 {emp.worker_type !== "employee" && (
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 uppercase tracking-wide">
+                  <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-warning/10 text-warning  border border-warning/20 uppercase tracking-wide">
                     {emp.worker_type === "subcontractor" ? "SUB" : "CONTRACTOR"}
                   </span>
                 )}
@@ -228,7 +228,7 @@ export default function EmployeesPage() {
               <span className="text-text-muted">—</span>
             )}
             {emp.work_location && (
-              <span className="text-[11px] text-text-muted truncate">
+              <span className="text-xs text-text-muted truncate">
                 {emp.work_location}
               </span>
             )}
@@ -275,7 +275,7 @@ export default function EmployeesPage() {
                   currency={cur}
                 />
               </span>
-              <span className="text-[10.5px] text-text-secondary">{period}</span>
+              <span className="text-xs text-text-secondary">{period}</span>
             </div>
           );
         }
@@ -593,12 +593,12 @@ export default function EmployeesPage() {
                             {displayName}
                           </Link>
                           {r.employee_code && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-subtle border border-border text-text-secondary font-medium">
+                            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-surface-subtle border border-border text-text-secondary font-medium">
                               {r.employee_code}
                             </span>
                           )}
                           {r.worker_type !== "employee" && (
-                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 uppercase tracking-wide">
+                            <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-warning/10 text-warning  border border-warning/20 uppercase tracking-wide">
                               {r.worker_type === "subcontractor" ? "SUB" : "CONTRACTOR"}
                             </span>
                           )}

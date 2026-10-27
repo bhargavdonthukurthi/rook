@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -143,13 +143,13 @@ function TimesheetsWorkspace() {
     <>
       {view === "monthly" && <MonthlyTimesheets viewSwitch={viewSwitch} onEditWeek={(request) => { setNavigation(request); setView("weekly"); }} />}
       <div hidden={view !== "weekly"}>
-        <Timesheets viewSwitch={viewSwitch} active={view === "weekly"} navigation={navigation} onNavigationConsumed={() => setNavigation(undefined)} />
+        <Timesheets viewSwitch={viewSwitch} active={view === "weekly"} navigation={navigation} />
       </div>
     </>
   );
 }
 
-function Timesheets({ viewSwitch, active, navigation, onNavigationConsumed }: { viewSwitch: ReactNode; active: boolean; navigation?: WeeklyNavigation; onNavigationConsumed: () => void }) {
+function Timesheets({ viewSwitch, active, navigation }: { viewSwitch: ReactNode; active: boolean; navigation?: WeeklyNavigation }) {
   const [search] = useSearchParams();
   const initialId = (key: string) => {
     const id = Number(search.get(key));
@@ -170,13 +170,14 @@ function Timesheets({ viewSwitch, active, navigation, onNavigationConsumed }: { 
       kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
     }>();
 
-  useEffect(() => {
-    if (!navigation) return;
+  const [capturedNavigation, setCapturedNavigation] = useState<WeeklyNavigation>();
+  // Capture each handoff once without remounting weekly recovery state.
+  if (navigation && navigation !== capturedNavigation) {
+    setCapturedNavigation(navigation);
     setWeek(navigation.week);
     setEmployee(navigation.employee ? String(navigation.employee) : "");
     setEditor({ employee: navigation.employee, project: navigation.project });
-    onNavigationConsumed();
-  }, [navigation, onNavigationConsumed]);
+  }
 
   const filter = {
     start_date: week,
@@ -395,7 +396,7 @@ function Timesheets({ viewSwitch, active, navigation, onNavigationConsumed }: { 
               <Button
                 size="sm"
                 onClick={() => openStatus("APPROVED", submittedEntries)}
-                className="gap-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="gap-1.5 text-xs font-medium"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 Approve All ({submittedEntries.length})
@@ -545,7 +546,7 @@ function Timesheets({ viewSwitch, active, navigation, onNavigationConsumed }: { 
                   <span
                     className={`inline-block font-mono text-xs tabular-nums font-medium px-1.5 py-0.5 rounded ${
                       hasOt
-                        ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 font-semibold"
+                        ? "tone-warning font-semibold"
                         : "text-text-primary"
                     }`}
                     title={`${e.regular_hours}h regular + ${e.overtime_hours}h overtime`}
@@ -587,7 +588,7 @@ function Timesheets({ viewSwitch, active, navigation, onNavigationConsumed }: { 
               return (
                 <div className="flex items-center gap-1.5 text-xs tabular-nums">
                   <TimesheetMoney minor={minor} currency={currency} />
-                  <span className="text-[11px] text-text-tertiary">
+                  <span className="text-xs text-text-tertiary">
                     ({billableHours}h)
                   </span>
                 </div>

@@ -1,19 +1,13 @@
+import { SettingsSection } from "../../layouts";
 import { DateText } from "../../design-system";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  Bell,
-  ShieldCheck,
-  RefreshCw,
-  Mail,
-  Copy,
-  Check,
-  X,
-} from "lucide-react";
+import { RefreshCw, Mail, Copy, Check, X } from "lucide-react";
 import {
   Button,
   DataTable,
+  EmptyState,
   InlineAlert,
   FormField,
   Input,
@@ -47,16 +41,14 @@ export function NotificationsSection() {
       accessorKey: "title",
       header: "Title",
       cell: ({ row }) => (
-        <span className="font-medium text-text-primary">
-          {row.original.title}
-        </span>
+        <span className="font-medium text-primary">{row.original.title}</span>
       ),
     },
     {
       accessorKey: "body",
       header: "Message",
       cell: ({ row }) => (
-        <span className="text-xs text-text-secondary line-clamp-2 max-w-sm">
+        <span className="text-xs text-secondary line-clamp-2 max-w-sm">
           {row.original.body}
         </span>
       ),
@@ -66,7 +58,7 @@ export function NotificationsSection() {
       header: "Recipient",
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-text-secondary">
+          <span className="text-xs font-mono text-secondary">
             {row.original.recipient}
           </span>
           {row.original.recipient && (
@@ -100,7 +92,7 @@ export function NotificationsSection() {
                 variant="ghost"
                 size="sm"
                 disabled={action.pending}
-                className="h-8 px-2 text-success hover:bg-success/10 hover:text-success gap-1"
+                className="h-8 px-2 text-(--success-fg) hover:bg-(--success-bg) hover:text-(--success-fg) gap-1"
                 aria-label="Approve"
                 title="Approve"
                 onClick={() =>
@@ -148,7 +140,7 @@ export function NotificationsSection() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 w-8 p-0 text-text-secondary hover:text-text-primary"
+            className="h-8 w-8 p-0 text-secondary hover:text-primary"
             title="Copy draft message"
             onClick={() =>
               void action.run(
@@ -166,7 +158,7 @@ export function NotificationsSection() {
 
           <a
             href={`mailto:${encodeURIComponent(row.original.recipient)}?subject=${encodeURIComponent(row.original.title)}&body=${encodeURIComponent(row.original.body)}`}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-subtle transition-colors"
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-secondary hover:text-primary hover:bg-surface-subtle transition-colors"
             title="Open email in default client"
           >
             <Mail className="h-3.5 w-3.5" />
@@ -177,62 +169,53 @@ export function NotificationsSection() {
   ];
 
   return (
-    <div className="space-y-6 w-full">
-      {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 rounded-2xl bg-surface border border-border shadow-xs">
-        <div className="flex items-center gap-3.5">
-          <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-            <Bell className="h-5 w-5" />
-          </div>
-          <div>
-            <h3 className="text-base font-semibold text-text-primary">
-              Outbound Notification Queue
-            </h3>
-            <p className="text-xs text-text-secondary mt-0.5">
-              Review and authorize pending transactional notification drafts before dispatching.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3 w-full sm:w-auto">
-          <div className="w-40">
-            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+    <div className="settings-section-stack">
+      <SettingsSection
+        title="Notification drafts"
+        description="Review and authorize transactional notification drafts before dispatching."
+        actions={
+          <div className="settings-inline-actions">
+            <Select
+              aria-label="Notification status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
               <option value="pending">Pending Drafts</option>
               <option value="approved">Approved</option>
               <option value="dismissed">Dismissed</option>
             </Select>
+            <Button variant="secondary" onClick={() => void query.refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            </Button>
           </div>
-          <Button
-            variant="secondary"
-            onClick={() => void query.refetch()}
-            className="gap-2 shrink-0"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+        }
+      >
+        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        {action.notice && (
+          <InlineAlert tone="success">{action.notice}</InlineAlert>
+        )}
 
-      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      {action.notice && <InlineAlert tone="success">{action.notice}</InlineAlert>}
-
-      {/* Notifications Table */}
-      <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-xs">
-        <DataTable
-          mode="client"
-          label="Notification Drafts"
-          data={query.data ?? []}
-          columns={columns}
-          getRowId={(r) => String(r.id)}
-          loading={query.isPending}
-          error={query.isError ? safeMessage(query.error) : undefined}
-          onRetry={() => void query.refetch()}
-        />
-      </div>
-      <p className="text-[11px] text-text-tertiary">
-        Showing up to 100 recent notifications for status:{" "}
-        <span className="font-semibold">{status}</span>.
-      </p>
+        {query.isSuccess && query.data.length === 0 ? (
+          <div className="settings-empty" role="status">
+            <EmptyState title={`No ${status} notification drafts.`} description="New drafts appear here for review before they are sent." />
+          </div>
+        ) : (
+          <DataTable
+            mode="client"
+            label="Notification Drafts"
+            data={query.data ?? []}
+            columns={columns}
+            getRowId={(r) => String(r.id)}
+            loading={query.isPending}
+            error={query.isError ? safeMessage(query.error) : undefined}
+            onRetry={() => void query.refetch()}
+          />
+        )}
+        <p className="settings-muted">
+          Showing up to 100 recent notifications for status:{" "}
+          <span className="font-semibold">{status}</span>.
+        </p>
+      </SettingsSection>
     </div>
   );
 }
@@ -267,7 +250,7 @@ export function SecuritySection() {
       accessorKey: "event_type",
       header: "Event",
       cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-text-primary bg-surface-subtle px-2 py-0.5 rounded border border-border/60">
+        <span className="font-mono text-xs font-medium text-primary bg-surface-subtle px-2 py-0.5 rounded border border-border/60">
           {row.original.event_type}
         </span>
       ),
@@ -276,7 +259,7 @@ export function SecuritySection() {
       accessorKey: "actor_name",
       header: "Actor",
       cell: ({ row }) => (
-        <span className="text-xs font-medium text-text-primary">
+        <span className="text-xs font-medium text-primary">
           {row.original.actor_name || "System"}
         </span>
       ),
@@ -285,10 +268,10 @@ export function SecuritySection() {
       accessorKey: "entity_type",
       header: "Target Entity",
       cell: ({ row }) => (
-        <div className="text-xs text-text-secondary">
+        <div className="text-xs text-secondary">
           <span className="capitalize">{row.original.entity_type}</span>
           {row.original.entity_id && (
-            <span className="text-text-tertiary font-mono ml-1">
+            <span className="text-muted font-mono ml-1">
               #{row.original.entity_id}
             </span>
           )}
@@ -299,7 +282,7 @@ export function SecuritySection() {
       accessorKey: "ip_address",
       header: "IP Address",
       cell: ({ row }) => (
-        <code className="text-[11px] font-mono text-text-tertiary">
+        <code className="text-xs font-mono text-muted">
           {row.original.ip_address || "—"}
         </code>
       ),
@@ -308,7 +291,7 @@ export function SecuritySection() {
       accessorKey: "created_at",
       header: "Timestamp",
       cell: ({ row }) => (
-        <div className="text-xs text-text-secondary">
+        <div className="text-xs text-secondary">
           <DateText value={row.original.created_at} kind="timestamp" />
         </div>
       ),
@@ -316,25 +299,13 @@ export function SecuritySection() {
   ];
 
   return (
-    <div className="space-y-6 w-full">
-      {/* Top Banner */}
-      <div className="p-5 rounded-2xl bg-surface border border-border shadow-xs">
-        <div className="flex items-center gap-3.5 mb-4">
-          <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <h3 className="text-base font-semibold text-text-primary">
-              Security Audit Trail & Compliance Log
-            </h3>
-            <p className="text-xs text-text-secondary mt-0.5">
-              Tamper-evident record of all user logins, settings modifications, member role updates, and financial actions.
-            </p>
-          </div>
-        </div>
-
+    <div className="settings-section-stack">
+      <SettingsSection
+        title="Security audit trail"
+        description="Review logins, settings modifications, member role updates, and financial actions."
+      >
         {/* Filter Toolbar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-border">
+        <div className="settings-field-grid">
           <FormField label="Event type">
             <Select
               value={eventType}
@@ -383,36 +354,41 @@ export function SecuritySection() {
             />
           </FormField>
         </div>
-      </div>
 
-      {/* Events Table */}
-      <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-xs">
-        <DataTable
-          mode="client"
-          label="Audit events"
-          data={(query.data ?? []).filter((row) =>
-            (row.actor_name ?? "").toLowerCase().includes(actor.toLowerCase()),
-          )}
-          columns={columns}
-          getRowId={(r) => String(r.id)}
-          loading={query.isPending}
-          error={query.isError ? safeMessage(query.error) : undefined}
-          onRetry={() => void query.refetch()}
-        />
-      </div>
+        {query.isSuccess && query.data.length === 0 ? (
+          <div className="settings-empty" role="status">
+            <EmptyState title={`No audit events in the selected date range${eventType ? " for this event type" : ""}.`} description="Adjust the date range or event filters to review more activity." />
+          </div>
+        ) : (
+          <DataTable
+            mode="client"
+            label="Audit events"
+            data={(query.data ?? []).filter((row) =>
+              (row.actor_name ?? "")
+                .toLowerCase()
+                .includes(actor.toLowerCase()),
+            )}
+            columns={columns}
+            getRowId={(r) => String(r.id)}
+            loading={query.isPending}
+            error={query.isError ? safeMessage(query.error) : undefined}
+            onRetry={() => void query.refetch()}
+          />
+        )}
 
-      <div className="flex items-center justify-between text-[11px] text-text-tertiary">
-        <span>Showing up to 200 events within the selected range.</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => void query.refetch()}
-          className="gap-1.5 text-xs text-text-secondary"
-        >
-          <RefreshCw className="h-3 w-3" />
-          Refresh Audit Trail
-        </Button>
-      </div>
+        <div className="settings-toolbar settings-muted">
+          <span>Showing up to 200 events within the selected range.</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void query.refetch()}
+            className="gap-1.5 text-xs text-secondary"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Refresh Audit Trail
+          </Button>
+        </div>
+      </SettingsSection>
     </div>
   );
 }

@@ -1,16 +1,18 @@
+import {
+  defaultDocumentBrand,
+  documentBrandColor,
+  documentBrandStyle,
+} from "../../design-system/document-brand-style";
 import { mapFormError } from "../../auth/form-errors";
 import { useRef, useState } from "react";
 import { useForm, Controller, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  Palette,
   Image as ImageIcon,
   Stamp,
   PenTool,
   FileText,
-  Hash,
   Clock,
-  Landmark,
   Upload,
   CheckCircle2,
   AlertCircle,
@@ -26,6 +28,7 @@ import {
   InlineAlert,
   Input,
 } from "../../design-system";
+import { SettingsSection, SettingsFormActions } from "../../layouts";
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -186,37 +189,6 @@ export function ProfileSection() {
       )}
     >
       <UnsavedChangesGuard unsaved={dirty} />
-      <div className="profile-commandbar">
-        <div
-          className="profile-save-status"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {action.pending ? (
-            <Clock aria-hidden="true" />
-          ) : saved && !dirty && !action.error ? (
-            <CheckCircle2 aria-hidden="true" />
-          ) : (
-            <span aria-hidden="true" className="profile-status-dot" />
-          )}
-          <span>{saveStatus}</span>
-        </div>
-        {editable && (
-          <Button
-            type="submit"
-            pending={action.pending}
-            disabled={
-              !dirty ||
-              action.pending ||
-              (isUae && (taxes.isPending || taxes.isError))
-            }
-          >
-            <Check aria-hidden="true" />
-            Save changes
-          </Button>
-        )}
-      </div>
       {!editable && (
         <InlineAlert tone="info">
           Your role can view this profile. An owner or administrator can make
@@ -256,20 +228,13 @@ export function ProfileSection() {
       )}
       <fieldset
         disabled={!editable || action.pending}
-        className="profile-sections"
+        className="settings-section-stack"
       >
-        <section
-          className="profile-section"
-          aria-labelledby="profile-identity-heading"
+        <SettingsSection
+          title="Identity & tax registration"
+          description="Use the registered business identity printed on invoices and quotes."
         >
-          <div className="profile-section-heading">
-            <h2 id="profile-identity-heading">Identity & tax registration</h2>
-            <p>
-              Use the registered business identity printed on invoices and
-              quotes.
-            </p>
-          </div>
-          <div className="profile-field-grid">
+          <div className="settings-field-grid">
             <RHFField
               control={form.control}
               name="name"
@@ -315,7 +280,7 @@ export function ProfileSection() {
                 maxLength: 100,
               }}
             />
-            <div className="profile-field-full">
+            <div className="settings-field-full">
               <RHFCheckbox
                 control={form.control}
                 name="vat_registered"
@@ -335,25 +300,18 @@ export function ProfileSection() {
               inputProps={{ placeholder: "Business registration number" }}
             />
           </div>
-        </section>
-        <section
-          className="profile-section"
-          aria-labelledby="profile-contact-heading"
+        </SettingsSection>
+        <SettingsSection
+          title="Contact details"
+          description="Public business contacts shown on documents. These fields do not configure email delivery."
         >
-          <div className="profile-section-heading">
-            <h2 id="profile-contact-heading">Contact details</h2>
-            <p>
-              Public business contacts shown on documents. These fields do not
-              configure email delivery.
-            </p>
-          </div>
           {!values.email?.trim() && !values.billing_email?.trim() && (
             <InlineAlert tone="warning">
               No business contact email is set. Add a work or billing email so
               customers know where to contact you.
             </InlineAlert>
           )}
-          <div className="profile-field-grid">
+          <div className="settings-field-grid">
             <RHFField
               control={form.control}
               name="email"
@@ -414,18 +372,11 @@ export function ProfileSection() {
               }}
             />
           </div>
-        </section>
-        <section
-          className="profile-section"
-          aria-labelledby="profile-address-heading"
+        </SettingsSection>
+        <SettingsSection
+          title="Registered address"
+          description="Structured details form the printable address. Existing addresses stay intact until you enter structured details."
         >
-          <div className="profile-section-heading">
-            <h2 id="profile-address-heading">Registered address</h2>
-            <p>
-              Structured details form the printable address. Existing addresses
-              stay intact until you enter structured details.
-            </p>
-          </div>
           {!structuredAddress && values.address && (
             <RHFTextarea
               control={form.control}
@@ -446,7 +397,7 @@ export function ProfileSection() {
               below. Check the document header preview before saving.
             </p>
           )}
-          <div className="profile-address-grid">
+          <div className="settings-field-grid">
             <RHFField
               control={form.control}
               name="address_line1"
@@ -506,13 +457,13 @@ export function ProfileSection() {
               inputProps={{ autoComplete: "postal-code" }}
             />
           </div>
-        </section>
+        </SettingsSection>
         <details
           ref={businessDetails}
           className="profile-section profile-business-details"
         >
           <summary>Business details & regional preferences</summary>
-          <div className="profile-field-grid">
+          <div className="settings-field-grid">
             <RHFTextarea
               control={form.control}
               name="tagline"
@@ -616,6 +567,35 @@ export function ProfileSection() {
           {values.email && <p>{values.email}</p>}
         </section>
       </fieldset>
+      <SettingsFormActions
+        status={
+          <div className="profile-save-status">
+            {action.pending ? (
+              <Clock aria-hidden="true" />
+            ) : saved && !dirty && !action.error ? (
+              <CheckCircle2 aria-hidden="true" />
+            ) : (
+              <span aria-hidden="true" className="profile-status-dot" />
+            )}
+            <span>{saveStatus}</span>
+          </div>
+        }
+      >
+        {editable && (
+          <Button
+            type="submit"
+            pending={action.pending}
+            disabled={
+              !dirty ||
+              action.pending ||
+              (isUae && (taxes.isPending || taxes.isError))
+            }
+          >
+            <Check aria-hidden="true" />
+            Save changes
+          </Button>
+        )}
+      </SettingsFormActions>
     </form>
   );
 }
@@ -654,30 +634,18 @@ export function PreferencesSection() {
         )
           form.reset(v);
       })}
-      className="space-y-6"
+      className="settings-section-stack"
     >
       <UnsavedChangesGuard unsaved={form.formState.isDirty} />
 
       <fieldset
-        className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
+        className="settings-section-stack"
         disabled={!canManage(role) || action.pending}
       >
-        {/* Left Column: Sequences & Currency */}
-        <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-            <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-              <Hash className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary">
-                Document Sequences & Currency
-              </h2>
-              <p className="text-xs text-text-tertiary">
-                System numbering series and primary transaction currency.
-              </p>
-            </div>
-          </div>
-
+        <SettingsSection
+          title="Document Sequences & Currency"
+          description="System numbering series and primary transaction currency."
+        >
           <div className="space-y-4">
             <RHFField
               control={form.control}
@@ -686,7 +654,7 @@ export function PreferencesSection() {
               hint="Base financial reporting currency across all projects and invoices."
               inputProps={{ placeholder: "e.g. ₹, AED, $, SAR, €" }}
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="settings-field-grid">
               <RHFField
                 control={form.control}
                 name="quote_number_prefix"
@@ -700,7 +668,7 @@ export function PreferencesSection() {
                 inputProps={{ placeholder: "1" }}
               />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="settings-field-grid">
               <RHFField
                 control={form.control}
                 name="invoice_number_prefix"
@@ -728,142 +696,129 @@ export function PreferencesSection() {
               ]}
             />
           </div>
-        </section>
+        </SettingsSection>
 
-        {/* Right Column: Operational Defaults + Bank Details */}
-        <div className="space-y-6">
-          <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-            <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-              <div className="h-8 w-8 rounded-lg bg-info/10 flex items-center justify-center text-info">
-                <Clock className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-text-primary">
-                  Operational & Payment Defaults
-                </h2>
-                <p className="text-xs text-text-tertiary">
-                  Standard payment terms, due days, and weekly working hours.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <RHFTextarea
+        <SettingsSection
+          title="Operational & Payment Defaults"
+          description="Standard payment terms, due days, and weekly working hours."
+        >
+          <div className="space-y-4">
+            <RHFTextarea
+              control={form.control}
+              name="default_payment_terms"
+              label="Default payment terms"
+              inputProps={{
+                placeholder: "Payment is due within 15 days of invoice date.",
+                rows: 2,
+              }}
+            />
+            <div className="settings-field-grid">
+              <RHFField
                 control={form.control}
-                name="default_payment_terms"
-                label="Default payment terms"
-                inputProps={{
-                  placeholder: "Payment is due within 15 days of invoice date.",
-                  rows: 2,
-                }}
+                name="default_due_days"
+                label="Default due days"
+                hint="Days from issue to due date."
+                inputProps={{ placeholder: "15" }}
               />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <RHFField
-                  control={form.control}
-                  name="default_due_days"
-                  label="Default due days"
-                  hint="Days from issue to due date."
-                  inputProps={{ placeholder: "15" }}
-                />
-                <RHFSelect
-                  control={form.control}
-                  name="fiscal_year_start_month"
-                  label="Fiscal year start"
-                  options={Array.from({ length: 12 }, (_, i) => ({
-                    value: String(i + 1),
-                    label: new Date(2020, i, 1).toLocaleString("en", {
-                      month: "long",
-                    }),
-                  }))}
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <RHFField
-                  control={form.control}
-                  name="standard_hours_per_day"
-                  label="Standard hours per day"
-                  inputProps={{ placeholder: "8" }}
-                />
-                <RHFField
-                  control={form.control}
-                  name="standard_hours_per_week"
-                  label="Standard hours per week"
-                  inputProps={{ placeholder: "40" }}
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <RHFSelect
-                  control={form.control}
-                  name="work_week_schedule"
-                  label="Work week calendar"
-                  options={[
-                    { value: "mon_fri", label: "Monday – Friday (5 Days)" },
-                    {
-                      value: "sun_thu",
-                      label: "Sunday – Thursday (Gulf 5 Days)",
-                    },
-                    { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
-                  ]}
-                />
-                <RHFSelect
-                  control={form.control}
-                  name="overtime_multiplier"
-                  label="Overtime multiplier"
-                  options={[
-                    { value: "1.25", label: "1.25x Base Pay" },
-                    { value: "1.5", label: "1.50x Standard Overtime" },
-                    { value: "2.0", label: "2.00x Double Time / Holiday" },
-                  ]}
-                />
-              </div>
-              <RHFTextarea
+              <RHFSelect
                 control={form.control}
-                name="terms_conditions"
-                label="Standard terms & conditions"
-                hint="Boilerplate legal terms appended to estimates, quotes, and contract sheets."
-                inputProps={{
-                  placeholder:
-                    "e.g. 1. Quotations valid for 30 calendar days. 2. Work commences upon signed agreement.",
-                  rows: 2,
-                }}
+                name="fiscal_year_start_month"
+                label="Fiscal year start"
+                options={Array.from({ length: 12 }, (_, i) => ({
+                  value: String(i + 1),
+                  label: new Date(2020, i, 1).toLocaleString("en", {
+                    month: "long",
+                  }),
+                }))}
               />
             </div>
-          </section>
-
-          <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-            <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-              <div className="h-8 w-8 rounded-lg bg-success/10 flex items-center justify-center text-success">
-                <Landmark className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-text-primary">
-                  Bank & Wire Details
-                </h2>
-                <p className="text-xs text-text-tertiary">
-                  Settlement bank accounts printed on payment slips and invoice
-                  footers.
-                </p>
-              </div>
+            <div className="settings-field-grid">
+              <RHFField
+                control={form.control}
+                name="standard_hours_per_day"
+                label="Standard hours per day"
+                inputProps={{ placeholder: "8" }}
+              />
+              <RHFField
+                control={form.control}
+                name="standard_hours_per_week"
+                label="Standard hours per week"
+                inputProps={{ placeholder: "40" }}
+              />
             </div>
+            <div className="settings-field-grid">
+              <RHFSelect
+                control={form.control}
+                name="work_week_schedule"
+                label="Work week calendar"
+                options={[
+                  { value: "mon_fri", label: "Monday – Friday (5 Days)" },
+                  {
+                    value: "sun_thu",
+                    label: "Sunday – Thursday (Gulf 5 Days)",
+                  },
+                  { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
+                ]}
+              />
+              <RHFSelect
+                control={form.control}
+                name="overtime_multiplier"
+                label="Overtime multiplier"
+                options={[
+                  { value: "1.25", label: "1.25x Base Pay" },
+                  { value: "1.5", label: "1.50x Standard Overtime" },
+                  { value: "2.0", label: "2.00x Double Time / Holiday" },
+                ]}
+              />
+            </div>
+            <RHFTextarea
+              control={form.control}
+              name="terms_conditions"
+              label="Standard terms & conditions"
+              hint="Boilerplate legal terms appended to estimates, quotes, and contract sheets."
+              inputProps={{
+                placeholder:
+                  "e.g. 1. Quotations valid for 30 calendar days. 2. Work commences upon signed agreement.",
+                rows: 2,
+              }}
+            />
+          </div>
+        </SettingsSection>
 
-            <RHFBankDetails control={form.control} name="bank_details" />
-          </section>
-        </div>
+        <SettingsSection
+          title="Settlement account"
+          description="Settlement bank accounts printed on payment slips and invoice footers."
+        >
+          <RHFBankDetails control={form.control} name="bank_details" />
+        </SettingsSection>
       </fieldset>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      {action.notice && (
-        <InlineAlert tone="success">{action.notice}</InlineAlert>
-      )}
 
-      {canManage(role) && (
-        <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/60">
-          <Button type="submit" pending={action.pending} className="gap-1.5">
-            <Check className="h-4 w-4" />
-            Save changes
-          </Button>
-        </div>
-      )}
+      <SettingsFormActions
+        status={
+          action.pending
+            ? "Saving…"
+            : action.error
+              ? "Save failed"
+              : form.formState.isDirty
+                ? "Unsaved changes"
+                : action.notice || "No unsaved changes"
+        }
+      >
+        {canManage(role) && (
+          <>
+            <Button
+              type="submit"
+              pending={action.pending}
+              className="gap-1.5"
+            >
+              <Check className="h-4 w-4" />
+              Save changes
+            </Button>
+          </>
+        )}
+      </SettingsFormActions>
     </form>
   );
 }
@@ -935,7 +890,8 @@ export function BrandingSection() {
     },
   });
 
-  const currentColor = form.watch("brand_color") || "0F3284";
+  const currentColor =
+    form.watch("brand_color") || defaultDocumentBrand.slice(1);
   const normalizedHex = currentColor.startsWith("#")
     ? currentColor
     : `#${currentColor}`;
@@ -967,27 +923,15 @@ export function BrandingSection() {
         )
           form.reset(v);
       })}
-      className="space-y-6"
+      className="settings-section-stack"
     >
       <UnsavedChangesGuard unsaved={form.formState.isDirty} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Left Column: Brand Appearance */}
-        <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-5">
-          <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-            <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-              <Palette className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary">
-                Brand Appearance
-              </h2>
-              <p className="text-xs text-text-tertiary">
-                Color accents and presentation styling for PDF documents.
-              </p>
-            </div>
-          </div>
-
+      <div className="settings-section-stack">
+        <SettingsSection
+          title="Brand Appearance"
+          description="Color accents and presentation styling for PDF documents."
+        >
           <div className="space-y-4">
             <RHFField
               control={form.control}
@@ -1025,7 +969,10 @@ export function BrandingSection() {
 
             {/* Brand Color Picker & Swatches */}
             <div className="pt-3 border-t border-border/40 space-y-3">
-              <label className="text-xs font-medium text-text-primary block">
+              <label
+                htmlFor="document-brand-color"
+                className="text-xs font-medium text-primary block"
+              >
                 Brand Accent Color
               </label>
               <div className="flex flex-wrap items-center gap-3">
@@ -1035,18 +982,15 @@ export function BrandingSection() {
                     type="button"
                     onClick={() => colorInputRef.current?.click()}
                     className="h-9 w-9 rounded-xl border border-border/80 shadow-xs transition-transform hover:scale-105 active:scale-95 cursor-pointer relative overflow-hidden"
-                    style={{ backgroundColor: normalizedHex }}
+                    style={documentBrandStyle(normalizedHex)}
                     aria-label="Choose color from palette"
                     title="Click to open color picker"
                   />
                   <input
+                    id="document-brand-color"
                     ref={colorInputRef}
                     type="color"
-                    value={
-                      /^#[0-9a-f]{6}$/i.test(normalizedHex)
-                        ? normalizedHex
-                        : "#0F3284"
-                    }
+                    value={documentBrandColor(normalizedHex)}
                     onChange={(e) =>
                       form.setValue(
                         "brand_color",
@@ -1061,11 +1005,12 @@ export function BrandingSection() {
                     name="brand_color"
                     render={({ field }) => (
                       <div className="relative w-28">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary font-mono text-xs">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted font-mono text-xs">
                           #
                         </span>
                         <Input
                           {...field}
+                          aria-label="Brand accent hex code"
                           value={field.value.replace(/^#/, "")}
                           onChange={(e) =>
                             field.onChange(e.target.value.replace(/^#/, ""))
@@ -1090,13 +1035,17 @@ export function BrandingSection() {
                         })
                       }
                       title={p.label}
+                      aria-label={p.label}
+                      aria-pressed={
+                        currentColor.toUpperCase() === p.hex.toUpperCase()
+                      }
                       className={cn(
                         "h-6 w-6 rounded-full border transition-transform hover:scale-110",
                         currentColor.toUpperCase() === p.hex.toUpperCase()
                           ? "border-text-primary ring-2 ring-primary/40 scale-110"
-                          : "border-black/10 hover:border-black/30",
+                          : "border-border hover:border-(--border-strong)",
                       )}
-                      style={{ backgroundColor: `#${p.hex}` }}
+                      style={documentBrandStyle(p.hex)}
                     />
                   ))}
                 </div>
@@ -1104,41 +1053,29 @@ export function BrandingSection() {
 
               {/* Live Preview Sample */}
               <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-border/60 bg-surface-subtle/50 text-xs mt-2">
-                <span className="text-text-tertiary">Document preview:</span>
+                <span className="text-muted">Document preview:</span>
                 <span
-                  className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-white shadow-xs"
-                  style={{ backgroundColor: normalizedHex }}
+                  className="px-2 py-0.5 rounded-md text-xs font-semibold text-white shadow-xs"
+                  style={documentBrandStyle(normalizedHex, "badge")}
                 >
                   PAID
                 </span>
                 <span
                   className="font-semibold text-xs"
-                  style={{ color: normalizedHex }}
+                  style={documentBrandStyle(normalizedHex, "text")}
                 >
                   #INV-2024-001
                 </span>
               </div>
             </div>
           </div>
-        </section>
+        </SettingsSection>
 
-        {/* Right Column: Official Assets 2x2 Grid */}
-        <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-            <div className="h-8 w-8 rounded-lg bg-info/10 flex items-center justify-center text-info">
-              <ImageIcon className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary">
-                Official Document Assets
-              </h2>
-              <p className="text-xs text-text-tertiary">
-                Vector logos, stamp seals, and signatures stamped on documents.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <SettingsSection
+          title="Official Document Assets"
+          description="Vector logos, stamp seals, and signatures stamped on documents."
+        >
+          <div className="settings-asset-grid">
             {(["logo", "stamp", "signature", "letterhead"] as const).map(
               (asset) => {
                 const meta = ASSET_META[asset];
@@ -1148,24 +1085,24 @@ export function BrandingSection() {
                 return (
                   <div
                     key={asset}
-                    className="rounded-xl border border-border/80 bg-surface p-3.5 flex flex-col justify-between space-y-2.5 transition-colors hover:border-border"
+                    className="settings-item-row flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start justify-between gap-1.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="h-6 w-6 rounded-md bg-surface-subtle flex items-center justify-center text-text-secondary shrink-0">
+                        <div className="h-6 w-6 rounded-md bg-surface-subtle flex items-center justify-center text-secondary shrink-0">
                           <Icon className="h-3.5 w-3.5" />
                         </div>
-                        <h3 className="text-xs font-semibold text-text-primary truncate">
+                        <h3 className="text-xs font-semibold text-primary">
                           {meta.title}
                         </h3>
                       </div>
                       {hasAsset ? (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-success/10 px-1.5 py-0.5 text-[9px] font-medium text-success shrink-0">
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-(--success-bg) px-1.5 py-0.5 text-xs font-medium text-(--success-fg) shrink-0">
                           <CheckCircle2 className="h-2.5 w-2.5" />
                           Saved
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-surface-subtle px-1.5 py-0.5 text-[9px] font-medium text-text-tertiary shrink-0">
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-muted shrink-0">
                           <AlertCircle className="h-2.5 w-2.5" />
                           Empty
                         </span>
@@ -1176,21 +1113,21 @@ export function BrandingSection() {
                       {hasAsset ? (
                         <BrandingPreview asset={asset} />
                       ) : (
-                        <div className="flex flex-col items-center gap-1 text-text-tertiary">
+                        <div className="flex flex-col items-center gap-1 text-muted">
                           <Icon className="h-5 w-5 opacity-40" />
-                          <span className="text-[10px]">No file</span>
+                          <span className="text-xs">No file</span>
                         </div>
                       )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-[9px] text-text-tertiary truncate">
+                      <span className="text-xs text-muted truncate">
                         Max 5 MB
                       </span>
                       {canManage(role) && (
                         <label className="cursor-pointer">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-text-primary shadow-xs transition-colors hover:bg-surface-subtle active:scale-95">
-                            <Upload className="h-3 w-3 text-text-secondary" />
+                          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-xs font-medium text-primary shadow-xs transition-colors hover:bg-surface-subtle active:scale-95">
+                            <Upload className="h-3 w-3 text-secondary" />
                             {hasAsset ? "Replace" : "Upload"}
                           </span>
                           <input
@@ -1240,22 +1177,44 @@ export function BrandingSection() {
               },
             )}
           </div>
-        </section>
+        </SettingsSection>
       </div>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      {action.notice && (
-        <InlineAlert tone="success">{action.notice}</InlineAlert>
-      )}
 
-      {canManage(role) && (
-        <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/60">
-          <Button type="submit" pending={action.pending} className="gap-1.5">
-            <Check className="h-4 w-4" />
-            Save changes
-          </Button>
-        </div>
-      )}
+      <SettingsFormActions
+        status={
+          action.pending ? (
+            "Saving…"
+          ) : action.error ? (
+            "Save failed"
+          ) : form.formState.isDirty ? (
+            action.notice === "Uploaded." ? (
+              <>
+                <span>Uploaded.</span>
+                <span>Unsaved changes</span>
+              </>
+            ) : (
+              "Unsaved changes"
+            )
+          ) : (
+            action.notice || "No unsaved changes"
+          )
+        }
+      >
+        {canManage(role) && (
+          <>
+            <Button
+              type="submit"
+              pending={action.pending}
+              className="gap-1.5"
+            >
+              <Check className="h-4 w-4" />
+              Save changes
+            </Button>
+          </>
+        )}
+      </SettingsFormActions>
     </form>
   );
 }

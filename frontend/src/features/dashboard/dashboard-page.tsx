@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -82,13 +83,23 @@ export default function CommandCenter() {
 
   const actions = (
     <div className="flex items-center gap-2">
-      <Button variant="secondary" onClick={refresh} className="gap-1.5 shadow-xs">
-        <RefreshCw className={cn("h-3.5 w-3.5", query.isFetching && "animate-spin")} aria-hidden="true" />
+      <Button
+        variant="secondary"
+        onClick={refresh}
+        className="gap-1.5 shadow-xs"
+      >
+        <RefreshCw
+          className={cn("h-3.5 w-3.5", query.isFetching && "animate-spin")}
+          aria-hidden="true"
+        />
         <span>Refresh dashboard</span>
       </Button>
       {canManage(role) && (
         <Link
-          className={cn(buttonVariants({ variant: "ghost" }), "text-xs font-medium")}
+          className={cn(
+            buttonVariants({ variant: "ghost" }),
+            "text-xs font-medium",
+          )}
           to={`${base}/settings/profile`}
         >
           Edit Org Details
@@ -192,7 +203,12 @@ export default function CommandCenter() {
       cell: ({ row }) => {
         const rev = row.original.revenue_minor;
         const profit = row.original.profit_minor;
-        const margin = rev > 0 ? (profit / rev) * 100 : row.original.cost_minor > 0 ? -100 : 0;
+        const margin =
+          rev > 0
+            ? (profit / rev) * 100
+            : row.original.cost_minor > 0
+              ? -100
+              : 0;
         const isHealthy = margin >= 15;
         const isTight = margin > 0 && margin < 15;
 
@@ -242,13 +258,15 @@ export default function CommandCenter() {
                 <h3 className="text-sm font-semibold text-text-primary">
                   {organization.name}
                 </h3>
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary">
                   {organization.business_type}
                 </span>
               </div>
               <p className="text-xs text-text-tertiary mt-0.5">
                 Base Reporting Currency:{" "}
-                <span className="font-semibold text-text-secondary">{orgCurrency}</span>
+                <span className="font-semibold text-text-secondary">
+                  {orgCurrency}
+                </span>
                 {organization.industry ? ` · ${organization.industry}` : ""}
               </p>
             </div>
@@ -290,7 +308,10 @@ export default function CommandCenter() {
               action={
                 modules.includes("projects") ? (
                   <Link
-                    className={cn(buttonVariants({ variant: "ghost" }), "text-xs font-semibold")}
+                    className={cn(
+                      buttonVariants({ variant: "ghost" }),
+                      "text-xs font-semibold",
+                    )}
                     to={`${base}/projects`}
                   >
                     Review in Projects
@@ -336,7 +357,8 @@ export default function CommandCenter() {
                 </h2>
                 {invoicesEnabled && (
                   <p className="text-xs text-text-tertiary">
-                    Excludes drafts and voids · Currencies tracked separately for multi-national trade
+                    Excludes drafts and voids · Currencies tracked separately
+                    for multi-national trade
                   </p>
                 )}
               </div>
@@ -413,7 +435,8 @@ export default function CommandCenter() {
 
             {invoicesEnabled && data.by_currency.length === 0 && (
               <div className="p-4 rounded-xl border border-dashed border-border bg-surface-subtle text-center text-xs text-text-tertiary">
-                No invoice transactions recorded yet. Create an invoice to begin tracking receivables.
+                No invoice transactions recorded yet. Create an invoice to begin
+                tracking receivables.
               </div>
             )}
           </section>
@@ -425,7 +448,10 @@ export default function CommandCenter() {
           aria-labelledby="quick-actions-heading"
         >
           <div className="dashboard-section-heading">
-            <h2 id="quick-actions-heading" className="text-base font-semibold text-text-primary">
+            <h2
+              id="quick-actions-heading"
+              className="text-base font-semibold text-text-primary"
+            >
               Quick Actions
             </h2>
           </div>
@@ -516,7 +542,7 @@ export default function CommandCenter() {
                       Latest commercial documents and estimates
                     </span>
                   </div>
-                  <span className="text-[11px] font-medium text-text-tertiary bg-surface-subtle px-2 py-0.5 rounded-full border border-border/60">
+                  <span className="text-xs font-medium text-text-tertiary bg-surface-subtle px-2 py-0.5 rounded-full border border-border/60">
                     Live Feed
                   </span>
                 </div>
@@ -544,7 +570,7 @@ export default function CommandCenter() {
                             >
                               {row.reference || `Draft ${row.kind}`}
                             </Link>
-                            <span className="dashboard-activity-date text-[11px] text-text-tertiary block">
+                            <span className="dashboard-activity-date text-xs text-text-tertiary block">
                               {row.kind === "quote" ? "Quote" : "Invoice"} ·{" "}
                               <DateText value={row.issue_date} />
                             </span>
@@ -553,14 +579,18 @@ export default function CommandCenter() {
 
                         <div className="dashboard-activity-total flex items-center gap-2.5 shrink-0">
                           <span className="text-xs font-semibold text-text-primary">
-                            <MoneyText
-                              currency={effectiveCurrency(row, orgCurrency)}
-                              minor={savedMinor(
-                                row.total_minor,
-                                row.total,
-                                effectiveCurrency(row, orgCurrency),
-                              )}
-                            />
+                            {isRatesOnly(row.kind, row.meta_json) ? (
+                              "Rates only"
+                            ) : (
+                              <MoneyText
+                                currency={effectiveCurrency(row, orgCurrency)}
+                                minor={savedMinor(
+                                  row.total_minor,
+                                  row.total,
+                                  effectiveCurrency(row, orgCurrency),
+                                )}
+                              />
+                            )}
                           </span>
                           <StatusBadge domain={row.kind} value={row.status} />
                         </div>
@@ -572,20 +602,32 @@ export default function CommandCenter() {
                 <div className="dashboard-panel-footer flex items-center gap-4 pt-2 border-t border-border/60">
                   {invoicesEnabled && (
                     <Link
-                      className={cn(buttonVariants({ variant: "ghost" }), "text-xs gap-1")}
+                      className={cn(
+                        buttonVariants({ variant: "ghost" }),
+                        "text-xs gap-1",
+                      )}
                       to={`${base}/invoices`}
                     >
                       <span>View all invoices</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
                     </Link>
                   )}
                   {modules.includes("quotes") && (
                     <Link
-                      className={cn(buttonVariants({ variant: "ghost" }), "text-xs gap-1")}
+                      className={cn(
+                        buttonVariants({ variant: "ghost" }),
+                        "text-xs gap-1",
+                      )}
                       to={`${base}/quotes`}
                     >
                       <span>View all quotes</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
                     </Link>
                   )}
                 </div>
@@ -604,7 +646,8 @@ export default function CommandCenter() {
                       {organization.name}
                     </h3>
                     <p className="text-xs text-text-secondary">
-                      {organization.business_type} · Base Currency: {orgCurrency}
+                      {organization.business_type} · Base Currency:{" "}
+                      {orgCurrency}
                     </p>
                   </div>
                 </div>
@@ -622,8 +665,11 @@ export default function CommandCenter() {
                     ([key, label]) =>
                       typeof organization[key] === "string" &&
                       organization[key].trim() && (
-                        <div key={key} className="p-2 rounded-lg bg-surface-subtle/50 border border-border/40">
-                          <dt className="text-[10px] uppercase font-bold text-text-tertiary">
+                        <div
+                          key={key}
+                          className="p-2 rounded-lg bg-surface-subtle/50 border border-border/40"
+                        >
+                          <dt className="text-xs uppercase font-bold text-text-tertiary">
                             {label}
                           </dt>
                           <dd className="font-medium text-text-primary truncate mt-0.5">
@@ -645,16 +691,25 @@ export default function CommandCenter() {
                     ([key, label]) =>
                       modules.includes(key) && (
                         <Link
-                          className={cn(buttonVariants({ variant: "secondary" }), "text-xs h-7 px-2.5")}
+                          className={cn(
+                            buttonVariants({ variant: "secondary" }),
+                            "text-xs h-7 px-2.5",
+                          )}
                           key={key}
                           to={`${base}/${key}`}
                         >
-                          {label}: <strong className="ml-1 text-primary">{data.stats[key]}</strong>
+                          {label}:{" "}
+                          <strong className="ml-1 text-primary">
+                            {data.stats[key]}
+                          </strong>
                         </Link>
                       ),
                   )}
                   <Link
-                    className={cn(buttonVariants({ variant: "ghost" }), "text-xs h-7 px-2.5 ml-auto gap-1")}
+                    className={cn(
+                      buttonVariants({ variant: "ghost" }),
+                      "text-xs h-7 px-2.5 ml-auto gap-1",
+                    )}
                     to={`${base}/team`}
                   >
                     <span>Team &amp; Accounts</span>
@@ -681,7 +736,8 @@ export default function CommandCenter() {
                       Monthly billing goal
                     </h2>
                     <p className="text-xs text-text-tertiary">
-                      Target pace for {orgCurrency} billings in the current UTC month
+                      Target pace for {orgCurrency} billings in the current UTC
+                      month
                     </p>
                   </div>
                 </div>
@@ -744,7 +800,7 @@ export default function CommandCenter() {
                                 ),
                               )}
                             />
-                            <div className="flex items-center justify-between text-[11px] font-medium">
+                            <div className="flex items-center justify-between text-xs font-medium">
                               <span className="text-text-tertiary">0%</span>
                               <p className="dashboard-goal-percentage text-primary font-bold">
                                 {Math.max(
@@ -791,7 +847,10 @@ export default function CommandCenter() {
                   {data.projects_profitability.length} projects
                 </span>
                 <Link
-                  className={cn(buttonVariants({ variant: "ghost" }), "text-xs font-semibold gap-1")}
+                  className={cn(
+                    buttonVariants({ variant: "ghost" }),
+                    "text-xs font-semibold gap-1",
+                  )}
                   to={`${base}/projects`}
                 >
                   <span>View all projects</span>

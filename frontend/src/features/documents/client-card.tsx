@@ -1,6 +1,14 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
-import { RHFField, RHFTextarea, RHFSelect, Button, cn } from "../../design-system";
+import {
+  RHFField,
+  RHFTextarea,
+  RHFSelect,
+  Button,
+  IconButton,
+  Input,
+  cn,
+} from "../../design-system";
 import type { Client, Project } from "../../api/resource-schemas";
 import { clientDisplayName } from "../clients/schemas";
 import type { DocumentForm } from "./schemas";
@@ -43,7 +51,19 @@ export function ClientCard({
     () => typeof subjectValue === "string" && subjectValue.trim().length > 0,
   );
 
+  const clientSearchId = useId();
+  const [clientSearch, setClientSearch] = useState("");
+  const [showRecipientExtras, setShowRecipientExtras] = useState(false);
+  const salutation = form.watch("salutation");
+  const displayName = form.watch("clientDisplayName");
   const currentClientId = form.watch("clientId");
+  const matchingClients = clients.filter(
+    (client) =>
+      String(client.id) === currentClientId ||
+      `${client.name} ${client.email ?? ""} ${clientDisplayName(client)}`
+        .toLocaleLowerCase()
+        .includes(clientSearch.trim().toLocaleLowerCase()),
+  );
   const selectedClient = clients.find((c) => String(c.id) === currentClientId);
   const [editDetails, setEditDetails] = useState(false);
 
@@ -103,20 +123,37 @@ export function ClientCard({
           </h3>
         </div>
         {hasClientsModule && (
-          <div className="document-editor-client-picker">
+          <div className="document-editor-client-picker document-editor-client-search">
+            <label className="form-field" htmlFor={clientSearchId}>
+              <span className="field-label">Find a client</span>
+              <Input
+                id={clientSearchId}
+                type="search"
+                value={clientSearch}
+                disabled={locked}
+                placeholder="Search name or email"
+                onChange={(event) => setClientSearch(event.target.value)}
+              />
+            </label>
             <RHFSelect
               control={form.control}
               name="clientId"
               label="Saved client"
+              disabled={locked}
               onValueChange={chooseClient}
               options={[
-                { value: "", label: "Manual details..." },
-                ...clients.map((c) => ({
+                { value: "", label: "Enter client manually" },
+                ...matchingClients.map((c) => ({
                   value: String(c.id),
                   label: c.name,
                 })),
               ]}
             />
+            {clientSearch.trim() && matchingClients.length === 0 && (
+              <p className="text-xs text-muted-foreground" role="status">
+                No matching clients. Clear the search or enter details manually.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -126,9 +163,9 @@ export function ClientCard({
         className="space-y-3 min-w-0 max-w-full [min-inline-size:0]"
       >
         {selectedClient && (
-          <div className="bg-surface-subtle/60 rounded-xl border border-border/80 p-4 transition-all">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
+          <div className="document-editor-client-overview">
+            <div className="document-editor-client-summary flex items-start justify-between gap-4">
+              <div className="document-editor-client-identity flex items-start gap-3">
                 <div className="h-10 w-10 rounded-full bg-brand/10 text-brand font-semibold text-xs flex items-center justify-center shrink-0 border border-brand/20">
                   {selectedClient.name.slice(0, 2).toUpperCase()}
                 </div>
@@ -137,7 +174,7 @@ export function ClientCard({
                     <span className="font-semibold text-foreground text-sm">
                       {form.watch("clientName") || selectedClient.name}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full tone-success border">
                       <UserCheck className="h-3 w-3" />
                       Saved client
                     </span>
@@ -160,12 +197,12 @@ export function ClientCard({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="document-editor-client-actions flex items-center gap-1">
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="text-xs h-7 px-2.5 cursor-pointer"
+                  className="document-editor-client-action"
                   onClick={() => setEditDetails((prev) => !prev)}
                 >
                   {editDetails ? "Done / Collapse" : "Edit details"}
@@ -175,7 +212,7 @@ export function ClientCard({
                   variant="ghost"
                   size="sm"
                   aria-label="Remove selected client"
-                  className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  className="document-editor-client-action text-muted-foreground"
                   onClick={() => {
                     chooseClient("");
                     setEditDetails(false);
@@ -191,7 +228,7 @@ export function ClientCard({
         {/* Recipient Details */}
         <div
           className={cn(
-            "bg-surface-subtle/30 rounded-xl border border-border p-4 space-y-3",
+            "document-editor-recipient-fields space-y-3",
             selectedClient && !editDetails && "hidden",
           )}
         >
@@ -219,20 +256,26 @@ export function ClientCard({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <RHFField
-              control={form.control}
-              name="salutation"
-              label="Attention / Salutation"
-              inputProps={{ placeholder: "Attn: Finance Dept" }}
-            />
-            <RHFField
-              control={form.control}
-              name="clientDisplayName"
-              label="Display name (optional)"
-              inputProps={{ placeholder: "Optional short label" }}
-            />
-          </div>
+          {(showRecipientExtras ||
+            salutation ||
+            displayName ||
+            form.formState.errors.salutation ||
+            form.formState.errors.clientDisplayName) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <RHFField
+                control={form.control}
+                name="salutation"
+                label="Attention / Salutation"
+                inputProps={{ placeholder: "Attn: Finance Dept" }}
+              />
+              <RHFField
+                control={form.control}
+                name="clientDisplayName"
+                label="Display name (optional)"
+                inputProps={{ placeholder: "Optional short label" }}
+              />
+            </div>
+          )}
 
           <RHFTextarea
             control={form.control}
@@ -247,7 +290,7 @@ export function ClientCard({
 
         {/* Project Linker */}
         {showProjectPicker && (
-          <div className="bg-surface-subtle/40 rounded-xl border border-border/80 p-3 flex items-center gap-3">
+          <div className="document-editor-project-fields flex items-center gap-3">
             <Briefcase className="h-4 w-4 text-muted-foreground shrink-0" />
             <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
               {hasProjectsModule ? (
@@ -279,9 +322,11 @@ export function ClientCard({
                 inputProps={{ placeholder: "e.g. Tower A Renovation" }}
               />
             </div>
-            <button
+            <IconButton
               type="button"
-              className="text-muted-foreground hover:text-foreground h-8 w-8 flex items-center justify-center rounded-md"
+              variant="ghost"
+
+              label="Remove project"
               onClick={() => {
                 form.setValue("projectId", "", { shouldDirty: true });
                 form.setValue("project", "", { shouldDirty: true });
@@ -289,7 +334,7 @@ export function ClientCard({
               }}
             >
               <X className="h-4 w-4" />
-            </button>
+            </IconButton>
           </div>
         )}
 
@@ -306,17 +351,19 @@ export function ClientCard({
                 }}
               />
             </div>
-            <button
+            <IconButton
               type="button"
-              aria-label="Remove subject"
-              className="mt-6 text-muted-foreground hover:text-foreground h-9 w-9 flex items-center justify-center rounded-md hover:bg-muted"
+              variant="ghost"
+
+              label="Remove subject"
+              className="mt-6"
               onClick={() => {
                 form.setValue("subject", "", { shouldDirty: true });
                 setShowSubject(false);
               }}
             >
               <X className="h-4 w-4" />
-            </button>
+            </IconButton>
           </div>
         )}
 
@@ -344,54 +391,73 @@ export function ClientCard({
                     inputProps={{ placeholder: "Value" }}
                   />
                 </div>
-                <button
+                <IconButton
                   type="button"
-                  aria-label={`Remove field ${index + 1}`}
-                  className="mt-5 h-9 w-9 flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                  variant="ghost"
+
+                  label={`Remove field ${index + 1}`}
+                  className="mt-5"
                   onClick={() => customFields.remove(index)}
                 >
                   <Trash2 className="h-4 w-4" />
-                </button>
+                </IconButton>
               </div>
             ))}
           </div>
         )}
 
-        {/* Optional Field Quick Chips */}
-        <div className="flex items-center gap-2 flex-wrap pt-1">
-          {!showSubject && (
-            <button
+        <details className="document-editor-add-details">
+          <summary>Add details</summary>
+          <div className="document-editor-add-detail-actions">
+            {!showRecipientExtras && !salutation && !displayName && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowRecipientExtras(true);
+                  setEditDetails(true);
+                }}
+              >
+                <UserCheck className="h-4 w-4" />
+                Attention / display name
+              </Button>
+            )}
+            {!showSubject && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowSubject(true)}
+              >
+                <FileText className="h-4 w-4" />
+                Add subject
+              </Button>
+            )}
+            {!showProjectPicker && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowProjectPicker(true)}
+              >
+                <Briefcase className="h-4 w-4" />
+                Link project
+              </Button>
+            )}
+            <Button
               type="button"
-              onClick={() => setShowSubject(true)}
-              className="inline-flex items-center gap-1.5 text-xs h-7 px-2.5 rounded-full border border-border bg-background hover:bg-muted text-secondary hover:text-foreground transition-colors cursor-pointer"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                customFields.append({ label: "PO Number", value: "" })
+              }
             >
-              <FileText className="h-3 w-3" />
-              <span>+ Add Subject</span>
-            </button>
-          )}
-
-          {!showProjectPicker && (
-            <button
-              type="button"
-              onClick={() => setShowProjectPicker(true)}
-              className="inline-flex items-center gap-1.5 text-xs h-7 px-2.5 rounded-full border border-border bg-background hover:bg-muted text-secondary hover:text-foreground transition-colors cursor-pointer"
-            >
-              <Briefcase className="h-3 w-3" />
-              <span>+ Link Project</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              customFields.append({ label: "PO Number", value: "" });
-            }}
-            className="inline-flex items-center gap-1.5 text-xs h-7 px-2.5 rounded-full border border-border bg-background hover:bg-muted text-secondary hover:text-foreground transition-colors cursor-pointer"
-          >
-            <Plus className="h-3 w-3" />
-            <span>+ Add PO # / Field</span>
-          </button>
-        </div>
+              <Plus className="h-4 w-4" />
+              Add PO # / field
+            </Button>
+          </div>
+        </details>
       </fieldset>
     </div>
   );

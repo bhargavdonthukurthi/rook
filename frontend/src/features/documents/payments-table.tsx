@@ -9,9 +9,7 @@ import {
   DateText,
   ConfirmDialog,
   InlineAlert,
-  FormField,
   Select,
-  StatCard,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -49,18 +47,35 @@ export function PaymentsTable({
         cell: ({ row }) => (
           <Link
             to={`/org/${context.orgId}/invoices/${row.original.invoice_id}`}
+            className="font-semibold text-brand hover:underline"
           >
             {row.original.invoice_ref || `Invoice ${row.original.invoice_id}`}
           </Link>
         ),
       },
-      { accessorKey: "client_name", header: "Client" },
+      {
+        accessorKey: "client_name",
+        header: "Client",
+        cell: ({ row }) => (
+          <span className="font-medium text-foreground">
+            {row.original.client_name || "Unknown Client"}
+          </span>
+        ),
+      },
       {
         accessorKey: "payment_date",
         header: "Payment date",
         cell: ({ row }) => <DateText value={row.original.payment_date} />,
       },
-      { accessorKey: "method", header: "Method" },
+      {
+        accessorKey: "method",
+        header: "Method",
+        cell: ({ row }) => (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-surface-subtle border border-border/80">
+            {row.original.method}
+          </span>
+        ),
+      },
       {
         id: "amount",
         header: "Amount",
@@ -71,20 +86,30 @@ export function PaymentsTable({
             row.original.currency || currency || organization.currency,
           );
           return c ? (
-            <MoneyText
-              currency={c}
-              minor={savedMinor(
-                row.original.amount_minor,
-                row.original.amount,
-                c,
-              )}
-            />
+            <span className="font-bold tabular-nums text-foreground">
+              <MoneyText
+                currency={c}
+                minor={savedMinor(
+                  row.original.amount_minor,
+                  row.original.amount,
+                  c,
+                )}
+              />
+            </span>
           ) : (
-            <span>Review currency</span>
+            <span className="text-muted-foreground text-xs">Review currency</span>
           );
         },
       },
-      { accessorKey: "notes", header: "Notes" },
+      {
+        accessorKey: "notes",
+        header: "Notes",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground text-xs truncate max-w-[200px] block">
+            {row.original.notes || "-"}
+          </span>
+        ),
+      },
       ...(canManage(role)
         ? [
             {
@@ -113,42 +138,33 @@ export function PaymentsTable({
   return (
     <>
       {invoiceId === undefined && (
-        <>
-          <div className="metric-grid">
-            {query.isSuccess &&
-              paymentSummary(query.data, organization.currency).map((g) => (
-                <section
-                  key={g.currency}
-                  aria-label={`${g.currency} payment summary`}
-                >
-                  <StatCard
-                    label="Total collected"
-                    value={<MoneyText currency={g.currency} minor={g.total} />}
-                    scope={g.currency}
-                  />
-                  <StatCard
-                    label="Collected this month"
-                    value={
-                      <MoneyText currency={g.currency} minor={g.thisMonth} />
-                    }
-                    scope={g.currency}
-                  />
-                  <StatCard
-                    label="Payment count"
-                    value={g.count}
-                    scope={g.currency}
-                  />
-                </section>
-              ))}
-          </div>
-          <FormField label="Payment method filter">
-            <Select value={method} onChange={(e) => setMethod(e.target.value)}>
-              {["All", ...paymentMethods].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </Select>
-          </FormField>
-        </>
+        <div className="space-y-4 mb-6">
+          {query.isSuccess &&
+            paymentSummary(query.data, organization.currency).map((g) => (
+              <section
+                key={g.currency}
+                aria-label={`${g.currency} payment summary`}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+              >
+                <div className="bg-surface rounded-2xl border border-border p-5 shadow-2xs transition-shadow">
+                  <div className="text-2xl font-extrabold tracking-tight text-foreground font-mono tabular-nums">
+                    <MoneyText currency={g.currency} minor={g.total} />
+                  </div>
+                  <div className="text-xs font-medium text-muted-foreground mt-1">
+                    Total Collections
+                  </div>
+                </div>
+                <div className="bg-surface rounded-2xl border border-border p-5 shadow-2xs transition-shadow">
+                  <div className="text-2xl font-extrabold tracking-tight text-foreground font-mono tabular-nums">
+                    <MoneyText currency={g.currency} minor={g.thisMonth} />
+                  </div>
+                  <div className="text-xs font-medium text-muted-foreground mt-1">
+                    Collected This Month
+                  </div>
+                </div>
+              </section>
+            ))}
+        </div>
       )}
       <DataTable
         label="Payments"
@@ -161,6 +177,31 @@ export function PaymentsTable({
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
+        filters={
+          invoiceId === undefined ? (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="payment-method-select"
+                className="text-xs font-semibold text-muted-foreground whitespace-nowrap"
+              >
+                Method:
+              </label>
+              <Select
+                id="payment-method-select"
+                aria-label="Payment method filter"
+                value={method}
+                onChange={(e) => setMethod(e.target.value)}
+                className="min-w-[140px] h-9 text-xs"
+              >
+                {["All", ...paymentMethods].map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : undefined
+        }
       />
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {removal && (

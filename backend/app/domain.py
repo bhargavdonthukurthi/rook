@@ -2153,6 +2153,24 @@ async def _claim_reference(db: TursoPipelineClient, org_id: int, kind: str, requ
 async def _stage_document(
     uow: UnitOfWork, db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None,
 ) -> None:
+    mode = payload.meta_json.get("quote_pricing_mode")
+    if mode is not None and mode not in ("priced", "rates_only"):
+        raise HTTPException(status_code=422, detail="Unknown quote pricing mode")
+    if payload.kind != "quote" and mode == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only mode is available only for quotes")
+    source_rates_id = payload.meta_json.get("source_rates_quote_id")
+    if source_rates_id is not None:
+        if payload.kind != "invoice" or type(source_rates_id) is not int or source_rates_id <= 0:
+            raise HTTPException(status_code=422, detail="Invalid rates-only source quote")
+        source = await verify_child(db, org_id, "documents", source_rates_id)
+        if source.get("kind") != "quote" or source.get("status") != "approved":
+            raise HTTPException(status_code=422, detail="Source quote must be approved before creating an invoice")
+        # Validate before allocating a reference or staging any writes.
+        source_currency = normalize_currency(payload.currency) or normalize_currency(payload.meta_json.get("currency")) or await _org_currency(db, org_id)
+        source_exponent = currency_exponent(source_currency)
+        _, reviewed_subtotal = document_item_json_minor(payload, source_exponent)
+        if document_breakdown(reviewed_subtotal, payload, source_exponent).total <= 0:
+            raise HTTPException(status_code=422, detail="Review billed quantities and amounts before saving this rates-only invoice")
     if payload.client_id is not None:
         await verify_child(db, org_id, "clients", payload.client_id)
     if payload.project_id is not None:
@@ -2288,8 +2306,10 @@ async def convert_quote_to_invoice(db: TursoPipelineClient, org_id: int, user_id
     quote = await verify_child(db, org_id, "documents", quote_id)
     if quote.get("kind") != "quote":
         raise HTTPException(status_code=422, detail="Only quotes can be converted")
-    if quote.get("status") == "rejected":
-        raise HTTPException(status_code=422, detail="A rejected quote cannot be converted")
+    if quote.get("status") != "approved":
+        raise HTTPException(status_code=422, detail="Quote must be approved before creating an invoice")
+    if json.loads(quote.get("meta_json") or "{}").get("quote_pricing_mode") == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only quotes require reviewing billed quantities and amounts in the invoice editor")
     uow = UnitOfWork(db, org_id)
     await _stage_document(uow, db, org_id, user_id, payload)
     uow.add("UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?", [quote_id, org_id])
@@ -2303,6 +2323,10 @@ async def create_project_from_quote(db: TursoPipelineClient, org_id: int, quote_
     quote = await verify_child(db, org_id, "documents", quote_id)
     if quote.get("kind") != "quote":
         raise HTTPException(status_code=422, detail="Only quotes can create projects")
+    if quote.get("status") != "approved":
+        raise HTTPException(status_code=422, detail="Quote must be approved before creating a project")
+    if json.loads(quote.get("meta_json") or "{}").get("quote_pricing_mode") == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only quotes have no fixed contract value; agree a project budget before creating a project from this quote")
     payload = ProjectPayload(
         client_id=quote.get("client_id"), name=quote.get("project") or f"{quote.get('recipient') or 'Client'} Project",
         tagline=f"Created from Quote {quote.get('reference') or quote_id}", contract_value=float(quote.get("total") or 0),

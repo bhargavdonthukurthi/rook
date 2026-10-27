@@ -252,7 +252,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
             <StatCard
               label="Net Disbursed"
               value={
-                <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                <span className="text-(--success-fg) font-bold">
                   <MoneyText
                     minor={row.net_pay_minor}
                     currency={row.currency}
@@ -294,7 +294,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
                 accessorKey: "category",
                 header: "Category",
                 cell: ({ row: r }) => (
-                  <span className="text-[11px] px-2 py-0.5 rounded font-mono bg-surface-subtle border border-border/60 uppercase">
+                  <span className="text-(length:--font-small) px-2 py-0.5 rounded font-mono bg-surface-subtle border border-border/60 uppercase">
                     {r.original.category}
                   </span>
                 ),
@@ -333,7 +333,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
                       currency={row.currency}
                     />{" "}
                     × {r.original.multiplier}
-                    <p className="text-[11px] text-text-tertiary mt-0.5">
+                    <p className="text-(length:--font-small) text-text-tertiary mt-0.5">
                       {r.original.rate_source} · {r.original.rule_used} ·{" "}
                       {r.original.source_type}{" "}
                       {r.original.source_ids.join(", ")}

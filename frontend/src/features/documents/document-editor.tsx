@@ -4,10 +4,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "react-router-dom";
 import {
   Button,
+  IconButton,
   ConfirmDialog,
   InlineAlert,
   DateText,
   Dialog,
+  StatusBadge,
 } from "../../design-system";
 import { FormPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
@@ -43,9 +45,23 @@ import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
 import { EditorFields } from "./editor-fields";
 import { TableImportDialog } from "./table-import-dialog";
-import { DocumentMetadata, InvoiceSummaryPanel } from "./invoice-summary-panel";
+import {
+  DocumentMetadata,
+  DocumentFinancials,
+  DocumentTermsAndNotes,
+} from "./invoice-summary-panel";
 import { formatMoney } from "../../domain/money";
-import { Lock, Cloud, ArrowLeft, Eye, Copy, Check, ChevronDown } from "lucide-react";
+import {
+  Lock,
+  ArrowLeft,
+  Eye,
+  Copy,
+  Check,
+  ChevronDown,
+  LayoutTemplate,
+} from "lucide-react";
+import { TemplateBuilderDialog } from "./template-builder-dialog";
+import { TEMPLATE_PRESETS, getTemplateConfig } from "./template-customization";
 
 export function DocumentEditor({
   initial,
@@ -85,6 +101,7 @@ export function DocumentEditor({
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [showTemplateBuilder, setShowTemplateBuilder] = useState(false);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
   const active = useCallback(
@@ -321,14 +338,77 @@ export function DocumentEditor({
   }, [form, pending, unfinished, pre, save, role]);
 
   const activeCurrency = values.currencyCode || organization.currency || "USD";
-  const formattedTotal = breakdown
-    ? formatMoney(breakdown.total, activeCurrency)
-    : `${activeCurrency} 0.00`;
+  const ratesOnly =
+    base.kind === "quote" && values.quotePricingMode === "rates_only";
+  const formattedTotal = ratesOnly
+    ? "Rates only"
+    : breakdown
+      ? formatMoney(breakdown.total, activeCurrency)
+      : `${activeCurrency} 0.00`;
 
   const docTitle = saved
     ? saved.reference ||
       `${base.kind === "invoice" ? "Invoice" : "Quote"} INV-${saved.id}`
     : `New ${base.kind === "invoice" ? "Invoice" : "Quote"}`;
+
+  const currentCustomization = values.templateCustomization as
+    Record<string, unknown> | undefined;
+
+  const activeConfig = useMemo(
+    () =>
+      getTemplateConfig(
+        currentCustomization
+          ? { template_customization: currentCustomization }
+          : null,
+        organization,
+        base.kind,
+      ),
+    [currentCustomization, organization, base.kind],
+  );
+
+  const activePreset = useMemo(() => {
+    const fallbackPreset = TEMPLATE_PRESETS[0]!;
+    if (!currentCustomization) {
+      return (
+        TEMPLATE_PRESETS.find((p) =>
+          base.kind === "quote"
+            ? p.id === "construction_subcontractor"
+            : p.id === "classic_corporate",
+        ) || fallbackPreset
+      );
+    }
+    const matched = TEMPLATE_PRESETS.find(
+      (p) =>
+        p.config.tableHeaderStyle === activeConfig.tableHeaderStyle &&
+        p.config.tableGridStyle === activeConfig.tableGridStyle &&
+        p.config.totalsStyle === activeConfig.totalsStyle,
+    );
+    return matched || fallbackPreset;
+  }, [currentCustomization, activeConfig, base.kind]);
+
+  function applyPresetToForm(presetId: string) {
+    const preset = TEMPLATE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    const merged = {
+      ...activeConfig,
+      ...preset.config,
+    };
+    form.setValue(
+      "templateCustomization",
+      merged as unknown as Record<string, unknown>,
+      { shouldDirty: true },
+    );
+    if (preset.config.hideTableHeaders !== undefined) {
+      form.setValue("hideTableHeaders", preset.config.hideTableHeaders, {
+        shouldDirty: true,
+      });
+    }
+    if (preset.config.showSubtotal !== undefined) {
+      form.setValue("showSubtotal", preset.config.showSubtotal, {
+        shouldDirty: true,
+      });
+    }
+  }
 
   return (
     <FormPage
@@ -357,11 +437,12 @@ export function DocumentEditor({
                 ? `${base.kind === "invoice" ? "Invoice" : "Quote"} ${values.reference}`
                 : docTitle}
             </h1>
-            {/* Status Dropdown Pill (Image 2 style) */}
+            {/* Status Dropdown Pill */}
             {saved && canManage(role) ? (
               <div className="relative">
                 <select
                   value={saved.status}
+                  data-status={saved.status.toLowerCase()}
                   aria-label="Document status"
                   disabled={pending || dirty || unfinished || !transitions.data}
                   onChange={(e) => {
@@ -384,16 +465,19 @@ export function DocumentEditor({
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground absolute right-2 top-2.5 pointer-events-none" />
               </div>
             ) : (
-              <span className="document-editor-status">
-                {saved?.status ?? base.status}
-              </span>
+              <StatusBadge
+                domain={base.kind}
+                value={saved?.status ?? base.status}
+              />
             )}
           </div>
 
-          {/* Right: Live Total, Status Dropdown, Preview, Save Draft, Save & Issue */}
+          {/* Right: Live Total, Template Selector, Preview, Duplicate, Save Draft, Save & Issue */}
           <div className="document-editor-command-actions">
             <div className="document-editor-command-total">
-              <span className="document-editor-total-label">Total</span>
+              <span className="document-editor-total-label">
+                {ratesOnly ? "Pricing" : "Total"}
+              </span>
               <span className="document-editor-total-value">
                 {formattedTotal}
               </span>
@@ -406,7 +490,7 @@ export function DocumentEditor({
               size="sm"
               pending={pending}
               onClick={() => void previewPdf()}
-              className="gap-1.5 h-8 text-xs font-medium"
+              className="gap-1.5 h-8 text-xs font-medium cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5" />
               <span>Preview PDF</span>
@@ -419,14 +503,16 @@ export function DocumentEditor({
                 size="sm"
                 disabled={pending || dirty}
                 onClick={() => setLegacyImport(true)}
-                className="gap-1.5 h-8 text-xs font-medium"
+                className="sr-only"
+                aria-label="Import Flutter draft"
               >
                 Import Flutter draft
               </Button>
             )}
 
             {saved && role !== "viewer" && !finishAction && (
-              <Button
+              <IconButton
+                label="Duplicate as new draft"
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -455,11 +541,9 @@ export function DocumentEditor({
                     setFailure({ step: "save", error });
                   }
                 }}
-                className="gap-1.5 h-8 text-xs font-medium"
               >
-                <Copy className="h-3.5 w-3.5" />
-                <span>Duplicate as new draft</span>
-              </Button>
+                <Copy aria-hidden="true" />
+              </IconButton>
             )}
 
             {/* Save Draft Button */}
@@ -529,45 +613,55 @@ export function DocumentEditor({
         {/* Local Draft Recovery Notification */}
         {recovery &&
           (recovery.status === "ready" || recovery.status === "stale") && (
-            <InlineAlert tone="warning">
+            <InlineAlert
+              tone="warning"
+              action={
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const d = recovery.entry.draft;
+                      setBase(d);
+                      setVersion(recovery.entry.baseUpdatedAt);
+                      setTables([
+                        d.customTable ?? defaultTable(),
+                        ...(d.additionalTables ?? []),
+                      ]);
+                      form.reset(formDefaults(initial));
+                      for (const [key, value] of Object.entries(
+                        formDefaults(d),
+                      ))
+                        form.setValue(key as keyof DocumentForm, value, {
+                          shouldDirty: true,
+                        });
+                      setRecovery({ status: "missing" });
+                    }}
+                  >
+                    Restore local draft
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (!draftStore.clear())
+                        setDraftWarning(
+                          "The local draft could not be removed.",
+                        );
+                      else setRecovery({ status: "missing" });
+                    }}
+                  >
+                    Discard
+                  </Button>
+                </div>
+              }
+            >
               Local draft saved{" "}
               <DateText value={recovery.entry.savedAt} kind="timestamp" />.{" "}
               {recovery.status === "stale" &&
                 "Restoring replaces newer changes; the original version is retained to prevent silent overwrites."}
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  const d = recovery.entry.draft;
-                  setBase(d);
-                  setVersion(recovery.entry.baseUpdatedAt);
-                  setTables([
-                    d.customTable ?? defaultTable(),
-                    ...(d.additionalTables ?? []),
-                  ]);
-                  form.reset(formDefaults(initial));
-                  for (const [key, value] of Object.entries(formDefaults(d)))
-                    form.setValue(key as keyof DocumentForm, value, {
-                      shouldDirty: true,
-                    });
-                  setRecovery({ status: "missing" });
-                }}
-              >
-                Restore local draft
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  if (!draftStore.clear())
-                    setDraftWarning("The local draft could not be removed.");
-                  else setRecovery({ status: "missing" });
-                }}
-              >
-                Discard
-              </Button>
             </InlineAlert>
           )}
 
@@ -594,67 +688,101 @@ export function DocumentEditor({
           </InlineAlert>
         )}
 
-        {/* Full-width editor: recipient/details, line items, then financial settings. */}
-        <div className="document-editor-workspace">
-          {/* Document body */}
-          <div className="flex-1 min-w-0 max-w-full space-y-6 w-full">
-            <fieldset
-              disabled={pending || role === "viewer" || unfinished}
-              className="space-y-6 w-full min-w-0 max-w-full [min-inline-size:0]"
-            >
-              <EditorFields
-                documentDetails={
-                  <DocumentMetadata
-                    form={form}
-                    locked={
-                      locked || pending || role === "viewer" || unfinished
-                    }
-                    kind={initial.kind}
-                  />
-                }
-                form={form}
-                locked={locked || pending || role === "viewer" || unfinished}
-                taxes={taxes}
-                kind={initial.kind}
-                initialClientId={initialClientId}
-                tables={tables}
-                onTablesChange={setTables}
-                currencyCode={
-                  values.currencyCode || organization.currency || "USD"
-                }
-              />
-            </fieldset>
-
-            {/* Oracle Storage Badge */}
-            {saved?.storage_key && (
-              <div className="bg-surface rounded-xl border border-border p-3 flex items-center gap-2.5 shadow-xs">
-                <Cloud className="h-4 w-4 text-brand shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-secondary">
-                    Archived in Oracle Cloud Object Storage
-                  </p>
-                  <p className="text-xs text-muted-foreground font-mono truncate">
-                    {saved.storage_key}
-                  </p>
-                </div>
+        {/* One full-width document flow; no inspector can reduce table space. */}
+        <div className="document-editor-workspace document-editor-linear">
+          <section
+            className="document-editor-template-controls"
+            aria-label="Document template"
+          >
+            {/* Template Selector & Customizer */}
+            <div className="document-editor-template-inline">
+              <label
+                htmlFor="top-template-select"
+                className="text-xs text-muted-foreground font-medium hidden sm:inline"
+              >
+                Template
+              </label>
+              <div className="relative">
+                <select
+                  id="top-template-select"
+                  value={activePreset.id}
+                  onChange={(e) => applyPresetToForm(e.target.value)}
+                  aria-label="Document template"
+                  className="h-8 pl-2.5 pr-7 text-xs font-semibold rounded-lg border border-border bg-surface text-foreground shadow-2xs hover:border-brand/40 focus:ring-1 focus:ring-brand cursor-pointer appearance-none"
+                >
+                  {TEMPLATE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground absolute right-2 top-2.5 pointer-events-none" />
               </div>
-            )}
-          </div>
-
-          {/* Financial controls follow the table and never reduce its available width. */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() => setShowTemplateBuilder(true)}
+                className="gap-1.5 h-8 text-xs font-medium cursor-pointer"
+                title="Customize template appearance"
+              >
+                <LayoutTemplate className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="hidden md:inline">Customize</span>
+              </Button>
+            </div>
+          </section>
           <fieldset
             disabled={pending || role === "viewer" || unfinished}
-            className="document-editor-financials"
+            className="document-editor-linear-fields"
           >
-            <InvoiceSummaryPanel
+            <DocumentMetadata
+              form={form}
+              locked={locked || pending || role === "viewer" || unfinished}
+              kind={initial.kind}
+            />
+            <EditorFields
               form={form}
               locked={locked || pending || role === "viewer" || unfinished}
               taxes={taxes}
-              organization={organization}
+              kind={initial.kind}
+              initialClientId={initialClientId}
+              tables={tables}
+              onTablesChange={setTables}
+              currencyCode={
+                values.currencyCode || organization.currency || "USD"
+              }
+              includeNotes={false}
+            />
+          </fieldset>
+          <fieldset
+            disabled={pending || role === "viewer" || unfinished}
+            className="document-editor-linear-fields"
+          >
+            <DocumentFinancials
+              form={form}
+              locked={locked || pending || role === "viewer" || unfinished}
+              taxes={taxes}
+              currencyCode={
+                values.currencyCode || organization.currency || "USD"
+              }
               kind={initial.kind}
               breakdown={breakdown}
             />
+            <DocumentTermsAndNotes
+              form={form}
+              locked={locked || pending || role === "viewer" || unfinished}
+              organization={organization}
+              kind={initial.kind}
+              showTemplateOptions={false}
+            />
           </fieldset>
+          {saved?.storage_key && (
+            <p className="document-editor-save-receipt">
+              <Check aria-hidden="true" />
+              Saved PDF available
+            </p>
+          )}
         </div>
       </div>
 
@@ -807,9 +935,7 @@ export function DocumentEditor({
               ) {
                 setRecovery({
                   status:
-                    result.entry.baseUpdatedAt === version
-                      ? "ready"
-                      : "stale",
+                    result.entry.baseUpdatedAt === version ? "ready" : "stale",
                   entry: result.entry,
                 });
                 setDraftWarning("");
@@ -869,6 +995,17 @@ export function DocumentEditor({
           </div>
         )}
       </Dialog>
+
+      {/* Template Customizer Modal */}
+      {showTemplateBuilder && (
+        <TemplateBuilderDialog
+          open={showTemplateBuilder}
+          onOpenChange={setShowTemplateBuilder}
+          form={form}
+          organization={organization}
+          kind={initial.kind}
+        />
+      )}
     </FormPage>
   );
 }

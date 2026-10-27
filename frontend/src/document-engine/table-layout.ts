@@ -16,6 +16,105 @@ export function normalizeCanonical(value: string): string {
     .map((s) => s.trim())
     .join("\n");
 }
+export function isSerialHeader(header: string, index: number): boolean {
+  if (index !== 0) return false;
+  const clean = header
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[\s.\-_/]+/g, "");
+  return (
+    clean === "#" ||
+    clean === "sn" ||
+    clean === "sno" ||
+    clean === "sl" ||
+    clean === "slno" ||
+    clean === "sr" ||
+    clean === "srno" ||
+    clean === "no" ||
+    clean === "item" ||
+    clean === "itemno"
+  );
+}
+
+function isDescriptionHeader(header: string): boolean {
+  const h = header.trim().toLowerCase();
+  return (
+    h.includes("desc") ||
+    h.includes("scope") ||
+    h.includes("particular") ||
+    h.includes("item") ||
+    h.includes("detail") ||
+    h.includes("work") ||
+    h.includes("piping")
+  );
+}
+
+/** Replicates the UI column size ratios for PDF table layout. */
+export function defaultColumnWeight(
+  header: string,
+  index: number,
+  totalCols: number,
+): number {
+  if (isSerialHeader(header, index)) return 55;
+  const h = header.trim().toUpperCase();
+  if (
+    h === "QTY" ||
+    h === "QUANTITY" ||
+    h === "QTY." ||
+    h === "NOS" ||
+    h === "UNIT" ||
+    h === "UNITS" ||
+    h === "UOM"
+  ) {
+    return 75;
+  }
+  if (h === "%" || h.endsWith("%") || h.includes("PERCENT")) {
+    return 95;
+  }
+  if (
+    h === "RATE" ||
+    h === "UNIT PRICE" ||
+    h === "PRICE" ||
+    h === "UNIT RATE"
+  ) {
+    return 100;
+  }
+  if (
+    h === "AMOUNT" ||
+    h === "TOTAL" ||
+    h === "NET AMOUNT" ||
+    h === "TOTAL AMOUNT" ||
+    h === "LINE TOTAL"
+  ) {
+    return 125;
+  }
+  if (
+    h === "PHASE" ||
+    h === "ZONE" ||
+    h === "TYPE" ||
+    h === "DATE" ||
+    h === "STATUS"
+  ) {
+    return 90;
+  }
+  if (
+    h === "PLEX NUMBER" ||
+    h === "PLEX TYPE" ||
+    h === "VILLA TYPE" ||
+    h === "ITEM CODE" ||
+    h === "CODE"
+  ) {
+    return 110;
+  }
+  if (h === "PLEX NAME") {
+    return 130;
+  }
+  if (isDescriptionHeader(header)) {
+    return 220;
+  }
+  return totalCols > 7 ? 120 : 160;
+}
+
 export function wrapText(
   text: string,
   width: number,
@@ -83,6 +182,11 @@ export function resolveTableLayout(
         ),
       );
       for (const row of table.rows.slice(0, 50)) {
+        const isBannerRow =
+          row.length > 1 && row.slice(1).every((cell) => cell === "<<");
+        if (isBannerRow) continue;
+        if (c + 1 < row.length && row[c + 1] === "<<") continue;
+
         const value = row[c];
         if (value && value !== "<<" && value !== "^^")
           maxWord = Math.max(
@@ -90,13 +194,13 @@ export function resolveTableLayout(
             ...value.split(/\s+/).map((word) => measure(word, fontSize)),
           );
       }
-      return (
+      const rawMin =
         (lines.length > 1
           ? Math.max(...lines.map((line) => measure(line, fontSize, true)))
           : maxWord) +
         2 * hPadding +
-        2
-      );
+        2;
+      return isSerialHeader(header, c) ? Math.min(rawMin, 42) : rawMin;
     });
   let sum = minima.reduce((a, b) => a + b, 0);
   if (sum > availableWidth && fontSize > 6.5) {
@@ -114,15 +218,29 @@ export function resolveTableLayout(
   let widths: number[];
   if (sum >= availableWidth)
     widths = minima.map((w) => (w * availableWidth) / sum);
-  else if (
-    table.columnWidths?.length === n &&
-    table.columnWidths.every((w) => Number.isFinite(w) && w > 0)
-  ) {
-    const weights = table.columnWidths;
+  else {
+    // Replicate UI size ratios: use explicit user widths if provided, or UI smart defaults
+    const hasExplicit =
+      table.columnWidths?.length === n &&
+      table.columnWidths.every((w) => Number.isFinite(w) && w > 0);
+    const weights = hasExplicit
+      ? table.columnWidths!.map((w, i) =>
+          isSerialHeader(headers[i]!, i) ? Math.min(w, 55) : w,
+        )
+      : headers.map((h, i) => defaultColumnWeight(h, i, n));
     let remainingWidth = availableWidth,
       remainingWeight = weights.reduce((a, b) => a + b, 0);
     widths = Array<number>(n).fill(0);
     const flexible = new Set(weights.map((_, i) => i));
+
+    // Serial number column stays compact at its measured minimum without absorbing surplus page width
+    if (isSerialHeader(headers[0] ?? "", 0) && n > 1) {
+      widths[0] = Math.max(minima[0]!, Math.min(42, weights[0]!));
+      remainingWidth -= widths[0]!;
+      remainingWeight -= weights[0]!;
+      flexible.delete(0);
+    }
+
     while (flexible.size) {
       const pinned = [...flexible].filter(
         (i) => (remainingWidth * weights[i]!) / remainingWeight < minima[i]!,
@@ -139,14 +257,6 @@ export function resolveTableLayout(
         flexible.delete(i);
       }
     }
-  } else {
-    const weights = headers.map((h) =>
-        Math.max(1, measure(h.replaceAll("\n", " "), fontSize, true)),
-      ),
-      total = weights.reduce((a, b) => a + b, 0);
-    widths = minima.map(
-      (min, i) => min + ((availableWidth - sum) * weights[i]!) / total,
-    );
   }
   // No mid-word clipping at the font floor: unsupported dense tables require wider page/user changes.
   const headerLines = headers.map((h, i) =>
@@ -230,4 +340,20 @@ export function mergedRowGroups(
     start = end + 1;
   }
   return groups;
+}
+
+/** The editor and export must use the same printable page geometry. */
+export function documentPageMargins(layout: string) {
+  switch (layout) {
+    case "compact_clean":
+      return { margin: 20, top: 25, bottom: 25 };
+    case "creative_studio":
+      return { margin: 26, top: 32, bottom: 32 };
+    case "classic_corporate":
+      return { margin: 34, top: 40, bottom: 40 };
+    case "construction_subcontractor":
+      return { margin: 28, top: 34, bottom: 34 };
+    default:
+      return { margin: 30, top: 35, bottom: 35 };
+  }
 }

@@ -1,6 +1,6 @@
 # Timesheets monthly review and selected-employee payroll
 
-Status: design approved by the user's 2026-10-23 continuation; implementation plan awaiting review. No implementation yet.
+Status: design and implementation approved. Tasks 1–6 implemented and reviewed; browser acceptance, final usability fixes and scoped re-review complete on 2026-10-26. See ../../migration/implementation-evidence/timesheets-monthly-review.md for execution evidence and rollout constraints.
 
 ## Outcome and scope
 

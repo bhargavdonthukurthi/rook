@@ -47,7 +47,7 @@ test("project children create and delete with captured tenant,parent, dates and 
     ),
   );
   await user.click(
-    await screen.findByRole("button", { name: "Add milestone" }),
+    await screen.findByRole("button", { name: "Add Milestone" }),
   );
   let dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText(/^Milestone title/), "Finish");
@@ -69,7 +69,7 @@ test("project children create and delete with captured tenant,parent, dates and 
   );
   await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(screen.queryByText("Finish")).toBeNull());
-  await user.click(screen.getByRole("button", { name: "Log expense" }));
+  await user.click(screen.getByRole("button", { name: "Log Expense" }));
   dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText(/^Description/), "Cement");
   await user.type(within(dialog).getByLabelText(/^Amount/), "3.001");

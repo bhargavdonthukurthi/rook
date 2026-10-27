@@ -4,6 +4,12 @@ Implementation approved 10 October 2026. Branch: `codex/solohq-react-migration`.
 
 No backend/schema changes, production deployment, cutover or Flutter retirement authorized. Flutter is retained.
 
+## Local verification update — 26 October 2026
+
+All original migration tasks and their local reviews are complete. Monthly Timesheets and saved-employee payroll source implementation are also reviewed; its additive backend migration 28 was explicitly approved, but has not been applied to a live database. The invoice/quote layout and local regression cleanup passed 765 frontend tests, full frontend lint, strict TypeScript and production build. A following currency-display correction passed 177 focused tests and three native viewport cases; twelve broader editor layout cases also passed. Exact scopes and retained fixture diagnostics are in [local-completion.md](implementation-evidence/completion-2026-10-26/local-completion.md) and [editor-layout-fix.md](implementation-evidence/completion-2026-10-26/editor-layout-fix.md).
+
+Live account/backend/provider/storage, matched performance and hosting/cutover acceptance remain open and user-owned. Local implementation completion does not certify controlled replacement readiness.
+
 ## Current work
 
 - [x] Task 1: toolchain and shared foundations (independent review approved after two fix rounds)

@@ -77,7 +77,7 @@ export default function PayrollPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1 pl-1">
               <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                <span className="text-(length:--font-small) font-bold uppercase tracking-wider text-primary">
                   Active Pay Run in Progress
                 </span>
                 <StatusBadge domain="payroll" value={activeRun.status} />
@@ -100,7 +100,7 @@ export default function PayrollPage() {
 
             <div className="flex items-center gap-4">
               <div className="text-right">
-                <span className="text-[11px] text-text-tertiary block">
+                <span className="text-(length:--font-small) text-text-tertiary block">
                   Net Obligation ({activeRun.employees_count} workers)
                 </span>
                 <div className="text-base font-bold tabular-nums text-text-primary">
@@ -165,7 +165,7 @@ export default function PayrollPage() {
                 >
                   {row.original.title}
                 </Link>
-                <span className="text-[11px] text-text-tertiary font-mono">
+                <span className="text-(length:--font-small) text-text-tertiary font-mono">
                   {row.original.run_number}
                 </span>
               </div>

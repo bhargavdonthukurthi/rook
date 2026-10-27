@@ -67,7 +67,7 @@ test("directory mounts only with employee entitlement and respects viewer edit/m
   await user.click(screen.getByRole("link", { name: "Ada Worker" }));
   await screen.findByRole("heading", { name: "Ada Worker" });
   expect(
-    screen.queryByRole("button", { name: "Reveal personal details" }),
+    screen.queryByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Edit employee" }),
@@ -127,7 +127,7 @@ test("audited reveal stays outside caches/storage and clears on employee route c
     ["employees"],
   );
   await user.click(
-    await screen.findByRole("button", { name: "Reveal personal details" }),
+    await screen.findByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   expect(await screen.findByText("SECRET-ID")).toBeVisible();
   expect(
@@ -147,7 +147,7 @@ test("audited reveal stays outside caches/storage and clears on employee route c
   );
   expect(screen.queryByText("SECRET-ID")).not.toBeInTheDocument();
   await user.click(
-    screen.getByRole("button", { name: "Reveal personal details" }),
+    screen.getByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   await screen.findByText("SECRET-ID");
   await act(() => router.navigate("/org/21/employees/8"));
@@ -210,7 +210,7 @@ test("employee A edit and late reveal cannot survive navigation to employee B", 
   );
   await user.type(screen.getByLabelText("Phone"), "UNSAVED-A");
   await user.click(
-    screen.getByRole("button", { name: "Reveal personal details" }),
+    screen.getByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   await waitFor(() => expect(resolve).toBeDefined());
   await act(() => router.navigate("/org/21/employees/8"));
@@ -268,9 +268,9 @@ test("compensation edit preserves windows, components, schedule and unknown meta
   const { user } = await coreSetup("/org/21/employees/7", "owner", [
     "employees",
   ]);
-  await user.click(await screen.findByRole("button", { name: "Compensation" }));
+  await user.click(await screen.findByRole("button", { name: "Compensation & Pay" }));
   await user.click(
-    await screen.findByRole("button", { name: "Edit revision" }),
+    await screen.findByRole("button", { name: "Edit" }),
   );
   await user.clear(screen.getByLabelText("Revision notes"));
   await user.type(screen.getByLabelText("Revision notes"), "Changed");
@@ -314,10 +314,10 @@ test("upload retains a saved receipt when document reconciliation fails and offe
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & compliance" }),
+    await screen.findByRole("button", { name: "Documents & Compliance" }),
   );
   await user.upload(
-    screen.getByLabelText("Upload employee file"),
+    screen.getByLabelText("Select file"),
     new NodeFile(["proof"], "proof.pdf", {
       type: "application/pdf",
     }) as unknown as File,
@@ -371,7 +371,7 @@ test("directory view replaces the table and keeps filtering controls", async () 
   handlers();
   const { user } = await coreSetup("/org/21/employees", "owner", ["employees"]);
   await screen.findByRole("link", { name: "Ada Worker" });
-  await user.click(screen.getByRole("button", { name: "Directory view" }));
+  await user.click(screen.getByRole("button", { name: "Directory cards view" }));
   expect(
     screen.queryByRole("table", { name: "Employees" }),
   ).not.toBeInTheDocument();
@@ -430,7 +430,7 @@ test("workforce obligation keeps currencies separate, annual monthly equivalent 
   const obligation = await screen.findByLabelText("Monthly base obligation");
   await waitFor(() => expect(obligation).toHaveTextContent("200.00"));
   expect(obligation).toHaveTextContent("1.001");
-  expect(obligation).toHaveTextContent("1 variable worker");
+  expect(obligation).toHaveTextContent("1 variable/hourly");
   expect(obligation).toHaveTextContent("1 hidden");
 });
 test("termination submits dates and reassignment; restore preserves server lifecycle fields", async () => {
@@ -457,7 +457,8 @@ test("termination submits dates and reassignment; restore preserves server lifec
   const { user } = await coreSetup("/org/21/employees/7", "owner", [
     "employees",
   ]);
-  await user.click(await screen.findByRole("button", { name: "Terminate" }));
+  await user.click(await screen.findByRole("button", { name: "Actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Terminate employment" }));
   await user.clear(screen.getByLabelText(/^Leaving date/));
   await user.type(screen.getByLabelText(/^Leaving date/), "2026-10-15");
   await user.selectOptions(
@@ -473,9 +474,17 @@ test("termination submits dates and reassignment; restore preserves server lifec
       reassign_reports_to_manager_id: 8,
     }),
   );
-  await user.click(await screen.findByRole("button", { name: "Restore" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Terminate employment" })).not.toBeInTheDocument();
+    expect(document.body.style.pointerEvents).not.toBe("none");
+  });
+  await user.click(await screen.findByRole("button", { name: "Actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Restore" }));
   await user.click(screen.getByRole("button", { name: "Confirm restore" }));
-  await screen.findByRole("button", { name: "Terminate" });
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "Confirm restore" })).not.toBeInTheDocument();
+    expect(document.body.style.pointerEvents).not.toBe("none");
+  });
   expect(current).toMatchObject({
     status: "Active",
     leaving_date: "2026-10-15",
@@ -492,7 +501,7 @@ test("denied reveal shows a safe error and never makes personal details visible"
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Reveal personal details" }),
+    await screen.findByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   const alert = await screen.findByRole("alert");
   expect(alert).not.toHaveTextContent("PRIVATE");
@@ -529,10 +538,10 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & compliance" }),
+    await screen.findByRole("button", { name: "Documents & Compliance" }),
   );
   await user.click(
-    await screen.findByRole("button", { name: "Download A-private.pdf" }),
+    within(await screen.findByRole("row", { name: /A-private[.]pdf/ })).getByRole("button", { name: "Download" }),
   );
   await waitFor(() => expect(requested).toBe(true));
   await act(() => router.navigate("/org/21/employees/8"));
@@ -564,7 +573,7 @@ test("compliance registration sends a masked-number source payload and known emp
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & compliance" }),
+    await screen.findByRole("button", { name: "Documents & Compliance" }),
   );
   await user.click(await screen.findByRole("button", { name: "Add document" }));
   await user.type(screen.getByLabelText("Title"), "Passport scan");
@@ -605,7 +614,7 @@ test("detailed create navigates to its committed identity without a stale unsave
   ]);
   await user.click(await screen.findByRole("button", { name: "Add employee" }));
   await user.click(screen.getByRole("button", { name: "Open detailed form" }));
-  await user.type(screen.getByLabelText("Full name"), "Detailed worker");
+  await user.type(screen.getByLabelText(/^Full name/), "Detailed worker");
   await user.click(screen.getByRole("button", { name: "Save employee" }));
   await screen.findByRole("heading", { name: "Detailed worker" });
   expect(creates).toBe(1);
@@ -636,10 +645,10 @@ test("denied file bytes show a safe error with no download link", async () => {
     "employees",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Documents & compliance" }),
+    await screen.findByRole("button", { name: "Documents & Compliance" }),
   );
   await user.click(
-    await screen.findByRole("button", { name: "Download private.pdf" }),
+    within(await screen.findByRole("row", { name: /private[.]pdf/ })).getByRole("button", { name: "Download" }),
   );
   const alert = await screen.findByRole("alert");
   expect(alert).not.toHaveTextContent("PRIVATE");
@@ -667,14 +676,12 @@ test("profile exposes reporting relationships and retained termination date", as
     ),
   );
   await coreSetup("/org/21/employees/7", "viewer", ["employees"]);
-  await screen.findByRole("heading", { name: "Reporting lines" });
+  await screen.findByRole("heading", { name: "Reporting lines & organization structure" });
   expect(
     await screen.findByRole("link", { name: "Direct Report" }),
   ).toHaveAttribute("href", "/org/21/employees/9");
-  expect(screen.getByRole("link", { name: "Bea Worker" })).toHaveAttribute(
-    "href",
-    "/org/21/employees/8",
-  );
+  for (const manager of screen.getAllByRole("link", { name: "Bea Worker" }))
+    expect(manager).toHaveAttribute("href", "/org/21/employees/8");
   expect(screen.getByText("Sep 1, 2026")).toBeVisible();
 });
 test("in-dialog audited reveal includes untouched revealed salary only in the explicit save payload", async () => {
@@ -705,9 +712,9 @@ test("in-dialog audited reveal includes untouched revealed salary only in the ex
     await screen.findByRole("button", { name: "Edit employee" }),
   );
   await user.click(
-    screen.getByRole("button", { name: "Reveal personal details" }),
+    screen.getByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
-  await screen.findByText(/Revealed fields are included when you save/);
+  await screen.findByText(/Personal details revealed. Changes to these fields will be saved./);
   await user.click(screen.getByRole("button", { name: "Save employee" }));
   await waitFor(() =>
     expect(payload).toMatchObject({
@@ -758,7 +765,7 @@ test("repeat reveal discards sensitive edits and uses the fresh snapshot while k
   );
   await user.type(screen.getByLabelText("Phone"), "777");
   await user.click(
-    screen.getByRole("button", { name: "Reveal personal details" }),
+    screen.getByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   await screen.findByLabelText("Revealed salary");
   for (const [label, value] of [
@@ -781,7 +788,7 @@ test("repeat reveal discards sensitive edits and uses the fresh snapshot while k
   ).not.toBeInTheDocument();
   expect(screen.getByLabelText("Phone")).toHaveValue("777");
   await user.click(
-    screen.getByRole("button", { name: "Reveal personal details" }),
+    screen.getByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   await screen.findByText("FRESH-ID-2");
   expect(
@@ -836,7 +843,7 @@ test("hide after sensitive edits saves exact hidden omission while keeping unrel
   );
   await user.type(screen.getByLabelText("Phone"), "888");
   await user.click(
-    screen.getByRole("button", { name: "Reveal personal details" }),
+    screen.getByRole("button", { name: /Reveal (?:personal|sensitive) details/ }),
   );
   await screen.findByLabelText("Revealed salary");
   for (const [label, value] of [
@@ -877,7 +884,8 @@ test("late committed delete of A invalidates captured resources without navigati
     "owner",
     ["employees"],
   );
-  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  await user.click(await screen.findByRole("button", { name: "Actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
   await user.click(screen.getByRole("button", { name: "Confirm delete" }));
   await waitFor(() => expect(release).toBeDefined());
   await act(() => router.navigate("/org/21/employees/8"));

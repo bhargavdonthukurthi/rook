@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { useState, useRef, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -90,6 +91,8 @@ function QuoteActions({
       alive.current = false;
     };
   }, []);
+  const approved = row.status === "approved";
+  const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const active = () => alive.current && store.isCurrent(context);
   const approveSaved = async (invoice: DocumentRow) => {
     await documentsApi.status(store.api, context, row.id, "approved");
@@ -97,7 +100,15 @@ function QuoteActions({
     if (active()) void navigate(`/org/${context.orgId}/invoices/${invoice.id}`);
   };
   async function convert() {
-    if (busy.current || uncertain || saved || !canManage(role)) return;
+    if (
+      busy.current ||
+      uncertain ||
+      saved ||
+      !canManage(role) ||
+      !approved ||
+      ratesOnly
+    )
+      return;
     busy.current = true;
     setPending(true);
     setError("");
@@ -126,9 +137,23 @@ function QuoteActions({
   }
   return (
     <>
+      {!approved && (invoiceEnabled || projectEnabled) && (
+        <InlineAlert tone="info">
+          Approve this quote before creating an invoice or project.
+        </InlineAlert>
+      )}
+      {ratesOnly && (
+        <InlineAlert tone="info">
+          Rates only: review billed quantities and amounts before invoicing. A
+          priced quote with an agreed budget is required for automatic project
+          creation.
+        </InlineAlert>
+      )}
       {invoiceEnabled && (
         <Button
+          disabled={!approved}
           onClick={() => {
+            if (!approved) return;
             setOpen(true);
             setError("");
           }}
@@ -140,7 +165,10 @@ function QuoteActions({
       {projectEnabled && (
         <Button
           variant={presentation === "detail" ? "secondary" : undefined}
-          onClick={() => setProject(true)}
+          disabled={!approved || ratesOnly}
+          onClick={() => {
+            if (approved && !ratesOnly) setProject(true);
+          }}
         >
           {presentation === "detail" && <FolderPlus aria-hidden="true" />}
           Create project from quote
@@ -150,7 +178,11 @@ function QuoteActions({
         <Dialog
           open
           title="Convert quote to invoice"
-          description="Create a new invoice deliberately. Repeated conversions create separate records."
+          description={
+            ratesOnly
+              ? "Review actual billable quantities and amounts. Reference quantities are copied for editing; confirm them before saving."
+              : "Create a new invoice deliberately. Repeated conversions create separate records."
+          }
           onOpenChange={(value) => {
             if (!value && !pending) setOpen(false);
           }}
@@ -198,8 +230,9 @@ function QuoteActions({
               <div className="page-actions">
                 <Button
                   variant="secondary"
-                  disabled={pending}
+                  disabled={pending || !approved}
                   onClick={() =>
+                    approved &&
                     void navigate(
                       `/org/${context.orgId}/invoices/linked/quote/${row.id}?${new URLSearchParams({ reference })}`,
                     )
@@ -207,23 +240,16 @@ function QuoteActions({
                 >
                   Review &amp; Edit
                 </Button>
-                {canManage(role) && (
+                {canManage(role) && !ratesOnly && (
                   <Button
                     pending={pending}
-                    disabled={uncertain || row.status === "rejected"}
+                    disabled={uncertain || !approved}
                     onClick={() => void convert()}
                   >
                     Convert Now
                   </Button>
                 )}
               </div>
-              {row.status === "rejected" && (
-                <InlineAlert tone="info">
-                  The dedicated Convert Now endpoint rejects rejected quotes.
-                  Review &amp; Edit uses normal document saving and source
-                  status authorization.
-                </InlineAlert>
-              )}
               {uncertain && (
                 <InlineAlert tone="warning">
                   The outcome may be uncertain. Refresh the invoice list and
@@ -247,6 +273,10 @@ function QuoteActions({
             if (!value && !pending) setProject(false);
           }}
           onConfirm={async () => {
+            if (!approved || ratesOnly)
+              throw Error(
+                "Use an approved priced quote with an agreed budget before creating a project.",
+              );
             if (busy.current || uncertain)
               throw Error(
                 "Reconcile the previous outcome before creating another project.",

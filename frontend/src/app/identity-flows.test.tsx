@@ -267,7 +267,10 @@ test("team can add, change role, reset password once, and remove with real API a
     create_hr_employee: false,
   });
   const row = () => screen.getByRole("row", { name: /New Member/ });
-  await user.click(within(row()).getByRole("button", { name: "Change role" }));
+  await user.click(
+    within(row()).getByRole("button", { name: "Member actions" }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Change role" }));
   const role = screen.getByRole("dialog");
   await user.selectOptions(
     within(role).getByLabelText("Organization role"),
@@ -277,8 +280,9 @@ test("team can add, change role, reset password once, and remove with real API a
   await waitFor(() => expect(changed).toEqual({ role: "viewer" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(
-    within(row()).getByRole("button", { name: "Reset password" }),
+    within(row()).getByRole("button", { name: "Member actions" }),
   );
+  await user.click(screen.getByRole("menuitem", { name: "Reset password" }));
   const pass = screen.getByRole("dialog");
   await user.click(
     within(pass).getByRole("button", { name: "Reset password" }),
@@ -288,8 +292,9 @@ test("team can add, change role, reset password once, and remove with real API a
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByText("generated-once")).toBeNull();
   await user.click(
-    within(row()).getByRole("button", { name: "Remove member" }),
+    within(row()).getByRole("button", { name: "Member actions" }),
   );
+  await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
   await user.click(screen.getByRole("button", { name: "Confirm removal" }));
   await waitFor(() => expect(removed).toBe(1));
   await waitFor(() => expect(screen.queryByText("New Member")).toBeNull());
@@ -297,12 +302,21 @@ test("team can add, change role, reset password once, and remove with real API a
 test("viewer has no mutation controls; owner cannot demote or remove last owner", async () => {
   const { user, router } = await setup("/org/21/team");
   const row = await screen.findByRole("row", { name: /A User/ });
+  await user.click(within(row).getByRole("button", { name: "Member actions" }));
+  expect(screen.getByRole("menuitem", { name: "Change role" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
   expect(
-    within(row).getByRole("button", { name: "Change role" }),
-  ).toBeDisabled();
-  expect(
-    within(row).getByRole("button", { name: "Remove member" }),
-  ).toBeDisabled();
+    screen.getByRole("menuitem", { name: "Remove member" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "Reset password" })).toHaveFocus();
+  await user.click(screen.getByRole("menuitem", { name: "Change role" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("{Escape}");
   await user.selectOptions(screen.getByLabelText("Organization"), "22");
   await screen.findByRole("heading", { name: "Command Center" });
   await act(() => router.navigate("/org/22/team"));
@@ -310,7 +324,8 @@ test("viewer has no mutation controls; owner cannot demote or remove last owner"
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Add member" })).toBeNull(),
   );
-  expect(screen.queryByRole("button", { name: "Reset password" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Member actions" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Reset password" })).toBeNull();
 });
 test("team denial remains in dialog and never echoes PII; org switching destroys password/form state", async () => {
   const { user, router } = await setup("/org/21/team");
@@ -332,7 +347,7 @@ test("module nav retains Flutter timesheets/projects and payroll/employees alias
   );
   await user.click(screen.getByRole("link", { name: "Payroll" }));
   expect(
-    await screen.findByRole("heading", { name: "Payroll & payslips" }),
+    await screen.findByRole("heading", { name: "Payroll & Payslips" }),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "Create project" })).toBeNull();
 });
@@ -399,9 +414,10 @@ test("422 member validation remains inline and failed password reset preserves s
   await user.click(
     within(screen.getByRole("row", { name: /Member One/ })).getByRole(
       "button",
-      { name: "Reset password" },
+      { name: "Member actions" },
     ),
   );
+  await user.click(screen.getByRole("menuitem", { name: "Reset password" }));
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: "Reset password",
@@ -437,7 +453,8 @@ test("self demotion refreshes authoritative role and removes management controls
     ),
   );
   const row = await screen.findByRole("row", { name: /A User/ });
-  await user.click(within(row).getByRole("button", { name: "Change role" }));
+  await user.click(within(row).getByRole("button", { name: "Member actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Change role" }));
   await user.selectOptions(
     screen.getByLabelText("Organization role"),
     "viewer",

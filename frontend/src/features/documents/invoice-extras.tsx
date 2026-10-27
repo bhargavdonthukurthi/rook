@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import { RHFField, cn } from "../../design-system";
+import { RHFField, Select, cn } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
@@ -57,7 +57,10 @@ export function InvoiceExtras({
 
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
-    if (kind === "quote" || Number(form.getValues("retentionPercent")) > 0)
+    if (
+      Number(form.getValues("retentionPercent") || 0) !== 0 ||
+      form.getValues("retentionReleaseDate")
+    )
       s.add("retention");
     if (Number(form.getValues("discountValue")) > 0) s.add("discount");
     if (Number(form.getValues("shippingCharges")) > 0) s.add("shipping");
@@ -206,9 +209,14 @@ export function InvoiceExtras({
                   }}
                   onValueChange={(value) => {
                     const percent = Number(value);
-                    if (!Number.isFinite(percent) || value.trim() === "") return;
-                    if (percent > 0 && !form.getValues("retentionReleaseDate")) {
-                      const baseDate = issueDate || new Date().toISOString().slice(0, 10);
+                    if (!Number.isFinite(percent) || value.trim() === "")
+                      return;
+                    if (
+                      percent > 0 &&
+                      !form.getValues("retentionReleaseDate")
+                    ) {
+                      const baseDate =
+                        issueDate || new Date().toISOString().slice(0, 10);
                       form.setValue(
                         "retentionReleaseDate",
                         addDays(baseDate, 365),
@@ -422,6 +430,8 @@ export function DocumentDateFields({
   locked: boolean;
   kind: "quote" | "invoice";
 }) {
+  const presetId = useId();
+  const [customPreset, setCustomPreset] = useState(false);
   const issueDate = form.watch("issueDate");
   const dueDate = form.watch("dueDate");
   const retentionPercentStr = form.watch("retentionPercent");
@@ -444,8 +454,10 @@ export function DocumentDateFields({
 
   const presets =
     kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS;
-  const isCustomPreset =
-    diffDays !== null && !presets.some((p) => p.days === diffDays);
+  const selectedPreset =
+    !customPreset && presets.some((p) => p.days === diffDays)
+      ? String(diffDays)
+      : "custom";
 
   return (
     <div className="document-editor-dates">
@@ -469,45 +481,35 @@ export function DocumentDateFields({
           name="dueDate"
           label={kind === "invoice" ? "Due date" : "Valid until"}
           inputProps={{ type: "date" }}
+          onValueChange={() => setCustomPreset(false)}
         />
       </div>
 
-      {/* Terms Presets Pills */}
-      <div className="document-editor-term-presets">
-        <p className="text-xs font-semibold text-muted-foreground block">
-          Terms
-        </p>
-        <div className="flex flex-wrap gap-1.5">
-          {presets.map((p) => {
-            const isSelected = diffDays === p.days;
-            return (
-              <button
-                key={p.days}
-                type="button"
-                aria-pressed={isSelected}
-                className={cn(
-                  "text-xs h-7 rounded-lg px-2.5 transition-all font-medium border cursor-pointer select-none",
-                  isSelected
-                    ? "bg-brand text-on-brand border-brand shadow-xs font-semibold"
-                    : "bg-surface text-secondary border-border/80 hover:bg-surface-subtle hover:text-foreground",
-                )}
-                onClick={() => applyPreset(p.days)}
-              >
-                {p.label}
-              </button>
-            );
-          })}
-          <span
-            className={cn(
-              "text-xs h-7 rounded-lg px-2.5 inline-flex items-center font-medium border select-none",
-              isCustomPreset
-                ? "bg-brand text-on-brand border-brand font-semibold"
-                : "bg-surface-subtle text-muted-foreground border-border/60",
-            )}
-          >
-            Custom
-          </span>
-        </div>
+      <div className="document-editor-term-presets form-field">
+        <label htmlFor={presetId} className="field-label">
+          {kind === "quote" ? "Validity period" : "Payment terms preset"}
+        </label>
+        <Select
+          id={presetId}
+          value={selectedPreset}
+          disabled={locked}
+          onChange={(event) => {
+            const custom = event.target.value === "custom";
+            setCustomPreset(custom);
+            if (custom) {
+              form.setFocus("dueDate");
+            } else {
+              applyPreset(Number(event.target.value));
+            }
+          }}
+        >
+          {presets.map((preset) => (
+            <option key={preset.days} value={String(preset.days)}>
+              {preset.label}
+            </option>
+          ))}
+          <option value="custom">Custom date</option>
+        </Select>
       </div>
     </div>
   );

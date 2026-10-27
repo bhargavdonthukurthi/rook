@@ -1,6 +1,8 @@
+import { documentPageMargins } from "../../document-engine/table-layout";
 import type { DocumentDraft } from "../../domain/document";
 import { documentBreakdown } from "../../domain/document";
 import { customTable } from "../../domain/custom-table";
+import { isRatesOnly, ratesOnlyTable } from "../../domain/quote-pricing";
 import {
   decimalMoney,
   lineTotalMinor,
@@ -8,6 +10,11 @@ import {
 } from "../../domain/money";
 import type { PdfDocumentSpec, PdfBlock } from "../../document-engine/types";
 import { extraFields, savedMinor, type DocumentRow } from "./model";
+import { getColumnWidth } from "./table-editor";
+import {
+  getTemplateConfig,
+  type TemplateBlockId,
+} from "./template-customization";
 import { pdfImageBytes } from "../../api/pdf-image";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
@@ -18,6 +25,7 @@ export function documentPdfSpec(
   d: DocumentDraft,
   saved?: Partial<DocumentRow>,
 ): PdfDocumentSpec {
+  const ratesOnly = isRatesOnly(d.kind, d.metaJson);
   const b = documentBreakdown(d),
     currency = d.currencyCode;
   if (saved) {
@@ -34,15 +42,30 @@ export function documentPdfSpec(
         b[key] = savedMinor(null, saved[major]!, currency);
     }
   }
-  const docHideHeaders = Boolean(
-    d.hideTableHeaders || d.metaJson.hide_table_headers,
+  const tmpl = getTemplateConfig(
+    d.metaJson,
+    org as unknown as Organization,
+    d.kind,
   );
-  const tables =
+  const docHideHeaders = Boolean(
+    d.hideTableHeaders ||
+    d.metaJson.hide_table_headers ||
+    tmpl.hideTableHeaders,
+  );
+  const resolveCustomTable = (
+    t: import("../../domain/custom-table").CustomTable,
+  ) => ({
+    ...t,
+    columnWidths:
+      t.columnWidths?.length === t.headers.length &&
+      t.columnWidths.every((w) => Number.isFinite(w) && w > 0)
+        ? t.columnWidths
+        : t.headers.map((_, i) => getColumnWidth(t, i)),
+    hideHeaders: Boolean(t.hideHeaders || docHideHeaders),
+  });
+  const sourceTables =
     d.isCustomTable && d.customTable
-      ? [d.customTable, ...(d.additionalTables ?? [])].map((t) => ({
-          ...t,
-          hideHeaders: Boolean(t.hideHeaders ?? docHideHeaders),
-        }))
+      ? [d.customTable, ...(d.additionalTables ?? [])].map(resolveCustomTable)
       : [
           customTable({
             label:
@@ -50,6 +73,7 @@ export function documentPdfSpec(
                 ? d.metaJson.table_label
                 : null,
             headers: ["#", "Description", "Quantity", "Rate", "Amount"],
+            amountColumnIndex: ratesOnly ? 4 : null,
             rows: d.items
               .filter((i) => i.description.trim() || i.unitPrice > 0)
               .map((i, n) => [
@@ -88,27 +112,126 @@ export function documentPdfSpec(
             hideHeaders: docHideHeaders,
           }),
         ];
-  const blocks: PdfBlock[] = [
-    { type: "text", text: `Date: ${d.issueDate}` },
-    {
+  const tables = ratesOnly
+    ? sourceTables
+        .map(ratesOnlyTable)
+        .filter((table) => table.headers.length > 0)
+    : sourceTables;
+  const layout = d.pdfLayout || "letterhead";
+  const isCorporate = layout === "classic_corporate";
+  const isSubcontractor = layout === "construction_subcontractor";
+
+  const showTotal =
+    !ratesOnly && (!d.isCustomTable || tables.at(-1)?.showTotal);
+  const boxTotal =
+    tmpl.totalsStyle === "boxed" ||
+    isCorporate ||
+    isSubcontractor ||
+    !!tables.at(-1)?.boxedTotal;
+
+  const totalsBlocks: PdfBlock[] = [];
+  const money = (label: string, minor: number, boxed = false) =>
+    totalsBlocks.push({ type: "money", label, minor, currency, boxed });
+
+  if (
+    !ratesOnly &&
+    tmpl.showSubtotal &&
+    d.showSubtotal &&
+    (!d.isCustomTable || (tables.at(-1)?.showSubtotal && showTotal))
+  )
+    money("Subtotal", b.subtotal, isCorporate || boxTotal);
+  if (showTotal) {
+    if (b.discount) money("Discount", -b.discount);
+    if (tmpl.showTaxBreakdown && d.taxPercent)
+      money(`Tax (${d.taxPercent}%)`, b.tax);
+    if (b.shipping) money("Shipping charges", b.shipping);
+    if (b.adjustment) money("Adjustment", b.adjustment);
+    if (b.roundOff) money("Round off", b.roundOff);
+    if (showTotal) money("Total", b.total, boxTotal);
+    if (tmpl.showRetention && d.retentionPercent) {
+      money(
+        `Retention (${d.retentionPercent}%)`,
+        b.retention,
+        isSubcontractor || boxTotal,
+      );
+      if (d.retentionReleaseDate)
+        totalsBlocks.push({
+          type: "text",
+          text: `Retention release: ${d.retentionReleaseDate}`,
+        });
+    }
+    if (d.kind === "invoice" && showTotal)
+      money(
+        "Balance due",
+        b.balance,
+        isCorporate || isSubcontractor || boxTotal,
+      );
+  }
+
+  const signatureBlocks: PdfBlock[] = [];
+  if (tmpl.showSignatoryBlock) {
+    signatureBlocks.push(
+      { type: "text", text: "\n\n" },
+      {
+        type: "text",
+        text: "____________________________________",
+        bold: true,
+      },
+      {
+        type: "text",
+        text: tmpl.signatoryName || "Authorized Signatory",
+        bold: true,
+      },
+      { type: "text", text: tmpl.signatoryTitle || "" },
+    );
+  }
+  if (tmpl.showStampBox) {
+    signatureBlocks.push({
       type: "text",
-      text: `${d.kind === "quote" ? "Valid until" : "Due date"}: ${d.dueDate ?? "—"}`,
-    },
-    { type: "text", text: d.clientName, bold: true },
-    ...[
-      d.clientAddress,
-      d.clientEmail,
-      d.project && `Project: ${d.project}`,
-      d.subject && `Subject: ${d.subject}`,
-      d.salutation,
-    ]
-      .filter(Boolean)
-      .map((text) => ({ type: "text" as const, text })),
-    ...extraFields(d.metaJson).map((v) => ({
-      type: "text" as const,
-      text: `${v.label}: ${v.value}`,
-    })),
-    ...tables.map((t, i) => ({
+      text: `\n[ ${tmpl.stampBoxLabel || "Company Stamp / Seal"} ]`,
+      align: "right",
+    });
+  }
+
+  const hidden = new Set(tmpl.hiddenBlocks ?? []);
+  const blockMap: Record<TemplateBlockId, PdfBlock[]> = {
+    header: [], // header drawn via spec.branding
+    meta: [
+      { type: "text", text: `Date: ${d.issueDate}` },
+      {
+        type: "text",
+        text: `${d.kind === "quote" ? "Valid until" : "Due date"}: ${d.dueDate ?? "—"}`,
+      },
+    ],
+    recipient: [
+      {
+        type: "text",
+        text: tmpl.recipientPrefix
+          ? `${tmpl.recipientPrefix}\n${d.clientName}`
+          : d.clientName,
+        bold: true,
+      },
+      ...[
+        tmpl.showClientAddress && d.clientAddress,
+        tmpl.showClientEmail && d.clientEmail,
+        d.salutation,
+      ]
+        .filter((v): v is string => typeof v === "string" && Boolean(v))
+        .map((text) => ({ type: "text" as const, text })),
+    ],
+    scope: [
+      ...[
+        tmpl.showProject && d.project && `Project: ${d.project}`,
+        tmpl.showSubject && d.subject && `Subject: ${d.subject}`,
+      ]
+        .filter((v): v is string => typeof v === "string" && Boolean(v))
+        .map((text) => ({ type: "text" as const, text })),
+      ...extraFields(d.metaJson).map((v) => ({
+        type: "text" as const,
+        text: `${v.label}: ${v.value}`,
+      })),
+    ],
+    items: tables.map((t, i) => ({
       type: "table" as const,
       currency,
       table: {
@@ -120,88 +243,109 @@ export function documentPdfSpec(
           !(i === tables.length - 1 && t.showTotal),
       },
     })),
-  ];
-  const layout = d.pdfLayout || "letterhead";
-  const isCorporate = layout === "classic_corporate";
-  const isSubcontractor = layout === "construction_subcontractor";
-  const isCreative = layout === "creative_studio";
-  const isCompact = layout === "compact_clean";
+    totals: totalsBlocks,
+    notes: d.notes
+      ? [
+          {
+            type: "text" as const,
+            text: tmpl.notesTitle || "Notes",
+            bold: true,
+          },
+          { type: "text" as const, text: d.notes },
+        ]
+      : [],
+    terms: [
+      ...(d.paymentTerms
+        ? [
+            {
+              type: "text" as const,
+              text: tmpl.termsTitle || "Payment Terms",
+              bold: true,
+            },
+            { type: "text" as const, text: d.paymentTerms },
+          ]
+        : []),
+      ...(d.kind === "invoice" && tmpl.showBankDetails && d.bankDetails
+        ? [
+            { type: "text" as const, text: "Bank Details", bold: true },
+            { type: "text" as const, text: d.bankDetails },
+          ]
+        : []),
+    ],
+    signatures: signatureBlocks,
+  };
 
-  const showTotal = !d.isCustomTable || tables.at(-1)?.showTotal;
-  const boxTotal =
-    isCorporate || isSubcontractor || !!tables.at(-1)?.boxedTotal;
-  const money = (label: string, minor: number, boxed = false) =>
-    blocks.push({ type: "money", label, minor, currency, boxed });
+  const order =
+    tmpl.blockOrder && tmpl.blockOrder.length > 0
+      ? tmpl.blockOrder
+      : ([
+          "header",
+          "meta",
+          "recipient",
+          "scope",
+          "items",
+          "totals",
+          "notes",
+          "terms",
+          "signatures",
+        ] as TemplateBlockId[]);
 
-  if (
-    d.showSubtotal &&
-    (!d.isCustomTable || (tables.at(-1)?.showSubtotal && showTotal))
-  )
-    money("Subtotal", b.subtotal, isCorporate);
-  if (showTotal) {
-    if (b.discount) money("Discount", -b.discount);
-    if (d.taxPercent) money(`Tax (${d.taxPercent}%)`, b.tax);
-    if (b.shipping) money("Shipping charges", b.shipping);
-    if (b.adjustment) money("Adjustment", b.adjustment);
-    if (b.roundOff) money("Round off", b.roundOff);
-    if (showTotal) money("Total", b.total, boxTotal);
-    if (d.retentionPercent) {
-      money(`Retention (${d.retentionPercent}%)`, b.retention, isSubcontractor);
-      if (d.retentionReleaseDate)
-        blocks.push({
+  const blocks: PdfBlock[] = ratesOnly
+    ? [
+        { type: "text", text: "Rates only", bold: true },
+        { type: "text", text: "Final value depends on measured quantities." },
+        {
           type: "text",
-          text: `Retention release: ${d.retentionReleaseDate}`,
-        });
+          text: `Unit rates in ${currency}. ${d.taxPercent ? `Rates exclude tax (${d.taxPercent}%).` : "No tax applied to rates."}`,
+        },
+      ]
+    : [];
+  for (const bId of order) {
+    if (!hidden.has(bId) && blockMap[bId]) {
+      blocks.push(...blockMap[bId]);
     }
-    if (d.kind === "invoice" && showTotal)
-      money("Balance due", b.balance, isCorporate || isSubcontractor);
   }
-  for (const [label, text] of [
-    ["Notes", d.notes],
-    ["Payment Terms", d.paymentTerms],
-    ...(d.kind === "invoice" ? [["Bank Details", d.bankDetails]] : []),
-  ])
-    if (text)
-      blocks.push(
-        { type: "text", text: label!, bold: true },
-        { type: "text", text: text! },
-      );
 
-  const pageMargins = isCompact
-    ? { margin: 20, top: 25, bottom: 25 }
-    : isCreative
-      ? { margin: 26, top: 32, bottom: 32 }
-      : isCorporate
-        ? { margin: 34, top: 40, bottom: 40 }
-        : isSubcontractor
-          ? { margin: 28, top: 34, bottom: 34 }
-          : { margin: 30, top: 35, bottom: 35 };
+  const pageMargins = documentPageMargins(layout);
+
+  const title =
+    tmpl.documentTitle?.trim() ||
+    (d.kind === "invoice" ? "INVOICE" : "QUOTATION");
+  const reference = tmpl.referencePrefix?.trim()
+    ? `${tmpl.referencePrefix.trim()} ${d.reference}`
+    : d.reference;
+  const rawColor =
+    tmpl.accentColor ||
+    (typeof org.brand_color === "string" ? org.brand_color : undefined);
+  const brandColor =
+    typeof rawColor === "string" && rawColor.trim()
+      ? `#${rawColor.trim().replace(/^#/, "")}`
+      : undefined;
+  const brandDetails = [
+    tmpl.showArabicName ? org.name_arabic : null,
+    tmpl.showContactInfo ? org.address : null,
+    tmpl.showContactInfo ? org.email : null,
+    tmpl.showContactInfo ? org.phone : null,
+    tmpl.showTagline ? org.tagline : null,
+    tmpl.showTaxId && typeof org.tax_id === "string" && org.tax_id.trim()
+      ? `TRN: ${org.tax_id.trim()}`
+      : null,
+    tmpl.showRegistration &&
+    typeof org.registration_number === "string" &&
+    org.registration_number.trim()
+      ? `CR: ${org.registration_number.trim()}`
+      : null,
+  ].filter((v): v is string => typeof v === "string" && !!v);
 
   return {
     orgId: org.id,
-    title: d.kind === "invoice" ? "INVOICE" : "QUOTATION",
-    reference: d.reference,
+    title,
+    reference,
     branding: {
       orgId: org.id,
       name: org.name,
-      color:
-        typeof org.brand_color === "string"
-          ? `#${org.brand_color.trim().replace(/^#/, "")}`
-          : undefined,
-      details: [
-        org.name_arabic,
-        org.address,
-        org.email,
-        org.phone,
-        org.tagline,
-        typeof org.tax_id === "string" && org.tax_id.trim()
-          ? `TRN: ${org.tax_id.trim()}`
-          : null,
-        typeof org.registration_number === "string" &&
-        org.registration_number.trim()
-          ? `CR: ${org.registration_number.trim()}`
-          : null,
-      ].filter((v): v is string => typeof v === "string" && !!v),
+      color: brandColor,
+      details: brandDetails,
     },
     blocks,
     page: {

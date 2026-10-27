@@ -507,7 +507,7 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                       {comps.map((c, i) => (
                         <span
                           key={i}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] bg-surface-subtle border border-border text-text-secondary"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-surface-subtle border border-border text-text-secondary"
                         >
                           <span className="font-medium text-text-primary">
                             {c.name}

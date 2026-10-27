@@ -242,7 +242,7 @@ function ClientDetail({ id }: { id: number }) {
               className={cn(buttonVariants(), "gap-2")}
             >
               <Plus className="h-4 w-4" />
-              New Invoice
+              New invoice
             </Link>
           )}
         </>
@@ -287,7 +287,7 @@ function ClientDetail({ id }: { id: number }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 pt-5">
             <div>
-              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
                 Primary Contact
               </span>
               <p className="text-sm font-semibold text-text-primary">
@@ -296,7 +296,7 @@ function ClientDetail({ id }: { id: number }) {
             </div>
 
             <div>
-              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
                 Billing Address
               </span>
               <p className="text-xs text-text-secondary leading-relaxed flex items-start gap-1.5 mt-0.5">
@@ -306,7 +306,7 @@ function ClientDetail({ id }: { id: number }) {
             </div>
 
             <div>
-              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
                 Website & Notes
               </span>
               {client.website ? (
@@ -323,7 +323,7 @@ function ClientDetail({ id }: { id: number }) {
                 <span className="text-xs text-text-tertiary">No website</span>
               )}
               {client.notes && (
-                <p className="text-[11px] text-text-tertiary italic mt-1 line-clamp-1">
+                <p className="text-xs text-text-tertiary italic mt-1 line-clamp-1">
                   {client.notes}
                 </p>
               )}
@@ -448,7 +448,7 @@ function ClientDetail({ id }: { id: number }) {
               }
             >
               <FileDown className="h-4 w-4" />
-              Generate Statement PDF
+              View Statement of Account PDF
             </Button>
           </div>
 
@@ -504,13 +504,15 @@ function ClientDetail({ id }: { id: number }) {
               {model?.groups.map((g) => (
                 <div
                   key={g.currency}
+                  role="region"
+                  aria-label={`${g.currency} summary`}
                   className="p-5 bg-surface-subtle/40 border-t border-border space-y-3"
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary">
                       {g.currency} Currency Ledger
                     </span>
-                    <span className="text-[11px] text-text-tertiary">
+                    <span className="text-xs text-text-tertiary">
                       Separated transaction summary (no cross-currency mixing)
                     </span>
                   </div>
@@ -529,7 +531,7 @@ function ClientDetail({ id }: { id: number }) {
                         key={key}
                         className="p-3 rounded-xl bg-surface border border-border/80 shadow-xs"
                       >
-                        <span className="text-[10px] font-medium text-text-tertiary uppercase tracking-wider block mb-0.5">
+                        <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-0.5">
                           {label}
                         </span>
                         <div className="text-sm font-bold tabular-nums text-text-primary">

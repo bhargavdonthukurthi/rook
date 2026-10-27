@@ -1,6 +1,7 @@
+import { documentPageMargins } from "../../document-engine/table-layout";
 import type { ReactNode } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
-import { Button, RHFCheckbox, RHFTextarea, InlineAlert } from "../../design-system";
+import { Button, RHFTextarea, InlineAlert, cn } from "../../design-system";
 import { useClients, useProjects } from "../../api/resource-hooks";
 import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspace } from "../../app/workspace-context";
@@ -8,7 +9,19 @@ import type { DocumentForm } from "./schemas";
 import { ClientCard } from "./client-card";
 import { DocumentTableEditor } from "./table-editor";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
-import { Plus, Trash2, TableProperties, LayoutGrid } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  TableProperties,
+  LayoutGrid,
+  FileSpreadsheet,
+  Rows,
+} from "lucide-react";
+import {
+  exponentForCurrency,
+  formatMoney,
+  lineTotalMinor,
+} from "../../domain/money";
 
 export function EditorFields({
   form,
@@ -18,16 +31,19 @@ export function EditorFields({
   tables = [],
   onTablesChange,
   currencyCode = "USD",
+  includeNotes = true,
+  kind = "invoice",
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
   documentDetails?: ReactNode;
-  taxes: TaxRate[];
+  taxes?: TaxRate[];
   initialClientId?: number;
-  kind: "quote" | "invoice";
+  kind?: "quote" | "invoice";
   tables?: CustomTable[];
   onTablesChange?: (tables: CustomTable[]) => void;
   currencyCode?: string;
+  includeNotes?: boolean;
 }) {
   const { modules } = useWorkspace();
   const hasClients = modules.includes("clients");
@@ -37,9 +53,15 @@ export function EditorFields({
 
   const items = useFieldArray({ control: form.control, name: "items" });
   const isCustomTable = form.watch("isCustomTable");
+  const pdfLayout = form.watch("pdfLayout") || "letterhead";
+  const printWidth =
+    (tables[0]?.orientation === "landscape" ? 841.89 : 595.28) -
+    2 * documentPageMargins(pdfLayout).margin;
+  const ratesOnly =
+    kind === "quote" && form.watch("quotePricingMode") === "rates_only";
 
   return (
-    <div className="document-editor-fields">
+    <div className="document-editor-fields space-y-6">
       <div className="document-editor-top">
         {/* 1. Recipient / Bill To Section */}
         <section className="document-editor-recipient">
@@ -65,26 +87,83 @@ export function EditorFields({
         {documentDetails}
       </div>
 
-      {/* 2. Line Items Section (Hero Card Matching Image 1) */}
-      <section className="document-editor-items">
+      {/* 2. Line Items Section (Full Width Paper Canvas Table) */}
+      <section
+        className="document-editor-items"
+        aria-label="Line items and scope"
+      >
         {/* Section Header with Segmented Mode Switcher */}
         <div className="document-editor-items-heading">
-          <div>
-            <div className="flex items-center gap-2">
-              <TableProperties className="h-4 w-4 text-brand" />
-              <h3 className="text-base font-bold text-foreground">
-                Line items
+          <div className="flex items-center gap-2.5">
+            <div className="h-7 w-7 rounded-lg bg-brand/10 text-brand flex items-center justify-center shrink-0 border border-brand/20">
+              <TableProperties className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-foreground">
+                Line items & Scope
               </h3>
+              <p className="text-xs text-muted-foreground">
+                Add products, services, or custom bill-of-quantities schedules
+              </p>
             </div>
           </div>
 
-          {/* Mode Switcher: Standard Table vs Custom BOQ Table */}
-          <div className="flex items-center gap-3">
-            <RHFCheckbox
-              control={form.control}
-              name="isCustomTable"
-              label="Use custom tables"
-            />
+          {/* Mode Switcher: Segmented Tabs + PDF Options */}
+          <div className="flex items-center gap-3 flex-wrap">
+            <label className="sr-only">
+              <input
+                type="checkbox"
+                checked={isCustomTable}
+                disabled={locked}
+                onChange={(e) =>
+                  form.setValue("isCustomTable", e.target.checked, {
+                    shouldDirty: true,
+                  })
+                }
+              />
+              Use custom tables
+            </label>
+            {/* Segmented Tab Pill */}
+            <div
+              className="inline-flex p-1 rounded-xl bg-surface-subtle border border-border/80 shadow-2xs"
+              role="group"
+              aria-label="Table format"
+            >
+              <button
+                type="button"
+                aria-pressed={!isCustomTable}
+                disabled={locked}
+                onClick={() =>
+                  form.setValue("isCustomTable", false, { shouldDirty: true })
+                }
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                  !isCustomTable
+                    ? "bg-surface text-foreground shadow-2xs border border-border/70"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Rows className="h-3.5 w-3.5" />
+                <span>Simple Items</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isCustomTable}
+                disabled={locked}
+                onClick={() =>
+                  form.setValue("isCustomTable", true, { shouldDirty: true })
+                }
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                  isCustomTable
+                    ? "bg-surface text-foreground shadow-2xs border border-border/70"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Multi-Column BOQ</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -94,7 +173,7 @@ export function EditorFields({
             disabled={locked}
             className="space-y-4 min-w-0 max-w-full [min-inline-size:0]"
           >
-            {/* Toolbar: Section / Title Input Matching Image 1 */}
+            {/* Toolbar: Section / Title Input */}
             <div className="relative w-full">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted-foreground">
                 <LayoutGrid className="h-4 w-4" />
@@ -103,14 +182,14 @@ export function EditorFields({
                 {...form.register("tableLabel")}
                 disabled={locked}
                 type="text"
-                placeholder="Line if required (e.g. Scope of Work, Deliverables, Phase #1)"
+                placeholder="Section title if required (e.g. Scope of Work, Deliverables, Phase #1)"
                 className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-border/80 bg-surface text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-brand focus:border-brand transition-colors h-9 font-medium"
               />
             </div>
 
-            {/* High-Density Spreadsheet Table (Image 0 Duck UI Crisp 1px Grid) */}
+            {/* High-Density Spreadsheet Table (Crisp 1px Grid with smooth row interaction) */}
             <div className="overflow-x-auto rounded-xl border border-border/80 shadow-2xs bg-surface">
-              <table className="w-full text-left border-collapse border border-border/80 text-xs table-fixed">
+              <table className="document-editor-standard-table w-full text-left border-collapse border border-border/80 text-xs table-fixed">
                 <thead>
                   <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-xs font-semibold">
                     <th className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-xs">
@@ -128,9 +207,11 @@ export function EditorFields({
                     <th className="py-2.5 px-2 w-28 text-right border border-border/80">
                       RATE
                     </th>
-                    <th className="py-2.5 px-2 w-28 text-right border border-border/80">
-                      AMOUNT
-                    </th>
+                    {!ratesOnly && (
+                      <th className="py-2.5 px-2 w-28 text-right border border-border/80">
+                        AMOUNT
+                      </th>
+                    )}
                     <th className="py-2.5 px-2 w-16 text-center border border-border/80 uppercase">
                       ACTION
                     </th>
@@ -143,17 +224,27 @@ export function EditorFields({
                       Number(form.watch(`items.${index}.quantity`)) || 0;
                     const price =
                       Number(form.watch(`items.${index}.unitPrice`)) || 0;
-                    const lineTotal =
-                      itemType === "descriptionOnly"
-                        ? 0
-                        : itemType === "flatFee"
-                          ? price
-                          : qty * price;
+                    let lineAmount = "—";
+                    if (itemType !== "descriptionOnly") {
+                      try {
+                        lineAmount = formatMoney(
+                          lineTotalMinor(
+                            itemType,
+                            qty,
+                            price,
+                            exponentForCurrency(currencyCode),
+                          ),
+                          currencyCode,
+                        );
+                      } catch {
+                        lineAmount = "Amount unavailable";
+                      }
+                    }
 
                     return (
                       <tr
                         key={item.id}
-                        className="group hover:bg-surface-subtle/20 transition-colors"
+                        className="group hover:bg-surface-subtle/30 transition-colors"
                       >
                         {/* Index # */}
                         <td className="py-2 px-2 text-center text-muted-foreground font-mono text-xs border border-border/80 select-none">
@@ -167,7 +258,7 @@ export function EditorFields({
                             disabled={locked}
                             aria-label={`Item ${index + 1} description`}
                             placeholder="Description of item or service..."
-                            className="w-full px-2.5 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs transition-colors outline-none placeholder:text-muted-foreground"
+                            className="w-full px-2.5 py-1.5 rounded bg-transparent border-0 focus:ring-1 focus:ring-brand focus:bg-surface text-foreground text-xs transition-colors outline-none placeholder:text-muted-foreground font-normal"
                           />
                         </td>
 
@@ -220,14 +311,11 @@ export function EditorFields({
                         </td>
 
                         {/* Amount */}
-                        <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80">
-                          {itemType !== "descriptionOnly"
-                            ? lineTotal.toLocaleString(undefined, {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })
-                            : "—"}
-                        </td>
+                        {!ratesOnly && (
+                          <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80">
+                            {lineAmount}
+                          </td>
+                        )}
 
                         {/* Remove Action */}
                         <td className="py-1 px-1 text-center border border-border/80">
@@ -254,7 +342,7 @@ export function EditorFields({
                 type="button"
                 variant="secondary"
                 size="sm"
-                className="gap-1.5 text-xs h-8 cursor-pointer"
+                className="gap-1.5 text-xs h-8 cursor-pointer shadow-2xs"
                 onClick={() =>
                   items.append({
                     description: "",
@@ -283,6 +371,7 @@ export function EditorFields({
               >
                 <DocumentTableEditor
                   table={table}
+                  printWidth={printWidth}
                   currency={currencyCode}
                   disabled={locked}
                   isLast={i === tables.length - 1}
@@ -328,20 +417,22 @@ export function EditorFields({
         )}
       </section>
 
-      {/* 3. Customer Notes Section */}
-      <section className="document-editor-notes">
-        <RHFTextarea
-          control={form.control}
-          name="notes"
-          label="Notes"
-          hint="Customer notes, instructions, and wire reference details"
-          inputProps={{
-            rows: 3,
-            placeholder:
-              "Thank you for your business. Please include the invoice number in your payment reference.",
-          }}
-        />
-      </section>
+      {/* 3. Customer Notes Section (Optional fallback if not in footer) */}
+      {includeNotes && (
+        <section className="document-editor-notes">
+          <RHFTextarea
+            control={form.control}
+            name="notes"
+            label="Notes"
+            hint="Customer notes, instructions, and wire reference details"
+            inputProps={{
+              rows: 3,
+              placeholder:
+                "Thank you for your business. Please include the invoice number in your payment reference.",
+            }}
+          />
+        </section>
+      )}
     </div>
   );
 }

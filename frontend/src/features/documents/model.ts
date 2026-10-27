@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { z } from "zod";
 import {
   metadataSchema,
@@ -372,6 +373,7 @@ export function financialSummary(
     }
   >();
   for (const r of rows) {
+    if (isRatesOnly(r.kind, r.meta_json)) continue;
     const c = effectiveCurrency(r, fallback);
     let g = groups.get(c);
     if (!g) {

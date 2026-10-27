@@ -83,7 +83,7 @@ export function Receipts({
           ? "Some entries failed. Persisted rows are reloaded; re-enter only missing changes."
           : "Every entry saved successfully."}
       </p>
-      <ul className="space-y-0.5 text-text-secondary text-[11px]">
+      <ul className="space-y-0.5 text-text-secondary text-xs">
         {receipts.map((r, i) => (
           <li key={i}>
             {r.operation.label}:{" "}
@@ -391,7 +391,7 @@ function WeekEditor({
               }
             }}
           >
-            <Zap className="h-3.5 w-3.5 text-amber-500" />
+            <Zap className="h-3.5 w-3.5 text-(--warning-fg)" />
             {s.daily}h {count === 1 ? "Mon" : `Mon–${dayNames[count - 1]}`}
           </Button>
 
@@ -438,7 +438,7 @@ function WeekEditor({
         <table className="w-full text-xs border-collapse">
           <thead className="bg-surface-subtle/50 text-text-tertiary border-b border-border/60">
             <tr>
-              <th className="py-2.5 px-3 text-left font-semibold uppercase tracking-wider text-[10px] w-48 sm:w-56">
+              <th className="py-2.5 px-3 text-left font-semibold uppercase tracking-wider text-xs w-48 sm:w-56">
                 PROJECT
               </th>
               {days.map((date, d) => {
@@ -450,7 +450,7 @@ function WeekEditor({
                     className="py-2 px-1 text-center font-medium min-w-11 w-12"
                   >
                     <div className="flex flex-col items-center">
-                      <span className="uppercase text-[10px] text-text-tertiary">
+                      <span className="uppercase text-xs text-text-tertiary">
                         {dayNames[d]}
                       </span>
                       <span
@@ -467,7 +467,7 @@ function WeekEditor({
                   </th>
                 );
               })}
-              <th className="py-2.5 px-3 text-center font-semibold uppercase tracking-wider text-[10px] w-14">
+              <th className="py-2.5 px-3 text-center font-semibold uppercase tracking-wider text-xs w-14">
                 TOTAL
               </th>
               <th className="w-8 py-2.5 px-1"></th>
@@ -597,7 +597,7 @@ function WeekEditor({
             {/* DAILY TOTALS Summary Row */}
             <tr className="border-t border-border/60 bg-surface-subtle/30 font-semibold">
               <td className="py-2.5 px-3">
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-text-secondary">
+                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-text-secondary">
                   <Calculator className="h-3.5 w-3.5 text-text-tertiary" />
                   DAILY TOTALS
                 </div>
@@ -661,7 +661,7 @@ function WeekEditor({
             {preview.total.toFixed(1).replace(/\.0$/, "")} hrs
           </span>
           {preview.overtime > 0 && (
-            <span className="text-[11px] text-text-tertiary ml-2">
+            <span className="text-xs text-text-tertiary ml-2">
               ({preview.regular.toFixed(1).replace(/\.0$/, "")}h reg +{" "}
               {preview.overtime.toFixed(1).replace(/\.0$/, "")}h OT)
             </span>

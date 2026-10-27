@@ -86,3 +86,26 @@ it.each([{ loading: true }, { error: "Unavailable" }])(
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   },
 );
+
+it("selects only a nonempty filtered page while retaining off-filter selection", async () => {
+  const user = userEvent.setup();
+  render(<Example />);
+  await user.click(
+    screen.getByRole("checkbox", { name: "Select C" }),
+  );
+  await user.type(screen.getByRole("searchbox"), "A");
+  expect(
+    screen.getByRole("checkbox", { name: "Select current page" }),
+  ).toBeEnabled();
+  await user.click(
+    screen.getByRole("checkbox", { name: "Select current page" }),
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(/^1,3$/);
+  expect(
+    screen.queryByRole("checkbox", { name: "Select B" }),
+  ).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole("checkbox", { name: "Select current page" }),
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(/^1$/);
+});

@@ -43,7 +43,7 @@ export function DocumentTableView({
           style={{ minWidth: "100%", width: `${totalTableWidth}px` }}
         >
           <thead>
-            <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-[11px] font-semibold">
+            <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-xs font-semibold">
               {table.headers.map((h, c) => {
                 const w = getColumnWidth(table, c);
                 const { thAlign } = getColumnAlignment(table, c, false);

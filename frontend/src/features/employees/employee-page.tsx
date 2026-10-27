@@ -91,7 +91,7 @@ export function EmployeeActions({
               Edit
             </Button>
           )}
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -158,7 +158,7 @@ export function EmployeeActions({
             </Button>
           )}
           {actions.length > 0 && (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -629,7 +629,7 @@ function ReportingLines({ employee }: { employee: Employee }) {
             <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
               Direct reports
             </h3>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-text-secondary">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-text-secondary">
               {reports.length}
             </span>
           </div>
@@ -663,7 +663,7 @@ function ReportingLines({ employee }: { employee: Employee }) {
                         >
                           {displayName}
                         </Link>
-                        <p className="text-[11px] text-text-muted truncate">
+                        <p className="text-xs text-text-muted truncate">
                           {r.role || "Team Member"}
                         </p>
                       </div>
@@ -830,13 +830,13 @@ function Profile({ id }: { id: number }) {
                     </span>
                   )}
                   {row.worker_type !== "employee" ? (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 uppercase tracking-wide">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-warning/10 text-warning  border border-warning/20 uppercase tracking-wide">
                       {row.worker_type === "subcontractor"
                         ? "Subcontractor"
                         : "Contractor"}
                     </span>
                   ) : (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wide">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-success/10 text-success  border border-success/20 uppercase tracking-wide">
                       Direct Staff
                     </span>
                   )}
@@ -957,9 +957,9 @@ function Profile({ id }: { id: number }) {
                 {t.count != null && t.count > 0 && (
                   <span
                     className={cn(
-                      "text-[10px] px-1.5 py-0.2 rounded-full font-bold",
+                      "text-xs px-1.5 py-0.2 rounded-full font-bold",
                       t.alert
-                        ? "bg-amber-500/20 text-amber-600"
+                        ? "bg-warning/20 text-warning"
                         : "bg-surface-subtle text-text-secondary border border-border",
                     )}
                   >

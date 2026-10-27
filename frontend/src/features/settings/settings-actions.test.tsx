@@ -61,7 +61,9 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
   expect(removed).toBe(true);
   await act(() => router.navigate("/org/21/settings/modules"));
   await user.click(
-    await screen.findByRole("button", { name: "Direct Sales & Quick Retail" }),
+    await screen.findByRole("button", {
+      name: "Apply preset: Direct Sales & Quick Retail",
+    }),
   );
   await screen.findByText("Modules updated.");
   expect(bodies[1]).toEqual({

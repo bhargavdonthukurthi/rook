@@ -3,6 +3,50 @@ import { render, screen } from "@testing-library/react";
 import { InvoiceTotalsBox } from "./invoice-totals-box";
 
 describe("InvoiceTotalsBox", () => {
+  const singleAmount = {
+    subtotal: 1234,
+    discount: 0,
+    net: 1234,
+    tax: 0,
+    shipping: 0,
+    adjustment: 0,
+    roundOff: 0,
+    total: 1234,
+    retention: 0,
+    balance: 1234,
+  };
+
+  it.each([
+    ["JPY", "1,234"],
+    ["KWD", "1.234"],
+    ["₹", "12.34"],
+  ])(
+    "formats %s with its transaction currency exponent",
+    (currency, amount) => {
+      render(<InvoiceTotalsBox breakdown={singleAmount} currency={currency} />);
+      const subtotal = screen.getByText("Subtotal").parentElement!;
+      expect(subtotal).toHaveTextContent(amount);
+    },
+  );
+
+  it.each([
+    ["invalid currency", "not-a-currency", singleAmount],
+    [
+      "unsafe minor units",
+      "USD",
+      { ...singleAmount, subtotal: Number.MAX_SAFE_INTEGER + 1 },
+    ],
+  ])(
+    "keeps the summary usable for %s without displaying fabricated money",
+    (_reason, currency, breakdown) => {
+      render(<InvoiceTotalsBox breakdown={breakdown} currency={currency} />);
+      expect(screen.getByText("Subtotal").parentElement).toHaveTextContent(
+        "Amount unavailable",
+      );
+      expect(screen.getByText("Grand total")).toBeInTheDocument();
+    },
+  );
+
   it("renders standard financial totals and suppresses zero lines", () => {
     render(
       <InvoiceTotalsBox

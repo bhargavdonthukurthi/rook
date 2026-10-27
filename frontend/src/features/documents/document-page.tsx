@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { DocumentBillingActions } from "../billing/document-actions";
 import { DocumentTableView } from "./table-view";
 import { documentPdfSpec } from "./pdf";
@@ -108,6 +109,7 @@ function DocumentDetail({
     );
   const currency = effectiveCurrency(row, organization.currency),
     base = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
   return (
     <div className="document-record">
@@ -147,21 +149,22 @@ function DocumentDetail({
                 void action.run(
                   async () => {
                     const owner = abort.current;
-                    const blob = row.storage_key
-                      ? await documentsApi.downloadPdf(
-                          store.api,
-                          context,
-                          id,
-                          owner.signal,
-                        )
-                      : await createDocumentPdf(
-                          organization,
-                          toDraft(row, organization.currency),
-                          context,
-                          (c) => store.isCurrent(c),
-                          owner.signal,
-                          row,
-                        );
+                    const blob =
+                      row.storage_key && !ratesOnly
+                        ? await documentsApi.downloadPdf(
+                            store.api,
+                            context,
+                            id,
+                            owner.signal,
+                          )
+                        : await createDocumentPdf(
+                            organization,
+                            toDraft(row, organization.currency),
+                            context,
+                            (c) => store.isCurrent(c),
+                            owner.signal,
+                            row,
+                          );
                     if (!store.isCurrent(context) || owner.signal.aborted)
                       return;
                     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
@@ -183,16 +186,32 @@ function DocumentDetail({
           <section className="document-summary" aria-label="Document summary">
             <div className="document-summary-main">
               <div className="document-summary-heading">
-                <span>{kind === "quote" ? "Quote" : "Invoice"} total</span>
+                <span>
+                  {ratesOnly
+                    ? "Schedule of rates"
+                    : `${kind === "quote" ? "Quote" : "Invoice"} total`}
+                </span>
                 <StatusBadge domain={kind} value={row.status} />
               </div>
               <p className="document-total">
-                <span className="sr-only">Total: </span>
-                <MoneyText
-                  currency={currency}
-                  minor={savedMinor(row.total_minor, row.total, currency)}
-                />
+                {ratesOnly ? (
+                  "Rates only"
+                ) : (
+                  <>
+                    <span className="sr-only">Total: </span>
+                    <MoneyText
+                      currency={currency}
+                      minor={savedMinor(row.total_minor, row.total, currency)}
+                    />
+                  </>
+                )}
               </p>
+              {ratesOnly && (
+                <p>
+                  Final value depends on measured quantities. Unit rates are in{" "}
+                  {currency}; quantities shown are for reference.
+                </p>
+              )}
             </div>
             {kind === "invoice" && (
               <dl className="document-financials">

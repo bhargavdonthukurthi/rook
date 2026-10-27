@@ -1,3 +1,4 @@
+import { SettingsSection } from "../../layouts";
 import { DateText } from "../../design-system";
 import { mapFormError } from "../../auth/form-errors";
 import { useState, useMemo } from "react";
@@ -5,17 +6,11 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  KeyRound,
-  Plus,
-  Copy,
-  Check,
-  Clock,
-  Trash2,
-} from "lucide-react";
+import { KeyRound, Plus, Copy, Check, Clock, Trash2 } from "lucide-react";
 import {
   Button,
   DataTable,
+  EmptyState,
   Dialog,
   ConfirmDialog,
   RHFField,
@@ -128,10 +123,10 @@ function CreateKeyDialog({
           />
         </div>
 
-        <div>
-          <label className="text-xs font-semibold text-text-primary block mb-2">
+        <fieldset>
+          <legend className="text-xs font-semibold text-primary block mb-2">
             Key Permissions
-          </label>
+          </legend>
           <Controller
             control={form.control}
             name="scopes"
@@ -145,8 +140,8 @@ function CreateKeyDialog({
                         key={s.scope}
                         className={`flex items-start gap-3 p-2.5 rounded-lg border transition-all cursor-pointer ${
                           checked
-                            ? "bg-primary/5 border-primary/40 text-text-primary"
-                            : "bg-surface border-border hover:border-border-strong text-text-secondary"
+                            ? "bg-primary/5 border-primary/40 text-primary"
+                            : "bg-surface border-border hover:border-border-strong text-secondary"
                         }`}
                       >
                         <input
@@ -157,16 +152,18 @@ function CreateKeyDialog({
                             field.onChange(
                               e.target.checked
                                 ? [...field.value, s.scope]
-                                : field.value.filter((value) => value !== s.scope),
+                                : field.value.filter(
+                                    (value) => value !== s.scope,
+                                  ),
                             )
                           }
                           className="mt-0.5 rounded border-border text-primary focus:ring-primary/20 h-4 w-4"
                         />
                         <div className="text-xs">
-                          <code className="font-mono font-medium text-text-primary block">
+                          <code className="font-mono font-medium text-primary block">
                             {s.scope}
                           </code>
-                          <span className="text-text-tertiary text-[11px] leading-tight block mt-0.5">
+                          <span className="text-muted text-xs leading-tight block mt-0.5">
                             {s.description}
                           </span>
                         </div>
@@ -182,7 +179,7 @@ function CreateKeyDialog({
               </div>
             )}
           />
-        </div>
+        </fieldset>
 
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
       </form>
@@ -218,14 +215,14 @@ export function ApiKeysSection() {
         header: "Name",
         cell: ({ row }) => (
           <div className="flex items-center gap-2.5">
-            <div className="h-7 w-7 rounded-lg bg-surface-subtle flex items-center justify-center text-text-tertiary">
+            <div className="h-7 w-7 rounded-lg bg-surface-subtle flex items-center justify-center text-muted">
               <KeyRound className="h-3.5 w-3.5" />
             </div>
             <div>
-              <span className="font-medium text-text-primary block">
+              <span className="font-medium text-primary block">
                 {row.original.name}
               </span>
-              <span className="text-[11px] font-mono text-text-tertiary">
+              <span className="text-xs font-mono text-muted">
                 Prefix: {row.original.key_prefix}...
               </span>
             </div>
@@ -242,13 +239,13 @@ export function ApiKeysSection() {
               {list.slice(0, 3).map((s) => (
                 <span
                   key={s}
-                  className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-surface-subtle text-text-secondary border border-border/60"
+                  className="px-1.5 py-0.5 rounded text-xs font-mono bg-surface-subtle text-secondary border border-border/60"
                 >
                   {s}
                 </span>
               ))}
               {list.length > 3 && (
-                <span className="text-[10px] text-text-tertiary self-center">
+                <span className="text-xs text-muted self-center">
                   +{list.length - 3} more
                 </span>
               )}
@@ -260,8 +257,8 @@ export function ApiKeysSection() {
         accessorKey: "expires_at",
         header: "Expires",
         cell: ({ row }) => (
-          <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-            <Clock className="h-3 w-3 text-text-tertiary" />
+          <div className="flex items-center gap-1.5 text-xs text-secondary">
+            <Clock className="h-3 w-3 text-muted" />
             <DateText
               value={row.original.expires_at}
               kind="timestamp"
@@ -286,7 +283,7 @@ export function ApiKeysSection() {
         header: "Actions",
         cell: ({ row }) =>
           row.original.revoked_at ? (
-            <span className="text-xs text-text-tertiary italic">Revoked</span>
+            <span className="text-xs text-muted italic">Revoked</span>
           ) : (
             <Button
               variant="ghost"
@@ -311,61 +308,50 @@ export function ApiKeysSection() {
   }
 
   return (
-    <div className="space-y-6 w-full">
-      {/* Top Banner & Action */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 rounded-2xl bg-surface border border-border shadow-xs">
-        <div className="flex items-center gap-3.5">
-          <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-            <KeyRound className="h-5 w-5" />
+    <div className="settings-section-stack">
+      <SettingsSection
+        title="API keys"
+        description="Manage programmatic access for external tools and integrations."
+        actions={
+          <Button disabled={!scopes.isSuccess} onClick={() => setCreate(true)}>
+            <Plus className="h-4 w-4" /> Create key
+          </Button>
+        }
+      >
+        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        {action.notice && (
+          <InlineAlert tone="success">{action.notice}</InlineAlert>
+        )}
+        {scopes.isError && (
+          <InlineAlert
+            tone="error"
+            action={
+              <Button onClick={() => void scopes.refetch()}>
+                Retry permissions
+              </Button>
+            }
+          >
+            {safeMessage(scopes.error)}
+          </InlineAlert>
+        )}
+
+        {keys.isSuccess && keys.data.length === 0 ? (
+          <div className="settings-empty" role="status">
+            <EmptyState title="No API keys yet." description="Create a key when an integration needs access." />
           </div>
-          <div>
-            <h3 className="text-base font-semibold text-text-primary">
-              API Keys & Developer Integrations
-            </h3>
-            <p className="text-xs text-text-secondary mt-0.5">
-              Generate programmatic API tokens for CI pipelines, automations, and third-party accounting software.
-            </p>
-          </div>
-        </div>
-
-        <Button
-          disabled={!scopes.isSuccess}
-          onClick={() => setCreate(true)}
-          className="gap-2 shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          Create key
-        </Button>
-      </div>
-
-      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      {action.notice && <InlineAlert tone="success">{action.notice}</InlineAlert>}
-      {scopes.isError && (
-        <InlineAlert
-          tone="error"
-          action={
-            <Button onClick={() => void scopes.refetch()}>
-              Retry permissions
-            </Button>
-          }
-        >
-          {safeMessage(scopes.error)}
-        </InlineAlert>
-      )}
-
-      {/* Keys Table */}
-      <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-xs">
-        <DataTable
-          mode="client"
-          label="API Keys"
-          data={keys.data ?? []}
-          columns={columns}
-          getRowId={(r) => String(r.id)}
-          loading={keys.isPending}
-          error={keys.isError ? safeMessage(keys.error) : undefined}
-          onRetry={() => void keys.refetch()}
-        />
-      </div>
+        ) : (
+          <DataTable
+            mode="client"
+            label="API Keys"
+            data={keys.data ?? []}
+            columns={columns}
+            getRowId={(r) => String(r.id)}
+            loading={keys.isPending}
+            error={keys.isError ? safeMessage(keys.error) : undefined}
+            onRetry={() => void keys.refetch()}
+          />
+        )}
+      </SettingsSection>
 
       {create && (
         <CreateKeyDialog
@@ -402,7 +388,7 @@ export function ApiKeysSection() {
           }
         >
           <div className="space-y-4 pt-2">
-            <div className="p-3.5 rounded-xl bg-surface-subtle border border-border flex items-center justify-between gap-3 font-mono text-xs text-text-primary select-all break-all">
+            <div className="p-3.5 rounded-xl bg-surface-subtle border border-border flex items-center justify-between gap-3 font-mono text-xs text-primary select-all break-all">
               <span>{secret}</span>
               <Button
                 variant="secondary"
@@ -412,7 +398,7 @@ export function ApiKeysSection() {
               >
                 {copied ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-success" />
+                    <Check className="h-3.5 w-3.5 text-(--success-fg)" />
                     Copied!
                   </>
                 ) : (
@@ -425,7 +411,9 @@ export function ApiKeysSection() {
             </div>
 
             <InlineAlert tone="warning">
-              Anyone with access to this token has the configured permissions across your organization. Store it securely in your secret manager or environment configuration.
+              Anyone with access to this token has the configured permissions
+              across your organization. Store it securely in your secret manager
+              or environment configuration.
             </InlineAlert>
           </div>
         </Dialog>

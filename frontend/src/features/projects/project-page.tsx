@@ -326,7 +326,7 @@ export default function ProjectPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 pt-5">
             <div>
-              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
                 Contract Value
               </span>
               <div className="text-2xl font-bold text-text-primary tabular-nums">
@@ -342,7 +342,7 @@ export default function ProjectPage() {
             </div>
 
             <div>
-              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
                 Client Organization
               </span>
               {p.client_id ? (
@@ -359,7 +359,7 @@ export default function ProjectPage() {
             </div>
 
             <div>
-              <span className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider block mb-1">
+              <span className="text-xs font-medium text-text-tertiary uppercase tracking-wider block mb-1">
                 Scope & Deliverables
               </span>
               <p className="text-xs text-text-secondary leading-relaxed line-clamp-2 mt-0.5">

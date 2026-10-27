@@ -67,7 +67,7 @@ class PdfService {
       retentionReleaseDate: q.retentionReleaseDate,
       standardTableLabel: q.tableLabel,
       showSubtotal: q.showSubtotal,
-      hideTableHeaders: (q.metaJson['hide_table_headers'] == true) || (q.customTable?.hideHeaders == true),
+      hideTableHeaders: q.customTable?.hideHeaders == true,
       pageFormat: pageFormat,
       extraFields: extraFields,
     );
@@ -123,7 +123,7 @@ class PdfService {
       retentionReleaseDate: inv.retentionReleaseDate,
       standardTableLabel: inv.tableLabel,
       showSubtotal: showSubtotal ?? true,
-      hideTableHeaders: (inv.metaJson['hide_table_headers'] == true) || (inv.customTable?.hideHeaders == true),
+      hideTableHeaders: inv.customTable?.hideHeaders == true,
       pageFormat: pageFormat,
     );
   }
@@ -1716,7 +1716,7 @@ class PdfService {
           if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
             return pw.Alignment.centerLeft;
           }
-          if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
+          if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#' || header == 'sl' || header == 'sl no' || header == 'sl.no' || header == 'sl.no.' || header == 'sl. no' || header == 'sl. no.' || header == 'sr' || header == 'sr no' || header == 'sr.no' || header == 'sr.no.' || header == 'sr. no' || header == 'sr. no.') {
             return pw.Alignment.center;
           }
           if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {

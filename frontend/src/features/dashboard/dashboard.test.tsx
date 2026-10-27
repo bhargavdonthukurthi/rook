@@ -134,7 +134,7 @@ test("org landing mounts real dashboard, groups saved money and source monthly p
     );
   await user.click(screen.getByRole("link", { name: "Edit Org Details" }));
   expect(
-    await screen.findByRole("textbox", { name: "Company name" }),
+    await screen.findByRole("textbox", { name: "Legal company name" }),
   ).toHaveValue("Alpha");
   expect(router.state.location.pathname).toBe("/org/21/settings/profile");
 });

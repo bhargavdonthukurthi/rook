@@ -81,7 +81,7 @@ test.each(["clients", "projects"] as const)(
     });
     await act(() => router.navigate("/org/21/settings/modules"));
     await user.click(
-      await screen.findByRole("checkbox", {
+      await screen.findByRole("switch", {
         name: module === "clients" ? "Clients" : "Projects",
       }),
     );
@@ -97,7 +97,7 @@ test.each(["clients", "projects"] as const)(
     }
     await act(() => router.navigate("/org/21/settings/modules"));
     await user.click(
-      await screen.findByRole("checkbox", {
+      await screen.findByRole("switch", {
         name: module === "clients" ? "Clients" : "Projects",
       }),
     );

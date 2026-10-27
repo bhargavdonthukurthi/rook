@@ -53,7 +53,7 @@ export function DocumentStatusControl({
         ))}
       </select>
       {disabled && (
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           (Save changes to transition status)
         </span>
       )}

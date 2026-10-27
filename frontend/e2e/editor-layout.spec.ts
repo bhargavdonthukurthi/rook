@@ -1,0 +1,99 @@
+import { test, expect } from "@playwright/test";
+for (const kind of ["invoices", "quotes"]) {
+  for (const mode of ["new", "edit"]) {
+    test(`${kind} ${mode} editor has spaced commands and padded panels`, async ({
+      page,
+    }, info) => {
+      await page.goto("/login");
+      await page.getByLabel("Email or username").fill("owner");
+      await page.getByLabel(/^Password/).fill("password");
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Open Alpha", exact: true })
+        .click();
+      await page.goto(
+        mode === "new"
+          ? `/org/21/${kind}/new?clientId=4`
+          : `/org/21/${kind}/${kind === "invoices" ? 8 : 9}/edit`,
+      );
+      const command = page.locator(".document-editor-commandbar");
+      await expect(command).toBeVisible();
+      await expect(page.locator(".document-paper-sheet")).toHaveCount(0);
+      await expect(page.locator(".document-editor-top > .document-editor-metadata")).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Template preset", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Customize template", exact: true })).toHaveCount(1);
+      await page.getByRole("combobox", { name: "PDF layout", exact: true }).selectOption("compact_clean");
+      await expect(page.getByRole("combobox", { name: "PDF layout", exact: true })).toHaveValue("compact_clean");
+
+      await expect(
+        page.getByRole("option", { name: "Legal Client", exact: true }),
+      ).toBeAttached();
+      if (mode === "new" || kind === "invoices") {
+        await expect(
+          page.getByLabel("Saved client", { exact: true }),
+        ).toHaveValue("4");
+        await expect(
+          page.getByRole("button", { name: "Remove selected client" }),
+        ).toBeVisible();
+      }
+      await page.evaluate(() => document.fonts.ready);
+    if (kind === "invoices" && mode === "edit") {
+      await expect(page.getByRole("cell", { name: /KWD\s*6\.246/ })).toBeVisible();
+    }
+      const layout = await page.evaluate(() => {
+        const title = document.querySelector(".document-editor-command-title")!;
+        const actions = document.querySelector(
+          ".document-editor-command-actions",
+        )!;
+        const panel = document.querySelector(".document-editor-metadata")!;
+        const titleStyle = getComputedStyle(title),
+          actionStyle = getComputedStyle(actions),
+          panelStyle = getComputedStyle(panel);
+        const elements = [
+          ...document.querySelectorAll(
+            ".document-editor-commandbar button, .document-editor-commandbar select, .document-editor-commandbar h1",
+          ),
+        ];
+        return {
+          gap: parseFloat(titleStyle.columnGap) || 0,
+          actionsGap: parseFloat(actionStyle.columnGap) || 0,
+          panelTop: parseFloat(panelStyle.paddingTop),
+          panelLeft: parseFloat(panelStyle.paddingLeft),
+          radius: parseFloat(panelStyle.borderTopLeftRadius),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          overflowNodes: [
+            ...document.querySelectorAll(".document-editor-page *"),
+          ]
+            .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+            .map((e) => ({
+              tag: e.tagName,
+              cls: e.className,
+              right: e.getBoundingClientRect().right,
+            }))
+            .slice(-12),
+          outside: elements
+            .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+            .map((e) => e.textContent),
+        };
+      });
+      expect(layout.gap).toBeGreaterThanOrEqual(8);
+      expect(layout.actionsGap).toBeGreaterThanOrEqual(8);
+      expect(layout.panelTop).toBeGreaterThanOrEqual(16);
+      expect(layout.panelLeft).toBeGreaterThanOrEqual(16);
+      expect(layout.radius).toBeGreaterThanOrEqual(8);
+      await page.screenshot({
+        path: info.outputPath(`${kind}-${mode}-editor.png`),
+        fullPage: true,
+      });
+      expect(
+        layout.overflow,
+        JSON.stringify(layout.overflowNodes),
+      ).toBeLessThanOrEqual(1);
+      expect(layout.outside).toEqual([]);
+      await page.screenshot({
+        path: info.outputPath(`${kind}-${mode}-editor.png`),
+        fullPage: true,
+      });
+    });
+  }
+}

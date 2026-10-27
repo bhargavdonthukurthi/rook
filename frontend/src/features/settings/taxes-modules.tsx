@@ -1,3 +1,4 @@
+import { formatPercentagePoints } from "../../domain/number-format";
 import { mapFormError } from "../../auth/form-errors";
 import { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
@@ -50,6 +51,7 @@ import {
 } from "./schemas";
 import { moduleLabels, presets } from "../organizations/presets";
 import { cn } from "../../design-system/utils";
+import { SettingsSection, SettingsFormActions } from "../../layouts";
 
 /* =========================================================================
    Tax Dialog
@@ -161,7 +163,7 @@ function TaxDialog({
         )}
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-border/60">
+        <SettingsFormActions>
           <Button
             type="button"
             variant="secondary"
@@ -173,7 +175,7 @@ function TaxDialog({
           <Button type="submit" pending={action.pending}>
             Save tax rate
           </Button>
-        </div>
+        </SettingsFormActions>
       </form>
     </Dialog>
   );
@@ -196,9 +198,7 @@ export function TaxesSection() {
         accessorKey: "name",
         header: "Tax Rate Name",
         cell: ({ row }) => (
-          <div className="font-medium text-text-primary">
-            {row.original.name}
-          </div>
+          <div className="font-medium text-primary">{row.original.name}</div>
         ),
       },
       {
@@ -207,7 +207,7 @@ export function TaxesSection() {
         meta: { align: "right" },
         cell: ({ row }) => (
           <span className="font-mono text-xs">
-            {Number(row.original.percent).toFixed(2)}%
+            {formatPercentagePoints(Number(row.original.percent))}
           </span>
         ),
       },
@@ -216,11 +216,11 @@ export function TaxesSection() {
         header: "Default Status",
         cell: ({ row }) =>
           row.original.is_default ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success">
+            <span className="inline-flex items-center gap-1 rounded-full bg-(--success-bg) px-2 py-0.5 text-xs font-medium text-(--success-fg)">
               <Check className="h-3 w-3" /> Default Rate
             </span>
           ) : (
-            <span className="text-text-tertiary text-xs">-</span>
+            <span className="text-muted text-xs">-</span>
           ),
       },
       {
@@ -244,7 +244,7 @@ export function TaxesSection() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 w-7 p-0 text-text-tertiary hover:text-destructive"
+                className="h-7 w-7 p-0 text-muted hover:text-destructive"
                 aria-label="Delete tax rate"
                 onClick={() => setRemoval(row.original)}
               >
@@ -259,35 +259,23 @@ export function TaxesSection() {
   );
 
   return (
-    <div className="space-y-6">
-      <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-border/60">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-              <Receipt className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary">
-                Taxes & VAT Rates
-              </h2>
-              <p className="text-xs text-text-tertiary">
-                Define regional sales tax, VAT, or GST applied to commercial
-                documents.
-              </p>
-            </div>
-          </div>
-          {role !== "viewer" && (
+    <div className="settings-section-stack">
+      <SettingsSection
+        title="Taxes & VAT rates"
+        description="Define regional sales tax, VAT, or GST applied to commercial documents."
+        actions={
+          role !== "viewer" && (
             <Button
               size="sm"
               onClick={() => setEditing("new")}
-              className="gap-1.5 shrink-0"
+              className="gap-1.5"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Add tax rate
             </Button>
-          )}
-        </div>
-
+          )
+        }
+      >
         <DataTable
           mode="client"
           label="Tax rates"
@@ -300,7 +288,7 @@ export function TaxesSection() {
         />
 
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      </section>
+      </SettingsSection>
 
       {editing && (
         <TaxDialog
@@ -313,7 +301,7 @@ export function TaxesSection() {
         <ConfirmDialog
           open
           title="Delete tax rate"
-          description={`Permanently delete "${removal.name}" (${Number(removal.percent).toFixed(2)}%)? Historical documents retain their recorded calculations.`}
+          description={`Permanently delete "${removal.name}" (${formatPercentagePoints(Number(removal.percent))})? Historical documents retain their recorded calculations.`}
           confirmLabel="Confirm deletion"
           onOpenChange={(open) => {
             if (!open) setRemoval(null);
@@ -408,6 +396,15 @@ const PRESET_ICONS: Record<string, typeof HardHat> = {
   custom: Sparkles,
 };
 
+const PRESET_DESCRIPTIONS: Record<string, string> = {
+  subcontractor:
+    "Projects, estimates, invoices, payments, and document stamping.",
+  agency: "Project delivery, client billing, payments, and employee records.",
+  professional: "Client billing, proposals, letters, and document stamping.",
+  retail: "Clients, invoices, and payments for direct sales.",
+  custom: "All available modules, ready for your own configuration.",
+};
+
 export function ModulesSection() {
   const { store } = useAuth();
   const { context, role, modules } = useWorkspace();
@@ -427,26 +424,13 @@ export function ModulesSection() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Industry Presets Card */}
+    <div className="settings-section-stack">
       {canManage(role) && (
-        <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-            <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary">
-                Industry Preset Bundles
-              </h2>
-              <p className="text-xs text-text-tertiary">
-                Activate pre-tuned module bundles for your business model with
-                one click.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <SettingsSection
+          title="Industry presets"
+          description="Choose the modules that fit your business. You can adjust individual modules below."
+        >
+          <div className="settings-preset-grid">
             {Object.entries(presets).map(([id, preset]) => {
               const Icon = PRESET_ICONS[id] ?? Sparkles;
               const isMatch =
@@ -456,74 +440,52 @@ export function ModulesSection() {
               return (
                 <div
                   key={id}
-                  className={cn(
-                    "rounded-xl border p-3.5 flex flex-col justify-between space-y-3 transition-colors",
-                    isMatch
-                      ? "border-primary/50 bg-primary/5 ring-1 ring-primary/20"
-                      : "border-border/80 bg-surface hover:border-border hover:bg-surface-subtle/50",
-                  )}
+                  className={cn("settings-preset", isMatch && "is-active")}
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <div className="h-6 w-6 rounded-md bg-surface-subtle flex items-center justify-center text-text-secondary">
-                        <Icon className="h-3.5 w-3.5" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="settings-module-icon">
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                       </div>
-                      <h3 className="text-xs font-semibold text-text-primary">
+                      <h3 className="text-xs font-semibold text-primary">
                         {preset.label}
                       </h3>
                     </div>
-                    <p className="text-[11px] text-text-tertiary line-clamp-2">
-                      {preset.terms
-                        ? preset.terms
-                        : "Custom module selection with all capabilities available."}
-                    </p>
+                    <p className="settings-muted">{PRESET_DESCRIPTIONS[id]}</p>
                   </div>
 
                   <div className="flex items-center justify-between pt-1 border-t border-border/40">
-                    <span className="text-[10px] text-text-tertiary">
+                    <span className="text-xs text-muted">
                       {preset.modules.length} modules
                     </span>
                     <Button
                       size="sm"
-                      aria-label={preset.label}
+                      aria-label={`Apply preset: ${preset.label}`}
                       variant={isMatch ? "secondary" : "ghost"}
-                      className="h-6 px-2 text-[11px]"
+                      className="text-xs"
                       disabled={action.pending || isMatch}
                       onClick={() => void save([...preset.modules])}
                     >
-                      {preset.label}
+                      {isMatch ? "Current preset" : "Apply preset"}
                     </Button>
                   </div>
                 </div>
               );
             })}
           </div>
-          <p className="text-[11px] text-text-tertiary">
+          <p className="text-xs text-muted">
             Applying a preset configures the enabled module list. Saved
             currency, terms, branding, and existing document records are safely
             preserved.
           </p>
-        </section>
+        </SettingsSection>
       )}
 
-      {/* Modules Grid */}
-      <section className="bg-surface rounded-2xl border border-border/80 p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5 pb-2 border-b border-border/60">
-          <div className="h-8 w-8 rounded-lg bg-info/10 flex items-center justify-center text-info">
-            <FolderKanban className="h-4 w-4" />
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-text-primary">
-              Platform Modules
-            </h2>
-            <p className="text-xs text-text-tertiary">
-              Non-destructive toggling: Disabling a module hides its menus and
-              forms, while preserving all underlying data.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      <SettingsSection
+        title="Platform modules"
+        description="Disabling a module hides its menus and forms. All underlying data is preserved."
+      >
+        <div className="settings-module-list">
           {Object.entries(moduleLabels).map(([id, label]) => {
             const config = MODULE_CONFIG[id] ?? {
               icon: FolderKanban,
@@ -541,59 +503,42 @@ export function ModulesSection() {
             };
 
             return (
-              <div
-                key={id}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isEnabled}
+                aria-label={label}
+                disabled={!canManage(role) || action.pending || isCore}
                 onClick={toggle}
-                className={cn(
-                  "rounded-xl border p-4 flex items-start justify-between gap-3 transition-colors",
-                  isEnabled
-                    ? "border-primary/40 bg-primary/5 shadow-xs"
-                    : "border-border/80 bg-surface opacity-75 hover:opacity-100 hover:border-border",
-                  !canManage(role) || isCore
-                    ? "cursor-default"
-                    : "cursor-pointer",
-                )}
+                key={id}
+                className={cn("settings-module-row", isEnabled && "is-enabled")}
               >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div
-                    className={cn(
-                      "h-8 w-8 rounded-lg flex items-center justify-center shrink-0 transition-colors",
-                      isEnabled
-                        ? "bg-primary/10 text-primary"
-                        : "bg-surface-subtle text-text-tertiary",
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-text-primary truncate">
+                <span className="flex items-start gap-3 min-w-0">
+                  <span className="settings-module-icon">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-primary">
                         {label}
                       </span>
                       {isCore && (
-                        <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[9px] font-semibold text-text-tertiary uppercase tracking-wider">
+                        <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-muted uppercase tracking-wider">
                           Core
                         </span>
                       )}
-                    </div>
-                    <p className="text-[11px] text-text-tertiary leading-relaxed mt-0.5 line-clamp-2">
+                    </span>
+                    <span className="block text-xs text-muted leading-relaxed mt-0.5">
                       {config.description}
-                    </p>
-                  </div>
-                </div>
+                    </span>
+                  </span>
+                </span>
 
                 {/* Switch Toggle */}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isEnabled}
-                  disabled={!canManage(role) || action.pending || isCore}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggle();
-                  }}
+                <span
+                  aria-hidden="true"
                   className={cn(
-                    "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none",
+                    "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out",
                     isEnabled ? "bg-primary" : "bg-border",
                     (!canManage(role) || isCore) &&
                       "cursor-not-allowed opacity-60",
@@ -601,16 +546,16 @@ export function ModulesSection() {
                 >
                   <span
                     className={cn(
-                      "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out",
+                      "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-surface shadow-xs transition duration-200 ease-in-out",
                       isEnabled ? "translate-x-4" : "translate-x-0",
                     )}
                   />
-                </button>
-              </div>
+                </span>
+              </button>
             );
           })}
         </div>
-      </section>
+      </SettingsSection>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {action.notice && (

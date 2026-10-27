@@ -60,6 +60,7 @@ function setup() {
   claims = [{ ...claim }];
   writes = [];
   server.use(
+    http.get(`${base}/organizations/:org/members`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
     ),
@@ -169,7 +170,7 @@ async function open(
     organization,
   );
   await app.user.click(
-    await screen.findByRole("button", { name: "Financial hub" }),
+    await screen.findByRole("button", { name: "Financial Hub" }),
   );
   await screen.findByRole("heading", { name: "Employee financials" });
   return app;
@@ -488,7 +489,7 @@ test("lost response after a partial loan repayment stays gated after route chang
   await act(() => router.navigate("/org/21/team"));
   await act(() => router.navigate("/org/21/employees/7"));
   await user.click(
-    await screen.findByRole("button", { name: "Financial hub" }),
+    await screen.findByRole("button", { name: "Financial Hub" }),
   );
   await user.click(await screen.findByRole("button", { name: "Loans" }));
   await user.click(await screen.findByRole("button", { name: "Repay LN-2" }));

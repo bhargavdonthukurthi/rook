@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MonthlyReviewTable } from "./monthly-review";
 import type { MonthlyEmployeeRow } from "./monthly-model";
@@ -7,9 +7,9 @@ const row: MonthlyEmployeeRow = {
   employeeId: 8,
   name: "Jordan",
   entries: [],
-  regular: 0,
-  overtime: 0,
-  total: 0,
+  regular: 16.5,
+  overtime: 2.25,
+  total: 18.75,
   statusCounts: { SUBMITTED: 2, APPROVED: 1 },
 };
 it("presents mixed counts and sends stable identities and detail records", async () => {
@@ -24,6 +24,14 @@ it("presents mixed counts and sends stable identities and detail records", async
       onReview={review}
     />,
   );
+  const cells = within(
+    screen.getByRole("row", { name: /Jordan/ }),
+  ).getAllByRole("cell");
+  expect(cells[2]).toHaveTextContent(/^16.5$/);
+  expect(cells[3]).toHaveTextContent(/^2.25$/);
+  expect(cells[4]).toHaveTextContent(/^18.75$/);
+  expect(cells[5]).toHaveTextContent(/Submitted 2/);
+  expect(cells[5]).toHaveTextContent(/Approved 1/);
   expect(screen.getByText("Submitted")).toBeVisible();
   expect(screen.getByText("Approved")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "Select Jordan" }));
@@ -61,4 +69,31 @@ it("clears controlled selection when employee search changes", async () => {
   await user.type(screen.getByRole("searchbox"), "Jordan");
   expect(select).toHaveBeenLastCalledWith([]);
   expect(filter).toHaveBeenCalled();
+});
+
+it("distinguishes duplicate employee names in visible cells and selection/review controls", async () => {
+  const user = userEvent.setup(),
+    select = vi.fn(),
+    review = vi.fn();
+  const duplicate = { ...row, employeeId: 19 };
+  render(
+    <MonthlyReviewTable
+      rows={[row, duplicate]}
+      selectedEmployeeIds={[]}
+      onSelectedEmployeeIdsChange={select}
+      onReview={review}
+    />,
+  );
+  for (const employee of [row, duplicate]) {
+    const name = `Jordan (ID ${employee.employeeId})`;
+    expect(screen.getByRole("cell", { name })).toBeVisible();
+    await user.click(
+      screen.getByRole("checkbox", { name: `Select ${name}` }),
+    );
+    expect(select).toHaveBeenLastCalledWith([employee.employeeId]);
+    await user.click(
+      screen.getByRole("button", { name: `Review ${name}` }),
+    );
+    expect(review).toHaveBeenLastCalledWith(employee);
+  }
 });

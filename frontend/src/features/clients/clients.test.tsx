@@ -50,6 +50,7 @@ test("client edit/delete/new invoice retains legal and display metadata and real
   await user.click(screen.getByRole("button", { name: "Delete client" }));
   await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(screen.queryByText("Changed Short")).toBeNull());
+  await waitFor(() => expect(document.body.style.pointerEvents).not.toBe("none"));
 });
 test("client detail groups transaction currencies and shows original statement inclusion; disabled modules do not load", async () => {
   const { router } = await coreSetup("/org/21/clients/4", "owner", [

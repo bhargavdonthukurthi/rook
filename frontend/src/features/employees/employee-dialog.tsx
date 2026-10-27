@@ -1,3 +1,4 @@
+import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { localCalendarDate } from "../../domain/dates";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
@@ -131,6 +132,17 @@ export function EmployeeDialog({
       <form
         onSubmit={form.handleSubmit(async (v) => {
           if (action.pending) return;
+          if (
+            !form.getFieldState("name").isDirty &&
+            (["first_name", "middle_name", "last_name"] as const).some(
+              (key) => form.getFieldState(key).isDirty,
+            )
+          ) {
+            v.name = [v.first_name, v.middle_name, v.last_name]
+              .map((part) => part.trim())
+              .filter(Boolean)
+              .join(" ");
+          }
           const source = pii.revealed
             ? { ...current, ...pii.revealed }
             : current;
@@ -162,6 +174,7 @@ export function EmployeeDialog({
         })}
         className="space-y-4 pt-1"
       >
+        <UnsavedChangesGuard unsaved={form.formState.isDirty} />
         {/* Segmented Tab Bar */}
         <div className="flex items-center gap-1 p-1 bg-surface-subtle rounded-xl border border-border/60">
           {["Personal", "Employment", "Identity", "Banking"].map((s) => (

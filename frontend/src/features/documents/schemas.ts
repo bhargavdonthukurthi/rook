@@ -17,6 +17,7 @@ const positive = decimal.refine(
 );
 const percent = positive.refine((v) => Number(v) <= 100, "Must not exceed 100");
 export const documentFormSchema = z.object({
+  quotePricingMode: z.enum(["priced", "rates_only"]),
   reference: z.string(),
   clientId: z.string(),
   projectId: z.string(),
@@ -57,11 +58,19 @@ export const documentFormSchema = z.object({
     }),
   ),
   customFields: z.array(z.object({ label: z.string(), value: z.string() })),
+  templateCustomization: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .nullable(),
 });
 export type DocumentForm = z.infer<typeof documentFormSchema>;
 export function formDefaults(d: DocumentDraft): DocumentForm {
   return {
     ...d,
+    quotePricingMode:
+      d.kind === "quote" && d.metaJson.quote_pricing_mode === "rates_only"
+        ? "rates_only"
+        : "priced",
     clientDisplayName:
       typeof d.metaJson.client_display_name === "string"
         ? d.metaJson.client_display_name
@@ -105,6 +114,11 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
             typeof v.value === "string",
         )
       : [],
+    templateCustomization:
+      d.metaJson.template_customization &&
+      typeof d.metaJson.template_customization === "object"
+        ? (d.metaJson.template_customization as Record<string, unknown>)
+        : null,
   };
 }
 export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
@@ -135,10 +149,15 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
     })),
     metaJson: {
       ...base.metaJson,
+      ...(base.kind === "quote"
+        ? { quote_pricing_mode: v.quotePricingMode }
+        : {}),
       table_label: v.tableLabel,
       client_display_name: v.clientDisplayName,
       custom_fields: v.customFields,
       hide_table_headers: v.hideTableHeaders,
+      template_customization:
+        v.templateCustomization ?? base.metaJson.template_customization ?? null,
     },
   });
 }

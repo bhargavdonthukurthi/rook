@@ -14,6 +14,15 @@
   --color-link: var(--link);
   --color-on-brand: var(--on-brand);
   --color-danger: var(--danger-fg);
+  /* Explicit aliases used by feature utilities; keep them bound to theme tokens. */
+  --color-foreground: var(--text-primary);
+  --color-muted-foreground: var(--text-secondary);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-muted);
+  --color-success: var(--success-fg);
+  --color-warning: var(--warning-fg);
+  --color-info: var(--info-fg);
 }
 :root {
   color-scheme: light;

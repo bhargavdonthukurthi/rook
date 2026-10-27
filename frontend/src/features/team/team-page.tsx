@@ -121,6 +121,7 @@ export default function TeamPage() {
                 <DropdownMenuItem
                   disabled={!allowed || protectedOwner}
                   onClick={() => {
+                    if (!allowed || protectedOwner) return;
                     setError("");
                     setEditing({ kind: "role", member });
                   }}
@@ -143,6 +144,7 @@ export default function TeamPage() {
                   variant="destructive"
                   disabled={!allowed || protectedOwner}
                   onClick={() => {
+                    if (!allowed || protectedOwner) return;
                     setError("");
                     setEditing({ kind: "remove", member });
                   }}

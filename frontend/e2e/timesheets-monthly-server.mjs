@@ -144,7 +144,20 @@ createServer(async (req, res) => {
     else if (path.endsWith("/modules"))
       result = ["employees", "projects", "payroll"];
     else if (path.endsWith("/employees"))
-      result = orgId === 21 ? employees : [];
+      result =
+        orgId === 21
+          ? [
+              ...employees,
+              ...(options.largeRoster
+                ? Array.from({ length: 30 }, (_, index) => ({
+                    ...employees[0],
+                    id: 100 + index,
+                    name: `Roster employee ${index + 1}`,
+                    employee_code: `ROSTER-${index + 1}`,
+                  }))
+                : []),
+            ]
+          : [];
     else if (path.endsWith("/projects"))
       result = [
         {

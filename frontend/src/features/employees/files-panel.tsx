@@ -442,7 +442,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                 <p className="text-xs font-semibold text-text-primary">
                   Upload employee verification file
                 </p>
-                <p className="text-[11px] text-text-muted">
+                <p className="text-xs text-text-muted">
                   Maximum 5 MB. PDF, PNG, JPG accepted. Automatically registers as a compliance attachment.
                 </p>
               </div>
@@ -492,7 +492,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
               accessorKey: "mime_type",
               header: "Type",
               cell: ({ row }) => (
-                <span className="font-mono text-[11px] text-text-muted">
+                <span className="font-mono text-xs text-text-muted">
                   {row.original.mime_type}
                 </span>
               ),

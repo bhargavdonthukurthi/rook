@@ -1,13 +1,8 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { useMemo } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  Plus,
-  Eye,
-  Pencil,
-  Copy,
-  MoreVertical,
-} from "lucide-react";
+import { Plus, Eye, Pencil, Copy, MoreVertical } from "lucide-react";
 import {
   Button,
   buttonVariants,
@@ -104,23 +99,32 @@ export default function DocumentsPage() {
         .map((key) => ({
           id: key,
           accessorFn: (r: DocumentRow) =>
-            savedMinor(
-              r[`${key}_minor`],
-              r[key],
-              effectiveCurrency(r, organization.currency),
-            ),
+            isRatesOnly(r.kind, r.meta_json)
+              ? undefined
+              : savedMinor(
+                  r[`${key}_minor`],
+                  r[key],
+                  effectiveCurrency(r, organization.currency),
+                ),
           header: key === "total" ? "Total" : "Outstanding",
           meta: { align: "right" as const },
           cell: ({ row }: { row: { original: DocumentRow } }) => (
             <div className="font-semibold tabular-nums text-text-primary">
-              <MoneyText
-                currency={effectiveCurrency(row.original, organization.currency)}
-                minor={savedMinor(
-                  row.original[`${key}_minor`],
-                  row.original[key],
-                  effectiveCurrency(row.original, organization.currency),
-                )}
-              />
+              {isRatesOnly(row.original.kind, row.original.meta_json) ? (
+                "Rates only"
+              ) : (
+                <MoneyText
+                  currency={effectiveCurrency(
+                    row.original,
+                    organization.currency,
+                  )}
+                  minor={savedMinor(
+                    row.original[`${key}_minor`],
+                    row.original[key],
+                    effectiveCurrency(row.original, organization.currency),
+                  )}
+                />
+              )}
             </div>
           ),
         })),
@@ -194,10 +198,7 @@ export default function DocumentsPage() {
       }
       actions={
         role !== "viewer" && (
-          <Link
-            to={`${path}/new`}
-            className={cn(buttonVariants(), "gap-2")}
-          >
+          <Link to={`${path}/new`} className={cn(buttonVariants(), "gap-2")}>
             <Plus className="h-4 w-4" />
             New {kind === "quote" ? "Quote" : "Invoice"}
           </Link>

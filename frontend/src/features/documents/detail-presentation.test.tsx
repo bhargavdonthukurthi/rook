@@ -13,6 +13,7 @@ afterAll(() => server.close());
 
 function handlers(kind: "quote" | "invoice", fields: Record<string, unknown>) {
   server.use(
+    http.get(`${base}/organizations/21/tax-rates`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/21/documents/8`, () =>
       HttpResponse.json({
         id: 8,
@@ -115,3 +116,30 @@ test("invoice keeps saved money, dates, populated notes and custom field content
     "2027-10-10",
   );
 });
+
+for (const status of ["draft", "open", "pending_approval", "rejected"]) {
+  test(`quote ${status} cannot create invoices or projects before approval`, async () => {
+    handlers("quote", { status });
+    await coreSetup("/org/21/quotes/8");
+    await screen.findByRole("heading", { name: "DOC-8" });
+    expect(
+      screen.getByRole("button", { name: "Convert to invoice" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Create project from quote" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Approve this quote before creating an invoice or project.",
+      ),
+    ).toBeVisible();
+  });
+  test(`direct invoice editor entry blocks ${status} quotes`, async () => {
+    handlers("quote", { status });
+    await coreSetup("/org/21/invoices/linked/quote/8");
+    expect(
+      await screen.findByText("Approve this quote before creating an invoice."),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  });
+}
