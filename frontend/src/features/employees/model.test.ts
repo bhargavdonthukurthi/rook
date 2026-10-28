@@ -267,3 +267,22 @@ test("a multiplier lets the server work out the overtime rate; a fixed rate is s
     ),
   ).toMatchObject({ overtime_rate_minor: 8000, overtime_multiplier: 1.6 });
 });
+
+test("sunday multiplier is stored in the agreement meta, kept when set and removed when cleared", () => {
+  const row = compensationSchema.parse({
+    id: 1,
+    employee_id: 7,
+    pay_type: "hourly",
+    rate_minor: 5000,
+    currency: "AED",
+    effective_from: "2026-01-01",
+    meta_json: { keep: 1, sunday_multiplier: 2 },
+  });
+  const form = compensationDefaults(row, "AED");
+  expect(form.sunday_multiplier).toBe("2");
+  expect(compensationPayload(form, row).meta_json).toMatchObject({ keep: 1, sunday_multiplier: 2 });
+  const cleared = compensationPayload({ ...form, sunday_multiplier: "" }, row).meta_json;
+  expect(cleared).toMatchObject({ keep: 1 });
+  expect(cleared).not.toHaveProperty("sunday_multiplier");
+  expect(compensationDefaults(undefined, "AED").sunday_multiplier).toBe("");
+});

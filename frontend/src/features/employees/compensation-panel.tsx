@@ -338,6 +338,42 @@ export function CompensationDialog({
           </FormSection>
         )}
 
+        {info?.overtime !== false && (
+          <FormSection
+            title="Sunday pay"
+            description="Special pay for approved work on a Sunday. It replaces regular and overtime pay for those hours."
+          >
+            <RHFField
+              control={form.control}
+              name="sunday_multiplier"
+              label="Sunday pay multiplier"
+              hint="Leave empty for normal pay. 2 pays double."
+            />
+            {Number(values.sunday_multiplier) > 0 && (
+              <p className="text-secondary" aria-live="polite">
+                {payType === "hourly" || payType === "daily" || payType === "shift" ? (
+                  <>
+                    Sunday work pays{" "}
+                    <MoneyText
+                      minor={Math.round(
+                        toMinor(Number(values.rate) || 0, exp) *
+                          Number(values.sunday_multiplier),
+                      )}
+                      currency={values.currency ?? ""}
+                    />{" "}
+                    per {info?.unit ?? "hour"}.
+                  </>
+                ) : (
+                  <>
+                    Sunday hours are paid at {values.sunday_multiplier}× the hourly
+                    equivalent of the salary, on top of it.
+                  </>
+                )}
+              </p>
+            )}
+          </FormSection>
+        )}
+
         <FormSection title="Period">
           <div className="field-grid">
             <RHFField
@@ -557,6 +593,11 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                       "period"}
                   </span>
                   <Badge tone="neutral">{payTypeLabel(current.pay_type)}</Badge>
+                  {Number(current.meta_json.sunday_multiplier) > 0 && (
+                    <Badge tone="warning">
+                      Sunday {String(current.meta_json.sunday_multiplier)}×
+                    </Badge>
+                  )}
                   <span className="text-secondary">
                     Effective from <DateText value={current.effective_from} />
                     {current.effective_to ? (

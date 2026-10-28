@@ -433,6 +433,13 @@ export const compensationFormSchema = z
     currency: z
       .string()
       .refine((v) => !!normalizeCurrency(v), "Use a currency code."),
+    /** Pay multiplier for approved Sunday work; blank means no special Sunday pay. */
+    sunday_multiplier: z
+      .string()
+      .refine(
+        (v) => v.trim() === "" || (Number.isFinite(Number(v)) && Number(v) >= 0),
+        "Use a number such as 2, or leave it empty.",
+      ),
     overtime_mode: z.enum(["multiplier", "fixed"]),
     overtime_rate: numberText,
     overtime_multiplier: numberText,
@@ -531,6 +538,10 @@ export function compensationDefaults(
     pay_type: r?.pay_type ?? "monthly_salary",
     rate: r ? String(fromMinor(r.rate_minor, exp)) : "",
     currency: cur,
+    sunday_multiplier:
+      Number(r?.meta_json.sunday_multiplier) > 0
+        ? String(r?.meta_json.sunday_multiplier)
+        : "",
     overtime_mode: overtimeModeFor(r),
     overtime_rate: String(fromMinor(r?.overtime_rate_minor ?? 0, exp)),
     overtime_multiplier: String(r?.overtime_multiplier ?? 1.5),
@@ -576,6 +587,9 @@ export function compensationPayload(
     });
   else if (v.pay_type.toLowerCase() === "shift" && v.night_shift_rate)
     meta.night_shift_rate = Number(v.night_shift_rate);
+  if (Number(v.sunday_multiplier) > 0)
+    meta.sunday_multiplier = Number(v.sunday_multiplier);
+  else delete meta.sunday_multiplier;
   return {
     pay_type: v.pay_type as CompensationPayload["pay_type"],
     rate_minor: toMinor(Number(v.rate), exp),
