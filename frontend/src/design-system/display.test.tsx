@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Clock } from "lucide-react";
 import {
   DetailPanel,
   EmptyState,
@@ -8,6 +9,8 @@ import {
   LoadingState,
   StatCard,
   StatusBadge,
+  SummaryStrip,
+  SummaryTile,
   resolveStatus,
   sanitizeErrorDetails,
   statusLabel,
@@ -305,5 +308,21 @@ describe("statusRegistry tone standard (design-standard 3.1)", () => {
     container.querySelectorAll(".status-badge").forEach((badge) => {
       expect(badge.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     });
+  });
+});
+
+describe("SummaryStrip", () => {
+  it("keeps one labelled region per figure and a loading state while pending", () => {
+    render(
+      <SummaryStrip label="Totals">
+        <SummaryTile label="Hours" icon={Clock} value="8 h" scope="This week" />
+        <SummaryTile label="Cost" icon={Clock} pending value="x" scope="Base" />
+      </SummaryStrip>,
+    );
+    expect(screen.getByRole("group", { name: "Totals" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Hours")).toHaveTextContent("8 h");
+    expect(screen.getByLabelText("Hours")).toHaveTextContent("This week");
+    expect(screen.getByLabelText("Cost")).toHaveTextContent("Base");
+    expect(within(screen.getByLabelText("Cost")).getByRole("status")).toBeInTheDocument();
   });
 });

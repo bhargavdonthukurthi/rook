@@ -18,6 +18,7 @@ export * from "./badge";
 export * from "./button-group";
 export * from "./toast";
 export * from "./skeleton";
+export * from "./summary-strip";
 export * from "./highlights-panel";
 export * from "./path";
 export * from "./related-list";

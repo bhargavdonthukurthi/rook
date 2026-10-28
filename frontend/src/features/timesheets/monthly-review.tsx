@@ -74,11 +74,12 @@ export function MonthlyReviewTable({
       cell: ({ row }) =>
         Object.keys(row.original.statusCounts).length
           ? Object.entries(row.original.statusCounts).map(([status, count]) => (
-              <span key={status}>
-                <StatusBadge domain="timesheet" value={status} /> {count}{" "}
+              <span key={status} className="timesheets-state">
+                <StatusBadge domain="timesheet" value={status} />{" "}
+                <span className="timesheets-state-count">{count}</span>
               </span>
             ))
-          : "No entries",
+          : <span className="text-muted">No entries</span>,
     },
     {
       id: "review",
@@ -86,7 +87,8 @@ export function MonthlyReviewTable({
       meta: { mobileLabel: "Review" },
       cell: ({ row }) => (
         <Button
-          variant="ghost"
+          variant="secondary"
+          size="sm"
           aria-label={`Review ${employeeLabel(row.original)}`}
           onClick={() => onReview(row.original)}
         >
@@ -96,7 +98,7 @@ export function MonthlyReviewTable({
     },
   ];
   return (
-    <div className="timesheets-monthly-table">
+    <div className="timesheets-monthly-table table-surface">
     <DataTable
       mode="client"
       label="monthly employees"

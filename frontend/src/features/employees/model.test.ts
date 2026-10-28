@@ -11,6 +11,8 @@ import {
   compensationPayload,
   compensationDefaults,
   compensationWindow,
+  overtimeBasisMinor,
+  overtimeModeFor,
 } from "./model";
 const employee = () =>
   employeeSchema.parse({
@@ -211,4 +213,54 @@ test("source compliance and agreement statuses have semantic labels", async () =
     label: "Inactive",
     tone: "neutral",
   });
+});
+
+test("overtime basis matches how the server derives an hourly figure from the rate", () => {
+  expect(overtimeBasisMinor("hourly", 10000)).toBe(10000);
+  expect(overtimeBasisMinor("monthly_salary", 160000)).toBe(1000);
+  expect(overtimeBasisMinor("monthly_with_lop", 160000)).toBe(1000);
+  expect(overtimeBasisMinor("daily", 8000)).toBe(1000);
+  expect(overtimeBasisMinor("annual_salary", 160000)).toBeNull();
+  expect(overtimeBasisMinor("hourly", 0)).toBeNull();
+});
+test("overtime is a multiplier unless the stored rate differs from rate x multiplier", () => {
+  const base = {
+    id: 1,
+    employee_id: 7,
+    pay_type: "monthly_salary",
+    rate_minor: 160000,
+    currency: "AED",
+    overtime_multiplier: 1.5,
+    effective_from: "2026-01-01",
+  };
+  const row = (overtime_rate_minor: number) =>
+    compensationSchema.parse({ ...base, overtime_rate_minor });
+  expect(overtimeModeFor(undefined)).toBe("multiplier");
+  expect(overtimeModeFor(row(0))).toBe("multiplier");
+  expect(overtimeModeFor(row(1500))).toBe("multiplier");
+  expect(overtimeModeFor(row(1800))).toBe("fixed");
+});
+test("a multiplier lets the server work out the overtime rate; a fixed rate is sent as typed", () => {
+  const row = compensationSchema.parse({
+    id: 1,
+    employee_id: 7,
+    pay_type: "hourly",
+    rate_minor: 5000,
+    currency: "AED",
+    overtime_rate_minor: 7500,
+    overtime_multiplier: 1.5,
+    effective_from: "2026-01-01",
+  });
+  const form = compensationDefaults(row, "AED");
+  expect(form.overtime_mode).toBe("multiplier");
+  expect(compensationPayload(form, row)).toMatchObject({
+    overtime_rate_minor: 0,
+    overtime_multiplier: 1.5,
+  });
+  expect(
+    compensationPayload(
+      { ...form, overtime_mode: "fixed", overtime_rate: "80", overtime_multiplier: "1.6" },
+      row,
+    ),
+  ).toMatchObject({ overtime_rate_minor: 8000, overtime_multiplier: 1.6 });
 });

@@ -26,18 +26,17 @@ import {
   EmptyState,
   FilterBar,
   FilterField,
-  ListHeader,
   MoneyText,
   RowActions,
   SearchBar,
   Select,
-  StatCard,
   StatusBadge,
+  SummaryStrip,
+  SummaryTile,
   readTableState,
   statusLabel,
   writeTableState,
   type DataTableState,
-  type FilterChip,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { ListPage } from "../../layouts";
@@ -69,11 +68,7 @@ const STATUSES = [
   "Terminated",
   "Archived",
 ] as const;
-const WORKER_FILTERS = {
-  employee: "Direct staff",
-  contractor: "Contractors",
-} as const;
-type WorkerFilter = keyof typeof WORKER_FILTERS;
+type WorkerFilter = "employee" | "contractor";
 const isWorkerFilter = (value: string | null): value is WorkerFilter =>
   value === "employee" || value === "contractor";
 
@@ -213,36 +208,6 @@ export default function EmployeesPage() {
       )
     : baseRows;
 
-  const chips: FilterChip[] = [
-    ...(department
-      ? [
-          {
-            id: "department",
-            label: `Department: ${department}`,
-            onRemove: () => setFilter("department", ""),
-          },
-        ]
-      : []),
-    ...(status
-      ? [
-          {
-            id: "status",
-            label: `Status: ${statusLabel("employee", status)}`,
-            onRemove: () => setFilter("status", ""),
-          },
-        ]
-      : []),
-    ...(worker
-      ? [
-          {
-            id: "worker",
-            label: `Worker type: ${WORKER_FILTERS[worker]}`,
-            onRemove: () => setFilter("worker", ""),
-          },
-        ]
-      : []),
-  ];
-
   // One filter set, rendered by both the table toolbar and the directory toolbar.
   const filterControls = (
     <>
@@ -285,6 +250,29 @@ export default function EmployeesPage() {
     </>
   );
 
+  const viewToggle = (
+    <ButtonGroup label="Employee view" className="toolbar-end">
+      <Button
+        variant="secondary"
+        aria-pressed={view === "table"}
+        aria-label="Table view"
+        onClick={() => setView("table")}
+      >
+        <TableIcon aria-hidden="true" />
+        Table
+      </Button>
+      <Button
+        variant="secondary"
+        aria-pressed={view === "cards"}
+        aria-label="Cards view"
+        onClick={() => setView("cards")}
+      >
+        <LayoutGrid aria-hidden="true" />
+        Cards
+      </Button>
+    </ButtonGroup>
+  );
+
   const workerPath = (row: Employee) =>
     `/org/${context.orgId}/employees/${row.id}`;
 
@@ -303,11 +291,11 @@ export default function EmployeesPage() {
             <div className="worker-identity-text">
               <span className="worker-identity-name">
                 <Link to={workerPath(emp)}>{displayName}</Link>
-                {emp.employee_code && (
-                  <Badge tone="neutral">{emp.employee_code}</Badge>
-                )}
                 <WorkerBadge worker={emp.worker_type} />
               </span>
+              {emp.employee_code && (
+                <span className="worker-identity-code">{emp.employee_code}</span>
+              )}
             </div>
           </div>
         );
@@ -416,101 +404,66 @@ export default function EmployeesPage() {
       title="Employees"
       description="Manage workforce records, roles, compensation, and compliance records."
       actions={
-        <Link
-          to={`/org/${context.orgId}/payroll`}
-          className={cn(buttonVariants({ variant: "secondary" }))}
-        >
-          <Banknote aria-hidden="true" />
-          Payroll & Payslips
-        </Link>
+        <>
+          <Link
+            to={`/org/${context.orgId}/payroll`}
+            className={cn(buttonVariants({ variant: "secondary" }))}
+          >
+            <Banknote aria-hidden="true" />
+            Payroll & Payslips
+          </Link>
+          {addButton}
+        </>
       }
       metrics={
-        <div className="metric-grid">
-          <StatCard
+        <SummaryStrip>
+          <SummaryTile
             label="Total workforce"
             pending={query.isPending}
             icon={Users}
             tone="info"
-            value={`${all.length} workers`}
+            value={all.length}
             scope={`${activeCount} active · ${onLeaveCount} on leave · ${noticeCount} notice`}
           />
-          <StatCard
+          <SummaryTile
             label="Direct staff"
             pending={query.isPending}
             icon={Briefcase}
             tone="success"
-            value={`${directStaff.length} direct`}
+            value={directStaff.length}
             scope={`${activeDirectCount} active full-time/part-time`}
           />
-          <StatCard
+          <SummaryTile
             label="Contractors & Subs"
             pending={query.isPending}
             icon={UserCheck}
             tone="neutral"
-            value={`${contractorStaff.length} contractors`}
+            value={contractorStaff.length}
             scope={`${activeContractorCount} active external contractors`}
           />
-          <StatCard
+          <SummaryTile
             label="Monthly base obligation"
             pending={query.isPending}
             icon={Banknote}
             tone="warning"
             value={
               obligation.amounts.length ? (
-                <div className="flex flex-col gap-0.5">
-                  {obligation.amounts.map((a) => (
-                    <div key={a.currency}>
-                      <MoneyText minor={a.minor} currency={a.currency} />
-                    </div>
-                  ))}
-                </div>
+                obligation.amounts.map((a) => (
+                  <div key={a.currency}>
+                    <MoneyText minor={a.minor} currency={a.currency} />
+                  </div>
+                ))
               ) : (
-                "No visible fixed pay"
+                <span className="summary-tile-empty">No visible fixed pay</span>
               )
             }
             scope={`${obligation.variable} variable/hourly · ${obligation.hidden} hidden PII`}
           />
-        </div>
-      }
-      filters={
-        <ListHeader
-          icon={<Users />}
-          objectLabel="Employees"
-          title="All workers"
-          primaryAction={addButton}
-          actions={
-            <ButtonGroup label="Employee view">
-              <Button
-                variant="secondary"
-                aria-pressed={view === "table"}
-                aria-label="Table view"
-                onClick={() => setView("table")}
-              >
-                <TableIcon aria-hidden="true" />
-                Table
-              </Button>
-              <Button
-                variant="secondary"
-                aria-pressed={view === "cards"}
-                aria-label="Cards view"
-                onClick={() => setView("cards")}
-              >
-                <LayoutGrid aria-hidden="true" />
-                Cards
-              </Button>
-            </ButtonGroup>
-          }
-          resultCount={
-            showTable
-              ? undefined
-              : `${cardRows.length} ${cardRows.length === 1 ? "worker" : "workers"}${search ? ` · Search: “${search}”` : ""}`
-          }
-          chips={chips}
-          onClearChips={resetFilters}
-        />
+        </SummaryStrip>
       }
     >
       {showTable && (
+        <div className="table-surface">
         <DataTable
           mode="client"
           label="Employees"
@@ -530,8 +483,14 @@ export default function EmployeesPage() {
           emptyAction={addButton}
           resultCount
           itemLabel={["worker", "workers"]}
-          filters={filterControls}
+          filters={
+            <>
+              {filterControls}
+              {viewToggle}
+            </>
+          }
         />
+        </div>
       )}
 
       {!showTable && (
@@ -543,6 +502,10 @@ export default function EmployeesPage() {
               onValueChange={setSearch}
             />
             {filterControls}
+            {viewToggle}
+            <span className="toolbar-count" aria-live="polite">
+              {cardRows.length} {cardRows.length === 1 ? "worker" : "workers"}
+            </span>
           </FilterBar>
 
           {cardRows.length === 0 ? (

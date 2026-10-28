@@ -5,6 +5,8 @@ import { weekDates } from "./model";
 export const VIEW_PARAM = "view";
 export const WEEK_PARAM = "week";
 export const MONTH_PARAM = "month";
+/** `?layout=calendar` shows the monthly review as a day-by-day grid instead of the list. */
+export const LAYOUT_PARAM = "layout";
 
 /** `?week=YYYY-MM-DD` resolves to that week's Monday; anything invalid falls back to the current week. */
 export function parseWeekParam(raw: string | null, today: string): string {

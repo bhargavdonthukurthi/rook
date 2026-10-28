@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   BulkActionBar,
   Button,
+  ButtonGroup,
   DateText,
   FilterField,
   FormDialog,
@@ -16,11 +17,21 @@ import {
   Select,
   InlineAlert,
   RHFTextarea,
-  StatCard,
+  SummaryStrip,
+  SummaryTile,
   TabsContent,
   statusLabel,
 } from "../../design-system";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  CalendarDays,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Inbox,
+  List,
+  Timer,
+} from "lucide-react";
 import { ListPage } from "../../layouts";
 import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
@@ -34,8 +45,8 @@ import { timesheetsApi } from "../../api/timesheets";
 import { safeMessage } from "../../api/errors";
 import { useWriteRecovery } from "../employee-finance/recovery";
 import { useMonthlyTimesheets, timesheetResources } from "./hooks";
-import { sumHours, weekDates, type Timesheet } from "./model";
-import { MONTH_PARAM, parseMonthParam, patchParams } from "./url-state";
+import { standards, sumHours, weekDates, type Timesheet } from "./model";
+import { LAYOUT_PARAM, MONTH_PARAM, parseMonthParam, patchParams } from "./url-state";
 import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
 import {
   monthRange,
@@ -44,6 +55,7 @@ import {
   type MonthlyEmployeeRow,
 } from "./monthly-model";
 import { MonthlyReviewTable } from "./monthly-review";
+import { MonthlyCalendar } from "./monthly-calendar";
 import { MonthlyDetail } from "./monthly-detail";
 import { PreparePayrollDialog } from "../payroll/prepare-payroll";
 import type { WeeklyNavigation } from "./timesheets-page";
@@ -61,7 +73,7 @@ export function MonthlyTimesheets({
   viewSwitch: ReactNode;
   onEditWeek: (request: WeeklyNavigation) => void;
 }) {
-  const { role, modules, context } = useWorkspace();
+  const { role, modules, context, organization } = useWorkspace();
   const { store } = useAuth();
   const [params, setParams] = useSearchParams();
   const today = localCalendarDate(new Date());
@@ -72,6 +84,13 @@ export function MonthlyTimesheets({
         patchParams(current, {
           [MONTH_PARAM]: next === today.slice(0, 7) ? null : next,
         }),
+      { replace: true },
+    );
+  const layout = params.get(LAYOUT_PARAM) === "calendar" ? "calendar" : "list";
+  const setLayout = (next: "list" | "calendar") =>
+    setParams(
+      (current) =>
+        patchParams(current, { [LAYOUT_PARAM]: next === "calendar" ? next : null }),
       { replace: true },
     );
   const [project, setProject] = useState("");
@@ -300,28 +319,36 @@ export function MonthlyTimesheets({
             </FilterField>
           </div>
         </div>
-        <div className="metric-grid" aria-label="Filtered monthly totals">
-          <StatCard
+        <SummaryStrip label="Filtered monthly totals">
+          <SummaryTile
             label="Recorded hours"
+            icon={Clock}
+            tone="info"
             value={formatHours(total)}
             scope="Totals reflect the current project and status filters"
           />
-          <StatCard
+          <SummaryTile
             label="Regular hours"
+            icon={CheckCircle2}
+            tone="success"
             value={formatHours(regular)}
             scope="Within standard hours"
           />
-          <StatCard
+          <SummaryTile
             label="Overtime hours"
+            icon={Timer}
+            tone={overtime > 0 ? "warning" : "neutral"}
             value={formatHours(overtime)}
             scope={overtime > 0 ? "Overtime logged" : "No overtime"}
           />
-          <StatCard
+          <SummaryTile
             label="Submitted entries"
+            icon={Inbox}
+            tone={submittedCount > 0 ? "warning" : "neutral"}
             value={String(submittedCount)}
             scope="Awaiting review"
           />
-        </div>
+        </SummaryStrip>
         {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
         {!rosterEnabled && (
           <InlineAlert tone="error">
@@ -339,6 +366,44 @@ export function MonthlyTimesheets({
             Projects could not load: {safeMessage(projects.error)}
           </InlineAlert>
         )}
+        <div className="timesheets-layout-bar">
+          <ButtonGroup label="Month layout">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={layout === "list"}
+              onClick={() => setLayout("list")}
+            >
+              <List aria-hidden="true" />
+              List
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={layout === "calendar"}
+              onClick={() => setLayout("calendar")}
+            >
+              <CalendarDays aria-hidden="true" />
+              Month grid
+            </Button>
+          </ButtonGroup>
+        </div>
+        {layout === "calendar" ? (
+          <MonthlyCalendar
+            month={month}
+            monthEnd={range.end}
+            today={today}
+            standards={standards(organization.meta_json)}
+            rows={rows}
+            loading={query.isPending || (rosterEnabled && roster.isPending)}
+            error={query.isError ? safeMessage(query.error) : undefined}
+            onRetry={() => {
+              void query.refetch();
+              void roster.refetch();
+            }}
+            onOpen={setDetail}
+          />
+        ) : (
         <MonthlyReviewTable
           rows={rows}
           selectedEmployeeIds={selectedIds}
@@ -365,6 +430,7 @@ export function MonthlyTimesheets({
             resetScope();
           }}
         />
+        )}
         {canManage(role) &&
           (statusRecovery.state.required || recoveryError) && (
             <InlineAlert
@@ -458,7 +524,7 @@ export function MonthlyTimesheets({
                 hidden by table filters. It creates a draft only.
               </p>
             </BulkActionBar>
-          ) : (
+          ) : layout === "calendar" ? null : (
             <p className="timesheets-selection-hint">
               Select employees to review submitted hours or prepare payroll.
             </p>

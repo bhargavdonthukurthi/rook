@@ -77,7 +77,14 @@
 .worker-identity-name a {
   font-weight: 600;
   color: var(--text-primary);
-  overflow-wrap: anywhere;
+  /* Keep the name on one line: a table column may not shrink below it and overlap the next one. */
+  white-space: nowrap;
+}
+.worker-identity-code {
+  color: var(--text-muted);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-variant-numeric: tabular-nums;
 }
 .worker-contact {
   display: grid;
@@ -99,7 +106,7 @@
 /* ---- Directory cards ---- */
 .worker-directory {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: var(--space-16);
 }
 .worker-card {
@@ -137,6 +144,9 @@
   border-top: 1px solid var(--border);
   font-size: var(--font-small);
   line-height: var(--line-small);
+}
+.worker-card-footer a {
+  white-space: nowrap;
 }
 .worker-card-footer {
   display: flex;
@@ -209,6 +219,34 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
 }
+.component-block .field-grid {
+  padding-top: 0;
+}
+.component-block-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+/* ---- Collapsed extra options at the end of a form ---- */
+.form-disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.form-disclosure > summary {
+  padding: var(--space-12) var(--space-16);
+  font-weight: 600;
+  cursor: pointer;
+}
+.form-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.form-disclosure > .field-grid {
+  padding: var(--space-16);
+}
 
 .worker-contact-line > svg {
   flex: none;
@@ -222,6 +260,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-16);
+  align-items: start;
   min-width: 0;
   padding-top: var(--space-16);
 }
@@ -232,4 +271,15 @@
   .field-grid-wide {
     grid-column: 1 / -1;
   }
+}
+
+
+/* ---- Directory cards ---- */
+.worker-card {
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--shadow-control);
+  transition: box-shadow var(--motion-fast) ease-out;
+}
+.worker-card:hover {
+  box-shadow: var(--shadow-overlay);
 }

@@ -433,6 +433,7 @@ export const compensationFormSchema = z
     currency: z
       .string()
       .refine((v) => !!normalizeCurrency(v), "Use a currency code."),
+    overtime_mode: z.enum(["multiplier", "fixed"]),
     overtime_rate: numberText,
     overtime_multiplier: numberText,
     standard_hours_per_day: numberText,
@@ -463,6 +464,56 @@ export const compensationFormSchema = z
       });
   });
 export type CompensationForm = z.infer<typeof compensationFormSchema>;
+
+/** What each pay type means to the person filling the form: wording, the unit the rate is quoted in, and whether overtime applies. */
+export const payTypeInfo: Record<
+  string,
+  { label: string; rateLabel: string; unit: string; overtime: boolean; help: string }
+> = {
+  monthly_salary: { label: "Monthly salary", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "A fixed amount every month." },
+  monthly_with_lop: { label: "Monthly salary, deduct unpaid leave", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "A fixed monthly amount, reduced for unpaid days off." },
+  monthly_timesheet_hours: { label: "Monthly salary, paid by timesheet hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Monthly salary spread over standard hours and paid for approved timesheet hours." },
+  monthly_hourly_prorated: { label: "Monthly salary, prorated by hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Monthly salary spread over standard hours and paid for approved timesheet hours." },
+  annual_salary: { label: "Annual salary", rateLabel: "Annual salary", unit: "year", overtime: true, help: "A yearly amount, paid in twelve parts." },
+  hourly: { label: "Hourly", rateLabel: "Hourly rate", unit: "hour", overtime: true, help: "Paid for approved timesheet hours." },
+  daily: { label: "Daily", rateLabel: "Daily rate", unit: "day", overtime: true, help: "Paid per day worked." },
+  shift: { label: "Per shift", rateLabel: "Rate per shift", unit: "shift", overtime: true, help: "Paid per shift worked." },
+  piece_rate: { label: "Per piece", rateLabel: "Rate per piece", unit: "piece", overtime: false, help: "Paid per unit produced." },
+  project_fixed: { label: "Fixed project fee", rateLabel: "Project fee", unit: "project", overtime: false, help: "A fixed amount for a project." },
+  commission: { label: "Commission", rateLabel: "Commission base", unit: "period", overtime: false, help: "Paid on results." },
+  hybrid: { label: "Hybrid", rateLabel: "Base rate", unit: "period", overtime: true, help: "A mix of fixed and variable pay." },
+};
+export function payTypeLabel(type: string): string {
+  return payTypeInfo[type.toLowerCase()]?.label ?? type.replaceAll("_", " ");
+}
+/**
+ * Hourly pay (minor units) that overtime is a multiple of, derived the way the server derives it when it
+ * is given a multiplier and no overtime rate: monthly pay over 160 hours, daily pay over 8. Null for pay
+ * types the server cannot convert to an hourly figure.
+ */
+export function overtimeBasisMinor(payType: string, rateMinor: number): number | null {
+  if (rateMinor <= 0) return null;
+  switch (payType.toLowerCase()) {
+    case "hourly":
+      return rateMinor;
+    case "monthly_salary":
+    case "monthly_with_lop":
+      return rateMinor >= 160 ? Math.floor(rateMinor / 160) : rateMinor;
+    case "daily":
+      return rateMinor >= 8 ? Math.floor(rateMinor / 8) : rateMinor;
+    default:
+      return null;
+  }
+}
+/** "multiplier" when the stored overtime rate is just rate x multiplier (or unset), otherwise a fixed hourly rate. */
+export function overtimeModeFor(r: Compensation | undefined): "multiplier" | "fixed" {
+  if (!r || r.overtime_rate_minor <= 0) return "multiplier";
+  const basis = overtimeBasisMinor(r.pay_type, r.rate_minor);
+  if (basis === null) return "fixed";
+  return Math.abs(r.overtime_rate_minor - Math.round(basis * r.overtime_multiplier)) <= 1
+    ? "multiplier"
+    : "fixed";
+}
 export function compensationDefaults(
   r: Compensation | undefined,
   currency: string,
@@ -473,6 +524,7 @@ export function compensationDefaults(
     pay_type: r?.pay_type ?? "monthly_salary",
     rate: r ? String(fromMinor(r.rate_minor, exp)) : "",
     currency: cur,
+    overtime_mode: overtimeModeFor(r),
     overtime_rate: String(fromMinor(r?.overtime_rate_minor ?? 0, exp)),
     overtime_multiplier: String(r?.overtime_multiplier ?? 1.5),
     standard_hours_per_day: String(r?.standard_hours_per_day ?? 8),
@@ -521,7 +573,9 @@ export function compensationPayload(
     pay_type: v.pay_type as CompensationPayload["pay_type"],
     rate_minor: toMinor(Number(v.rate), exp),
     currency: v.currency,
-    overtime_rate_minor: toMinor(Number(v.overtime_rate), exp),
+    // A multiplier means "let the server work the overtime rate out"; only a fixed rate is sent as-is.
+    overtime_rate_minor:
+      v.overtime_mode === "fixed" ? toMinor(Number(v.overtime_rate), exp) : 0,
     overtime_multiplier: Number(v.overtime_multiplier),
     standard_hours_per_day: Number(v.standard_hours_per_day),
     standard_hours_per_week: Number(v.standard_hours_per_week),

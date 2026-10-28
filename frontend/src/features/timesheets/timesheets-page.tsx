@@ -17,8 +17,9 @@ import {
   RHFTextarea,
   RowActions,
   Select,
-  StatCard,
   StatusBadge,
+  SummaryStrip,
+  SummaryTile,
   Tabs,
   TabsContent,
   TabsList,
@@ -28,7 +29,11 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import {
+  Banknote,
   CalendarDays,
+  Clock,
+  Timer,
+  Users,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -375,19 +380,25 @@ function Timesheets({
       {viewSwitch}
       <TabsContent value="weekly" className="timesheets-view">
         {metrics && (
-          <div className="metric-grid">
-            <StatCard
+          <SummaryStrip>
+            <SummaryTile
               label="Total Logged Hours"
+              icon={Clock}
+              tone="info"
               value={formatHours(metrics.total_hours)}
               scope={`${metrics.entries_count} recorded shifts`}
             />
-            <StatCard
+            <SummaryTile
               label="Regular / Overtime"
+              icon={Timer}
+              tone={metrics.overtime_hours > 0 ? "warning" : "success"}
               value={`${formatHours(metrics.regular_hours)} / ${formatHours(metrics.overtime_hours)}`}
               scope={`${metrics.overtime_hours > 0 ? "Overtime logged" : "No overtime"}`}
             />
-            <StatCard
+            <SummaryTile
               label="Billable Value"
+              icon={Banknote}
+              tone="success"
               value={
                 <TimesheetMoney
                   minor={metrics.billable_amount_minor}
@@ -397,8 +408,10 @@ function Timesheets({
               scope={`${formatHours(metrics.billable_hours)} billable time`}
             />
             {canManage(role) && metrics.cost_amount_minor != null ? (
-              <StatCard
+              <SummaryTile
                 label="Direct Labor Cost"
+                icon={Banknote}
+                tone="neutral"
                 value={
                   <TimesheetMoney
                     minor={metrics.cost_amount_minor}
@@ -408,13 +421,15 @@ function Timesheets({
                 scope="Compensation base cost"
               />
             ) : (
-              <StatCard
+              <SummaryTile
                 label="Active Workers"
+                icon={Users}
+                tone="neutral"
                 value={new Set(entries.map((entry) => entry.employee_id)).size}
                 scope="Workers with hours this week"
               />
             )}
-          </div>
+          </SummaryStrip>
         )}
 
         <div className="timesheets-toolbar">
@@ -495,28 +510,61 @@ function Timesheets({
               </Select>
             </FilterField>
           </FilterBar>
-          <div className="timesheets-actions">
-            {role !== "viewer" && draftEntries.length > 0 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => openStatus("SUBMITTED", draftEntries)}
-              >
-                <Send aria-hidden="true" />
-                Submit Drafts ({draftEntries.length})
-              </Button>
-            )}
-            {canManage(role) && submittedEntries.length > 0 && (
-              <Button
-                size="sm"
-                onClick={() => openStatus("APPROVED", submittedEntries)}
-              >
-                <CheckCheck aria-hidden="true" />
-                Approve All ({submittedEntries.length})
-              </Button>
-            )}
-          </div>
         </div>
+
+        {role !== "viewer" &&
+          (draftEntries.length > 0 ||
+            (canManage(role) && submittedEntries.length > 0)) && (
+            <div
+              className="timesheets-attention"
+              role="region"
+              aria-label="Needs your attention"
+            >
+              <span className="timesheets-attention-text">
+                <strong>Needs your attention</strong>
+                <span>
+                  {canManage(role) && submittedEntries.length > 0 && (
+                    <>
+                      {submittedEntries.length} submitted{" "}
+                      {submittedEntries.length === 1 ? "entry" : "entries"} (
+                      {formatHours(
+                        sumHours(submittedEntries.map((e) => e.total_hours)),
+                      )}
+                      ) waiting for approval.{" "}
+                    </>
+                  )}
+                  {draftEntries.length > 0 && (
+                    <>
+                      {draftEntries.length} draft{" "}
+                      {draftEntries.length === 1 ? "entry is" : "entries are"}{" "}
+                      not submitted yet.
+                    </>
+                  )}
+                </span>
+              </span>
+              <div className="timesheets-actions">
+                {draftEntries.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openStatus("SUBMITTED", draftEntries)}
+                  >
+                    <Send aria-hidden="true" />
+                    Submit Drafts ({draftEntries.length})
+                  </Button>
+                )}
+                {canManage(role) && submittedEntries.length > 0 && (
+                  <Button
+                    size="sm"
+                    onClick={() => openStatus("APPROVED", submittedEntries)}
+                  >
+                    <CheckCheck aria-hidden="true" />
+                    Approve All ({submittedEntries.length})
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
 
         {!currency && (
           <InlineAlert tone="error">
@@ -547,6 +595,7 @@ function Timesheets({
         )}
 
         {/* The weekly matrix scrolls sideways on narrow screens: seven day columns do not fit a card. */}
+        <div className="table-surface">
         <DataTable
           mode="client"
           label="Weekly timesheets"
@@ -608,8 +657,8 @@ function Timesheets({
                     <span
                       className={
                         e.overtime_hours > 0
-                          ? "timesheets-num tone-warning"
-                          : "timesheets-num"
+                          ? "timesheets-num timesheets-chip is-overtime"
+                          : "timesheets-num timesheets-chip"
                       }
                       title={`${formatHours(e.regular_hours)} regular + ${formatHours(e.overtime_hours)} overtime`}
                     >
@@ -719,7 +768,31 @@ function Timesheets({
                     onSelect: () =>
                       setSelected({ kind: "delete", entries: r.entries }),
                   });
+                const quick:
+                  | { label: string; kind: "SUBMITTED" | "APPROVED" }
+                  | undefined =
+                  canManage(role) && st === "SUBMITTED"
+                    ? { label: "Approve", kind: "APPROVED" }
+                    : role !== "viewer" && ["DRAFT", "REJECTED"].includes(st)
+                      ? { label: "Submit", kind: "SUBMITTED" }
+                      : undefined;
                 return (
+                  <div className="timesheets-row-actions">
+                    {quick && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label={`${quick.label} ${rowSubject(r)}`}
+                        onClick={() => openStatus(quick.kind, r.entries)}
+                      >
+                        {quick.kind === "APPROVED" ? (
+                          <CheckCheck aria-hidden="true" />
+                        ) : (
+                          <Send aria-hidden="true" />
+                        )}
+                        {quick.label}
+                      </Button>
+                    )}
                   <RowActions
                     subject={rowSubject(r)}
                     primary={
@@ -737,11 +810,13 @@ function Timesheets({
                     }
                     items={items}
                   />
+                  </div>
                 );
               },
             },
           ]}
         />
+        </div>
 
         {rows.length > 0 && (
           <DataTable

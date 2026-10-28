@@ -10,6 +10,7 @@ import {
   DataTable,
   DateField,
   DateText,
+  ButtonGroup,
   FilterField,
   FormDialog,
   MoneyText,
@@ -40,9 +41,20 @@ import {
   compensationDefaults,
   compensationPayload,
   compensationFormSchema,
+  overtimeBasisMinor,
+  payTypeInfo,
+  payTypeLabel,
   type Compensation,
   type CompensationForm,
 } from "./model";
+import { exponentForCurrency, fromMinor, toMinor } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
+/** A component named like the base pay is paid on top of the rate, so flag it before it is paid twice. */
+const looksLikeBasePay = (name?: string, amount?: string) =>
+  Number(amount) > 0 &&
+  /^(basic( salary| pay)?|base( salary| pay| rate)?|salary|(monthly|hourly|daily) (rate|salary))$/i.test(
+    (name ?? "").trim(),
+  );
 const options = (values: readonly string[]) =>
   [...new Set(values)].map((value) => ({
     value,
@@ -69,6 +81,29 @@ export function CompensationDialog({
   const fields = useFieldArray({ control: form.control, name: "components" });
   const values = useWatch({ control: form.control });
   const payType = values.pay_type?.toLowerCase();
+  const info = payTypeInfo[payType ?? ""];
+  const exp = exponentForCurrency(values.currency || organization.currency);
+  const basisMinor = overtimeBasisMinor(
+    payType ?? "",
+    toMinor(Number(values.rate) || 0, exp),
+  );
+  const overtimeMode =
+    basisMinor === null ? "multiplier" : (values.overtime_mode ?? "multiplier");
+  const setOvertimeMode = (mode: "multiplier" | "fixed") => {
+    form.setValue("overtime_mode", mode, { shouldDirty: true });
+    // Start the fixed rate from what the multiplier currently pays, so switching never loses the figure.
+    if (mode === "fixed" && basisMinor)
+      form.setValue(
+        "overtime_rate",
+        String(
+          fromMinor(
+            Math.round(basisMinor * (Number(values.overtime_multiplier) || 0)),
+            exp,
+          ),
+        ),
+        { shouldDirty: true },
+      );
+  };
   const window = compensationWindow(
     rows,
     values.effective_from ?? "",
@@ -118,123 +153,53 @@ export function CompensationDialog({
     >
       <UnsavedChangesGuard unsaved={form.formState.isDirty} />
       <div className="field-stack">
-          <FormSection title="Rate and agreement">
-            <RHFSelect
-              control={form.control}
-              name="pay_type"
-              label="Pay type"
-              options={options([
-                current?.pay_type ?? "monthly_salary",
-                "monthly_salary",
-                "monthly_timesheet_hours",
-                "monthly_hourly_prorated",
-                "monthly_with_lop",
-                "hourly",
-                "daily",
-                "shift",
-                "annual_salary",
-                "piece_rate",
-                "project_fixed",
-                "commission",
-                "hybrid",
-              ])}
-            />
-            {(payType === "monthly_timesheet_hours" ||
-              payType === "monthly_hourly_prorated") && (
-              <InlineAlert tone="info" title="Timesheet hours proration is active">
-                Monthly base salary will be divided by standard period hours
-                (business days × standard hours/day) and multiplied by
-                approved timesheet hours.
-              </InlineAlert>
-            )}
+        <FormSection title="Pay">
+          <div className="field-grid">
+            <div className="field-grid-wide">
+              <RHFSelect
+                control={form.control}
+                name="pay_type"
+                label="How is this person paid?"
+                hint={info?.help}
+                options={[
+                  ...new Set([
+                    current?.pay_type ?? "monthly_salary",
+                    ...Object.keys(payTypeInfo),
+                  ]),
+                ].map((value) => ({ value, label: payTypeLabel(value) }))}
+                onValueChange={(value) => {
+                  if (overtimeBasisMinor(value, 1000) === null)
+                    form.setValue("overtime_mode", "multiplier");
+                }}
+              />
+            </div>
             <RHFSelect
               control={form.control}
               name="currency"
               label="Currency"
               options={currencyChoices(current?.currency || organization.currency)}
             />
-            {(
-              [
-                "rate",
-                "overtime_rate",
-                "overtime_multiplier",
-                "standard_hours_per_day",
-                "standard_hours_per_week",
-              ] as const
-            ).map((name) => (
-              <RHFField
-                key={name}
-                control={form.control}
-                name={name}
-                label={
-                  {
-                    rate: "Base rate",
-                    overtime_rate: "Overtime rate",
-                    overtime_multiplier: "Overtime multiplier",
-                    standard_hours_per_day: "Standard hours per day",
-                    standard_hours_per_week: "Standard hours per week",
-                  }[name]
-                }
-              />
-            ))}
             <RHFField
               control={form.control}
-              name="effective_from"
-              label="Effective from"
-              inputProps={{ type: "date" }}
+              name="rate"
+              label={info?.rateLabel ?? "Base rate"}
+              hint={info ? `Per ${info.unit}` : undefined}
             />
-            <RHFField
-              control={form.control}
-              name="effective_to"
-              label="Effective to"
-              inputProps={{ type: "date" }}
-            />
-            {window.error && (
-              <InlineAlert tone="error">{window.error}</InlineAlert>
+            {(payType === "monthly_timesheet_hours" ||
+              payType === "monthly_hourly_prorated") && (
+              <div className="field-grid-wide">
+                <InlineAlert tone="info" title="Paid by timesheet hours">
+                  Monthly salary is divided by standard period hours (business
+                  days × standard hours per day) and multiplied by approved
+                  timesheet hours.
+                </InlineAlert>
+              </div>
             )}
-            {window.effect && <InlineAlert>{window.effect}</InlineAlert>}
-            <RHFSelect
-              control={form.control}
-              name="pay_group_id"
-              label="Pay group / schedule"
-              disabled={groups.isPending || groups.isError}
-              options={[
-                { value: "", label: "Default / none" },
-                ...(groups.data ?? []).map((g) => ({
-                  value: String(g.id),
-                  label: `${g.name} (${g.frequency})`,
-                })),
-                ...(current?.pay_group_id &&
-                !(groups.data ?? []).some((g) => g.id === current.pay_group_id)
-                  ? [
-                      {
-                        value: String(current.pay_group_id),
-                        label: `Current schedule ${current.pay_group_id}`,
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-            {groups.isError && (
-              <InlineAlert tone="error">
-                Pay schedules could not load. Current schedule is preserved.
-              </InlineAlert>
-            )}
-            <RHFSelect
-              control={form.control}
-              name="status"
-              label="Agreement status"
-              options={options([
-                current?.status ?? "ACTIVE",
-                "ACTIVE",
-                "INACTIVE",
-              ])}
-            />
             {payType === "monthly_with_lop" && (
               <RHFSelect
                 control={form.control}
                 name="lop_divisor"
-                label="Loss of pay divisor"
+                label="Unpaid leave: divide salary by"
                 options={options([
                   String(values.lop_divisor),
                   "period_workdays",
@@ -276,20 +241,140 @@ export function CompensationDialog({
                 label="Night shift rate"
               />
             )}
-            <RHFTextarea
-              control={form.control}
-              name="notes"
-              label="Revision notes"
-            />
+          </div>
+        </FormSection>
+
+        {info?.overtime !== false && (
+          <FormSection
+            title="Overtime"
+            description="Pay for approved overtime hours."
+          >
+            {basisMinor !== null && (
+              <ButtonGroup label="How overtime is set">
+                <Button
+                  variant="secondary"
+                  aria-pressed={overtimeMode === "multiplier"}
+                  onClick={() => setOvertimeMode("multiplier")}
+                >
+                  Multiplier
+                </Button>
+                <Button
+                  variant="secondary"
+                  aria-pressed={overtimeMode === "fixed"}
+                  onClick={() => setOvertimeMode("fixed")}
+                >
+                  Fixed hourly rate
+                </Button>
+              </ButtonGroup>
+            )}
+            {overtimeMode === "fixed" ? (
+              <RHFField
+                control={form.control}
+                name="overtime_rate"
+                label="Overtime rate per hour"
+                onValueChange={(value) => {
+                  if (basisMinor && Number(value) > 0)
+                    form.setValue(
+                      "overtime_multiplier",
+                      String(
+                        Math.round(
+                          (toMinor(Number(value), exp) / basisMinor) * 100,
+                        ) / 100,
+                      ),
+                      { shouldDirty: true },
+                    );
+                }}
+              />
+            ) : (
+              <RHFField
+                control={form.control}
+                name="overtime_multiplier"
+                label="Overtime multiplier"
+                hint="1.5 pays time and a half."
+              />
+            )}
+            <p className="text-secondary" aria-live="polite">
+              {basisMinor === null ? (
+                <>
+                  Overtime is {values.overtime_multiplier || "1.5"}× the
+                  worker&apos;s hourly pay, worked out when payroll runs.
+                </>
+              ) : overtimeMode === "fixed" ? (
+                <>
+                  That is {formatNumber(Number(values.overtime_multiplier) || 0)}×
+                  the base hourly pay of{" "}
+                  <MoneyText minor={basisMinor} currency={values.currency ?? ""} />.
+                </>
+              ) : (
+                <>
+                  Overtime pays{" "}
+                  <MoneyText
+                    minor={Math.round(
+                      basisMinor * (Number(values.overtime_multiplier) || 0),
+                    )}
+                    currency={values.currency ?? ""}
+                  />{" "}
+                  per hour (
+                  <MoneyText minor={basisMinor} currency={values.currency ?? ""} />{" "}
+                  base hourly pay × {values.overtime_multiplier || 0}).
+                </>
+              )}
+            </p>
           </FormSection>
-          <FormSection title="Compensation components">
-            {fields.fields.map((field, i) => (
-              <div key={field.id} className="component-block">
-                <RHFField
-                  control={form.control}
-                  name={`components.${i}.name`}
-                  label={`Component ${i + 1} name`}
-                />
+        )}
+
+        <FormSection title="Period">
+          <div className="field-grid">
+            <RHFField
+              control={form.control}
+              name="effective_from"
+              label="Effective from"
+              inputProps={{ type: "date" }}
+            />
+            <RHFField
+              control={form.control}
+              name="effective_to"
+              label="Effective to"
+              hint="Leave empty if ongoing."
+              inputProps={{ type: "date" }}
+            />
+          </div>
+          {window.error && (
+            <InlineAlert tone="error">{window.error}</InlineAlert>
+          )}
+          {window.effect && <InlineAlert>{window.effect}</InlineAlert>}
+          <RHFTextarea
+            control={form.control}
+            name="notes"
+            label="Revision notes"
+          />
+        </FormSection>
+
+        <FormSection
+          title="Extra pay and deductions"
+          description="Allowances, bonuses or deductions on top of the rate above. Do not repeat the base pay here."
+        >
+          {fields.fields.map((field, i) => (
+            <div key={field.id} className="component-block">
+              <div className="field-grid">
+                <div className="field-grid-wide">
+                  <RHFField
+                    control={form.control}
+                    name={`components.${i}.name`}
+                    label={`Component ${i + 1} name`}
+                  />
+                </div>
+                {looksLikeBasePay(
+                  values.components?.[i]?.name,
+                  values.components?.[i]?.amount,
+                ) && (
+                  <div className="field-grid-wide">
+                    <InlineAlert tone="warning">
+                      This looks like base pay. The rate above is already the
+                      base pay, so adding it here may pay it twice.
+                    </InlineAlert>
+                  </div>
+                )}
                 <RHFSelect
                   control={form.control}
                   name={`components.${i}.component_type`}
@@ -301,6 +386,12 @@ export function CompensationDialog({
                     "BENEFIT",
                   ])}
                 />
+                <RHFSelect
+                  control={form.control}
+                  name={`components.${i}.frequency`}
+                  label={`Component ${i + 1} frequency`}
+                  options={options(["RECURRING", "ONE_TIME"])}
+                />
                 <RHFField
                   control={form.control}
                   name={`components.${i}.amount`}
@@ -311,12 +402,8 @@ export function CompensationDialog({
                   name={`components.${i}.percentage`}
                   label={`Component ${i + 1} percentage`}
                 />
-                <RHFSelect
-                  control={form.control}
-                  name={`components.${i}.frequency`}
-                  label={`Component ${i + 1} frequency`}
-                  options={options(["RECURRING", "ONE_TIME"])}
-                />
+              </div>
+              <div className="component-block-footer">
                 <RHFCheckbox
                   control={form.control}
                   name={`components.${i}.is_taxable`}
@@ -326,24 +413,81 @@ export function CompensationDialog({
                   Remove component {i + 1}
                 </Button>
               </div>
-            ))}
-            <Button
-              variant="secondary"
-              onClick={() =>
-                fields.append({
-                  name: "",
-                  component_type: "EARNING",
-                  amount: "0",
-                  percentage: "0",
-                  frequency: "RECURRING",
-                  is_taxable: true,
-                  meta_json: {},
-                })
-              }
-            >
-              Add component
-            </Button>
-          </FormSection>
+            </div>
+          ))}
+          <Button
+            variant="secondary"
+            onClick={() =>
+              fields.append({
+                name: "",
+                component_type: "EARNING",
+                amount: "0",
+                percentage: "0",
+                frequency: "RECURRING",
+                is_taxable: true,
+                meta_json: {},
+              })
+            }
+          >
+            <Plus aria-hidden="true" />
+            Add component
+          </Button>
+        </FormSection>
+
+        <details className="form-disclosure">
+          <summary>More options</summary>
+          <div className="field-grid">
+            <RHFSelect
+              control={form.control}
+              name="pay_group_id"
+              label="Pay group / schedule"
+              disabled={groups.isPending || groups.isError}
+              options={[
+                { value: "", label: "Default / none" },
+                ...(groups.data ?? []).map((g) => ({
+                  value: String(g.id),
+                  label: `${g.name} (${g.frequency})`,
+                })),
+                ...(current?.pay_group_id &&
+                !(groups.data ?? []).some((g) => g.id === current.pay_group_id)
+                  ? [
+                      {
+                        value: String(current.pay_group_id),
+                        label: `Current schedule ${current.pay_group_id}`,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+            <RHFSelect
+              control={form.control}
+              name="status"
+              label="Agreement status"
+              options={options([
+                current?.status ?? "ACTIVE",
+                "ACTIVE",
+                "INACTIVE",
+              ])}
+            />
+            <RHFField
+              control={form.control}
+              name="standard_hours_per_day"
+              label="Standard hours per day"
+            />
+            <RHFField
+              control={form.control}
+              name="standard_hours_per_week"
+              label="Standard hours per week"
+            />
+            {groups.isError && (
+              <div className="field-grid-wide">
+                <InlineAlert tone="error">
+                  Pay schedules could not load. Current schedule is preserved.
+                </InlineAlert>
+              </div>
+            )}
+          </div>
+        </details>
       </div>
     </FormDialog>
   );
@@ -392,9 +536,10 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                       currency={current.currency}
                     />
                   </span>
-                  <Badge tone="neutral">
-                    {current.pay_type.replaceAll("_", " ")}
-                  </Badge>
+                  <span className="text-secondary">
+                    per {payTypeInfo[current.pay_type.toLowerCase()]?.unit ?? "period"}
+                  </span>
+                  <Badge tone="neutral">{payTypeLabel(current.pay_type)}</Badge>
                   <span className="text-secondary">
                     Effective from <DateText value={current.effective_from} />
                     {current.effective_to ? (
@@ -436,7 +581,7 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
               {
                 accessorKey: "pay_type",
                 header: "Pay type",
-                cell: ({ row }) => row.original.pay_type.replaceAll("_", " "),
+                cell: ({ row }) => payTypeLabel(row.original.pay_type),
               },
               {
                 id: "rate",
