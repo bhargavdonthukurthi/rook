@@ -459,8 +459,7 @@ test("quote validity presets preserve entered payment wording and positive reten
   expect(screen.getByLabelText("Payment terms")).toHaveValue(
     "Agreed quote wording",
   );
-  // Retention is an optional adjustment now: it has to be added before its fields exist.
-  await user.click(screen.getByRole("button", { name: "Add retention" }));
+  // On a quote the retention panel is already open, so its fields exist without adding it.
   await user.clear(screen.getByLabelText("Retention release date"));
   await user.clear(screen.getByLabelText("Retention percent"));
   await user.type(screen.getByLabelText("Retention percent"), "5");

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
@@ -366,6 +366,8 @@ export function DocumentDateFields({
   locked: boolean;
   kind: "quote" | "invoice";
 }) {
+  const presetId = useId();
+  const [customPreset, setCustomPreset] = useState(false);
   const issueDate = form.watch("issueDate");
   const dueDate = form.watch("dueDate");
   const retentionPercentStr = form.watch("retentionPercent");
@@ -388,6 +390,10 @@ export function DocumentDateFields({
 
   const presets =
     kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS;
+  const selectedPreset =
+    !customPreset && presets.some((p) => p.days === diffDays)
+      ? String(diffDays)
+      : "custom";
 
   return (
     <div className="document-editor-dates">
@@ -411,6 +417,7 @@ export function DocumentDateFields({
           name="dueDate"
           label={kind === "invoice" ? "Due date" : "Valid until"}
           inputProps={{ type: "date" }}
+          onValueChange={() => setCustomPreset(false)}
         />
       </div>
 
