@@ -54,6 +54,7 @@ certs/
 # Temporary web build output
 /web_out/
 
+rust_api/target/
 
 
 # Dependencies are installed per package (frontend/), never tracked
