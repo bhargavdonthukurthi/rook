@@ -12,32 +12,86 @@ on:
     branches:
       - develop
   workflow_dispatch:
+    inputs:
+      frontend_target:
+        description: 'Frontend framework to build & deploy (staging)'
+        required: true
+        default: 'react'
+        type: choice
+        options:
+          - react
+          - flutter
 
 jobs:
   ci:
     name: Tests
     uses: ./.github/workflows/ci.yml
 
-  build-flutter:
-    name: Build Flutter Web (staging)
+  build-web:
+    name: Build Web Frontend (staging)
     needs: ci
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      FRONTEND_TARGET: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'react' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+
+      # ==========================================
+      # Option 1: React Build (Vite)
+      # ==========================================
+      - name: Set up pnpm (React)
+        if: env.FRONTEND_TARGET == 'react'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js (React)
+        if: env.FRONTEND_TARGET == 'react'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build React Web (staging)
+        if: env.FRONTEND_TARGET == 'react'
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ secrets.STAGING_API_BASE_URL || secrets.API_BASE_URL }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir -p ../web_out
+          cp -r dist/* ../web_out/
+
+      # ==========================================
+      # Option 2: Flutter Build
+      # ==========================================
+      - name: Set up Flutter
+        if: env.FRONTEND_TARGET == 'flutter'
+        uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
-      - run: flutter pub get
-      - name: Build Flutter Web
+
+      - name: Build Flutter Web (staging)
+        if: env.FRONTEND_TARGET == 'flutter'
         run: |
+          flutter pub get
           flutter build web --release \
             --dart-define=ROOK_API_URL="${{ secrets.STAGING_API_BASE_URL || secrets.API_BASE_URL }}" \
             --dart-define=ROOK_OCI_PAR_URL="${{ secrets.STAGING_OCI_PAR_URL || secrets.OCI_PAR_URL }}"
-      - uses: actions/upload-artifact@v4
+          mkdir -p web_out
+          cp -r build/web/* web_out/
+
+      # ==========================================
+      # Package unified artifact
+      # ==========================================
+      - name: Upload Web Build Artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: flutter-web-build-staging
-          path: build/web
+          name: web-build-staging
+          path: web_out
 
   deploy:
     name: Deploy staging containers

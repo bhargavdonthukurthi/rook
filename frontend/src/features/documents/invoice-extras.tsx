@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import { RHFField, Select, cn } from "../../design-system";
+import { RHFField, cn } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
@@ -58,6 +58,7 @@ export function InvoiceExtras({
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
     if (
+      kind === "quote" ||
       Number(form.getValues("retentionPercent") || 0) !== 0 ||
       form.getValues("retentionReleaseDate")
     )
@@ -430,8 +431,6 @@ export function DocumentDateFields({
   locked: boolean;
   kind: "quote" | "invoice";
 }) {
-  const presetId = useId();
-  const [customPreset, setCustomPreset] = useState(false);
   const issueDate = form.watch("issueDate");
   const dueDate = form.watch("dueDate");
   const retentionPercentStr = form.watch("retentionPercent");
@@ -454,10 +453,6 @@ export function DocumentDateFields({
 
   const presets =
     kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS;
-  const selectedPreset =
-    !customPreset && presets.some((p) => p.days === diffDays)
-      ? String(diffDays)
-      : "custom";
 
   return (
     <div className="document-editor-dates">
@@ -481,35 +476,44 @@ export function DocumentDateFields({
           name="dueDate"
           label={kind === "invoice" ? "Due date" : "Valid until"}
           inputProps={{ type: "date" }}
-          onValueChange={() => setCustomPreset(false)}
         />
       </div>
 
-      <div className="document-editor-term-presets form-field">
-        <label htmlFor={presetId} className="field-label">
+      <div className="document-editor-term-presets form-field space-y-1.5">
+        <label className="field-label text-[11px] font-semibold text-muted-foreground block">
           {kind === "quote" ? "Validity period" : "Payment terms preset"}
         </label>
-        <Select
-          id={presetId}
-          value={selectedPreset}
-          disabled={locked}
-          onChange={(event) => {
-            const custom = event.target.value === "custom";
-            setCustomPreset(custom);
-            if (custom) {
-              form.setFocus("dueDate");
-            } else {
-              applyPreset(Number(event.target.value));
-            }
-          }}
-        >
-          {presets.map((preset) => (
-            <option key={preset.days} value={String(preset.days)}>
-              {preset.label}
-            </option>
-          ))}
-          <option value="custom">Custom date</option>
-        </Select>
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => {
+            const isSelected = diffDays === p.days;
+            return (
+              <button
+                key={p.days}
+                type="button"
+                disabled={locked}
+                className={cn(
+                  "text-xs h-7 rounded-lg px-2.5 transition-all font-medium border cursor-pointer select-none",
+                  isSelected
+                    ? "bg-slate-800 text-white dark:bg-white dark:text-slate-900 border-slate-800 dark:border-white shadow-xs font-semibold"
+                    : "bg-surface text-secondary border-border/80 hover:bg-surface-subtle hover:text-foreground",
+                )}
+                onClick={() => applyPreset(p.days)}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+          <span
+            className={cn(
+              "text-xs h-7 rounded-lg px-2.5 inline-flex items-center font-medium border select-none",
+              diffDays !== null && !presets.some((p) => p.days === diffDays)
+                ? "bg-slate-800 text-white dark:bg-white dark:text-slate-900 border-slate-800 dark:border-white font-semibold"
+                : "bg-surface-subtle text-muted-foreground border-border/60",
+            )}
+          >
+            Custom
+          </span>
+        </div>
       </div>
     </div>
   );

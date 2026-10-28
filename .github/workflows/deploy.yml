@@ -5,59 +5,105 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      frontend_target:
+        description: 'Frontend framework to build & deploy to Cloudflare Pages'
+        required: true
+        default: 'react'
+        type: choice
+        options:
+          - react
+          - flutter
 
 jobs:
   ci:
     name: Tests
     uses: ./.github/workflows/ci.yml
 
-  build-flutter:
-    name: Build Flutter Web
+  build-web:
+    name: Build Web Frontend
     needs: ci
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    env:
+      FRONTEND_TARGET: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'react' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # ==========================================
+      # Option 1: React Build (Vite)
+      # ==========================================
+      - name: Set up pnpm (React)
+        if: env.FRONTEND_TARGET == 'react'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js (React)
+        if: env.FRONTEND_TARGET == 'react'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build React Web
+        if: env.FRONTEND_TARGET == 'react'
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ secrets.API_BASE_URL }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir -p ../web_out
+          cp -r dist/* ../web_out/
+
+      # ==========================================
+      # Option 2: Flutter Build
+      # ==========================================
       - name: Set up Flutter
+        if: env.FRONTEND_TARGET == 'flutter'
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
 
-      - name: Install dependencies
-        run: flutter pub get
-
       - name: Build Flutter Web
+        if: env.FRONTEND_TARGET == 'flutter'
         run: |
+          flutter pub get
           flutter build web --release \
             --dart-define=ROOK_API_URL="${{ secrets.API_BASE_URL }}" \
             --dart-define=ROOK_OCI_PAR_URL="${{ secrets.OCI_PAR_URL }}"
+          mkdir -p web_out
+          cp -r build/web/* web_out/
 
+      # ==========================================
+      # Package unified artifact
+      # ==========================================
       - name: Upload Web Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: flutter-web-build
-          path: build/web
+          name: web-build
+          path: web_out
 
   deploy-cloudflare:
     name: Deploy Frontend to Cloudflare Pages
-    needs: build-flutter
+    needs: build-web
     runs-on: ubuntu-latest
     steps:
       - name: Download Web Build Artifact
         uses: actions/download-artifact@v4
         with:
-          name: flutter-web-build
-          path: build/web
+          name: web-build
+          path: web_out
 
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy build/web --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=main
+          command: pages deploy web_out --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=main
 
   deploy-vm:
     name: Deploy Backend & Services to Oracle VM
@@ -121,4 +167,3 @@ jobs:
 
           # Run Docker Compose natively on the Oracle Ampere ARM64 VM
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose up -d --build"
-

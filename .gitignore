@@ -51,4 +51,7 @@ certs/
 *.crt
 *.key
 
+# Temporary web build output
+/web_out/
+
 
