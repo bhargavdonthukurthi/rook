@@ -785,3 +785,20 @@ test("copy last week never overwrites hours already typed and says when nothing 
   expect(await within(dialog).findByText(/Nothing copied/)).toBeVisible();
   expect(within(dialog).getByLabelText(/Mon hours$/)).toHaveValue("2");
 });
+test("the week dialog tells the user when Sunday hours earn special pay for the worker", async () => {
+  setup();
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        {
+          ...employee,
+          active_compensation: { ...employee.active_compensation, meta_json: { sunday_multiplier: 2 } },
+        },
+      ]),
+    ),
+  );
+  const { user } = await openWeek();
+  await user.click(await screen.findByRole("button", { name: /log week timesheet/i }));
+  const dialog = screen.getByRole("dialog");
+  expect(await within(dialog).findByText(/Sunday hours for this worker are paid at 2×/)).toBeVisible();
+});

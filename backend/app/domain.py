@@ -3197,7 +3197,12 @@ async def resolve_timesheet_rates(
     else:
         bill_ot_rate = round(bill_rate * 1.5)
 
-    cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
+    sunday_factor = _sunday_cost_factor(rate_res, work_date)
+    if sunday_factor != 1.0:
+        # Sunday work is costed at the Sunday multiplier instead of regular/overtime rates, as payroll pays it.
+        cost_amount_minor = round((reg + ot) * cost_rate_minor * sunday_factor)
+    else:
+        cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
     if is_billable:
         billable_amount_minor = round(reg * bill_rate + ot * bill_ot_rate)
     else:
@@ -3290,6 +3295,15 @@ async def save_timesheet(
                     cost_ot_m = max(cost_ot_m, cost_rate_m)
 
         cost_amount_m = round(reg * cost_rate_m + ot * cost_ot_m)
+        sunday_factor = _sunday_cost_factor(
+            await resolve_worker_rate(
+                db, org_id, existing["employee_id"], existing["work_date"],
+                project_id=existing.get("project_id"), location=existing.get("location") or "",
+            ),
+            existing["work_date"],
+        )
+        if sunday_factor != 1.0:
+            cost_amount_m = round((reg + ot) * cost_rate_m * sunday_factor)
         bill_amount_m = round(reg * bill_rate_m + ot * bill_ot_m) if payload.is_billable else 0
     else:
         (
@@ -5236,6 +5250,23 @@ def _is_sunday(work_date: Any) -> bool:
         return datetime.strptime(str(work_date)[:10], "%Y-%m-%d").weekday() == 6
     except ValueError:
         return False
+
+
+def _sunday_cost_factor(rate_res: dict[str, Any], work_date: Any) -> float:
+    """Labour cost multiplier for a Sunday worked under an agreement with a sunday_multiplier (1.0 otherwise)."""
+    if rate_res.get("rate_source") != "PAY_AGREEMENT" or not _is_sunday(work_date):
+        return 1.0
+    meta = rate_res.get("meta_json") or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+    try:
+        mult = float(meta.get("sunday_multiplier") or 0)
+    except (TypeError, ValueError):
+        mult = 0.0
+    return mult if mult > 0 else 1.0
 
 
 def _is_base_pay_component(component: dict[str, Any]) -> bool:

@@ -288,6 +288,7 @@ function WeekEditor({
   })) as WeekRow[];
 
   const s = standards(organization.meta_json, employee?.active_compensation);
+  const sundayMultiplier = Number(employee?.active_compensation?.meta_json?.sunday_multiplier) || 0;
   const days = weekDates(week);
   const count = workingDays(s);
   const preview = previewWeek(rows, s);
@@ -467,6 +468,13 @@ function WeekEditor({
       </div>
 
       {copyNote && <InlineAlert tone={copyNote.tone}>{copyNote.text}</InlineAlert>}
+
+      {sundayMultiplier > 0 && (
+        <InlineAlert tone="info">
+          Sunday hours for this worker are paid at {sundayMultiplier}× instead of
+          regular or overtime pay.
+        </InlineAlert>
+      )}
 
       {restrictedIds.size > 0 && (
         <InlineAlert>

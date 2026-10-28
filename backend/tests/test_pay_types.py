@@ -329,3 +329,32 @@ async def test_monthly_salary_gets_a_sunday_premium_on_top_and_no_double_overtim
     assert slip["basic_salary_minor"] == 1_600_000
     assert not _lines(slip, "Overtime")
     assert slip["gross_pay_minor"] == 1_600_000 + sunday[0]["amount_minor"]
+
+
+async def _timesheet_cost(world, emp_id: int, date: str, hours: float) -> int:
+    org, owner = world.a.org_id, world.a.owner_id
+    created = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org}/timesheets",
+        owner,
+        json=TimesheetPayload(
+            employee_id=emp_id, work_date=date, total_hours=hours, regular_hours=hours, overtime_hours=0.0
+        ).model_dump(),
+    )
+    assert created.status_code == 200, created.text
+    return created.json()["cost_amount_minor"]
+
+
+@pytest.mark.asyncio
+async def test_profitability_costs_sunday_work_at_the_sunday_multiplier(world):
+    emp_id = await _employee(world, "Cass Cost", salary=100.0, employment_type="HOURLY")
+    await _sunday_agreement(world, emp_id, 2.0, pay_type="hourly", rate_minor=10000)
+    assert await _timesheet_cost(world, emp_id, "2026-10-19", 8.0) == 8 * 10000  # Monday
+    assert await _timesheet_cost(world, emp_id, "2026-10-18", 8.0) == 8 * 10000 * 2  # Sunday
+
+
+@pytest.mark.asyncio
+async def test_profitability_cost_is_unchanged_on_sunday_without_a_multiplier(world):
+    emp_id = await _employee(world, "Neil Normal", salary=100.0, employment_type="HOURLY")
+    await _sunday_agreement(world, emp_id, None, pay_type="hourly", rate_minor=10000)
+    assert await _timesheet_cost(world, emp_id, "2026-10-18", 8.0) == 8 * 10000
