@@ -176,6 +176,7 @@ const EXCEPTION_LABELS: Readonly<Record<string, string>> = {
   UNAPPROVED_HOURS: "Unapproved hours",
   PENDING_OVERTIME: "Overtime awaiting approval",
   MISSING_TIMESHEET_HOURS: "Missing timesheet hours",
+  UNSUPPORTED_PAY_TYPE: "Pay type not calculated by payroll",
 };
 export function exceptionLabel(type: string): string {
   if (Object.hasOwn(EXCEPTION_LABELS, type)) return EXCEPTION_LABELS[type]!;

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import {
   standards,
   workingDays,
@@ -7,6 +7,7 @@ import {
   weekOperations,
   weeklyStatus,
   buildRows,
+  planCopyWeek,
   timesheetSchema,
   parseHours,
   sumHours,
@@ -215,4 +216,43 @@ test("day headings include the month and use no locale APIs", () => {
   expect(formatDayHeading("2026-10-12", 0)).toBe("Mon 12 Oct");
   expect(formatDayHeading("2027-01-03", 6)).toBe("Sun 3 Jan");
   expect(formatShortDate("2026-10-04")).toBe("4 Oct");
+});
+
+describe("planCopyWeek", () => {
+  const row = (projectId: number | null, hours: string[], existing = {}) => ({
+    key: `r${projectId}`,
+    projectId,
+    hours,
+    existing,
+  });
+  const week = (...v: string[]) => [...v, ...Array<string>(7 - v.length).fill("")];
+  const none = () => false;
+  it("fills blank cells of the same project and never overwrites typed hours", () => {
+    const plan = planCopyWeek(
+      [row(5, week("2", "", ""))],
+      [row(5, week("6", "7", "4"))],
+      none,
+    );
+    expect(plan.fills).toEqual([
+      { row: 0, day: 1, text: "7" },
+      { row: 0, day: 2, text: "4" },
+    ]);
+    expect(plan.copied).toBe(2);
+  });
+  it("skips blocked cells, reuses a blank row for a new project and appends the rest", () => {
+    const plan = planCopyWeek(
+      [row(null, week())],
+      [row(5, week("6", "6")), row(6, week("", "3"))],
+      (r, d) => r === 0 && d === 1,
+    );
+    expect(plan.retarget).toEqual([{ row: 0, projectId: 5 }]);
+    expect(plan.fills).toEqual([{ row: 0, day: 0, text: "6" }]);
+    expect(plan.append).toHaveLength(1);
+    expect(plan.append[0]).toMatchObject({ projectId: 6 });
+    expect(plan.append[0]!.hours[1]).toBe("3");
+    expect(plan.copied).toBe(2);
+  });
+  it("ignores previous rows with no hours", () => {
+    expect(planCopyWeek([row(5, week())], [row(5, week("0", ""))], none).copied).toBe(0);
+  });
 });

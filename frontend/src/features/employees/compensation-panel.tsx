@@ -86,9 +86,9 @@ export function CompensationDialog({
   const basisMinor = overtimeBasisMinor(
     payType ?? "",
     toMinor(Number(values.rate) || 0, exp),
+    Number(values.standard_hours_per_week) || 40,
   );
-  const overtimeMode =
-    basisMinor === null ? "multiplier" : (values.overtime_mode ?? "multiplier");
+  const overtimeMode = values.overtime_mode ?? "multiplier";
   const setOvertimeMode = (mode: "multiplier" | "fixed") => {
     form.setValue("overtime_mode", mode, { shouldDirty: true });
     // Start the fixed rate from what the multiplier currently pays, so switching never loses the figure.
@@ -167,17 +167,15 @@ export function CompensationDialog({
                     ...Object.keys(payTypeInfo),
                   ]),
                 ].map((value) => ({ value, label: payTypeLabel(value) }))}
-                onValueChange={(value) => {
-                  if (overtimeBasisMinor(value, 1000) === null)
-                    form.setValue("overtime_mode", "multiplier");
-                }}
               />
             </div>
             <RHFSelect
               control={form.control}
               name="currency"
               label="Currency"
-              options={currencyChoices(current?.currency || organization.currency)}
+              options={currencyChoices(
+                current?.currency || organization.currency,
+              )}
             />
             <RHFField
               control={form.control}
@@ -249,24 +247,22 @@ export function CompensationDialog({
             title="Overtime"
             description="Pay for approved overtime hours."
           >
-            {basisMinor !== null && (
-              <ButtonGroup label="How overtime is set">
-                <Button
-                  variant="secondary"
-                  aria-pressed={overtimeMode === "multiplier"}
-                  onClick={() => setOvertimeMode("multiplier")}
-                >
-                  Multiplier
-                </Button>
-                <Button
-                  variant="secondary"
-                  aria-pressed={overtimeMode === "fixed"}
-                  onClick={() => setOvertimeMode("fixed")}
-                >
-                  Fixed hourly rate
-                </Button>
-              </ButtonGroup>
-            )}
+            <ButtonGroup label="How overtime is set">
+              <Button
+                variant="secondary"
+                aria-pressed={overtimeMode === "multiplier"}
+                onClick={() => setOvertimeMode("multiplier")}
+              >
+                Multiplier
+              </Button>
+              <Button
+                variant="secondary"
+                aria-pressed={overtimeMode === "fixed"}
+                onClick={() => setOvertimeMode("fixed")}
+              >
+                Fixed hourly rate
+              </Button>
+            </ButtonGroup>
             {overtimeMode === "fixed" ? (
               <RHFField
                 control={form.control}
@@ -295,15 +291,31 @@ export function CompensationDialog({
             )}
             <p className="text-secondary" aria-live="polite">
               {basisMinor === null ? (
-                <>
-                  Overtime is {values.overtime_multiplier || "1.5"}× the
-                  worker&apos;s hourly pay, worked out when payroll runs.
-                </>
+                overtimeMode === "fixed" ? (
+                  <>
+                    Overtime pays{" "}
+                    <MoneyText
+                      minor={toMinor(Number(values.overtime_rate) || 0, exp)}
+                      currency={values.currency ?? ""}
+                    />{" "}
+                    per hour.
+                  </>
+                ) : (
+                  <>
+                    Overtime is {values.overtime_multiplier || "1.5"}× the
+                    worker&apos;s hourly pay, worked out when payroll runs.
+                  </>
+                )
               ) : overtimeMode === "fixed" ? (
                 <>
-                  That is {formatNumber(Number(values.overtime_multiplier) || 0)}×
-                  the base hourly pay of{" "}
-                  <MoneyText minor={basisMinor} currency={values.currency ?? ""} />.
+                  That is{" "}
+                  {formatNumber(Number(values.overtime_multiplier) || 0)}× the
+                  base hourly pay of{" "}
+                  <MoneyText
+                    minor={basisMinor}
+                    currency={values.currency ?? ""}
+                  />
+                  .
                 </>
               ) : (
                 <>
@@ -315,7 +327,10 @@ export function CompensationDialog({
                     currency={values.currency ?? ""}
                   />{" "}
                   per hour (
-                  <MoneyText minor={basisMinor} currency={values.currency ?? ""} />{" "}
+                  <MoneyText
+                    minor={basisMinor}
+                    currency={values.currency ?? ""}
+                  />{" "}
                   base hourly pay × {values.overtime_multiplier || 0}).
                 </>
               )}
@@ -537,7 +552,9 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                     />
                   </span>
                   <span className="text-secondary">
-                    per {payTypeInfo[current.pay_type.toLowerCase()]?.unit ?? "period"}
+                    per{" "}
+                    {payTypeInfo[current.pay_type.toLowerCase()]?.unit ??
+                      "period"}
                   </span>
                   <Badge tone="neutral">{payTypeLabel(current.pay_type)}</Badge>
                   <span className="text-secondary">
@@ -613,7 +630,10 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                 accessorKey: "status",
                 header: "Status",
                 cell: ({ row }) => (
-                  <StatusBadge domain="compensation" value={row.original.status} />
+                  <StatusBadge
+                    domain="compensation"
+                    value={row.original.status}
+                  />
                 ),
               },
               {

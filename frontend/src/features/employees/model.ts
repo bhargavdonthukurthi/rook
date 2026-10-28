@@ -474,24 +474,28 @@ export const payTypeInfo: Record<
   monthly_with_lop: { label: "Monthly salary, deduct unpaid leave", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "A fixed monthly amount, reduced for unpaid days off." },
   monthly_timesheet_hours: { label: "Monthly salary, paid by timesheet hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Monthly salary spread over standard hours and paid for approved timesheet hours." },
   monthly_hourly_prorated: { label: "Monthly salary, prorated by hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Monthly salary spread over standard hours and paid for approved timesheet hours." },
-  annual_salary: { label: "Annual salary", rateLabel: "Annual salary", unit: "year", overtime: true, help: "A yearly amount, paid in twelve parts." },
+  annual_salary: { label: "Annual salary", rateLabel: "Annual salary", unit: "year", overtime: true, help: "A yearly amount, paid in twelve equal parts." },
   hourly: { label: "Hourly", rateLabel: "Hourly rate", unit: "hour", overtime: true, help: "Paid for approved timesheet hours." },
   daily: { label: "Daily", rateLabel: "Daily rate", unit: "day", overtime: true, help: "Paid per day worked." },
   shift: { label: "Per shift", rateLabel: "Rate per shift", unit: "shift", overtime: true, help: "Paid per shift worked." },
-  piece_rate: { label: "Per piece", rateLabel: "Rate per piece", unit: "piece", overtime: false, help: "Paid per unit produced." },
-  project_fixed: { label: "Fixed project fee", rateLabel: "Project fee", unit: "project", overtime: false, help: "A fixed amount for a project." },
-  commission: { label: "Commission", rateLabel: "Commission base", unit: "period", overtime: false, help: "Paid on results." },
-  hybrid: { label: "Hybrid", rateLabel: "Base rate", unit: "period", overtime: true, help: "A mix of fixed and variable pay." },
+  piece_rate: { label: "Per piece", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
+  project_fixed: { label: "Fixed project fee", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
+  commission: { label: "Commission", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
+  hybrid: { label: "Hybrid", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
 };
 export function payTypeLabel(type: string): string {
   return payTypeInfo[type.toLowerCase()]?.label ?? type.replaceAll("_", " ");
 }
 /**
  * Hourly pay (minor units) that overtime is a multiple of, derived the way the server derives it when it
- * is given a multiplier and no overtime rate: monthly pay over 160 hours, daily pay over 8. Null for pay
- * types the server cannot convert to an hourly figure.
+ * is given a multiplier and no overtime rate: monthly pay over 160 hours, daily pay over 8, annual pay over
+ * a year of standard hours. Null for pay types the server cannot convert to an hourly figure.
  */
-export function overtimeBasisMinor(payType: string, rateMinor: number): number | null {
+export function overtimeBasisMinor(
+  payType: string,
+  rateMinor: number,
+  weeklyHours = 40,
+): number | null {
   if (rateMinor <= 0) return null;
   switch (payType.toLowerCase()) {
     case "hourly":
@@ -501,6 +505,9 @@ export function overtimeBasisMinor(payType: string, rateMinor: number): number |
       return rateMinor >= 160 ? Math.floor(rateMinor / 160) : rateMinor;
     case "daily":
       return rateMinor >= 8 ? Math.floor(rateMinor / 8) : rateMinor;
+    case "annual_salary":
+      // A year of standard hours: weekly hours x 52 (2,080 for a 40-hour week).
+      return Math.max(1, Math.round(rateMinor / ((weeklyHours > 0 ? weeklyHours : 40) * 52)));
     default:
       return null;
   }
@@ -508,7 +515,7 @@ export function overtimeBasisMinor(payType: string, rateMinor: number): number |
 /** "multiplier" when the stored overtime rate is just rate x multiplier (or unset), otherwise a fixed hourly rate. */
 export function overtimeModeFor(r: Compensation | undefined): "multiplier" | "fixed" {
   if (!r || r.overtime_rate_minor <= 0) return "multiplier";
-  const basis = overtimeBasisMinor(r.pay_type, r.rate_minor);
+  const basis = overtimeBasisMinor(r.pay_type, r.rate_minor, r.standard_hours_per_week);
   if (basis === null) return "fixed";
   return Math.abs(r.overtime_rate_minor - Math.round(basis * r.overtime_multiplier)) <= 1
     ? "multiplier"

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
-import { Check } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import {
   ConfirmDialog,
   Dialog,
@@ -31,6 +31,8 @@ import { useTimesheets, timesheetResources } from "./hooks";
 import {
   buildRows,
   emptyRow,
+  planCopyWeek,
+  shiftDate,
   weekDates,
   standards,
   workingDays,
@@ -261,6 +263,11 @@ function WeekEditor({
   const [removed, setRemoved] = useState<number[]>([]);
   const [receipts, setReceipts] = useState<WeekReceipt[]>([]);
   const [needsReload, setNeedsReload] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [copyNote, setCopyNote] = useState<{
+    tone: "success" | "info" | "error";
+    text: string;
+  }>();
 
   const initial = buildRows(persisted, week, initialProjectId ?? null);
   const form = useForm<z.infer<typeof weekFormSchema>>({
@@ -315,6 +322,48 @@ function WeekEditor({
 
   const restrictedRow = (r: number) =>
     Object.values(rows[r]?.existing ?? {}).some((e) => restrictedIds.has(e.id));
+
+  const copyLastWeek = async () => {
+    const from = shiftDate(week, -7);
+    setCopying(true);
+    setCopyNote(undefined);
+    try {
+      const previous = await timesheetsApi.list(store.api, context, {
+        employee_id: employeeId,
+        start_date: from,
+        end_date: weekDates(from)[6],
+      });
+      if (!action.current()) return;
+      const plan = planCopyWeek(rows, buildRows(previous, from), restrictedCell);
+      for (const { row, projectId } of plan.retarget)
+        form.setValue(`rows.${row}.projectId`, projectId, { shouldDirty: true });
+      for (const { row, day, text } of plan.fills)
+        form.setValue(`rows.${row}.hours.${day}`, text, { shouldDirty: true });
+      if (plan.append.length) append(plan.append);
+      const range = formatWeekRange(from);
+      setCopyNote(
+        plan.copied > 0
+          ? {
+              tone: "success",
+              text: `Copied ${plan.copied} ${plan.copied === 1 ? "day" : "days"} from ${range}. Review the hours, then save.`,
+            }
+          : previous.some((e) => e.total_hours > 0)
+            ? {
+                tone: "info",
+                text: `Nothing copied: the days worked in ${range} are already filled or locked.`,
+              }
+            : { tone: "info", text: `No hours were logged in ${range}.` },
+      );
+    } catch (e) {
+      if (action.current())
+        setCopyNote({
+          tone: "error",
+          text: `Last week could not be loaded: ${safeMessage(e)}`,
+        });
+    } finally {
+      if (action.current()) setCopying(false);
+    }
+  };
 
   const load = async () => {
     try {
@@ -371,6 +420,15 @@ function WeekEditor({
         <Button
           variant="secondary"
           size="sm"
+          disabled={inputsLocked || copying}
+          onClick={() => void copyLastWeek()}
+        >
+          <Copy aria-hidden="true" />
+          Copy last week
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={inputsLocked}
           onClick={() => {
             // The first row takes the standard day on every working day and is blank on rest days.
@@ -407,6 +465,8 @@ function WeekEditor({
           Clear all hours
         </Button>
       </div>
+
+      {copyNote && <InlineAlert tone={copyNote.tone}>{copyNote.text}</InlineAlert>}
 
       {restrictedIds.size > 0 && (
         <InlineAlert>

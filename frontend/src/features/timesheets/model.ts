@@ -188,6 +188,56 @@ export function buildRows(
   }
   return groups.size ? [...groups.values()] : [emptyRow(projectId)];
 }
+export type CopyPlan = {
+  /** Existing blank grid rows to point at a project before they are filled. */
+  retarget: { row: number; projectId: number | null }[];
+  /** Cells of existing grid rows to fill. */
+  fills: { row: number; day: number; text: string }[];
+  /** Rows to add for projects the grid does not have yet. */
+  append: WeekRow[];
+  /** Number of day entries copied. */
+  copied: number;
+};
+/**
+ * Plans "copy last week": last week's hours go to the same weekday of the same project. Only blank cells
+ * are filled (typed or saved hours are never overwritten), cells the caller blocks (locked or restricted
+ * entries) are skipped, and a project the grid lacks reuses a blank row or gets a new one.
+ */
+export function planCopyWeek(
+  current: readonly WeekRow[],
+  previous: readonly WeekRow[],
+  blocked: (row: number, day: number) => boolean,
+): CopyPlan {
+  const plan: CopyPlan = { retarget: [], fills: [], append: [], copied: 0 };
+  const used = new Set<number>();
+  const blank = (t: string | undefined) => (t ?? "").trim() === "";
+  for (const prev of previous) {
+    const worked = prev.hours.map((t, d) => ({ t, d })).filter(({ t }) => hours(t) > 0);
+    if (!worked.length) continue;
+    let row = current.findIndex((r, i) => !used.has(i) && r.projectId === prev.projectId);
+    if (row < 0) {
+      row = current.findIndex(
+        (r, i) =>
+          !used.has(i) && r.hours.every(blank) && Object.keys(r.existing).length === 0,
+      );
+      if (row >= 0) plan.retarget.push({ row, projectId: prev.projectId });
+    }
+    if (row < 0) {
+      const added = emptyRow(prev.projectId);
+      for (const { t, d } of worked) added.hours[d] = t;
+      plan.append.push(added);
+      plan.copied += worked.length;
+      continue;
+    }
+    used.add(row);
+    for (const { t, d } of worked)
+      if (blank(current[row]!.hours[d]) && !blocked(row, d)) {
+        plan.fills.push({ row, day: d, text: t });
+        plan.copied++;
+      }
+  }
+  return plan;
+}
 /** Cell value for arithmetic: blank or invalid cells count as 0 (the form schema blocks invalid ones on save). */
 export const hours = (v: string | undefined) => parseHours(v) ?? 0;
 export function previewWeek(rows: readonly WeekRow[], s: Standards) {

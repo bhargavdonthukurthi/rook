@@ -738,3 +738,50 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
     ).getByText(/2026-10-13.*Deleted.*#2/),
   ).toBeVisible();
 });
+function onlyDatesInRange() {
+  server.use(
+    http.get(`${base}/organizations/:org/timesheets`, ({ request }) => {
+      const url = new URL(request.url);
+      const from = url.searchParams.get("start_date") ?? "";
+      const to = url.searchParams.get("end_date") ?? "9999-12-31";
+      return HttpResponse.json(rows.filter((r) => r.work_date >= from && r.work_date <= to));
+    }),
+  );
+}
+test("copy last week fills the same weekdays and project from the previous week", async () => {
+  setup();
+  rows = [
+    { ...entry, id: 1, work_date: "2026-10-05", total_hours: 6, regular_hours: 6 },
+    { ...entry, id: 2, work_date: "2026-10-07", total_hours: 4, regular_hours: 4 },
+  ];
+  onlyDatesInRange();
+  const { user } = await openWeek();
+  await user.click(await screen.findByRole("button", { name: /log week timesheet/i }));
+  const dialog = screen.getByRole("dialog");
+  await user.click(within(dialog).getByRole("button", { name: "Copy last week" }));
+  expect(await within(dialog).findByText(/Copied 2 days from 5 Oct – 11 Oct 2026/)).toBeVisible();
+  expect(within(dialog).getByLabelText(/Mon hours$/)).toHaveValue("6");
+  expect(within(dialog).getByLabelText(/Wed hours$/)).toHaveValue("4");
+  expect(within(dialog).getByLabelText(/Tue hours$/)).toHaveValue("");
+  await user.click(within(dialog).getByRole("button", { name: "Save Timesheet" }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes.map((w) => [w.work_date, w.total_hours, w.project_id, w.status])).toEqual([
+    ["2026-10-12", 6, 5, "DRAFT"],
+    ["2026-10-14", 4, 5, "DRAFT"],
+  ]);
+});
+test("copy last week never overwrites hours already typed and says when nothing was logged", async () => {
+  setup();
+  // Last week's hours have no project, like the blank row the dialog opens with.
+  rows = [
+    { ...entry, id: 1, work_date: "2026-10-05", total_hours: 6, regular_hours: 6, project_id: null as unknown as number, project_name: "" },
+  ];
+  onlyDatesInRange();
+  const { user } = await openWeek();
+  await user.click(await screen.findByRole("button", { name: /log week timesheet/i }));
+  const dialog = screen.getByRole("dialog");
+  await user.type(within(dialog).getByLabelText(/Mon hours$/), "2");
+  await user.click(within(dialog).getByRole("button", { name: "Copy last week" }));
+  expect(await within(dialog).findByText(/Nothing copied/)).toBeVisible();
+  expect(within(dialog).getByLabelText(/Mon hours$/)).toHaveValue("2");
+});

@@ -220,7 +220,10 @@ test("overtime basis matches how the server derives an hourly figure from the ra
   expect(overtimeBasisMinor("monthly_salary", 160000)).toBe(1000);
   expect(overtimeBasisMinor("monthly_with_lop", 160000)).toBe(1000);
   expect(overtimeBasisMinor("daily", 8000)).toBe(1000);
-  expect(overtimeBasisMinor("annual_salary", 160000)).toBeNull();
+  // 2,080,000 over 40 h x 52 weeks is 1,000 an hour; a 35-hour week spreads the year over 1,820 hours.
+  expect(overtimeBasisMinor("annual_salary", 2_080_000)).toBe(1000);
+  expect(overtimeBasisMinor("annual_salary", 2_080_000, 35)).toBe(1143);
+  expect(overtimeBasisMinor("piece_rate", 160000)).toBeNull();
   expect(overtimeBasisMinor("hourly", 0)).toBeNull();
 });
 test("overtime is a multiplier unless the stored rate differs from rate x multiplier", () => {
