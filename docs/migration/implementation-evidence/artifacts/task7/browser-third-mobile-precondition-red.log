@@ -1,0 +1,100 @@
+
+Running 6 tests using 1 worker
+
+  ✓  1 [workforce-desktop] › e2e/workforce.spec.ts:32:1 › member hidden edit, assignments and quick create keep exact payload and saved receipt (4.2s)
+  ✓  2 [workforce-desktop] › e2e/workforce.spec.ts:92:1 › owner audited reveal, compensation preservation, lifecycle and authenticated files (5.2s)
+  ✓  3 [workforce-desktop] › e2e/workforce.spec.ts:234:1 › viewer controls and absent employee module suppress privileged workflows (1.4s)
+  ✘  4 [workforce-mobile-dark] › e2e/workforce.spec.ts:32:1 › member hidden edit, assignments and quick create keep exact payload and saved receipt (5.9s)
+  ✘  5 [workforce-mobile-dark] › e2e/workforce.spec.ts:92:1 › owner audited reveal, compensation preservation, lifecycle and authenticated files (6.1s)
+  ✘  6 [workforce-mobile-dark] › e2e/workforce.spec.ts:234:1 › viewer controls and absent employee module suppress privileged workflows (6.1s)
+
+
+  1) [workforce-mobile-dark] › e2e/workforce.spec.ts:32:1 › member hidden edit, assignments and quick create keep exact payload and saved receipt 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  getByText('member', { exact: true })
+    Expected: visible
+    Received: hidden
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeVisible" getByText('member', { exact: true }) with timeout 5000ms
+      - waiting for getByText('member', { exact: true })
+        14 × locator resolved to <p class="text-secondary">member</p>
+           - unexpected value "hidden"
+
+
+      21 |   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      22 |   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
+    > 23 |   await expect(page.getByText(role, { exact: true })).toBeVisible();
+         |                                                       ^
+      24 |   await page.goto("/org/21/employees/7");
+      25 |   await expect(page.getByText(role, { exact: true })).toBeVisible();
+      26 |   await expect(
+        at login (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:23:55)
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:36:3
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task7/browser-output/workforce-member-hidden-ed-ee570-t-payload-and-saved-receipt-workforce-mobile-dark/error-context.md
+
+  2) [workforce-mobile-dark] › e2e/workforce.spec.ts:92:1 › owner audited reveal, compensation preservation, lifecycle and authenticated files 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  getByText('owner', { exact: true })
+    Expected: visible
+    Received: hidden
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeVisible" getByText('owner', { exact: true }) with timeout 5000ms
+      - waiting for getByText('owner', { exact: true })
+        14 × locator resolved to <p class="text-secondary">owner</p>
+           - unexpected value "hidden"
+
+
+      21 |   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      22 |   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
+    > 23 |   await expect(page.getByText(role, { exact: true })).toBeVisible();
+         |                                                       ^
+      24 |   await page.goto("/org/21/employees/7");
+      25 |   await expect(page.getByText(role, { exact: true })).toBeVisible();
+      26 |   await expect(
+        at login (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:23:55)
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:99:3
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task7/browser-output/workforce-owner-audited-re-2f703-cle-and-authenticated-files-workforce-mobile-dark/error-context.md
+
+  3) [workforce-mobile-dark] › e2e/workforce.spec.ts:234:1 › viewer controls and absent employee module suppress privileged workflows 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  getByText('viewer', { exact: true })
+    Expected: visible
+    Received: hidden
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeVisible" getByText('viewer', { exact: true }) with timeout 5000ms
+      - waiting for getByText('viewer', { exact: true })
+        14 × locator resolved to <p class="text-secondary">viewer</p>
+           - unexpected value "hidden"
+
+
+      21 |   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      22 |   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
+    > 23 |   await expect(page.getByText(role, { exact: true })).toBeVisible();
+         |                                                       ^
+      24 |   await page.goto("/org/21/employees/7");
+      25 |   await expect(page.getByText(role, { exact: true })).toBeVisible();
+      26 |   await expect(
+        at login (/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:23:55)
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce.spec.ts:238:3
+
+    Error Context: ../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task7/browser-output/workforce-viewer-controls--56f2a-ppress-privileged-workflows-workforce-mobile-dark/error-context.md
+
+  3 failed
+    [workforce-mobile-dark] › e2e/workforce.spec.ts:32:1 › member hidden edit, assignments and quick create keep exact payload and saved receipt 
+    [workforce-mobile-dark] › e2e/workforce.spec.ts:92:1 › owner audited reveal, compensation preservation, lifecycle and authenticated files 
+    [workforce-mobile-dark] › e2e/workforce.spec.ts:234:1 › viewer controls and absent employee module suppress privileged workflows 
+  3 passed (37.1s)

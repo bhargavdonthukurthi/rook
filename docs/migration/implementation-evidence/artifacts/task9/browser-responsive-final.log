@@ -1,0 +1,7 @@
+
+Running 2 tests using 1 worker
+
+  ✓  1 [task9-desktop] › e2e/payroll-documents.spec.ts:676:1 › built uncertain archive survives failed history reads and fresh review permits only a new intentional letter (3.5s)
+  ✓  2 [task9-mobile-dark] › e2e/payroll-documents.spec.ts:676:1 › built uncertain archive survives failed history reads and fresh review permits only a new intentional letter (3.0s)
+
+  2 passed (9.8s)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+
+from .payroll_scope import canonicalize_employee_ids
 
 
 class APIModel(BaseModel):
@@ -79,7 +81,7 @@ class OrganizationPayload(MetaJsonMixin):
     letterhead_url: str = ""
     name_arabic: str = ""
     brand_color: str = "0F3284"
-    default_pdf_template: Literal["letterhead", "modern"] = "letterhead"
+    default_pdf_template: Literal["letterhead", "modern", "classic_corporate", "construction_subcontractor", "creative_studio", "compact_clean"] = "letterhead"
     # General preferences
     quote_number_prefix: str = "Q-"
     invoice_number_prefix: str = "INV-"
@@ -99,7 +101,7 @@ class TaxRatePayload(APIModel):
 WorkerType = Literal["employee", "contractor", "subcontractor"]
 EmploymentType = Literal["FULL_TIME", "PART_TIME", "CONTRACT", "TEMPORARY", "HOURLY"]
 PayType = Literal[
-    "monthly_salary", "monthly_with_lop", "hourly", "daily", "shift",
+    "monthly_salary", "monthly_with_lop", "monthly_timesheet_hours", "monthly_hourly_prorated", "hourly", "daily", "shift",
     "piece_rate", "project_fixed", "commission", "hybrid", "annual_salary",
     "MONTHLY_SALARY", "MONTHLY_WITH_LOP", "HOURLY", "DAILY", "SHIFT",
     "PIECE_RATE", "PROJECT_FIXED", "COMMISSION", "HYBRID", "ANNUAL_SALARY",
@@ -719,6 +721,16 @@ class PayrollRunPayload(MetaJsonMixin):
     pay_date: str = Field(min_length=10, max_length=10)
     currency: str = "₹"
     notes: str = ""
+    employee_ids: list[Annotated[StrictInt, Field(gt=0)]] | None = None
+
+    @field_validator("employee_ids")
+    @classmethod
+    def _canonicalize_employee_ids(cls, value: list[int] | None) -> list[int] | None:
+        return canonicalize_employee_ids(value)
+
+
+class PayrollCapabilities(APIModel):
+    employee_scope: Literal[True] = True
 
 
 class PayrollRunCalculatePayload(APIModel):

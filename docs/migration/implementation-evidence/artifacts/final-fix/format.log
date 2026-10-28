@@ -1,0 +1,12 @@
+src/api/render-document-pdf.ts 132ms
+[error] No files matching the pattern were found: "src/api/render-document-pdf.test.ts".
+src/features/documents/final-lifecycle.test.tsx 115ms
+src/features/clients/statement-lifecycle.test.tsx 37ms
+src/features/clients/client-page.tsx 93ms
+src/features/documents/document-editor.tsx 144ms
+src/features/documents/document-page.tsx 39ms
+src/features/documents/table-import-dialog.tsx 36ms (unchanged)
+src/domain/draft-store.ts 35ms (unchanged)
+src/domain/legacy-draft.ts 28ms (unchanged)
+e2e/final-fix.spec.ts 17ms
+playwright.final-fix.config.ts 3ms

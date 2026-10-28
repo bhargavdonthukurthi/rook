@@ -56,3 +56,42 @@ jobs:
 
       - name: Run tests
         run: flutter test
+
+  frontend-tests:
+    name: React build, contracts, UI and browser gates
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: node --test scripts/benchmark-inputs.test.mjs
+      - run: node scripts/check-fixture-cors.mjs
+      - run: pnpm test --maxWorkers=1
+      - run: pnpm build-storybook
+      - name: Build setup entry
+        run: env -u VITE_API_BASE_URL pnpm build
+      - name: Build configured app against local test boundary
+        run: VITE_API_BASE_URL=http://127.0.0.1:4182 pnpm build --outDir dist-integration
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Existing shared foundation browser checks
+        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e
+      - name: Configured app, a11y and asserted visual baselines
+        run: env -u NO_COLOR -u FORCE_COLOR pnpm exec playwright test --config playwright.integration.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: react-browser-evidence
+          path: |
+            frontend/playwright-report
+            frontend/test-results

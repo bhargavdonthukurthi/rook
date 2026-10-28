@@ -1,0 +1,453 @@
+import { useId, useState } from "react";
+import type { UseFormReturn } from "react-hook-form";
+import {
+  Button,
+  ButtonGroup,
+  FormField,
+  IconButton,
+  RHFField,
+  Select,
+} from "../../design-system";
+import type { TaxRate } from "../../api/resource-schemas";
+import { addDays, suggestedTerms } from "./model";
+import type { DocumentForm } from "./schemas";
+import { X, Plus } from "lucide-react";
+
+export const INVOICE_PAYMENT_PRESETS = [
+  { label: "Due on receipt", days: 0 },
+  { label: "Net 7", days: 7 },
+  { label: "Net 15", days: 15 },
+  { label: "Net 30", days: 30 },
+] as const;
+
+export const QUOTE_VALIDITY_PRESETS = [
+  { label: "7 days", days: 7 },
+  { label: "15 days", days: 15 },
+  { label: "30 days", days: 30 },
+  { label: "60 days", days: 60 },
+] as const;
+
+type ExtraKey =
+  "retention" | "discount" | "shipping" | "adjustment" | "roundOff";
+
+const EXTRA_NAMES = {
+  shipping: "shipping",
+  adjustment: "adjustment",
+  roundOff: "round off",
+} as const;
+
+export function InvoiceExtras({
+  form,
+  locked,
+  taxes,
+  kind,
+  includeDates = true,
+}: {
+  form: UseFormReturn<DocumentForm>;
+  locked: boolean;
+  taxes: TaxRate[];
+  currencyCode: string;
+  kind: "quote" | "invoice";
+  includeDates?: boolean;
+}) {
+  const issueDate = form.watch("issueDate");
+  const dueDate = form.watch("dueDate");
+  const currentTaxStr = form.watch("taxPercent");
+  const discountIsPercent = form.watch("discountIsPercent");
+
+  const diffDays =
+    dueDate &&
+    issueDate &&
+    Number.isFinite(Date.parse(dueDate)) &&
+    Number.isFinite(Date.parse(issueDate))
+      ? Math.round((Date.parse(dueDate) - Date.parse(issueDate)) / 86400000)
+      : null;
+
+  const matchedTax = taxes.find(
+    (t) => Math.abs(t.percent - Number(currentTaxStr)) < 0.001,
+  );
+  const isNoTax = Number(currentTaxStr) === 0;
+
+  const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
+    const s = new Set<ExtraKey>();
+    if (
+      kind === "quote" ||
+      Number(form.getValues("retentionPercent") || 0) !== 0 ||
+      form.getValues("retentionReleaseDate")
+    )
+      s.add("retention");
+    if (Number(form.getValues("discountValue")) > 0) s.add("discount");
+    if (Number(form.getValues("shippingCharges")) > 0) s.add("shipping");
+    if (Number(form.getValues("adjustment")) !== 0) s.add("adjustment");
+    if (Number(form.getValues("roundOff")) !== 0) s.add("roundOff");
+    return s;
+  });
+
+  function handleTaxSelect(val: string) {
+    if (val === "0") {
+      form.setValue("taxPercent", "0", { shouldDirty: true });
+    } else if (val !== "custom") {
+      form.setValue("taxPercent", val, { shouldDirty: true });
+    }
+  }
+
+  function addExtra(key: ExtraKey) {
+    setExtras((prev) => new Set(prev).add(key));
+    if (key === "retention") {
+      const current = Number(form.getValues("retentionPercent"));
+      const next = current > 0 ? current : 10;
+      form.setValue("retentionPercent", String(next), { shouldDirty: true });
+      if (!form.getValues("retentionReleaseDate") && issueDate) {
+        form.setValue("retentionReleaseDate", addDays(issueDate, 365), {
+          shouldDirty: true,
+        });
+      }
+      if (diffDays !== null) {
+        form.setValue("paymentTerms", suggestedTerms(diffDays, next), {
+          shouldDirty: true,
+        });
+      }
+    }
+  }
+
+  function removeExtra(key: ExtraKey) {
+    setExtras((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    switch (key) {
+      case "retention":
+        form.setValue("retentionPercent", "0", { shouldDirty: true });
+        form.setValue("retentionReleaseDate", "", { shouldDirty: true });
+        if (diffDays !== null) {
+          form.setValue("paymentTerms", suggestedTerms(diffDays, 0), {
+            shouldDirty: true,
+          });
+        }
+        break;
+      case "discount":
+        form.setValue("discountValue", "0", { shouldDirty: true });
+        break;
+      case "shipping":
+        form.setValue("shippingCharges", "0", { shouldDirty: true });
+        break;
+      case "adjustment":
+        form.setValue("adjustment", "0", { shouldDirty: true });
+        break;
+      case "roundOff":
+        form.setValue("roundOff", "0", { shouldDirty: true });
+        break;
+    }
+  }
+
+  const chip = (key: ExtraKey, label: string) => (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      className="document-editor-extra-chip"
+      onClick={() => addExtra(key)}
+    >
+      <Plus aria-hidden="true" />
+      <span>{label}</span>
+    </Button>
+  );
+
+  return (
+    <div className="space-y-4 text-xs">
+      {includeDates && (
+        <DocumentDateFields form={form} locked={locked} kind={kind} />
+      )}
+
+      {/* Tax Select Dropdown */}
+      <fieldset disabled={locked} className="space-y-1.5">
+        <FormField
+          id="tax-select-field"
+          label="Tax"
+          hint={isNoTax ? undefined : `Rate: ${currentTaxStr}%`}
+        >
+          <Select
+            aria-label="Tax rate preset"
+            value={
+              isNoTax ? "0" : matchedTax ? String(matchedTax.percent) : "custom"
+            }
+            onChange={(e) => handleTaxSelect(e.target.value)}
+            disabled={locked}
+          >
+            <option value="0">No tax</option>
+            {taxes.map((t) => (
+              <option key={t.id} value={String(t.percent)}>
+                {t.name} ({t.percent}%)
+              </option>
+            ))}
+            {!isNoTax && !matchedTax && (
+              <option value="custom">Custom tax ({currentTaxStr}%)</option>
+            )}
+          </Select>
+        </FormField>
+      </fieldset>
+
+      {/* Quick action chips; each one reveals an optional adjustment row. */}
+      <fieldset disabled={locked} className="space-y-3 pt-1">
+        <div className="grid grid-cols-2 gap-2">
+          {!extras.has("retention") ? (
+            chip("retention", "Add retention")
+          ) : (
+            <div className="document-editor-extra-panel col-span-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-foreground text-xs">
+                  Retention Withholding
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Remove retention"
+                  onClick={() => removeExtra("retention")}
+                >
+                  Remove
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <RHFField
+                  control={form.control}
+                  name="retentionPercent"
+                  label="Withheld %"
+                  inputProps={{
+                    type: "number",
+                    step: "any",
+                    "aria-label": "Retention percent",
+                  }}
+                  onValueChange={(value) => {
+                    const percent = Number(value);
+                    if (!Number.isFinite(percent) || value.trim() === "")
+                      return;
+                    if (
+                      percent > 0 &&
+                      !form.getValues("retentionReleaseDate")
+                    ) {
+                      const baseDate =
+                        issueDate || new Date().toISOString().slice(0, 10);
+                      form.setValue(
+                        "retentionReleaseDate",
+                        addDays(baseDate, 365),
+                        { shouldDirty: true },
+                      );
+                    }
+                    if (kind === "invoice" && diffDays !== null) {
+                      form.setValue(
+                        "paymentTerms",
+                        suggestedTerms(diffDays, percent),
+                        { shouldDirty: true },
+                      );
+                    }
+                  }}
+                />
+                <RHFField
+                  control={form.control}
+                  name="retentionReleaseDate"
+                  label="Release date"
+                  inputProps={{
+                    type: "date",
+                    "aria-label": "Retention release date",
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {!extras.has("discount") ? (
+            chip("discount", "Add discount")
+          ) : (
+            <div className="document-editor-extra-panel col-span-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-foreground text-xs">
+                  Discount
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Remove discount"
+                  onClick={() => removeExtra("discount")}
+                >
+                  Remove
+                </Button>
+              </div>
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <RHFField
+                    control={form.control}
+                    name="discountValue"
+                    label="Value"
+                    inputProps={{ type: "number", step: "any" }}
+                  />
+                </div>
+                <ButtonGroup label="Discount type">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    aria-pressed={discountIsPercent}
+                    onClick={() =>
+                      form.setValue("discountIsPercent", true, {
+                        shouldDirty: true,
+                      })
+                    }
+                  >
+                    %
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    aria-pressed={!discountIsPercent}
+                    onClick={() =>
+                      form.setValue("discountIsPercent", false, {
+                        shouldDirty: true,
+                      })
+                    }
+                  >
+                    Flat
+                  </Button>
+                </ButtonGroup>
+              </div>
+            </div>
+          )}
+
+          {!extras.has("shipping") && chip("shipping", "Add shipping")}
+          {!extras.has("adjustment") && chip("adjustment", "Add adjustment")}
+          {!extras.has("roundOff") && chip("roundOff", "Add round off")}
+        </div>
+
+        {(
+          [
+            ["shipping", "shippingCharges", "Shipping charges"],
+            ["adjustment", "adjustment", "Adjustment (+ / -)"],
+            ["roundOff", "roundOff", "Round off"],
+          ] as const
+        ).map(
+          ([key, name, label]) =>
+            extras.has(key) && (
+              <div
+                key={key}
+                className="document-editor-extra-panel flex items-end gap-2"
+              >
+                <div className="flex-1">
+                  <RHFField
+                    control={form.control}
+                    name={name}
+                    label={label}
+                    inputProps={{ type: "number", step: "any" }}
+                  />
+                </div>
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  label={`Remove ${EXTRA_NAMES[key]}`}
+                  onClick={() => removeExtra(key)}
+                >
+                  <X aria-hidden="true" />
+                </IconButton>
+              </div>
+            ),
+        )}
+      </fieldset>
+    </div>
+  );
+}
+
+/** Dates and term presets share the same form as the financial adjustments below the grid. */
+export function DocumentDateFields({
+  form,
+  locked,
+  kind,
+}: {
+  form: UseFormReturn<DocumentForm>;
+  locked: boolean;
+  kind: "quote" | "invoice";
+}) {
+  const presetId = useId();
+  const [customPreset, setCustomPreset] = useState(false);
+  const issueDate = form.watch("issueDate");
+  const dueDate = form.watch("dueDate");
+  const retentionPercentStr = form.watch("retentionPercent");
+  const diffDays =
+    dueDate &&
+    issueDate &&
+    Number.isFinite(Date.parse(dueDate)) &&
+    Number.isFinite(Date.parse(issueDate))
+      ? Math.round((Date.parse(dueDate) - Date.parse(issueDate)) / 86400000)
+      : null;
+  function applyPreset(days: number) {
+    if (!Number.isFinite(Date.parse(issueDate))) return;
+    const nextDue = addDays(issueDate, days);
+    form.setValue("dueDate", nextDue, { shouldDirty: true });
+    if (kind === "invoice") {
+      const terms = suggestedTerms(days, Number(retentionPercentStr) || 0);
+      form.setValue("paymentTerms", terms, { shouldDirty: true });
+    }
+  }
+
+  const presets =
+    kind === "quote" ? QUOTE_VALIDITY_PRESETS : INVOICE_PAYMENT_PRESETS;
+  const selectedPreset =
+    !customPreset && presets.some((p) => p.days === diffDays)
+      ? String(diffDays)
+      : "custom";
+
+  return (
+    <div className="document-editor-dates">
+      {/* Issue Date & Due Date */}
+      <div className="grid grid-cols-2 gap-3">
+        <RHFField
+          control={form.control}
+          name="issueDate"
+          label="Issue date"
+          inputProps={{ type: "date", disabled: locked }}
+          onValueChange={(val) => {
+            if (diffDays !== null && Number.isFinite(Date.parse(val))) {
+              form.setValue("dueDate", addDays(val, diffDays), {
+                shouldDirty: true,
+              });
+            }
+          }}
+        />
+        <RHFField
+          control={form.control}
+          name="dueDate"
+          label={kind === "invoice" ? "Due date" : "Valid until"}
+          inputProps={{ type: "date" }}
+          onValueChange={() => setCustomPreset(false)}
+        />
+      </div>
+
+      <div className="document-editor-term-presets">
+        <FormField
+          id={presetId}
+          label={kind === "quote" ? "Validity period" : "Payment terms preset"}
+        >
+          {/* Not disabled by `locked`: an issued invoice keeps its due date and terms editable. */}
+          <Select
+            value={selectedPreset}
+            onChange={(event) => {
+              const custom = event.target.value === "custom";
+              setCustomPreset(custom);
+              if (custom) {
+                form.setFocus("dueDate");
+              } else {
+                applyPreset(Number(event.target.value));
+              }
+            }}
+          >
+            {presets.map((preset) => (
+              <option key={preset.days} value={String(preset.days)}>
+                {preset.label}
+              </option>
+            ))}
+            <option value="custom">Custom date</option>
+          </Select>
+        </FormField>
+      </div>
+    </div>
+  );
+}

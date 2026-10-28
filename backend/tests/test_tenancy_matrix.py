@@ -130,6 +130,7 @@ _ROUTES: list[R] = [
     # ---- payroll & payslips ----
     R("GET", "/payroll-runs", "viewer", ("employees",)),
     R("POST", "/payroll-runs", "member", ("employees",), body="payroll_run"),
+    R("GET", "/payroll-runs/capabilities", "viewer", ("employees",)),
     R("GET", "/payroll-runs/{run_id}", "viewer", ("employees",)),
     R("PUT", "/payroll-runs/{run_id}", "member", ("employees",), body="payroll_run"),
     R("DELETE", "/payroll-runs/{run_id}", "admin", ("employees",)),
@@ -692,6 +693,11 @@ def test_every_mutating_route_declares_a_catalogued_event():
 
 @pytest.mark.parametrize("r", [r for r in ROUTES if r.event], ids=lambda r: r.label)
 async def test_a_mutating_route_records_its_events_with_the_caller_as_actor(world, r):
+    if r.suffix in ("/quotes/{quote_id}/convert-to-invoice", "/quotes/{quote_id}/create-project"):
+        # Conversion now requires an approved source; retain success/event assertions below.
+        approved = await world.request("PATCH", f"/api/v1/organizations/{world.a.org_id}/documents/{world.a.quote_id}/status",
+                                       world.a.admin_id, json={"status": "approved"})
+        assert approved.status_code == 200, approved.text
     before = (await world.db.one("SELECT COALESCE(MAX(id), 0) AS n FROM events"))["n"]
     user_id = world.a.user_for(r.role)
     response = await _call(world, r, user_id=user_id, path_org=world.a)

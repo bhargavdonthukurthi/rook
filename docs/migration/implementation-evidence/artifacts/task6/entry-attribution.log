@@ -1,0 +1,100 @@
+Task6 immutable HEAD9d29860828649c884f7b5210fe720d99df42101c; no code changes. Named configured-versus-setup entry check.
+Task5 normal .superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task5/fix-1-production-build.log
+dist/assets/index-pZsxZLfu.js                             543.74 kB │ gzip: 170.73 kB
+Task5 configured .superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task5/fix-1-browser-build-3.log
+dist/assets/index-MisZgaiB.js                               692.80 kB │ gzip: 215.00 kB
+Task6 configured .superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task6/build-accepted.log
+dist/assets/index-57gnkNM5.js                               694.01 kB │ gzip: 215.29 kB
+Task6 normal .superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task6/build-normal-attribution.log
+dist/assets/index-pZsxZLfu.js                             543.74 kB │ gzip: 170.73 kB
+
+Static dependency evidence: app/main.tsx44–64 uses build-time VITE_API_BASE_URL to initialize SessionStore and selects createAppRoutes only when configured. Router172–182 lazy-imports project pages;206–218 lazy-imports new linked billing page;226–252 lazy-imports document pages. Billing panels/actions are static consumers inside those lazy project/document chunks. No new billing feature import at main.tsx/router module entry. Newly registered linked route descriptors and central display status entries participate in configured entry, but no per-module minified byte allocation was measured. Largest apparent increase compares unlike configuration.
+
+SOURCE frontend/src/app/main.tsx
+44: const configuredBase = import.meta.env.VITE_API_BASE_URL as string | undefined;
+45: let store: SessionStore | undefined;
+46: if (configuredBase) {
+47:   try {
+48:     store = new SessionStore({
+49:       baseUrl: apiBase(configuredBase),
+50:       queryClient,
+51:       ...browserPersistence(),
+52:     });
+53:   } catch {
+54:     /* Invalid public configuration keeps the safe setup route available. */
+55:   }
+56: }
+57: const router = createBrowserRouter(
+58:   store ? createAppRoutes() : [{ path: "*", element: <App /> }],
+59: );
+60: const root = document.getElementById("root");
+61: if (!root) throw new Error("Root element is missing");
+62: createRoot(root).render(
+63:   <StrictMode>
+64:     <QueryClientProvider client={queryClient}>
+
+SOURCE frontend/src/app/router.tsx
+1: import {
+2:   Link,
+3:   Navigate,
+4:   Outlet,
+5:   useLocation,
+6:   type RouteObject,
+7: } from "react-router-dom";
+8: import { Button, ErrorState, LoadingState } from "../design-system";
+9: import { DashboardPage } from "../layouts";
+10: import { useAuth } from "../auth/provider";
+11: import {
+12:   Landing,
+13:   OrganizationBoundary,
+14:   PendingFeature,
+15:   ModuleBoundary,
+16: } from "./workspace";
+17: function SessionBoundary() {
+18:   const { session, store } = useAuth();
+19:   if (session.status === "bootstrapping")
+172:                       lazy: async () => ({
+173:                         Component: (
+174:                           await import("../features/projects/projects-page")
+175:                         ).default,
+176:                       }),
+177:                     },
+178:                     {
+179:                       path: ":projectId",
+180:                       lazy: async () => ({
+181:                         Component: (
+182:                           await import("../features/projects/project-page")
+189:                   path: module,
+190:                   element: <ModuleBoundary module={module} />,
+191:                   children: [
+192:                     ...(module === "invoices"
+193:                       ? [
+194:                           ...["quote", "milestone"].map((workflow) => ({
+195:                             path: `linked/${workflow}/:sourceId`,
+196:                             element: (
+197:                               <ModuleBoundary
+198:                                 module={
+199:                                   workflow === "quote" ? "quotes" : "projects"
+200:                                 }
+201:                               />
+202:                             ),
+203:                             children: [
+204:                               {
+205:                                 index: true,
+206:                                 lazy: async () => ({
+207:                                   Component: (
+208:                                     await import("../features/billing/linked-invoice-page")
+209:                                   ).default,
+210:                                 }),
+211:                               },
+212:                             ],
+213:                           })),
+214:                           {
+215:                             path: "linked/retention/:sourceId",
+216:                             lazy: async () => ({
+217:                               Component: (
+218:                                 await import("../features/billing/linked-invoice-page")
+219:                               ).default,
+220:                             }),
+221:                           },
+222:                         ]

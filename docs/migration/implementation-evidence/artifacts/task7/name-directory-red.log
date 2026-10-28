@@ -1,0 +1,448 @@
+$ vitest run src/features/employees
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employees/workforce.test.tsx (9 tests | 2 failed) 9496ms
+   × changing a structured name updates the canonical full name without dropping other fields 5390ms
+   × directory view replaces the table and keeps filtering controls 225ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employees/workforce.test.tsx > changing a structured name updates the canonical full name without dropping other fields
+AssertionError: expected 'Ada Worker' to be 'Grace Worker' // Object.is equality
+
+Ignored nodes: comments, script, style
+...
+
+Expected: "Grace Worker"
+Received: "Ada Worker"
+
+ ❯ src/features/employees/workforce.test.tsx:349:719
+
+ ❯ runWithExpensiveErrorDiagnosticsDisabled node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/config.js:47:12
+ ❯ checkCallback node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:124:77
+ ❯ Timeout.checkRealTimersCallback node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:118:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/features/employees/workforce.test.tsx > directory view replaces the table and keeps filtering controls
+Error: expect(element).not.toBeInTheDocument()
+
+expected document not to contain element, found <table>
+  <caption
+    class="sr-only"
+  >
+    Employees
+  </caption>
+  <thead>
+    <tr>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Worker"
+          class="sort-button"
+        >
+          Worker
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Role"
+          class="sort-button"
+        >
+          Role
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Department"
+          class="sort-button"
+        >
+          Department
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Email"
+          class="sort-button"
+        >
+          Email
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Phone"
+          class="sort-button"
+        >
+          Phone
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Joined"
+          class="sort-button"
+        >
+          Joined
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        class="align-right"
+        scope="col"
+      >
+        Salary / rate
+      </th>
+      <th
+        aria-sort="none"
+        class="align-left"
+        scope="col"
+      >
+        <button
+          aria-label="Sort by Status"
+          class="sort-button"
+        >
+          Status
+          <span
+            aria-hidden="true"
+          >
+             ↕
+          </span>
+        </button>
+      </th>
+      <th
+        class="align-left"
+        scope="col"
+      >
+        Actions
+      </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td
+        class="align-left"
+      >
+        <a
+          data-discover="true"
+          href="/org/21/employees/7"
+        >
+          Ada Worker
+        </a>
+      </td>
+      <td
+        class="align-left"
+      />
+      <td
+        class="align-left"
+      >
+        Engineering
+      </td>
+      <td
+        class="align-left"
+      >
+        ada@example.test
+      </td>
+      <td
+        class="align-left"
+      />
+      <td
+        class="align-left"
+      >
+        <time
+          datetime="2026-01-01"
+        >
+          Jan 1, 2026
+        </time>
+      </td>
+      <td
+        class="align-right"
+      >
+        Hidden
+      </td>
+      <td
+        class="align-left"
+      >
+        <span
+          class="status-badge tone-success"
+        >
+          <svg
+            aria-hidden="true"
+            class="lucide lucide-circle-check lucide-check-circle-2"
+            fill="none"
+            height="24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="24"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+            />
+            <path
+              d="m16 9-5.5 5.5L8 12"
+            />
+          </svg>
+          Active
+        </span>
+      </td>
+      <td
+        class="align-left"
+      >
+        <button
+          class="button button-ghost control-md"
+          type="button"
+        >
+          <span
+            class="button-label"
+          >
+            Quick overview
+          </span>
+        </button>
+        <div
+          class="page-actions"
+        >
+          <button
+            class="button button-secondary control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Edit employee
+            </span>
+          </button>
+          <button
+            class="button button-ghost control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Terminate
+            </span>
+          </button>
+          <button
+            class="button button-ghost control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Archive
+            </span>
+          </button>
+          <button
+            class="button button-ghost control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Delete
+            </span>
+          </button>
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td
+        class="align-left"
+      >
+        <a
+          data-discover="true"
+          href="/org/21/employees/8"
+        >
+          Bea Worker
+        </a>
+      </td>
+      <td
+        class="align-left"
+      />
+      <td
+        class="align-left"
+      >
+        Engineering
+      </td>
+      <td
+        class="align-left"
+      >
+        ada@example.test
+      </td>
+      <td
+        class="align-left"
+      />
+      <td
+        class="align-left"
+      >
+        <time
+          datetime="2026-01-01"
+        >
+          Jan 1, 2026
+        </time>
+      </td>
+      <td
+        class="align-right"
+      >
+        Hidden
+      </td>
+      <td
+        class="align-left"
+      >
+        <span
+          class="status-badge tone-success"
+        >
+          <svg
+            aria-hidden="true"
+            class="lucide lucide-circle-check lucide-check-circle-2"
+            fill="none"
+            height="24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="24"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+            />
+            <path
+              d="m16 9-5.5 5.5L8 12"
+            />
+          </svg>
+          Active
+        </span>
+      </td>
+      <td
+        class="align-left"
+      >
+        <button
+          class="button button-ghost control-md"
+          type="button"
+        >
+          <span
+            class="button-label"
+          >
+            Quick overview
+          </span>
+        </button>
+        <div
+          class="page-actions"
+        >
+          <button
+            class="button button-secondary control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Edit employee
+            </span>
+          </button>
+          <button
+            class="button button-ghost control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Terminate
+            </span>
+          </button>
+          <button
+            class="button button-ghost control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Archive
+            </span>
+          </button>
+          <button
+            class="button button-ghost control-md"
+            type="button"
+          >
+            <span
+              class="button-label"
+            >
+              Delete
+            </span>
+          </button>
+        </div>
+      </td>
+    </tr>
+  </tbody>
+</table> instead
+ ❯ src/features/employees/workforce.test.tsx:350:344
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 17 passed (19)
+   Start at  12:28:06
+   Duration  11.64s (tests 74%, environment 14%, import 5%, transform 4%, setup 3%)
+
+[ELIFECYCLE] Test failed. See above for more details.

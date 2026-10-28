@@ -74,3 +74,18 @@ class FakeTursoClient:
         if transactional:
             self._conn.execute("COMMIT")
         return results
+
+    async def atomic_batch(self, statements: Iterable[tuple[str, list[Any] | tuple[Any, ...]]]) -> list[ExecuteResult]:
+        """Run every statement in one SQLite transaction, independent of batch mode."""
+        self._conn.execute("BEGIN")
+        try:
+            results = []
+            for sql, args in statements:
+                cursor = self._conn.execute(sql, tuple(args))
+                results.append(ExecuteResult(affected_rows=cursor.rowcount if cursor.rowcount >= 0 else 0,
+                                             last_insert_id=cursor.lastrowid))
+            self._conn.execute("COMMIT")
+            return results
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise

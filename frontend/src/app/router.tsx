@@ -1,0 +1,417 @@
+import { useEffect } from "react";
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+  type RouteObject,
+} from "react-router-dom";
+import {
+  Button,
+  ErrorState,
+  LoadingState,
+  useOptionalToast,
+} from "../design-system";
+import { DashboardPage, NotFoundPage, RouteCrashPage } from "../layouts";
+import { useAuth } from "../auth/provider";
+import {
+  Landing,
+  OrganizationBoundary,
+  PendingFeature,
+  ModuleBoundary,
+  StandaloneShell,
+  WorkspaceLanding,
+  WorkspaceRouteError,
+} from "./workspace";
+/**
+ * Toasts hold text from the previous tenant or session, so they are dropped whenever the signed-in
+ * session, its status or the active organization changes (AGENTS.md rule 14).
+ */
+export function ToastTenantGuard() {
+  const toast = useOptionalToast();
+  const { session } = useAuth();
+  useEffect(() => {
+    toast?.clear();
+  }, [toast, session.status, session.sessionKey, session.orgId]);
+  return null;
+}
+function SessionBoundary() {
+  const { session, store } = useAuth();
+  if (session.status === "bootstrapping")
+    return (
+      <main id="main-content">
+        <DashboardPage title="Restoring session">
+          <LoadingState label="Restoring your session" />
+        </DashboardPage>
+      </main>
+    );
+  if (session.status === "error")
+    return (
+      <main id="main-content">
+        <DashboardPage title="Unable to restore session">
+          <ErrorState
+            description={session.error}
+            onRetry={() => void store.bootstrap()}
+            action={
+              <Button variant="secondary" onClick={() => void store.logout()}>
+                Sign out
+              </Button>
+            }
+          />
+        </DashboardPage>
+      </main>
+    );
+  return (
+    <>
+      <ToastTenantGuard />
+      {session.storageWarning && (
+        <p role="status" className="storage-note">
+          {session.storageWarning}
+        </p>
+      )}
+      <Outlet />
+    </>
+  );
+}
+function RequireSession() {
+  const { session } = useAuth();
+  const location = useLocation();
+  if (session.status !== "authenticated")
+    return (
+      <Navigate
+        replace
+        to={`/login?${new URLSearchParams({ returnTo: location.pathname + location.search })}`}
+      />
+    );
+  return <Outlet />;
+}
+function UnknownPage() {
+  return (
+    <StandaloneShell>
+      <NotFoundPage returnTo={{ to: "/", label: "Return to workspace" }} />
+    </StandaloneShell>
+  );
+}
+function RouteError() {
+  return (
+    <StandaloneShell>
+      <RouteCrashPage
+        returnTo={{ to: "/", label: "Return to workspace" }}
+        onRetry={() => window.location.reload()}
+      />
+    </StandaloneShell>
+  );
+}
+export function createAppRoutes(): RouteObject[] {
+  return [
+    {
+      element: <SessionBoundary />,
+      hydrateFallbackElement: <LoadingState label="Opening page" />,
+      errorElement: <RouteError />,
+      children: [
+        {
+          path: "/login",
+          lazy: async () => ({
+            Component: (await import("../auth/login-page")).default,
+          }),
+        },
+        {
+          element: <RequireSession />,
+          children: [
+            { path: "/", element: <Landing /> },
+            {
+              path: "/organizations",
+              lazy: async () => ({
+                Component: (
+                  await import("../features/organizations/picker-page")
+                ).default,
+              }),
+            },
+            {
+              path: "/organizations/new",
+              lazy: async () => ({
+                Component: (
+                  await import("../features/organizations/create-page")
+                ).default,
+              }),
+            },
+            {
+              path: "/org/:orgId",
+              element: <OrganizationBoundary />,
+              children: [
+                {
+                  // Errors in any child route render inside the workspace shell, not instead of it.
+                  errorElement: <WorkspaceRouteError />,
+                  children: [
+                    { index: true, element: <WorkspaceLanding /> },
+                    {
+                      path: "dashboard",
+                      element: <ModuleBoundary module="dashboard" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/dashboard/dashboard-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "team",
+                      lazy: async () => ({
+                        Component: (await import("../features/team/team-page"))
+                          .default,
+                      }),
+                    },
+                    {
+                      path: "settings/team",
+                      lazy: async () => ({
+                        Component: (await import("../features/team/team-page"))
+                          .default,
+                      }),
+                    },
+                    ...["settings/:section", "settings"].map((path) => ({
+                      path,
+                      lazy: async () => ({
+                        Component: (
+                          await import("../features/settings/settings-page")
+                        ).default,
+                      }),
+                    })),
+                    {
+                      path: "clients",
+                      element: <ModuleBoundary module="clients" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/clients/clients-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":clientId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/clients/client-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "projects",
+                      element: <ModuleBoundary module="projects" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/projects/projects-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":projectId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/projects/project-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    ...["quotes", "invoices"].map((module) => ({
+                      path: module,
+                      element: <ModuleBoundary module={module} />,
+                      children: [
+                        ...(module === "invoices"
+                          ? [
+                              ...["quote", "milestone"].map((workflow) => ({
+                                path: `linked/${workflow}/:sourceId`,
+                                element: (
+                                  <ModuleBoundary
+                                    module={
+                                      workflow === "quote"
+                                        ? "quotes"
+                                        : "projects"
+                                    }
+                                  />
+                                ),
+                                children: [
+                                  {
+                                    index: true,
+                                    lazy: async () => ({
+                                      Component: (
+                                        await import("../features/billing/linked-invoice-page")
+                                      ).default,
+                                    }),
+                                  },
+                                ],
+                              })),
+                              {
+                                path: "linked/retention/:sourceId",
+                                lazy: async () => ({
+                                  Component: (
+                                    await import("../features/billing/linked-invoice-page")
+                                  ).default,
+                                }),
+                              },
+                            ]
+                          : []),
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/documents-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "new",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/document-form-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":documentId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/document-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":documentId/edit",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/document-form-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    })),
+                    {
+                      path: "payments",
+                      element: <ModuleBoundary module="payments" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/payments-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "employees",
+                      element: <ModuleBoundary module="employees" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/employees/employees-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":employeeId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/employees/employee-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "timesheets",
+                      element: <ModuleBoundary module="timesheets" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/timesheets/timesheets-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "payroll",
+                      element: <ModuleBoundary module="employees" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/payroll/payroll-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":runId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/payroll/run-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":runId/payslips/:payslipId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/payroll/payslip-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "letters",
+                      element: <ModuleBoundary module="letters" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/letters/letters-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "doc_stamper",
+                      element: <ModuleBoundary module="doc_stamper" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/stamper/stamper-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    { path: "*", element: <PendingFeature /> },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        { path: "*", element: <UnknownPage /> },
+      ],
+    },
+  ];
+}

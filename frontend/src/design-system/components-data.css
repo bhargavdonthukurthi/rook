@@ -1,0 +1,297 @@
+/* data components (design-standard.md). Tokens only; no raw colours or sizes. */
+
+/* ---- DataTable: sticky header, density, embedded, result count ---- */
+.data-table {
+  --table-body-max-height: 70vh;
+}
+.data-table.data-table-sticky .table-scroll {
+  max-height: var(--table-body-max-height);
+}
+/* border-collapse drops borders from a sticky cell, so the divider is drawn as an inset shadow. */
+.data-table.data-table-sticky th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--surface-subtle);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+.data-table.data-table-comfortable th,
+.data-table.data-table-comfortable td {
+  height: max(var(--row-height), var(--row-height-comfortable));
+}
+.data-table.data-table-embedded {
+  border: 0;
+  border-radius: 0;
+}
+.data-table.data-table-embedded .filter-bar {
+  padding-inline: 0;
+}
+.data-table-result-count {
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---- BulkActionBar ---- */
+.bulk-action-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-12);
+  background: var(--info-bg);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+}
+.bulk-action-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bulk-action-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-right: auto;
+}
+
+/* ---- RowActions and menu item description ---- */
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+.menu-item-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.menu-item-icon > svg {
+  width: var(--space-16);
+  height: var(--space-16);
+}
+.menu-item-text {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.menu-item-description {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  white-space: normal;
+}
+/* A reason must stay legible, so dim only the label of a disabled item, not its description. */
+.menu-item-with-description[data-disabled] {
+  opacity: 1;
+}
+.menu-item-with-description[data-disabled] .menu-item-label,
+.menu-item-with-description[data-disabled] .menu-item-icon {
+  color: var(--text-muted);
+}
+@media (pointer: coarse) {
+  [role="menuitem"] {
+    min-height: var(--touch-target);
+  }
+}
+
+/* ---- ListHeader and FilterChips ---- */
+.list-header {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.list-header-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+}
+.list-header-object {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.list-header-icon {
+  display: inline-flex;
+  color: var(--brand);
+}
+.list-header-icon > svg {
+  width: var(--space-24);
+  height: var(--space-24);
+}
+.list-header-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.list-header-title {
+  margin: 0;
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+  font-weight: 600;
+}
+.list-header-views .input {
+  width: auto;
+  max-width: 100%;
+}
+.list-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.list-header-count {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.filter-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.filter-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-8);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.filter-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-xs);
+  min-height: var(--control-xs);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.filter-chip-remove:hover {
+  background: var(--border);
+  color: var(--text-primary);
+}
+.filter-chip-remove > svg {
+  width: var(--space-12);
+  height: var(--space-12);
+}
+@media (pointer: coarse) {
+  .filter-chip-remove {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
+/* ---- DataTable mobile card mode (<600px): same table semantics, stacked label/value cells ---- */
+@media (max-width: 599px) {
+  .data-table.data-table-cards.data-table-sticky .table-scroll {
+    max-height: none;
+  }
+  .data-table.data-table-cards .table-scroll {
+    overflow: visible;
+  }
+  .data-table-cards table,
+  .data-table-cards tbody {
+    display: block;
+  }
+  /* Header row stays in the accessibility tree but is visually hidden. */
+  .data-table-cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .data-table-cards tbody tr {
+    display: grid;
+    padding: var(--space-8) var(--space-12);
+    border-bottom: 1px solid var(--border);
+  }
+  .data-table.data-table-cards td {
+    display: grid;
+    grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-8);
+    height: auto;
+    min-height: var(--row-height);
+    padding: var(--space-4) 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .data-table.data-table-cards td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-secondary);
+    font-size: var(--font-small);
+    line-height: var(--line-small);
+    font-weight: 600;
+  }
+  /* Cells without a label (selection, row actions) span the card. */
+  .data-table.data-table-cards td:not([data-label]) {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .data-table.data-table-cards td.align-right {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* A list header that carries the page h1 uses the page-title size (design-standard 2.2). */
+h1.list-header-title {
+  font-size: var(--font-h1);
+  line-height: var(--line-h1);
+}
+
+/* FilterField: label + control on one line, wraps under the search box on narrow toolbars. */
+.filter-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.filter-field-label {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  white-space: nowrap;
+}
+.filter-field .input {
+  width: auto;
+  max-width: 100%;
+}

@@ -1593,6 +1593,14 @@ class _CustomTableEditorState extends State<CustomTableEditor> {
                 widget.onChanged();
               },
             ),
+            _buildToggleCheckbox(
+              label: 'Hide table headers in PDF',
+              value: widget.table.hideHeaders,
+              onChanged: (v) {
+                setState(() => widget.table.hideHeaders = v ?? false);
+                widget.onChanged();
+              },
+            ),
             if (widget.isLastTable) ...[
               _buildToggleCheckbox(
                 label: 'Show total (sums all tables)',
@@ -2970,7 +2978,7 @@ class _WebCustomTableCard extends StatefulWidget {
 
   static int columnFlex(String header) {
     final h = header.trim().toLowerCase();
-    if (h == '#' || h == 's.n' || h == 's.no') return 1;
+    if (h == '#' || h == 's.n' || h == 's.no' || h == 'sl' || h == 'sl no' || h == 'sl.no' || h == 'sl.no.' || h == 'sn' || h == 'no' || h == 'no.' || h == 'sr' || h == 'sr no' || h == 'sr.no') return 1;
     if (h == 'qty' || h == 'quantity') return 2;
     if (h.contains('rate') || h.contains('price')) return 2;
     if (h.contains('total') || h.contains('amount')) return 2;
@@ -2983,7 +2991,7 @@ class _WebCustomTableCard extends StatefulWidget {
       return TextAlign.right;
     }
     final h = table.headers[colIdx].trim().toLowerCase();
-    if (h == '#' || h == 's.n' || h == 's.no' || h == 'qty' || h == 'quantity') {
+    if (h == '#' || h == 's.n' || h == 's.no' || h == 'sl' || h == 'sl no' || h == 'sl.no' || h == 'sl.no.' || h == 'sn' || h == 'no' || h == 'no.' || h == 'sr' || h == 'sr no' || h == 'sr.no' || h == 'qty' || h == 'quantity') {
       return TextAlign.center;
     }
     return TextAlign.left;
@@ -3082,7 +3090,8 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
       final flex = _WebCustomTableCard.columnFlex(widget.table.headers[i]);
       final w = (flex / totalFlex) * netAvailable;
       final h = widget.table.headers[i].trim().toLowerCase();
-      final minW = (h == '#' || h == 's.n' || h == 's.no') ? 45.0 : 75.0;
+      final isSerial = h == '#' || h == 's.n' || h == 's.no' || h == 'sl' || h == 'sl no' || h == 'sl.no' || h == 'sl.no.' || h == 'sn' || h == 'no' || h == 'no.' || h == 'sr' || h == 'sr no' || h == 'sr.no';
+      final minW = isSerial ? 45.0 : 75.0;
       widths.add(w.clamp(minW, 2000.0));
     }
     return widths;
@@ -3095,7 +3104,8 @@ class _WebCustomTableCardState extends State<_WebCustomTableCard> {
     }
     final w = widget.table.columnWidths!;
     final h = widget.table.headers[colIdx].trim().toLowerCase();
-    final minW = (h == '#' || h == 's.n' || h == 's.no') ? 40.0 : 60.0;
+    final isSerial = h == '#' || h == 's.n' || h == 's.no' || h == 'sl' || h == 'sl no' || h == 'sl.no' || h == 'sl.no.' || h == 'sn' || h == 'no' || h == 'no.' || h == 'sr' || h == 'sr no' || h == 'sr.no';
+    final minW = isSerial ? 40.0 : 60.0;
     w[colIdx] = (w[colIdx] + dx).clamp(minW, 2000.0);
     setState(() {});
     widget.onChanged();
@@ -4990,7 +5000,11 @@ class _CustomTableCardState extends State<_CustomTableCard> {
         (headers[0].trim() == '#' ||
             headers[0].toLowerCase().contains('s.n') ||
             headers[0].toLowerCase().contains('s no') ||
-            headers[0].toLowerCase().contains('sl no'));
+            headers[0].toLowerCase().contains('s.no') ||
+            headers[0].toLowerCase().contains('sl no') ||
+            headers[0].toLowerCase().contains('sl.no') ||
+            headers[0].toLowerCase().contains('sr no') ||
+            headers[0].toLowerCase().contains('sr.no'));
 
     final int pinnedColIdx = (firstColIsSerial && headers.length > 1) ? 1 : 0;
     final int startRightColIdx = (firstColIsSerial && headers.length > 1) ? 2 : 1;

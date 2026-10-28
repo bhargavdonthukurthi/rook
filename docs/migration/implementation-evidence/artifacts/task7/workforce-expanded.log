@@ -1,0 +1,30 @@
+$ vitest run src/features/employees
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employees/workforce.test.tsx (14 tests | 1 failed) 3822ms
+   × termination submits dates and reassignment; restore preserves server lifecycle fields 125ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employees/workforce.test.tsx > termination submits dates and reassignment; restore preserves server lifecycle fields
+TestingLibraryElementError: Unable to find a label with the text of: Leaving date
+
+Ignored nodes: comments, script, style
+...
+ ❯ Object.getElementError node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/config.js:37:19
+ ❯ getAllByLabelText node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/queries/label-text.js:111:38
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+ ❯ src/features/employees/workforce.test.tsx:352:834
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 23 passed (24)
+   Start at  12:31:12
+   Duration  5.23s (tests 63%, environment 20%, import 7%, transform 5%, setup 4%)
+
+[ELIFECYCLE] Test failed. See above for more details.

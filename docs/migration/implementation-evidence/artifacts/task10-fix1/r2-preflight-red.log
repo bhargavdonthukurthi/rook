@@ -1,0 +1,129 @@
+✖ sampler rejects missing provenance before output/server/browser work (612.153503ms)
+✖ clean paths outside plan scratch accept exact current artifact and lock context (6.223448ms)
+✖ historical context refuses a newly compiled Flutter artifact (4.803873ms)
+✖ current artifact cannot be paired with an unrelated historical lock (4.848206ms)
+✖ missing public React config fails in preflight (6.896417ms)
+✖ malformed context cannot silently become provenance (5.429277ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 0
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 721.187249
+
+✖ failing tests:
+
+test at scripts/benchmark-inputs.test.mjs:27:1
+✖ sampler rejects missing provenance before output/server/browser work (612.153503ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /SOLOHQ_FLUTTER_CONTEXT/. Input:
+  
+  'node:internal/modules/run_main:107\n' +
+    '    triggerUncaughtException(\n' +
+    '    ^\n' +
+    '\n' +
+    "browserType.launch: Failed to launch chromium because executable doesn't exist at /tmp/solohq-clean-benchmark-Os3XpP/no-browser\n" +
+    '    at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-releases.mjs:65:32 {\n' +
+    '  log: [],\n' +
+    "  name: 'Error'\n" +
+    '}\n' +
+    '\n' +
+    'Node.js v24.19.0\n'
+  
+      at file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs:31:9
+      at fixture (file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs:24:11)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nbrowserType.launch: Failed to launch chromium because executable doesn't exist at /tmp/solohq-clean-benchmark-Os3XpP/no-browser\n    at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-releases.mjs:65:32 {\n  log: [],\n  name: 'Error'\n}\n\nNode.js v24.19.0\n",
+    expected: /SOLOHQ_FLUTTER_CONTEXT/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at scripts/benchmark-inputs.test.mjs:34:1
+✖ clean paths outside plan scratch accept exact current artifact and lock context (6.223448ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs' imported from /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs
+      at finalizeResolution (node:internal/modules/esm/resolve:271:11)
+      at moduleResolve (node:internal/modules/esm/resolve:865:10)
+      at defaultResolve (node:internal/modules/esm/resolve:992:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:701:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:721:38)
+      at ModuleLoader.resolveSync (node:internal/modules/esm/loader:759:56)
+      at #resolve (node:internal/modules/esm/loader:683:17)
+      at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:603:35)
+      at node:internal/modules/esm/loader:632:32
+      at TracingChannel.tracePromise (node:diagnostics_channel:362:14) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs'
+  }
+
+test at scripts/benchmark-inputs.test.mjs:41:1
+✖ historical context refuses a newly compiled Flutter artifact (4.803873ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs' imported from /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs
+      at finalizeResolution (node:internal/modules/esm/resolve:271:11)
+      at moduleResolve (node:internal/modules/esm/resolve:865:10)
+      at defaultResolve (node:internal/modules/esm/resolve:992:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:701:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:721:38)
+      at ModuleLoader.resolveSync (node:internal/modules/esm/loader:759:56)
+      at #resolve (node:internal/modules/esm/loader:683:17)
+      at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:603:35)
+      at node:internal/modules/esm/loader:632:32
+      at TracingChannel.tracePromise (node:diagnostics_channel:362:14) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs'
+  }
+
+test at scripts/benchmark-inputs.test.mjs:46:1
+✖ current artifact cannot be paired with an unrelated historical lock (4.848206ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs' imported from /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs
+      at finalizeResolution (node:internal/modules/esm/resolve:271:11)
+      at moduleResolve (node:internal/modules/esm/resolve:865:10)
+      at defaultResolve (node:internal/modules/esm/resolve:992:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:701:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:721:38)
+      at ModuleLoader.resolveSync (node:internal/modules/esm/loader:759:56)
+      at #resolve (node:internal/modules/esm/loader:683:17)
+      at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:603:35)
+      at node:internal/modules/esm/loader:632:32
+      at TracingChannel.tracePromise (node:diagnostics_channel:362:14) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs'
+  }
+
+test at scripts/benchmark-inputs.test.mjs:51:1
+✖ missing public React config fails in preflight (6.896417ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs' imported from /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs
+      at finalizeResolution (node:internal/modules/esm/resolve:271:11)
+      at moduleResolve (node:internal/modules/esm/resolve:865:10)
+      at defaultResolve (node:internal/modules/esm/resolve:992:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:701:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:721:38)
+      at ModuleLoader.resolveSync (node:internal/modules/esm/loader:759:56)
+      at #resolve (node:internal/modules/esm/loader:683:17)
+      at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:603:35)
+      at node:internal/modules/esm/loader:632:32
+      at TracingChannel.tracePromise (node:diagnostics_channel:362:14) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs'
+  }
+
+test at scripts/benchmark-inputs.test.mjs:56:1
+✖ malformed context cannot silently become provenance (5.429277ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs' imported from /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.test.mjs
+      at finalizeResolution (node:internal/modules/esm/resolve:271:11)
+      at moduleResolve (node:internal/modules/esm/resolve:865:10)
+      at defaultResolve (node:internal/modules/esm/resolve:992:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:701:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:721:38)
+      at ModuleLoader.resolveSync (node:internal/modules/esm/loader:759:56)
+      at #resolve (node:internal/modules/esm/loader:683:17)
+      at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:603:35)
+      at node:internal/modules/esm/loader:632:32
+      at TracingChannel.tracePromise (node:diagnostics_channel:362:14) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/scripts/benchmark-inputs.mjs'
+  }

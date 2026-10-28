@@ -1,0 +1,17 @@
+
+Running 12 tests using 1 worker
+
+  ✓   1 [desktop-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (3.6s)
+  ✓   2 [desktop-light] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (1.5s)
+  ✓   3 [desktop-light] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (1.4s)
+  ✓   4 [desktop-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (3.8s)
+  ✓   5 [desktop-dark] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (1.3s)
+  ✓   6 [desktop-dark] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (1.5s)
+  ✓   7 [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (4.1s)
+  ✓   8 [mobile-light] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (1.6s)
+  ✓   9 [mobile-light] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (1.5s)
+  ✓  10 [mobile-dark] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (4.3s)
+  ✓  11 [mobile-dark] › e2e/integration.spec.ts:125:3 › actual Flutter invoice browser envelope imports only after attestation and preserves its original key (1.6s)
+  ✓  12 [mobile-dark] › e2e/integration.spec.ts:125:3 › actual Flutter quote browser envelope imports only after attestation and preserves its original key (1.4s)
+
+  12 passed (32.3s)

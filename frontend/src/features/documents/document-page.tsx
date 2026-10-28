@@ -1,0 +1,576 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
+import { DocumentBillingActions } from "../billing/document-actions";
+import { DocumentTableView } from "./table-view";
+import { documentPdfSpec } from "./pdf";
+import { extraFields } from "./model";
+import { useState, useEffect, useRef, type ReactNode } from "react";
+import { Link, useParams, useLocation } from "react-router-dom";
+import {
+  Breadcrumbs,
+  Button,
+  buttonVariants,
+  MoneyText,
+  DateText,
+  DetailGrid,
+  StatusBadge,
+  LoadingState,
+  ErrorState,
+  DetailPanel,
+  InlineAlert,
+  Dialog,
+  HighlightsPanel,
+  Path,
+  RelatedList,
+  RowActions,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  statusLabel,
+  useTabParam,
+  type DetailGridItem,
+  type HighlightField,
+  type RowActionItem,
+} from "../../design-system";
+import { DetailPage, RecordPage } from "../../layouts";
+import { useDocument, useTransitions } from "./hooks";
+import { useWorkspace } from "../../app/workspace-context";
+import { useAuth } from "../../auth/provider";
+import { canManage } from "../../auth/permissions";
+import { useResourceAction } from "../../api/resource-hooks";
+import { documentsApi } from "../../api/documents";
+import { ApiError, safeMessage } from "../../api/errors";
+import {
+  effectiveCurrency,
+  currencyConflict,
+  savedMinor,
+  toDraft,
+} from "./model";
+import { PaymentDialog } from "./payment-dialog";
+import { PaymentsTable } from "./payments-table";
+import { createDocumentPdf } from "./pdf";
+import {
+  documentPath,
+  transitionActions,
+  StatusTransitionDialog,
+} from "./document-status";
+import { Copy, FileText, Pencil, Plus, Receipt } from "lucide-react";
+
+const DOCUMENT_TABS = ["details", "related"] as const;
+type DocumentTab = (typeof DOCUMENT_TABS)[number];
+
+export default function DocumentPage() {
+  const { documentId } = useParams();
+  const location = useLocation();
+  const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
+  const { context } = useWorkspace();
+  return (
+    <DocumentDetail
+      key={JSON.stringify([
+        context.sessionKey,
+        context.userId,
+        context.generation,
+        context.orgId,
+        kind,
+        documentId,
+      ])}
+      id={Number(documentId)}
+      kind={kind}
+    />
+  );
+}
+
+/** Loading, not-found and error states keep the breadcrumb back to the list. */
+function DocumentStateShell({
+  kind,
+  title,
+  children,
+}: {
+  kind: "invoice" | "quote";
+  title: string;
+  children: ReactNode;
+}) {
+  const { context } = useWorkspace();
+  const base = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  return (
+    <DetailPage
+      title={title}
+      breadcrumbs={
+        <Breadcrumbs
+          bare
+          items={[
+            { label: kind === "quote" ? "Quotes" : "Invoices", href: base },
+            { label: kind === "quote" ? "Quote" : "Invoice" },
+          ]}
+        />
+      }
+    >
+      {children}
+    </DetailPage>
+  );
+}
+
+/** Owns dialogs, preview URLs and cancellation for one immutable record identity. */
+function DocumentDetail({
+  id,
+  kind,
+}: {
+  id: number;
+  kind: "invoice" | "quote";
+}) {
+  const valid = Number.isSafeInteger(id) && id > 0;
+  const query = useDocument(valid ? id : null);
+  const transitions = useTransitions(valid ? id : null);
+  const { context, organization, role, modules } = useWorkspace();
+  const { store } = useAuth();
+  const action = useResourceAction();
+  const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
+  const [payment, setPayment] = useState(false);
+  const [target, setTarget] = useState("");
+  const [preview, setPreview] = useState<string | null>(null);
+  const urlRef = useRef<string | null>(null);
+  const abort = useRef(new AbortController());
+  useEffect(() => {
+    const owner = new AbortController();
+    abort.current = owner;
+    return () => {
+      owner.abort();
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    };
+  }, []);
+  const base = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  const listLink = (
+    <Link to={base} className={buttonVariants({ variant: "secondary" })}>
+      Back to {kind === "quote" ? "Quotes" : "Invoices"}
+    </Link>
+  );
+  const noun = kind === "quote" ? "Quote" : "Invoice";
+  if (!valid)
+    return (
+      <DocumentStateShell kind={kind} title={noun}>
+        <ErrorState
+          title={`${noun} not found`}
+          description="Invalid document identifier."
+          action={listLink}
+        />
+      </DocumentStateShell>
+    );
+  if (query.isPending)
+    return (
+      <DocumentStateShell kind={kind} title="Opening document">
+        <LoadingState label={`Loading ${noun.toLowerCase()}`} />
+      </DocumentStateShell>
+    );
+  if (query.isError)
+    return (
+      <DocumentStateShell kind={kind} title={`${noun} unavailable`}>
+        <ErrorState
+          title={
+            query.error instanceof ApiError && query.error.status === 404
+              ? `${noun} not found`
+              : `Could not load ${noun.toLowerCase()}`
+          }
+          description={safeMessage(query.error)}
+          onRetry={() => void query.refetch()}
+          action={listLink}
+        />
+      </DocumentStateShell>
+    );
+  const row = query.data;
+  if (row.kind !== kind)
+    return (
+      <DocumentStateShell kind={kind} title={`${noun} not found`}>
+        <ErrorState
+          title={`${noun} not found`}
+          description="Document kind does not match this route."
+          action={listLink}
+        />
+      </DocumentStateShell>
+    );
+  const currency = effectiveCurrency(row, organization.currency);
+  const ratesOnly = isRatesOnly(row.kind, row.meta_json);
+  const customFields = extraFields(row.meta_json);
+  const canEdit = role !== "viewer";
+  const canRecordPayment =
+    canEdit &&
+    kind === "invoice" &&
+    modules.includes("payments") &&
+    !!transitions.data?.can_record_payment;
+  // Allowed moves come from the server; managers only, as before.
+  const moves =
+    canManage(role) && transitions.data
+      ? transitionActions(kind, row.status, transitions.data.allowed)
+      : undefined;
+  const path = documentPath(kind, row.status, transitions.data?.allowed);
+
+  async function viewPdf() {
+    const owner = abort.current;
+    const blob =
+      row.storage_key && !ratesOnly
+        ? await documentsApi.downloadPdf(store.api, context, id, owner.signal)
+        : await createDocumentPdf(
+            organization,
+            toDraft(row, organization.currency),
+            context,
+            (c) => store.isCurrent(c),
+            owner.signal,
+            row,
+          );
+    if (!store.isCurrent(context) || owner.signal.aborted) return;
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    const url = URL.createObjectURL(blob);
+    urlRef.current = url;
+    setPreview(url);
+  }
+
+  const money = (minor: number | null | undefined, major: number) => (
+    <MoneyText currency={currency} minor={savedMinor(minor, major, currency)} />
+  );
+  const fields: HighlightField[] = [
+    {
+      label: "Client",
+      value:
+        row.client_id && modules.includes("clients") && row.recipient ? (
+          <Link to={`/org/${context.orgId}/clients/${row.client_id}`}>
+            {row.recipient}
+          </Link>
+        ) : (
+          row.recipient
+        ),
+    },
+    {
+      label: "Project",
+      value:
+        row.project_id && modules.includes("projects") && row.project ? (
+          <Link to={`/org/${context.orgId}/projects/${row.project_id}`}>
+            {row.project}
+          </Link>
+        ) : (
+          row.project
+        ),
+    },
+    { label: "Issue date", value: <DateText value={row.issue_date} /> },
+    {
+      label: kind === "quote" ? "Valid until" : "Due date",
+      value: row.due_date ? <DateText value={row.due_date} /> : undefined,
+    },
+    {
+      label: "Total",
+      value: ratesOnly ? "Rates only" : money(row.total_minor, row.total),
+    },
+    ...(kind === "invoice"
+      ? [
+          {
+            label: "Balance due",
+            value: money(row.balance_due_minor, row.balance_due),
+          },
+          {
+            label: "Retention",
+            value: money(row.retention_amount_minor, row.retention_amount),
+          },
+        ]
+      : [{ label: "Currency", value: currency }]),
+  ];
+
+  const overflow: RowActionItem[] = [];
+  if (canEdit)
+    overflow.push({
+      label: "Duplicate as draft",
+      icon: <Copy />,
+      href: `${base}/${id}/edit?duplicate=1`,
+    });
+  for (const move of moves?.others ?? [])
+    overflow.push({
+      label: move.label,
+      destructive: move.destructive,
+      // Open the confirmation after the menu has closed; a dialog opened in the same tick leaves
+      // `pointer-events: none` on the body (Radix).
+      onSelect: () => window.setTimeout(() => setTarget(move.target), 0),
+    });
+
+  const detailItems: DetailGridItem[] = [
+    ...(row.client_email ? [{ label: "Email", value: row.client_email }] : []),
+    ...(row.client_address
+      ? [
+          {
+            label: "Address",
+            value: (
+              <span className="whitespace-pre-line">{row.client_address}</span>
+            ),
+          },
+        ]
+      : []),
+    // Quotes show the currency in the highlights panel; invoices carry it in the money values.
+    ...(kind === "invoice" ? [{ label: "Currency", value: currency }] : []),
+  ];
+  const additionalItems: DetailGridItem[] = [
+    ...customFields.map((v) => ({ label: v.label, value: v.value })),
+    ...(row.bank_details
+      ? [{ label: "Bank details", value: row.bank_details }]
+      : []),
+    ...(row.retention_release_date
+      ? [
+          {
+            label: "Retention release",
+            value: <DateText value={row.retention_release_date} />,
+          },
+        ]
+      : []),
+    ...(row.retention_status
+      ? [
+          {
+            label: "Retention status",
+            value: statusLabel("retention", row.retention_status),
+          },
+        ]
+      : []),
+  ];
+  const tables = documentPdfSpec(
+    organization,
+    toDraft(row, organization.currency),
+    row,
+  ).blocks.filter((b) => b.type === "table");
+  // The only stored cross-document link: a rates-only source quote on an invoice.
+  const sourceQuote = row.meta_json.source_rates_quote_id;
+  const linked: { label: string; to: string }[] = [
+    ...(row.client_id && modules.includes("clients") && row.recipient
+      ? [
+          {
+            label: `Client: ${row.recipient}`,
+            to: `/org/${context.orgId}/clients/${row.client_id}`,
+          },
+        ]
+      : []),
+    ...(row.project_id && modules.includes("projects") && row.project
+      ? [
+          {
+            label: `Project: ${row.project}`,
+            to: `/org/${context.orgId}/projects/${row.project_id}`,
+          },
+        ]
+      : []),
+    ...(kind === "invoice" &&
+    typeof sourceQuote === "number" &&
+    Number.isSafeInteger(sourceQuote) &&
+    modules.includes("quotes")
+      ? [
+          {
+            label: `Source quote #${sourceQuote}`,
+            to: `/org/${context.orgId}/quotes/${sourceQuote}`,
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    // Radix Tabs needs one root around the tab list (page header slot) and the panels (body).
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setTab(next as DocumentTab)}
+      style={{ display: "contents" }}
+    >
+      <RecordPage
+        breadcrumbs={
+          <Breadcrumbs
+            bare
+            items={[
+              { label: kind === "quote" ? "Quotes" : "Invoices", href: base },
+              { label: row.reference },
+            ]}
+          />
+        }
+        highlights={
+          <HighlightsPanel
+            icon={<Receipt />}
+            objectLabel={noun}
+            title={row.reference}
+            status={<StatusBadge domain={kind} value={row.status} />}
+            fields={fields}
+            actions={
+              <>
+                {moves?.primary && (
+                  <Button
+                    variant={canRecordPayment ? "secondary" : "primary"}
+                    onClick={() => setTarget(moves.primary!.target)}
+                  >
+                    {moves.primary.label}
+                  </Button>
+                )}
+                {canRecordPayment && (
+                  <Button onClick={() => setPayment(true)}>
+                    <Plus aria-hidden="true" />
+                    Record payment
+                  </Button>
+                )}
+                {canEdit && (
+                  <Link
+                    className={buttonVariants({ variant: "secondary" })}
+                    to={`${base}/${id}/edit`}
+                  >
+                    <Pencil aria-hidden="true" />
+                    Edit {kind}
+                  </Link>
+                )}
+                <Button
+                  variant="secondary"
+                  pending={action.pending}
+                  // An empty message keeps a successful open silent: the dialog is the feedback.
+                  onClick={() => void action.run(viewPdf, [], "")}
+                >
+                  <FileText aria-hidden="true" />
+                  View PDF
+                </Button>
+                <RowActions subject={row.reference} items={overflow} />
+              </>
+            }
+          />
+        }
+        path={
+          path && (
+            <Path
+              steps={path.steps}
+              currentId={path.currentId}
+              label={`${noun} progress`}
+            />
+          )
+        }
+        tabs={
+          <TabsList label={`${noun} sections`}>
+            <TabsTrigger value="details">Details</TabsTrigger>
+            <TabsTrigger value="related">Related</TabsTrigger>
+          </TabsList>
+        }
+      >
+        {currencyConflict(row) && (
+          <InlineAlert tone="warning">
+            Stored document currency is used. Metadata contains a different
+            currency; no conversion has been made.
+          </InlineAlert>
+        )}
+        {ratesOnly && (
+          <InlineAlert tone="info">
+            Schedule of rates: final value depends on measured quantities. Unit
+            rates are in {currency}; quantities shown are for reference.
+          </InlineAlert>
+        )}
+        {transitions.isError && (
+          <InlineAlert tone="error">
+            Allowed statuses could not be loaded.{" "}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void transitions.refetch()}
+            >
+              Try again
+            </Button>
+          </InlineAlert>
+        )}
+        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        <div className="document-workflow-actions">
+          <DocumentBillingActions row={row} presentation="detail" />
+        </div>
+        <TabsContent value="details" className="page-content">
+          <DetailPanel title="Document details">
+            <DetailGrid items={detailItems} />
+            {(row.notes || row.payment_terms) && (
+              <div className="document-narrative">
+                {row.notes && (
+                  <div>
+                    <h3>Notes</h3>
+                    <p>{row.notes}</p>
+                  </div>
+                )}
+                {row.payment_terms && (
+                  <div>
+                    <h3>Payment terms</h3>
+                    <p>{row.payment_terms}</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </DetailPanel>
+          {additionalItems.length > 0 && (
+            <DetailPanel title="Additional document fields">
+              <DetailGrid items={additionalItems} />
+            </DetailPanel>
+          )}
+        </TabsContent>
+        <TabsContent value="related" className="page-content">
+          <RelatedList
+            title="Line items"
+            state={tables.length === 0 ? "empty" : "ready"}
+            emptyText="This document has no line items."
+          >
+            {/* Scopes the saved-grid styles (document-detail.css) to the read-only table view. */}
+            <div className="document-record">
+              {tables.map((block, i) => (
+                <DocumentTableView
+                  key={i}
+                  table={block.table}
+                  currency={currency}
+                />
+              ))}
+            </div>
+          </RelatedList>
+          {kind === "invoice" &&
+            (modules.includes("payments") ? (
+              <RelatedList title="Payment history" flush>
+                <PaymentsTable invoiceId={id} currency={currency} />
+              </RelatedList>
+            ) : (
+              <RelatedList title="Payment history">
+                <InlineAlert tone="info">
+                  Payments module is disabled.
+                </InlineAlert>
+              </RelatedList>
+            ))}
+          {linked.length > 0 && (
+            <RelatedList title="Linked records" count={linked.length}>
+              <ul>
+                {linked.map((item) => (
+                  <li key={item.to}>
+                    <Link to={item.to}>{item.label}</Link>
+                  </li>
+                ))}
+              </ul>
+            </RelatedList>
+          )}
+        </TabsContent>
+      </RecordPage>
+      {payment && (
+        <PaymentDialog invoice={row} close={() => setPayment(false)} />
+      )}
+      <StatusTransitionDialog
+        row={row}
+        target={target}
+        onClose={() => setTarget("")}
+      />
+      <Dialog
+        open={!!preview}
+        title="Saved PDF"
+        description="Document PDF from the current workspace."
+        onOpenChange={(v) => {
+          if (!v) {
+            setPreview(null);
+            if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+            urlRef.current = null;
+          }
+        }}
+      >
+        {preview && (
+          <>
+            <a href={preview} download={`${row.reference}.pdf`}>
+              Download document PDF
+            </a>
+            <iframe
+              title="Document PDF"
+              className="document-preview"
+              src={preview}
+            />
+          </>
+        )}
+      </Dialog>
+    </Tabs>
+  );
+}

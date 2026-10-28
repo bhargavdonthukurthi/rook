@@ -1,0 +1,55 @@
+$ vitest run src/features/stamper/files.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/stamper/files.test.ts (2 tests | 2 failed) 13ms
+   × oversized PNG is rejected from its header before allocating a decoder bitmap 9ms
+   × oversized JPEG is rejected from SOF dimensions before allocating a decoder bitmap 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/stamper/files.test.ts > oversized PNG is rejected from its header before allocating a decoder bitmap
+AssertionError: expected [Function] to throw error matching /16 million pixels/ but got 'Decoder invoked before dimension gate'
+
+- Expected:
+/16 million pixels/
+
++ Received:
+"Decoder invoked before dimension gate"
+
+ ❯ src/features/stamper/files.test.ts:9:63
+      7|   bytes.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
+      8|   const view=new DataView(bytes.buffer); view.setUint32(16,100000);vie…
+      9|   await expect(readMark(new Blob([bytes],{type:"image/png"}))).rejects…
+       |                                                               ^
+     10| });
+     11| test("oversized JPEG is rejected from SOF dimensions before allocating…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/features/stamper/files.test.ts > oversized JPEG is rejected from SOF dimensions before allocating a decoder bitmap
+AssertionError: expected [Function] to throw error matching /16 million pixels/ but got 'Decoder invoked before dimension gate'
+
+- Expected:
+/16 million pixels/
+
++ Received:
+"Decoder invoked before dimension gate"
+
+ ❯ src/features/stamper/files.test.ts:14:64
+     12|   vi.stubGlobal("createImageBitmap",()=>{throw Error("Decoder invoked …
+     13|   const bytes=Uint8Array.from([255,216,255,192,0,11,8,255,255,255,255,…
+     14|   await expect(readMark(new Blob([bytes],{type:"image/jpeg"}))).reject…
+       |                                                                ^
+     15| });
+     16|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  09:26:58
+   Duration  960ms (environment 73%, setup 17%, transform 7%, tests 1%, import 1%, worker 1%)
+
+[ELIFECYCLE] Test failed. See above for more details.

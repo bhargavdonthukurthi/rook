@@ -943,5 +943,14 @@ async def migrate(db: TursoPipelineClient) -> None:
                 raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (27)")
 
+    if 28 not in versions:
+        # Null keeps the legacy all-eligible payroll behavior.
+        try:
+            await db.execute("ALTER TABLE payroll_runs ADD COLUMN employee_ids_json TEXT")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (28)")
+
 
 

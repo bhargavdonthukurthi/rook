@@ -1,0 +1,77 @@
+$ vitest run src/features/payroll/model.test.ts src/features/letters/model.test.ts src/features/stamper/model.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/letters/model.test.ts (0 test)
+ ❯ src/features/payroll/model.test.ts (0 test)
+ ❯ src/features/stamper/model.test.ts (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/letters/model.test.ts [ src/features/letters/model.test.ts ]
+Error: Failed to resolve import "./model" from "src/features/letters/model.test.ts". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/letters/model.test.ts:2:112
+  1  |  import { test, expect } from "vitest";
+  2  |  ...raphs, documentId, offerParagraphs, undertakingSpec } from "./model";
+     |                                                                 ^
+  3  |  import { employeeSchema } from "../employees/model";
+  4  |  test("nine active templates only expose their source conditional fields", () => {
+ ❯ TransformPluginContext._formatLog node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8766:39
+ ❯ TransformPluginContext.error node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8763:14
+ ❯ normalizeUrl node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26632:18
+ ❯ node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26702:30
+ ❯ TransformPluginContext.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26668:4
+ ❯ EnvironmentPluginContainer.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8545:14
+ ❯ loadAndTransform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:20184:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/features/payroll/model.test.ts [ src/features/payroll/model.test.ts ]
+Error: Failed to resolve import "./model" from "src/features/payroll/model.test.ts". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/payroll/model.test.ts:2:74
+  1  |  import { test, expect } from "vitest";
+  2  |  import { payrollActions, runDefaults, overridePayload, payrollRunSchema } from "./model";
+     |                                                                                  ^
+  3  |  test("default run follows local month bounds and next month fifth, including December rollover", () => {
+  4  |  	expect(runDefaults("KWD", "2026-12-16")).toMatchObject({
+ ❯ TransformPluginContext._formatLog node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8766:39
+ ❯ TransformPluginContext.error node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8763:14
+ ❯ normalizeUrl node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26632:18
+ ❯ node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26702:30
+ ❯ TransformPluginContext.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26668:4
+ ❯ EnvironmentPluginContainer.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8545:14
+ ❯ loadAndTransform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:20184:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/features/stamper/model.test.ts [ src/features/stamper/model.test.ts ]
+Error: Failed to resolve import "./model" from "src/features/stamper/model.test.ts". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/stamper/model.test.ts:2:45
+  1  |  import { test, expect } from "vitest";
+  2  |  import { clampMark, markRect, sanitizeSvg } from "./model";
+     |                                                    ^
+  3  |  test("normalized placement clamps bounds and exports same top-left geometry at each DPI", () => {
+  4  |  	expect(clampMark({
+ ❯ TransformPluginContext._formatLog node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8766:39
+ ❯ TransformPluginContext.error node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8763:14
+ ❯ normalizeUrl node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26632:18
+ ❯ node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26702:30
+ ❯ TransformPluginContext.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:26668:4
+ ❯ EnvironmentPluginContainer.transform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:8545:14
+ ❯ loadAndTransform node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:20184:26
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  3 failed (3)
+      Tests  no tests
+   Start at  11:42:06
+   Duration  2.71s (environment 81%, setup 17%, transform 1%, worker 1%)
+
+    Isolate  3 workers spawned · ~679ms startup each (spawn + environment, per file)
+             at least ~1.36s faster with isolate: false — reuses workers across files instead of one per file
+
+[ELIFECYCLE] Test failed. See above for more details.

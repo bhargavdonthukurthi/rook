@@ -1,0 +1,9 @@
+$ eslint . --max-warnings 0
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/payroll-documents-server.mjs
+  334:15  error  'setTimeout' is not defined  no-undef
+  476:13  error  'setTimeout' is not defined  no-undef
+
+✖ 2 problems (2 errors, 0 warnings)
+
+[ELIFECYCLE] Command failed with exit code 1.

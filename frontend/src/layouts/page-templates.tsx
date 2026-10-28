@@ -1,0 +1,194 @@
+import type { ReactNode } from "react";
+import { UnsavedChangesGuard } from "./unsaved-changes";
+import { cn } from "../design-system/utils";
+export type PageHeaderProps = {
+  title: string;
+  description?: string;
+  breadcrumbs?: ReactNode;
+  actions?: ReactNode;
+  /** 1 for the page title. 2 only when the page already has its own h1 (e.g. a form inside a tab). */
+  headingLevel?: 1 | 2;
+};
+export function PageHeader({
+  title,
+  description,
+  breadcrumbs,
+  actions,
+  headingLevel = 1,
+}: PageHeaderProps) {
+  if (!title && !description && !breadcrumbs && !actions) return null;
+  return (
+    <div className="page-header">
+      <div className="page-heading">
+        {breadcrumbs && (
+          <nav className="breadcrumbs" aria-label="Breadcrumb">
+            {breadcrumbs}
+          </nav>
+        )}
+        {headingLevel === 1 ? (
+          <h1>{title}</h1>
+        ) : (
+          <h2 className="page-subheading">{title}</h2>
+        )}
+        {description && <p className="text-secondary">{description}</p>}
+      </div>
+      {actions && <div className="page-actions">{actions}</div>}
+    </div>
+  );
+}
+export type PageProps = PageHeaderProps & { children: ReactNode };
+export function ListPage({
+  children,
+  metrics,
+  filters,
+  ...header
+}: PageProps & { metrics?: ReactNode; filters?: ReactNode }) {
+  return (
+    <div className="page page-list">
+      <PageHeader {...header} />
+      {metrics}
+      {filters}
+      <div className="page-content">{children}</div>
+    </div>
+  );
+}
+export function DetailPage({
+  children,
+  summary,
+  tabs,
+  aside,
+  className,
+  ...header
+}: PageProps & {
+  summary?: ReactNode;
+  tabs?: ReactNode;
+  aside?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("page page-detail", className)}>
+      <PageHeader {...header} />
+      {summary}
+      {tabs}
+      <div className={aside ? "detail-grid" : "page-content"}>
+        <div className="page-content">{children}</div>
+        {aside}
+      </div>
+    </div>
+  );
+}
+/**
+ * Record template (design-standard 4.2): breadcrumbs, highlights panel (renders the h1),
+ * optional Path, tabs, content and optional aside. Max width 1200 via `.page-detail`.
+ */
+export function RecordPage({
+  children,
+  highlights,
+  path,
+  tabs,
+  aside,
+  breadcrumbs,
+}: {
+  children: ReactNode;
+  highlights: ReactNode;
+  path?: ReactNode;
+  tabs?: ReactNode;
+  aside?: ReactNode;
+  breadcrumbs: ReactNode;
+}) {
+  return (
+    <DetailPage
+      title=""
+      className="page-record"
+      tabs={tabs}
+      aside={aside}
+      summary={
+        <>
+          <nav className="breadcrumbs" aria-label="Breadcrumb">
+            {breadcrumbs}
+          </nav>
+          {highlights}
+          {path}
+        </>
+      }
+    >
+      {children}
+    </DetailPage>
+  );
+}
+export function DashboardPage({
+  children,
+  metrics,
+  ...header
+}: PageProps & { metrics?: ReactNode }) {
+  return (
+    <div className="page">
+      <PageHeader {...header} />
+      {metrics && <div className="metric-grid">{metrics}</div>}
+      <div className="page-content">{children}</div>
+    </div>
+  );
+}
+export function FormPage({
+  children,
+  summary,
+  errorSummary,
+  saveActions,
+  onSubmit,
+  unsaved = false,
+  noValidate = false,
+  wide = false,
+  ...header
+}: PageProps & {
+  summary?: ReactNode;
+  /** Typically a `FormErrorSummary`; rendered above the first section. */
+  errorSummary?: ReactNode;
+  saveActions: ReactNode;
+  unsaved?: boolean;
+  noValidate?: boolean;
+  wide?: boolean;
+  onSubmit: React.ComponentProps<"form">["onSubmit"];
+}) {
+  return (
+    <div
+      className={cn(
+        "page page-form",
+        wide && "page-wide",
+        header.headingLevel === 2 && "page-embedded",
+      )}
+    >
+      <PageHeader {...header} />
+      <UnsavedChangesGuard unsaved={unsaved} />
+      <form
+        onSubmit={onSubmit}
+        noValidate={noValidate}
+        className="page-content form-page-body"
+      >
+        {errorSummary}
+        {summary}
+        {children}
+        {saveActions ? <div className="form-actions">{saveActions}</div> : null}
+      </form>
+    </div>
+  );
+}
+export function FormSection({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="detail-panel">
+      <h2>{title}</h2>
+      {description && <p className="text-secondary">{description}</p>}
+      {children}
+    </section>
+  );
+}
+export function SettingsLayout({ children, ...header }: PageProps) {
+  return <DetailPage {...header}>{children}</DetailPage>;
+}

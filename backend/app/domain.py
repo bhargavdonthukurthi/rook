@@ -17,6 +17,7 @@ import math
 from .migrations import CURRENT_MODULE_IDS
 from . import pii
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
+from .payroll_scope import InvalidPayrollScope, decode_employee_ids, eligible_employees, encode_employee_ids, select_eligible_employees
 from .schemas import (
     AdvancePayload, AdvanceRepayPayload,
     ChangeOrderPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
@@ -779,6 +780,7 @@ async def save_employee(
                 name=comp_name,
                 amount=float(salary),
                 frequency="RECURRING",
+                meta_json={"base_pay": True},
             )],
         )
         await save_compensation(db, org_id, int(new_id), initial_comp)
@@ -821,6 +823,7 @@ async def save_employee(
                         name=comp_name,
                         amount=float(salary),
                         frequency="RECURRING",
+                        meta_json={"base_pay": True},
                     )],
                 )
                 await save_compensation(db, org_id, employee_id, initial_comp)
@@ -1205,6 +1208,9 @@ async def save_compensation(
         elif payload.pay_type in ("daily", "DAILY"):
             daily_hourly = rate_minor // 8 if rate_minor >= 8 else rate_minor
             overtime_rate_minor = int(round(daily_hourly * payload.overtime_multiplier))
+        elif payload.pay_type in ("annual_salary", "ANNUAL_SALARY"):
+            annual_hours = (payload.standard_hours_per_week * 52.0) if payload.standard_hours_per_week > 0 else 2080.0
+            overtime_rate_minor = int(round(rate_minor / annual_hours * payload.overtime_multiplier))
 
     values = [
         payload.pay_type,
@@ -2152,6 +2158,24 @@ async def _claim_reference(db: TursoPipelineClient, org_id: int, kind: str, requ
 async def _stage_document(
     uow: UnitOfWork, db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None,
 ) -> None:
+    mode = payload.meta_json.get("quote_pricing_mode")
+    if mode is not None and mode not in ("priced", "rates_only"):
+        raise HTTPException(status_code=422, detail="Unknown quote pricing mode")
+    if payload.kind != "quote" and mode == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only mode is available only for quotes")
+    source_rates_id = payload.meta_json.get("source_rates_quote_id")
+    if source_rates_id is not None:
+        if payload.kind != "invoice" or type(source_rates_id) is not int or source_rates_id <= 0:
+            raise HTTPException(status_code=422, detail="Invalid rates-only source quote")
+        source = await verify_child(db, org_id, "documents", source_rates_id)
+        if source.get("kind") != "quote" or source.get("status") != "approved":
+            raise HTTPException(status_code=422, detail="Source quote must be approved before creating an invoice")
+        # Validate before allocating a reference or staging any writes.
+        source_currency = normalize_currency(payload.currency) or normalize_currency(payload.meta_json.get("currency")) or await _org_currency(db, org_id)
+        source_exponent = currency_exponent(source_currency)
+        _, reviewed_subtotal = document_item_json_minor(payload, source_exponent)
+        if document_breakdown(reviewed_subtotal, payload, source_exponent).total <= 0:
+            raise HTTPException(status_code=422, detail="Review billed quantities and amounts before saving this rates-only invoice")
     if payload.client_id is not None:
         await verify_child(db, org_id, "clients", payload.client_id)
     if payload.project_id is not None:
@@ -2287,8 +2311,10 @@ async def convert_quote_to_invoice(db: TursoPipelineClient, org_id: int, user_id
     quote = await verify_child(db, org_id, "documents", quote_id)
     if quote.get("kind") != "quote":
         raise HTTPException(status_code=422, detail="Only quotes can be converted")
-    if quote.get("status") == "rejected":
-        raise HTTPException(status_code=422, detail="A rejected quote cannot be converted")
+    if quote.get("status") != "approved":
+        raise HTTPException(status_code=422, detail="Quote must be approved before creating an invoice")
+    if json.loads(quote.get("meta_json") or "{}").get("quote_pricing_mode") == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only quotes require reviewing billed quantities and amounts in the invoice editor")
     uow = UnitOfWork(db, org_id)
     await _stage_document(uow, db, org_id, user_id, payload)
     uow.add("UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?", [quote_id, org_id])
@@ -2302,6 +2328,10 @@ async def create_project_from_quote(db: TursoPipelineClient, org_id: int, quote_
     quote = await verify_child(db, org_id, "documents", quote_id)
     if quote.get("kind") != "quote":
         raise HTTPException(status_code=422, detail="Only quotes can create projects")
+    if quote.get("status") != "approved":
+        raise HTTPException(status_code=422, detail="Quote must be approved before creating a project")
+    if json.loads(quote.get("meta_json") or "{}").get("quote_pricing_mode") == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only quotes have no fixed contract value; agree a project budget before creating a project from this quote")
     payload = ProjectPayload(
         client_id=quote.get("client_id"), name=quote.get("project") or f"{quote.get('recipient') or 'Client'} Project",
         tagline=f"Created from Quote {quote.get('reference') or quote_id}", contract_value=float(quote.get("total") or 0),
@@ -3167,7 +3197,12 @@ async def resolve_timesheet_rates(
     else:
         bill_ot_rate = round(bill_rate * 1.5)
 
-    cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
+    sunday_factor = _sunday_cost_factor(rate_res, work_date)
+    if sunday_factor != 1.0:
+        # Sunday work is costed at the Sunday multiplier instead of regular/overtime rates, as payroll pays it.
+        cost_amount_minor = round((reg + ot) * cost_rate_minor * sunday_factor)
+    else:
+        cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
     if is_billable:
         billable_amount_minor = round(reg * bill_rate + ot * bill_ot_rate)
     else:
@@ -3260,6 +3295,15 @@ async def save_timesheet(
                     cost_ot_m = max(cost_ot_m, cost_rate_m)
 
         cost_amount_m = round(reg * cost_rate_m + ot * cost_ot_m)
+        sunday_factor = _sunday_cost_factor(
+            await resolve_worker_rate(
+                db, org_id, existing["employee_id"], existing["work_date"],
+                project_id=existing.get("project_id"), location=existing.get("location") or "",
+            ),
+            existing["work_date"],
+        )
+        if sunday_factor != 1.0:
+            cost_amount_m = round((reg + ot) * cost_rate_m * sunday_factor)
         bill_amount_m = round(reg * bill_rate_m + ot * bill_ot_m) if payload.is_billable else 0
     else:
         (
@@ -5036,6 +5080,38 @@ async def get_employee_financial_summary(
 #  Phase 5: Payroll Calculation Engine & Payslip System
 # =========================================================================
 
+_PAYROLL_SNAPSHOT_FIELDS = (
+    "run_number", "title", "period_start", "period_end", "pay_date", "currency",
+    "notes", "meta_json", "employee_ids_json", "status", "total_gross_minor",
+    "total_deductions_minor", "total_reimbursements_minor", "total_net_minor",
+    "employees_count", "approved_by_user_id", "approved_date", "paid_date",
+    "payment_reference",
+)
+
+
+def _add_payroll_snapshot_guard(uow: UnitOfWork, org_id: int, run: dict[str, Any]) -> None:
+    """Abort the atomic batch if this run changed since it was read.
+
+    The conditional insert writes no row when the snapshot matches. A mismatch
+    attempts a NULL event_type, violating its existing NOT NULL constraint and
+    rolling back the entire transaction before any payroll mutation runs.
+    """
+    predicates = " AND ".join(f"{field} IS ?" for field in _PAYROLL_SNAPSHOT_FIELDS)
+    uow.add(
+        "INSERT INTO events (event_type) SELECT NULL WHERE NOT EXISTS "
+        f"(SELECT 1 FROM payroll_runs WHERE id = ? AND org_id = ? AND {predicates})",
+        [run["id"], org_id, *(run[field] for field in _PAYROLL_SNAPSHOT_FIELDS)],
+    )
+
+
+async def _commit_guarded_payroll(uow: UnitOfWork) -> None:
+    try:
+        await uow.commit(atomic=True)
+    except Exception as exc:
+        if "NOT NULL constraint failed: events.event_type" in str(exc):
+            raise HTTPException(status_code=409, detail="Payroll run changed; refresh and retry") from exc
+        raise
+
 async def save_payroll_run(
     db: TursoPipelineClient,
     org_id: int,
@@ -5045,12 +5121,19 @@ async def save_payroll_run(
 ) -> dict[str, Any]:
     uow = UnitOfWork(db, org_id)
     if run_id is None:
+        employee_ids = payload.employee_ids
+        if employee_ids is not None:
+            eligible = await eligible_employees(db, org_id, payload.period_start, payload.period_end)
+            try:
+                select_eligible_employees(eligible, employee_ids)
+            except InvalidPayrollScope as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         run_number = payload.run_number or f"PAY-{payload.period_start[:7]}-{secrets.token_hex(2).upper()}"
         step = uow.add(
-            "INSERT INTO payroll_runs (org_id, run_number, title, period_start, period_end, pay_date, currency, notes, meta_json, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')",
+            "INSERT INTO payroll_runs (org_id, run_number, title, period_start, period_end, pay_date, currency, notes, meta_json, employee_ids_json, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')",
             [org_id, run_number, payload.title, payload.period_start, payload.period_end, payload.pay_date,
-             payload.currency, payload.notes, json.dumps(payload.meta_json)],
+             payload.currency, payload.notes, json.dumps(payload.meta_json), encode_employee_ids(employee_ids)],
         )
         uow.event("payroll.run_created", entity_type="payroll_runs", entity_id=Latest("payroll_runs"), payload=payload.model_dump())
         results = await uow.commit()
@@ -5062,22 +5145,55 @@ async def save_payroll_run(
         existing = await verify_child(db, org_id, "payroll_runs", run_id)
         if existing["status"] in ("APPROVED", "PAID"):
             raise HTTPException(status_code=400, detail="Cannot modify an approved or paid payroll run")
+        saved_ids = _decode_payroll_run_scope(existing)
+        employee_ids = payload.employee_ids if "employee_ids" in payload.model_fields_set else saved_ids
+        if employee_ids is not None:
+            eligible = await eligible_employees(db, org_id, payload.period_start, payload.period_end)
+            try:
+                select_eligible_employees(eligible, employee_ids)
+            except InvalidPayrollScope as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        changed_inputs = (
+            employee_ids != saved_ids
+            or payload.period_start != existing["period_start"]
+            or payload.period_end != existing["period_end"]
+            or payload.pay_date != existing["pay_date"]
+            or payload.currency != existing["currency"]
+        )
+        existing_meta = json.loads(existing["meta_json"] or "{}")
+        run_meta = {**existing_meta, **payload.meta_json} if "meta_json" in payload.model_fields_set else existing_meta
+        _add_payroll_snapshot_guard(uow, org_id, existing)
+        if changed_inputs:
+            run_meta = {key: value for key, value in run_meta.items() if key not in ("exceptions", "overrides")}
+            uow.add("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
         uow.add(
             "UPDATE payroll_runs SET title = ?, period_start = ?, period_end = ?, pay_date = ?, currency = ?, "
-            "notes = ?, meta_json = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            "notes = ?, meta_json = ?, employee_ids_json = ?, "
+            + ("status = 'DRAFT', total_gross_minor = 0, total_deductions_minor = 0, "
+               "total_reimbursements_minor = 0, total_net_minor = 0, employees_count = 0, " if changed_inputs else "")
+            + "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
             [payload.title, payload.period_start, payload.period_end, payload.pay_date, payload.currency,
-             payload.notes, json.dumps(payload.meta_json), run_id, org_id],
+             payload.notes, json.dumps(run_meta), encode_employee_ids(employee_ids), run_id, org_id],
         )
         uow.event("payroll.run_updated", entity_type="payroll_runs", entity_id=run_id, payload=payload.model_dump())
-        await uow.commit()
+        await _commit_guarded_payroll(uow)
         final_id = run_id
 
     row = await verify_child(db, org_id, "payroll_runs", final_id)
     return _shape_payroll_run(row)
 
 
+def _decode_payroll_run_scope(row: dict[str, Any]) -> list[int] | None:
+    try:
+        return decode_employee_ids(row.get("employee_ids_json"))
+    except InvalidPayrollScope as exc:
+        raise HTTPException(status_code=500, detail="Invalid saved payroll employee selection") from exc
+
+
 def _shape_payroll_run(row: dict[str, Any]) -> dict[str, Any]:
     d = dict(row)
+    d["employee_ids"] = _decode_payroll_run_scope(d)
+    d.pop("employee_ids_json", None)
     if d.get("meta_json"):
         try:
             meta = json.loads(d["meta_json"]) if isinstance(d["meta_json"], str) else d["meta_json"]
@@ -5116,6 +5232,55 @@ async def get_payroll_run(
     return _shape_payroll_run(row)
 
 
+# Names that mean "the base pay itself". An earning component with one of these names, or one flagged
+# base_pay when it was created for a new employee, mirrors the agreement rate and is already paid through it.
+_BASE_PAY_COMPONENT_NAMES = {
+    "basic salary", "basic", "base salary", "basic pay", "base pay", "base rate", "salary",
+    "monthly salary", "hourly rate", "daily rate",
+}
+# How the less common pay types are paid:
+# - hybrid, commission: a fixed base per period (may be 0) plus overtime and the agreement's extra pay
+#   components; commission is entered as components (a fixed amount, or a percentage of base pay).
+# - piece_rate: rate x pieces, where each approved hour logged in the timesheet counts as one piece.
+# - project_fixed: the fee is paid once, in the run whose period contains the agreement's end date.
+
+
+def _is_sunday(work_date: Any) -> bool:
+    try:
+        return datetime.strptime(str(work_date)[:10], "%Y-%m-%d").weekday() == 6
+    except ValueError:
+        return False
+
+
+def _sunday_cost_factor(rate_res: dict[str, Any], work_date: Any) -> float:
+    """Labour cost multiplier for a Sunday worked under an agreement with a sunday_multiplier (1.0 otherwise)."""
+    if rate_res.get("rate_source") != "PAY_AGREEMENT" or not _is_sunday(work_date):
+        return 1.0
+    meta = rate_res.get("meta_json") or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+    try:
+        mult = float(meta.get("sunday_multiplier") or 0)
+    except (TypeError, ValueError):
+        mult = 0.0
+    return mult if mult > 0 else 1.0
+
+
+def _is_base_pay_component(component: dict[str, Any]) -> bool:
+    meta = component.get("meta_json")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+    if isinstance(meta, dict) and meta.get("base_pay"):
+        return True
+    return (component.get("name") or "").strip().lower() in _BASE_PAY_COMPONENT_NAMES
+
+
 async def calculate_payroll_run(
     db: TursoPipelineClient,
     org_id: int,
@@ -5142,15 +5307,13 @@ async def calculate_payroll_run(
             "entry_ids": list(override_ids),
         })
 
-    # 1. Fetch eligible direct employees
-    employees = await db.query(
-        "SELECT * FROM employees WHERE org_id = ? AND worker_type = 'employee' AND status = 'Active' "
-        "AND joining_date <= ? AND (leaving_date IS NULL OR leaving_date >= ?) ORDER BY id ASC",
-        [org_id, period_end, period_start],
-    )
-
-    # 2. Clear old draft payslips for this run
-    await db.execute("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
+    # Revalidate the saved selection before queueing any replacement writes.
+    employee_ids = _decode_payroll_run_scope(run)
+    eligible = await eligible_employees(db, org_id, period_start, period_end)
+    try:
+        employees = select_eligible_employees(eligible, employee_ids)
+    except InvalidPayrollScope as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     tot_gross = 0
     tot_deductions = 0
@@ -5159,6 +5322,8 @@ async def calculate_payroll_run(
     exceptions: list[dict[str, Any]] = []
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
+    uow.add("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
 
     # Calculate expected working days (Mon-Fri) in the pay period
     try:
@@ -5252,6 +5417,9 @@ async def calculate_payroll_run(
         if comp:
             pay_type = (comp["pay_type"] or "monthly_salary").lower()
             base_rate_minor = int(comp["rate_minor"])
+            if pay_type == "annual_salary":
+                # Paid in twelve parts; the rest of the run treats it like a monthly salary.
+                base_rate_minor = int(round(base_rate_minor / 12))
             overtime_rate_minor = int(comp["overtime_rate_minor"])
             std_hours_day = float(comp["standard_hours_per_day"] or 8.0)
             std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
@@ -5268,6 +5436,24 @@ async def calculate_payroll_run(
             std_hours_day = 8.0
             std_hours_week = 40.0
 
+        project_fee_due = True
+        if pay_type == "project_fixed":
+            fee_end = str((comp or {}).get("effective_to") or "")[:10]
+            if not fee_end:
+                project_fee_due = False
+                exceptions.append({
+                    "type": "PROJECT_FEE_NO_END_DATE",
+                    "employee_id": emp_id,
+                    "employee_name": emp["name"],
+                    "message": (
+                        f"{emp['name']} has a fixed project fee with no end date, so nothing is paid. "
+                        "Set the agreement's end date; the fee is paid in the run that contains it."
+                    ),
+                    "pay_type": pay_type,
+                })
+            else:
+                project_fee_due = period_start <= fee_end <= period_end
+
         # Fetch all timesheets in the period for this employee
         all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
 
@@ -5280,6 +5466,19 @@ async def calculate_payroll_run(
             t for t in all_emp_timesheets
             if t["status"] not in ("APPROVED", "LOCKED") and t["id"] not in override_ids
         ]
+
+        # Special Sunday pay (agreement meta_json "sunday_multiplier"): approved Sunday work is paid at that
+        # multiple of the normal rate instead of regular/overtime, so it is taken out of the normal calculation.
+        sunday_mult = 0.0
+        try:
+            sunday_mult = float(comp_meta.get("sunday_multiplier") or 0)
+        except (TypeError, ValueError):
+            sunday_mult = 0.0
+        sunday_timesheets: list[dict[str, Any]] = []
+        if sunday_mult > 0:
+            sunday_timesheets = [t for t in payable_timesheets if _is_sunday(t["work_date"])]
+            sunday_ids = {t["id"] for t in sunday_timesheets}
+            payable_timesheets = [t for t in payable_timesheets if t["id"] not in sunday_ids]
 
         # Check for unapproved hours exception
         if unapproved_timesheets:
@@ -5474,8 +5673,108 @@ async def calculate_payroll_run(
                     "reference_id": None,
                 })
 
+        elif pay_type in ("monthly_timesheet_hours", "monthly_hourly_prorated") or comp_meta.get("prorate_by_hours") or comp_meta.get("calculate_by_hours"):
+            # Salaried monthly base divided per hour, calculated based on number of approved timesheet hours
+            hourly_equiv = base_rate_minor / (float(expected_period_hours) or 160.0)
+            emp_reg_hours = sum(float(t["regular_hours"]) for t in payable_timesheets)
+            emp_ot_hours = sum(float(t["overtime_hours"]) for t in payable_timesheets)
+            total_reg_hours = emp_reg_hours
+            total_ot_hours = emp_ot_hours
+
+            basic_pay = int(round(emp_reg_hours * hourly_equiv))
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Monthly Salary by Hours ({emp_reg_hours:.1f} hrs @ {hourly_equiv/100:.2f}/hr of {expected_period_hours:.1f}h base)",
+                "amount_minor": basic_pay,
+                "unit": "HOURS",
+                "quantity": emp_reg_hours,
+                "base_rate_minor": int(round(hourly_equiv)),
+                "multiplier": 1.0,
+                "effective_rate_minor": int(round(hourly_equiv)),
+                "rate_source": "MONTHLY_HOURLY_PRORATION",
+                "rule_used": f"Monthly Base divided by {expected_period_hours:.1f} standard hours",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in payable_timesheets],
+                "work_dates": [t["work_date"] for t in payable_timesheets],
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+            # Overtime for monthly salaried workers
+            if emp_ot_hours > 0:
+                if overtime_rate_minor > 0:
+                    ot_eff_rate = overtime_rate_minor
+                    ot_mult = 1.0
+                else:
+                    ot_mult = float(comp.get("overtime_multiplier") or 1.5) if comp and comp.get("overtime_multiplier") else 1.5
+                    ot_eff_rate = int(round(hourly_equiv * ot_mult))
+                ot_pay = int(round(emp_ot_hours * ot_eff_rate))
+                line_items.append({
+                    "category": "EARNING",
+                    "name": f"Overtime Pay ({emp_ot_hours:.1f} hrs @ {ot_mult}x)",
+                    "amount_minor": ot_pay,
+                    "unit": "HOURS",
+                    "quantity": emp_ot_hours,
+                    "base_rate_minor": overtime_rate_minor if overtime_rate_minor > 0 else int(round(hourly_equiv)),
+                    "multiplier": ot_mult,
+                    "effective_rate_minor": ot_eff_rate,
+                    "rate_source": "AGREEMENT" if overtime_rate_minor > 0 else "DEFAULT_RULE",
+                    "rule_used": f"Overtime {ot_mult}x Multiplier",
+                    "source_type": "timesheet",
+                    "source_ids": [t["id"] for t in payable_timesheets if float(t["overtime_hours"]) > 0],
+                    "work_dates": [t["work_date"] for t in payable_timesheets if float(t["overtime_hours"]) > 0],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
+        elif pay_type == "piece_rate":
+            pieces = sum(
+                float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"])))
+                for t in payable_timesheets
+            )
+            basic_pay = int(round(pieces * base_rate_minor))
+            total_reg_hours = pieces
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Piece Rate ({pieces:g} pieces)",
+                "amount_minor": basic_pay,
+                "unit": "PIECES",
+                "quantity": pieces,
+                "base_rate_minor": base_rate_minor,
+                "multiplier": 1.0,
+                "effective_rate_minor": base_rate_minor,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Piece Rate x Pieces",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in payable_timesheets],
+                "work_dates": [t["work_date"] for t in payable_timesheets],
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+        elif pay_type == "project_fixed":
+            basic_pay = base_rate_minor if project_fee_due else 0
+            if basic_pay:
+                line_items.append({
+                    "category": "EARNING",
+                    "name": "Fixed Project Fee",
+                    "amount_minor": basic_pay,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": basic_pay,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": basic_pay,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Project Fee Paid At End Date",
+                    "source_type": "agreement",
+                    "source_ids": [comp["id"]] if comp else [],
+                    "work_dates": [],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
         else:
-            # MONTHLY_SALARY or MONTHLY_WITH_LOP
+            # MONTHLY_SALARY, MONTHLY_WITH_LOP, ANNUAL_SALARY (per month), COMMISSION and HYBRID (fixed base)
             basic_pay = base_rate_minor
             line_items.append({
                 "category": "EARNING",
@@ -5527,14 +5826,49 @@ async def calculate_payroll_run(
                     "reference_id": None,
                 })
 
+        if sunday_timesheets:
+            sunday_hours = sum(
+                float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"])))
+                for t in sunday_timesheets
+            )
+            sunday_dates = sorted({str(t["work_date"])[:10] for t in sunday_timesheets})
+            if pay_type == "daily":
+                sunday_unit, sunday_qty, sunday_base = "DAYS", float(len(sunday_dates)), float(base_rate_minor)
+            elif pay_type == "shift":
+                sunday_unit, sunday_qty, sunday_base = "SHIFTS", float(len(sunday_timesheets)), float(base_rate_minor)
+            elif pay_type == "hourly":
+                sunday_unit, sunday_qty, sunday_base = "HOURS", sunday_hours, float(base_rate_minor)
+            else:
+                # Salaried: Sunday hours are a premium on the hourly equivalent of the monthly pay.
+                sunday_unit, sunday_qty = "HOURS", sunday_hours
+                sunday_base = base_rate_minor / (float(period_workdays * std_hours_day) or 160.0)
+            sunday_amount = int(round(sunday_qty * sunday_base * sunday_mult))
+            ot_pay += sunday_amount
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Sunday Pay ({sunday_qty:g} {sunday_unit.lower()} @ {sunday_mult:g}x)",
+                "amount_minor": sunday_amount,
+                "unit": sunday_unit,
+                "quantity": sunday_qty,
+                "base_rate_minor": int(round(sunday_base)),
+                "multiplier": sunday_mult,
+                "effective_rate_minor": int(round(sunday_base * sunday_mult)),
+                "rate_source": "AGREEMENT",
+                "rule_used": f"Sunday {sunday_mult:g}x Multiplier",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in sunday_timesheets],
+                "work_dates": sunday_dates,
+                "reference_type": None,
+                "reference_id": None,
+            })
+
         # Allowances from compensation components
         allowances = 0
         for c in components:
             if c["component_type"] == "EARNING":
-                name_clean = (c.get("name") or "").strip().lower()
-                if name_clean in ("basic salary", "basic", "base salary", "basic pay"):
+                if _is_base_pay_component(c):
                     continue
-                amt = int(c["amount_minor"])
+                amt = int(c["amount_minor"]) or int(round(basic_pay * float(c.get("percentage") or 0) / 100.0))
                 allowances += amt
                 line_items.append({
                     "category": "EARNING",
@@ -5560,7 +5894,7 @@ async def calculate_payroll_run(
         statutory = 0
         for c in components:
             if c["component_type"] == "DEDUCTION":
-                amt = int(c["amount_minor"])
+                amt = int(c["amount_minor"]) or int(round(basic_pay * float(c.get("percentage") or 0) / 100.0))
                 statutory += amt
                 line_items.append({
                     "category": "DEDUCTION",
@@ -5615,6 +5949,31 @@ async def calculate_payroll_run(
                     "reference_type": "leave",
                     "reference_id": leave_source_ids[0] if leave_source_ids else None,
                 })
+
+            # Missing timesheet hours LOP deduction (if configured)
+            if comp_meta.get("deduct_missing_hours") or comp_meta.get("lop_basis") == "HOURLY":
+                missing_h = max(0.0, round(expected_period_hours - payable_total_hours, 1))
+                if missing_h > 0:
+                    hourly_equiv = base_rate_minor / (float(expected_period_hours) or 160.0)
+                    missing_hrs_ded = int(round(missing_h * hourly_equiv))
+                    lop_ded += missing_hrs_ded
+                    line_items.append({
+                        "category": "DEDUCTION",
+                        "name": f"Loss of Pay - Missing Hours ({missing_h:.1f} hrs @ {hourly_equiv/100:.2f}/hr)",
+                        "amount_minor": missing_hrs_ded,
+                        "unit": "HOURS",
+                        "quantity": missing_h,
+                        "base_rate_minor": int(round(hourly_equiv)),
+                        "multiplier": 1.0,
+                        "effective_rate_minor": int(round(hourly_equiv)),
+                        "rate_source": "MISSING_TIMESHEET_HOURS",
+                        "rule_used": f"Missing Timesheet Hours ({missing_h:.1f}h of {expected_period_hours:.1f}h expected)",
+                        "source_type": "timesheet",
+                        "source_ids": [t["id"] for t in payable_timesheets],
+                        "work_dates": [],
+                        "reference_type": None,
+                        "reference_id": None,
+                    })
 
         # Advance repayments
         advances = advances_by_emp.get(emp_id, [])
@@ -5747,7 +6106,7 @@ async def calculate_payroll_run(
     uow.event("payroll.run_calculated", entity_type="payroll_runs", entity_id=run_id,
               payload={"total_gross_minor": tot_gross, "total_net_minor": tot_net, "employees_count": len(employees),
                        "exceptions_count": len(exceptions)})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5764,6 +6123,7 @@ async def approve_payroll_run(
         raise HTTPException(status_code=400, detail=f"Cannot approve payroll run in status '{run['status']}'; must be 'CALCULATED'")
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add(
         "UPDATE payroll_runs SET status = 'APPROVED', approved_by_user_id = ?, approved_date = datetime('now'), "
         "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
@@ -5774,7 +6134,7 @@ async def approve_payroll_run(
         [run_id, org_id],
     )
     uow.event("payroll.run_approved", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5796,6 +6156,7 @@ async def pay_payroll_run(
     payslips = await db.query("SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add(
         "UPDATE payroll_runs SET status = 'PAID', paid_date = ?, payment_reference = ?, notes = ?, "
         "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
@@ -5868,7 +6229,7 @@ async def pay_payroll_run(
 
     uow.event("payroll.run_paid", entity_type="payroll_runs", entity_id=run_id,
               payload={"paid_date": paid_date, "payment_reference": payload.payment_reference})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5885,6 +6246,7 @@ async def cancel_payroll_run(
         raise HTTPException(status_code=400, detail="Cannot cancel an already paid payroll run")
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add(
         "UPDATE payroll_runs SET status = 'CANCELLED', updated_at = datetime('now') WHERE id = ? AND org_id = ?",
         [run_id, org_id],
@@ -5894,7 +6256,7 @@ async def cancel_payroll_run(
         [run_id, org_id],
     )
     uow.event("payroll.run_cancelled", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5911,10 +6273,11 @@ async def delete_payroll_run(
         raise HTTPException(status_code=400, detail="Cannot delete an approved or paid payroll run; cancel it first if not paid")
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add("DELETE FROM payslips WHERE payroll_run_id = ? AND org_id = ?", [run_id, org_id])
     uow.add("DELETE FROM payroll_runs WHERE id = ? AND org_id = ?", [run_id, org_id])
     uow.event("payroll.run_deleted", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
 
 def _shape_payslip(row: dict[str, Any]) -> dict[str, Any]:

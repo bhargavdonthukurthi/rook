@@ -1,0 +1,10 @@
+$ vitest run src/features/employees
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  2 passed (2)
+      Tests  19 passed (19)
+   Start at  12:28:47
+   Duration  5.21s (tests 50%, environment 27%, setup 9%, import 8%, transform 5%)
+

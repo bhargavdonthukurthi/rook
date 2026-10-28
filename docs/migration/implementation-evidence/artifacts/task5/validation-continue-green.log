@@ -1,0 +1,10 @@
+$ vitest run src/features/documents/documents.test.tsx src/features/documents/workflow.test.ts src/features/documents/pdf.test.ts
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  3 passed (3)
+      Tests  19 passed (19)
+   Start at  00:43:41
+   Duration  10.60s (tests 56%, environment 26%, import 7%, setup 6%, transform 5%)
+

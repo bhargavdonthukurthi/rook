@@ -1,0 +1,52 @@
+/* Projects and billing screens (design-standard 5). Tokens only; no raw colours or sizes. */
+
+/* One content stack per record tab so related lists keep the 16px section gap. */
+.project-tab-panel {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+
+/* Keeps the identifying first column visible while wide SOV / change-order tables scroll sideways. */
+@media (min-width: 600px) {
+  .sticky-first-column th:first-child,
+  .sticky-first-column td:first-child {
+    position: sticky;
+    left: 0;
+    box-shadow: inset -1px 0 0 var(--border);
+  }
+  .sticky-first-column td:first-child {
+    background: var(--surface);
+  }
+  .sticky-first-column th:first-child {
+    z-index: var(--z-sticky);
+    background: var(--surface-subtle);
+  }
+}
+
+/* Contract card header: status, terms summary and contract-level actions on one wrapping row. */
+.contract-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+  margin-bottom: var(--space-12);
+}
+.contract-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+.contract-note {
+  margin: var(--space-12) 0 0;
+}
+.table-total-line {
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}

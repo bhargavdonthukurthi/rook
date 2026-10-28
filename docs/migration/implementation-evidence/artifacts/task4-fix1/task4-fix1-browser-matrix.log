@@ -1,0 +1,200 @@
+[WebServer] (node:38835) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:38844) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:38858) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 4 tests using 2 workers
+
+(node:38890) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:38891) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+GET modules received
+GET http://127.0.0.1:4181/api/v1/deleted-organizations net::ERR_ABORTED
+GET modules received
+GET modules fulfilled
+GET modules fulfilled
+GET modules received
+GET modules received
+GET modules fulfilled
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules received
+GET modules fulfilled
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules received
+GET modules fulfilled
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+  ✓  2 [core-390-dark] › e2e/core-fix1.spec.ts:2:1 › module toggle and direct URLs block shadow-success workflows; shared dates retain calendar and UTC instant semantics (7.5s)
+  ✓  1 [core-390-light] › e2e/core-fix1.spec.ts:2:1 › module toggle and direct URLs block shadow-success workflows; shared dates retain calendar and UTC instant semantics (7.7s)
+(node:39208) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:39216) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+PUT modules received
+PUT modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+GET modules received
+GET modules fulfilled
+  ✓  3 [core-1440-light] › e2e/core-fix1.spec.ts:2:1 › module toggle and direct URLs block shadow-success workflows; shared dates retain calendar and UTC instant semantics (8.1s)
+  ✓  4 [core-1440-dark] › e2e/core-fix1.spec.ts:2:1 › module toggle and direct URLs block shadow-success workflows; shared dates retain calendar and UTC instant semantics (8.1s)
+
+  4 passed (19.9s)

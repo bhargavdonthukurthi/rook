@@ -1,0 +1,7 @@
+
+Running 2 tests using 1 worker
+
+  ✓  1 [billing-desktop] › e2e/billing.spec.ts:263:1 › review1 source503 recovery retains invoice identity and fresh stale routes enforce eligibility (3.8s)
+  ✓  2 [billing-mobile-dark] › e2e/billing.spec.ts:263:1 › review1 source503 recovery retains invoice identity and fresh stale routes enforce eligibility (3.4s)
+
+  2 passed (12.6s)

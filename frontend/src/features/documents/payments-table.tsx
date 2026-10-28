@@ -1,0 +1,299 @@
+import { useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import type { ColumnDef } from "@tanstack/react-table";
+import { Trash2 } from "lucide-react";
+import {
+  Badge,
+  ConfirmDialog,
+  DataTable,
+  DateText,
+  FilterField,
+  InlineAlert,
+  MoneyText,
+  RowActions,
+  Select,
+  StatCard,
+  buttonVariants,
+} from "../../design-system";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
+import { canManage } from "../../auth/permissions";
+import { useResourceAction } from "../../api/resource-hooks";
+import { paymentsApi } from "../../api/documents";
+import { safeMessage } from "../../api/errors";
+import { usePayments, useInvalidateDocuments } from "./hooks";
+import {
+  savedMinor,
+  paymentSummary,
+  paymentMethods,
+  type PaymentRow,
+} from "./model";
+import { normalizeCurrency } from "../../domain/money";
+
+/** Sentinel for "no method filter"; never sent to the server. */
+export const ALL_METHODS = "All";
+
+/** Totals per currency; currencies are never summed together. */
+export function PaymentSummary() {
+  const { organization } = useWorkspace();
+  const query = usePayments();
+  if (query.isPending)
+    return (
+      <section aria-label="Payment summary" className="metric-grid">
+        <StatCard
+          label="Total collections"
+          scope="All recorded payments"
+          pending
+        />
+        <StatCard
+          label="Collected this month"
+          scope="Payments dated this calendar month"
+          pending
+        />
+      </section>
+    );
+  if (!query.isSuccess) return null;
+  let groups: ReturnType<typeof paymentSummary>;
+  try {
+    groups = paymentSummary(query.data, organization.currency);
+  } catch (error) {
+    return (
+      <InlineAlert tone="warning">
+        {error instanceof Error ? error.message : "Review payment currency."}
+      </InlineAlert>
+    );
+  }
+  return (
+    <>
+      {groups.map((group) => (
+        <section
+          key={group.currency}
+          aria-label={`${group.currency} payment summary`}
+          className="metric-grid"
+        >
+          <StatCard
+            label="Total collections"
+            scope={`${group.currency}, all recorded payments`}
+            value={<MoneyText currency={group.currency} minor={group.total} />}
+          />
+          <StatCard
+            label="Collected this month"
+            scope={`${group.currency}, payments dated this calendar month`}
+            value={
+              <MoneyText currency={group.currency} minor={group.thisMonth} />
+            }
+          />
+        </section>
+      ))}
+    </>
+  );
+}
+
+export function PaymentsTable({
+  invoiceId,
+  currency,
+  method = ALL_METHODS,
+  onMethodChange,
+}: {
+  invoiceId?: number;
+  currency?: string;
+  /** Payment-method filter owned by the list page; ignored when embedded in an invoice. */
+  method?: string;
+  onMethodChange?: (method: string) => void;
+}) {
+  const { store } = useAuth();
+  const { context, organization, role, modules } = useWorkspace();
+  const query = usePayments(invoiceId);
+  // Failures are re-thrown into ConfirmDialog so it shows the server message; success becomes a notice.
+  const failure = useRef<unknown>(null);
+  const action = useResourceAction((error) => {
+    failure.current = error;
+  });
+  const invalidate = useInvalidateDocuments();
+  const [removal, setRemoval] = useState<PaymentRow | null>(null);
+  const listMode = invoiceId === undefined;
+  const filtered = listMode && method !== ALL_METHODS;
+  const columns = useMemo<ColumnDef<PaymentRow>[]>(
+    () => [
+      {
+        accessorKey: "invoice_ref",
+        header: "Invoice",
+        cell: ({ row }) => (
+          <Link
+            to={`/org/${context.orgId}/invoices/${row.original.invoice_id}`}
+            className="font-semibold text-brand hover:underline"
+          >
+            {row.original.invoice_ref || `Invoice ${row.original.invoice_id}`}
+          </Link>
+        ),
+      },
+      {
+        accessorKey: "client_name",
+        header: "Client",
+        cell: ({ row }) => (
+          <span className="font-medium text-foreground">
+            {row.original.client_name || "Unknown Client"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "payment_date",
+        header: "Payment date",
+        cell: ({ row }) => <DateText value={row.original.payment_date} />,
+      },
+      {
+        accessorKey: "method",
+        header: "Method",
+        cell: ({ row }) => <Badge>{row.original.method}</Badge>,
+      },
+      {
+        id: "amount",
+        header: "Amount",
+        meta: { align: "right" },
+        accessorFn: (r) => r.amount_minor ?? r.amount,
+        cell: ({ row }) => {
+          const c = normalizeCurrency(
+            row.original.currency || currency || organization.currency,
+          );
+          return c ? (
+            <span className="font-bold tabular-nums text-foreground">
+              <MoneyText
+                currency={c}
+                minor={savedMinor(
+                  row.original.amount_minor,
+                  row.original.amount,
+                  c,
+                )}
+              />
+            </span>
+          ) : (
+            <span className="text-muted-foreground text-xs">
+              Review currency
+            </span>
+          );
+        },
+      },
+      {
+        accessorKey: "notes",
+        header: "Notes",
+        cell: ({ row }) => (
+          // The cell is truncated visually only; the full text stays in the DOM for assistive tech
+          // and in the title for pointer users.
+          <span
+            className="text-muted-foreground text-xs truncate max-w-[200px] block"
+            title={row.original.notes || undefined}
+          >
+            {row.original.notes || "-"}
+          </span>
+        ),
+      },
+      ...(canManage(role)
+        ? [
+            {
+              id: "actions",
+              header: "Actions",
+              enableSorting: false,
+              meta: { align: "right" },
+              cell: ({ row }: { row: { original: PaymentRow } }) => (
+                <RowActions
+                  subject={`${row.original.invoice_ref || `Invoice ${row.original.invoice_id}`} payment dated ${row.original.payment_date}`}
+                  items={[
+                    {
+                      label: "Remove payment",
+                      icon: <Trash2 />,
+                      destructive: true,
+                      onSelect: () => setRemoval(row.original),
+                    },
+                  ]}
+                />
+              ),
+            } satisfies ColumnDef<PaymentRow>,
+          ]
+        : []),
+    ],
+    [context.orgId, currency, organization.currency, role],
+  );
+  return (
+    <>
+      <DataTable
+        label="Payments"
+        mode="client"
+        variant={listMode ? "default" : "embedded"}
+        data={(query.data ?? []).filter(
+          (r) => method === ALL_METHODS || r.method === method,
+        )}
+        columns={columns}
+        getRowId={(r) => String(r.id)}
+        loading={query.isPending}
+        error={query.isError ? safeMessage(query.error) : undefined}
+        onRetry={() => void query.refetch()}
+        isFiltered={filtered}
+        onResetFilters={
+          listMode && onMethodChange
+            ? () => onMethodChange(ALL_METHODS)
+            : undefined
+        }
+        resultCount={listMode}
+        itemLabel={["payment", "payments"]}
+        emptyTitle={listMode ? "No payments recorded yet" : undefined}
+        emptyDescription={
+          listMode ? "Payments are recorded against invoices." : undefined
+        }
+        emptyAction={
+          listMode && modules.includes("invoices") ? (
+            <Link
+              to={`/org/${context.orgId}/invoices`}
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              Record a payment from an invoice
+            </Link>
+          ) : undefined
+        }
+        filters={
+          listMode && onMethodChange ? (
+            <FilterField label="Method">
+              <Select
+                value={method}
+                onChange={(e) => onMethodChange(e.target.value)}
+              >
+                {[ALL_METHODS, ...paymentMethods].map((m) => (
+                  <option key={m} value={m}>
+                    {m === ALL_METHODS ? "All methods" : m}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+          ) : undefined
+        }
+      />
+      {removal && (
+        <ConfirmDialog
+          open
+          title="Remove payment"
+          description="This removes the payment log and recalculates the invoice balance and status on the server."
+          confirmLabel="Confirm removal"
+          onOpenChange={(v) => {
+            if (!v) setRemoval(null);
+          }}
+          onConfirm={async () => {
+            failure.current = null;
+            const ok = await action.run(
+              async () => {
+                await paymentsApi.remove(store.api, context, removal.id);
+                await invalidate(context);
+              },
+              [],
+              "Payment removed.",
+            );
+            if (!ok)
+              throw new Error(
+                failure.current
+                  ? safeMessage(failure.current)
+                  : "Removal failed",
+              );
+          }}
+        />
+      )}
+    </>
+  );
+}

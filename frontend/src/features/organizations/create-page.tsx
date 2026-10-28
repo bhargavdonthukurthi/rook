@@ -1,0 +1,232 @@
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  InlineAlert,
+  Button,
+  FormErrorSummary,
+  RHFCheckbox,
+  RHFField,
+  RHFSelect,
+  buttonVariants,
+} from "../../design-system";
+import { FormPage, FormSection } from "../../layouts";
+import { useAuth } from "../../auth/provider";
+import { mapFormError } from "../../auth/form-errors";
+import { isAbort, safeMessage } from "../../api/errors";
+import { organizationsApi } from "../../api/organizations";
+import {
+  currencyCodes,
+  enabledModules,
+  lockedModules,
+  moduleLabels,
+  moduleSelection,
+  orgFormSchema,
+  presets,
+  type OrgForm,
+} from "./presets";
+
+const lockedHints: Record<string, string> = {
+  dashboard: "Always on. It is the landing page of every workspace.",
+  team: "Always on. You need it to manage who can sign in.",
+};
+const fieldLabels: Record<string, string> = {
+  name: "Company name",
+  business_type: "Business type",
+  tagline: "Tagline",
+  industry: "Industry",
+  currency: "Operational currency",
+  tax_id: "Tax ID / GST / VAT number",
+  phone: "Phone",
+  email: "Company email",
+};
+const currencyNames =
+  typeof Intl.DisplayNames === "function"
+    ? new Intl.DisplayNames("en", { type: "currency" })
+    : null;
+function currencyLabel(code: string): string {
+  try {
+    const name = currencyNames?.of(code);
+    return name && name !== code ? `${code} · ${name}` : code;
+  } catch {
+    return code;
+  }
+}
+const currencyOptions = currencyCodes.map((code) => ({
+  value: code,
+  label: currencyLabel(code),
+}));
+const businessTypeOptions = Object.entries(presets).map(([id, preset]) => ({
+  value: id,
+  label: preset.label,
+}));
+
+export default function CreateOrganization() {
+  const { store } = useAuth();
+  const context = store.capture();
+  const navigate = useNavigate();
+  const [error, setError] = useState("");
+  const form = useForm<OrgForm>({
+    resolver: zodResolver(orgFormSchema),
+    defaultValues: {
+      name: "",
+      business_type: "subcontractor",
+      modules: moduleSelection(presets.subcontractor.modules),
+      tagline: "",
+      industry: "",
+      phone: "",
+      email: "",
+      tax_id: "",
+      currency: presets.subcontractor.currency,
+    },
+  });
+  async function create(values: OrgForm) {
+    setError("");
+    try {
+      const preset = presets[values.business_type];
+      const { modules, ...details } = values;
+      const result = await organizationsApi.create(store.api, context, {
+        ...details,
+        enabled_modules: enabledModules(modules),
+        default_due_days: preset.dueDays,
+        default_payment_terms: preset.terms,
+        meta_json: { default_retention_percent: preset.retention },
+      });
+      await store.refreshOrgs(result.id);
+      form.reset(values);
+      await navigate(`/org/${result.id}`);
+    } catch (error) {
+      if (!isAbort(error)) {
+        mapFormError(error, form.setError, [
+          "name",
+          "business_type",
+          "tagline",
+          "industry",
+          "phone",
+          "email",
+          "tax_id",
+          "currency",
+        ]);
+        setError(safeMessage(error));
+      }
+    }
+  }
+  return (
+    <main id="main-content">
+      <FormPage
+        title="Create organization"
+        description="Choose a preset, review modules, and enter company details."
+        actions={
+          <Link
+            to="/organizations"
+            className={buttonVariants({ variant: "ghost" })}
+          >
+            Back to organizations
+          </Link>
+        }
+        noValidate
+        onSubmit={form.handleSubmit(create)}
+        unsaved={form.formState.isDirty && !form.formState.isSubmitSuccessful}
+        errorSummary={
+          <FormErrorSummary
+            errors={form.formState.errors}
+            getLabel={(path) => fieldLabels[path] ?? path}
+          />
+        }
+        summary={error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
+        saveActions={
+          <Button type="submit" pending={form.formState.isSubmitting}>
+            Create organization
+          </Button>
+        }
+      >
+        <fieldset
+          disabled={form.formState.isSubmitting}
+          className="field-stack"
+        >
+          <FormSection title="Business type">
+            <RHFSelect
+              control={form.control}
+              name="business_type"
+              label="Business type"
+              hint="The preset picks the default modules, payment terms and currency. You can change modules and currency below."
+              options={businessTypeOptions}
+              onValueChange={(value) => {
+                const preset = presets[value as OrgForm["business_type"]];
+                form.setValue("modules", moduleSelection(preset.modules), {
+                  shouldDirty: true,
+                });
+                form.setValue("currency", preset.currency, {
+                  shouldDirty: true,
+                });
+              }}
+            />
+          </FormSection>
+          <FormSection
+            title="Modules"
+            description="Dashboard and Team & Accounts are always on. You can change the other modules later without deleting data."
+          >
+            <div className="field-stack">
+              {Object.entries(moduleLabels).map(([id, label]) => (
+                <RHFCheckbox
+                  key={id}
+                  control={form.control}
+                  name={`modules.${id}`}
+                  label={label}
+                  disabled={lockedModules.includes(id)}
+                  hint={lockedHints[id]}
+                />
+              ))}
+            </div>
+          </FormSection>
+          <FormSection title="Company details">
+            <div className="field-stack">
+              <RHFField
+                control={form.control}
+                name="name"
+                label="Company name"
+                required
+              />
+              <RHFField control={form.control} name="tagline" label="Tagline" />
+              <RHFField
+                control={form.control}
+                name="industry"
+                label="Industry"
+              />
+              <RHFSelect
+                control={form.control}
+                name="currency"
+                label="Operational currency"
+                hint="New documents default to this currency. The business type suggests one; change it here if needed."
+                options={currencyOptions}
+              />
+              <RHFField
+                control={form.control}
+                name="tax_id"
+                label="Tax ID / GST / VAT number"
+              />
+              <RHFField
+                control={form.control}
+                name="phone"
+                label="Phone"
+                inputProps={{ type: "tel" }}
+              />
+              <RHFField
+                control={form.control}
+                name="email"
+                label="Company email"
+              />
+            </div>
+          </FormSection>
+        </fieldset>
+      </FormPage>
+      <div className="page page-form">
+        <p className="text-secondary">
+          Looking for an organization you deleted?{" "}
+          <Link to="/organizations">Restore it from your organizations</Link>.
+        </p>
+      </div>
+    </main>
+  );
+}

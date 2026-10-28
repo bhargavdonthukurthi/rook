@@ -1,0 +1,181 @@
+{
+  "source": "firebase_core_web2.24.1 SDK11.9.1; app/auth vendor JavaScript GET only; actualCDN startup dependency; other external HTTP/HTTPS blocked viaCDP without disabling browser cache",
+  "assets": [
+    {
+      "url": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+      "method": "GET",
+      "status": 200,
+      "decodedBodyBytes": 103044,
+      "sha256": "d3de33ef9866ec1d7d8929f0e9837d21f824b542b72ba57a0a1ccedc9374393e"
+    },
+    {
+      "url": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+      "method": "GET",
+      "status": 200,
+      "decodedBodyBytes": 162943,
+      "sha256": "0ce123da048b5104b0098943b54721b71bdfe1cfdb614a69418c54ba36b8ee6c"
+    }
+  ],
+  "diagnostics": [
+    {
+      "framework": "flutter",
+      "run": 1,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 1,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 2,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 2,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 3,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 3,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 4,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 4,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 5,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 5,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 6,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 6,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 7,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 7,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 8,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 8,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 9,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 9,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 10,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    },
+    {
+      "framework": "flutter",
+      "run": 10,
+      "url": "https://accounts.google.com/gsi/client",
+      "failure": {
+        "errorText": "inspector"
+      }
+    }
+  ]
+}

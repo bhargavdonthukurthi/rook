@@ -1,0 +1,1 @@
+Node24.19.0; pnpm11.25.0; restored once Playwright Chromium1248 Chrome156.0.8078.4, LinuxMint22.3/Ubuntu24.04 base. Verified binary before native. Original unsupported-host fallback advisory is preserved in browser-restore.log.

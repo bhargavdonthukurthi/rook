@@ -1,0 +1,117 @@
+$ tsc --noEmit && vite build
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 2415 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                               0.47 kB │ gzip:   0.30 kB
+dist/assets/inter-vietnamese-400-normal-DMkecbls.woff2        4.97 kB
+dist/assets/inter-vietnamese-600-normal-Cc8MFFhd.woff2        5.10 kB
+dist/assets/inter-vietnamese-700-normal-DlLaEgI2.woff2        5.10 kB
+dist/assets/inter-vietnamese-500-normal-DOriooB6.woff2        5.11 kB
+dist/assets/inter-greek-ext-400-normal-DGGRlc-M.woff2         5.26 kB
+dist/assets/inter-greek-ext-500-normal-C4iEst2y.woff2         5.42 kB
+dist/assets/inter-greek-ext-600-normal-DRtmH8MT.woff2         5.43 kB
+dist/assets/inter-greek-ext-700-normal-qfdV9bQt.woff2         5.44 kB
+dist/assets/inter-vietnamese-400-normal-Bbgyi5SW.woff         6.50 kB
+dist/assets/inter-vietnamese-500-normal-mJboJaSs.woff         6.59 kB
+dist/assets/inter-vietnamese-700-normal-BZaoP0fm.woff         6.63 kB
+dist/assets/inter-vietnamese-600-normal-BuLX-rYi.woff         6.64 kB
+dist/assets/inter-greek-ext-400-normal-KugGGMne.woff          7.06 kB
+dist/assets/inter-greek-ext-500-normal-2j5mBUwD.woff          7.19 kB
+dist/assets/inter-greek-ext-600-normal-B8X0CLgF.woff          7.21 kB
+dist/assets/inter-greek-ext-700-normal-BoQ6DsYi.woff          7.21 kB
+dist/assets/inter-cyrillic-400-normal-obahsSVq.woff2          7.71 kB
+dist/assets/inter-greek-400-normal-B4URO6DV.woff2             7.77 kB
+dist/assets/inter-cyrillic-500-normal-BasfLYem.woff2          7.90 kB
+dist/assets/inter-cyrillic-700-normal-CjBOestx.woff2          7.90 kB
+dist/assets/inter-greek-500-normal-BIZE56-Y.woff2             7.92 kB
+dist/assets/inter-greek-700-normal-C3JjAnD8.woff2             7.92 kB
+dist/assets/inter-greek-600-normal-plRanbMR.woff2             7.94 kB
+dist/assets/inter-cyrillic-600-normal-CWCymEST.woff2          7.97 kB
+dist/assets/inter-cyrillic-400-normal-HOLc17fK.woff           9.78 kB
+dist/assets/inter-cyrillic-700-normal-DrXBdSj3.woff           9.91 kB
+dist/assets/inter-greek-400-normal-q2sYcFCs.woff              9.92 kB
+dist/assets/inter-cyrillic-600-normal-4D_pXhcN.woff           9.93 kB
+dist/assets/inter-cyrillic-500-normal-CxZf_p3X.woff           9.94 kB
+dist/assets/inter-greek-500-normal-Xzm54t5V.woff              9.98 kB
+dist/assets/inter-greek-700-normal-BUv2fZ6O.woff              9.98 kB
+dist/assets/inter-greek-600-normal-BZpKdvQh.woff             10.03 kB
+dist/assets/inter-cyrillic-ext-400-normal-BQZuk6qB.woff2     10.23 kB
+dist/assets/inter-cyrillic-ext-500-normal-B0yAr1jD.woff2     10.43 kB
+dist/assets/inter-cyrillic-ext-600-normal-Dfes3d0z.woff2     10.48 kB
+dist/assets/inter-cyrillic-ext-700-normal-BjwYoWNd.woff2     10.49 kB
+dist/assets/inter-cyrillic-ext-400-normal-DQukG94-.woff      13.33 kB
+dist/assets/inter-cyrillic-ext-700-normal-LO58E6JB.woff      13.40 kB
+dist/assets/inter-cyrillic-ext-500-normal-BmqWE9Dz.woff      13.45 kB
+dist/assets/inter-cyrillic-ext-600-normal-Bcila6Z-.woff      13.46 kB
+dist/assets/inter-latin-400-normal-C38fXH4l.woff2            23.66 kB
+dist/assets/inter-latin-500-normal-Cerq10X2.woff2            24.27 kB
+dist/assets/inter-latin-700-normal-Yt3aPRUw.woff2            24.35 kB
+dist/assets/inter-latin-600-normal-LgqL8muc.woff2            24.45 kB
+dist/assets/inter-latin-400-normal-CyCys3Eg.woff             30.69 kB
+dist/assets/inter-latin-600-normal-CiBQ2DWP.woff             31.26 kB
+dist/assets/inter-latin-500-normal-BL9OpVg8.woff             31.28 kB
+dist/assets/inter-latin-700-normal-BLAVimhd.woff             31.32 kB
+dist/assets/inter-latin-ext-400-normal-C1nco2VV.woff2        35.00 kB
+dist/assets/inter-latin-ext-500-normal-CV4jyFjo.woff2        36.02 kB
+dist/assets/inter-latin-ext-700-normal-Ca8adRJv.woff2        36.24 kB
+dist/assets/inter-latin-ext-600-normal-D2bJ5OIk.woff2        36.26 kB
+dist/assets/inter-latin-ext-400-normal-77YHD8bZ.woff         47.56 kB
+dist/assets/inter-latin-ext-500-normal-BxGbmqWO.woff         48.49 kB
+dist/assets/inter-latin-ext-700-normal-TidjK2hL.woff         48.63 kB
+dist/assets/inter-latin-ext-600-normal-CIVaiw4L.woff         48.66 kB
+dist/assets/spreadsheet.worker-CSMLbP2r.js                  980.22 kB
+dist/assets/index-ZY-L0srD.css                               31.22 kB │ gzip:   6.96 kB
+dist/assets/form-errors-jPjMv15B.js                           0.16 kB │ gzip:   0.15 kB
+dist/assets/payments-page-BNKDgU44.js                         0.20 kB │ gzip:   0.17 kB
+dist/assets/schemas-CddJDqYc.js                               0.62 kB │ gzip:   0.31 kB
+dist/assets/table-url-BLOmoJtr.js                             0.67 kB │ gzip:   0.38 kB
+dist/assets/index.esm-Gyn9k6St.js                             0.69 kB │ gzip:   0.39 kB
+dist/assets/rolldown-runtime-hePW80VL.js                      0.71 kB │ gzip:   0.42 kB
+dist/assets/document-engine-D6P025lB.js                       0.75 kB │ gzip:   0.44 kB
+dist/assets/document-fonts-CuAqlAAA.js                        0.99 kB │ gzip:   0.56 kB
+dist/assets/google-xM8Rs1w8.js                                1.16 kB │ gzip:   0.67 kB
+dist/assets/picker-page-BfhIQM_k.js                           1.18 kB │ gzip:   0.56 kB
+dist/assets/browser-text-shaper-PtRt8SLt.js                   1.22 kB │ gzip:   0.69 kB
+dist/assets/branding-assets-CXZoJqAZ.js                       1.31 kB │ gzip:   0.74 kB
+dist/assets/document-form-page-D67zA-Fq.js                    1.47 kB │ gzip:   0.84 kB
+dist/assets/deleted-panel-swRgHvjM.js                         1.60 kB │ gzip:   0.84 kB
+dist/assets/presets-BjiCCkLl.js                               1.66 kB │ gzip:   0.76 kB
+dist/assets/resource-schemas-DreQ9Zya.js                      1.97 kB │ gzip:   0.84 kB
+dist/assets/clients-page-5PJX8gr8.js                          2.08 kB │ gzip:   1.02 kB
+dist/assets/client-dialog-oyDPu-Ss.js                         2.09 kB │ gzip:   1.05 kB
+dist/assets/projects-page-BuBNlSCQ.js                         2.38 kB │ gzip:   1.13 kB
+dist/assets/login-page-CF8A9ES3.js                            2.43 kB │ gzip:   1.26 kB
+dist/assets/payments-table-DXVscYtS.js                        2.84 kB │ gzip:   1.29 kB
+dist/assets/schemas-DrZpK4KE.js                               3.22 kB │ gzip:   1.21 kB
+dist/assets/custom-table-CwPRoi8X.js                          3.26 kB │ gzip:   1.38 kB
+dist/assets/import-engine-BHsnkl4Z.js                         3.28 kB │ gzip:   1.61 kB
+dist/assets/zod-ClLnxWgD.js                                   3.34 kB │ gzip:   1.26 kB
+dist/assets/documents-page-DzF6STt8.js                        3.62 kB │ gzip:   1.60 kB
+dist/assets/statement-1SMFZPNU.js                             3.63 kB │ gzip:   1.57 kB
+dist/assets/create-page-C-HMGQrN.js                           3.71 kB │ gzip:   1.51 kB
+dist/assets/resource-hooks-WcbcjiCE.js                        4.45 kB │ gzip:   1.35 kB
+dist/assets/model-D8q8KS6A.js                                 5.45 kB │ gzip:   2.18 kB
+dist/assets/pdf-CBYs_4nz.js                                   5.75 kB │ gzip:   2.45 kB
+dist/assets/linked-invoice-page-NF79a7j9.js                   5.93 kB │ gzip:   2.32 kB
+dist/assets/client-page-DSo3lYCA.js                           7.17 kB │ gzip:   2.74 kB
+dist/assets/document-actions-P4DSQoB0.js                      7.82 kB │ gzip:   2.74 kB
+dist/assets/document-page-DPOn7RWM.js                         8.40 kB │ gzip:   3.28 kB
+dist/assets/team-page-CoxlH6Uy.js                             9.43 kB │ gzip:   3.22 kB
+dist/assets/project-dialog-RDynXdaN.js                       12.17 kB │ gzip:   3.81 kB
+dist/assets/hooks-tGk4GOp4.js                                14.01 kB │ gzip:   4.74 kB
+dist/assets/settings-page-Dx2lhE15.js                        21.87 kB │ gzip:   6.55 kB
+dist/assets/project-page-wOSxdcdE.js                         29.36 kB │ gzip:   7.49 kB
+dist/assets/index.esm-xBW8AR7L.js                            30.66 kB │ gzip:   9.88 kB
+dist/assets/document-editor-DzyRPi_m.js                      37.43 kB │ gzip:  11.55 kB
+dist/assets/index.esm-jzWuAxtI.js                           127.22 kB │ gzip:  36.21 kB
+dist/assets/index-BpEzKpQc.js                               694.01 kB │ gzip: 215.28 kB
+dist/assets/renderer-BD-lUymP.js                          1,143.43 kB │ gzip: 510.01 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 2.31s

@@ -1,0 +1,3737 @@
+{
+  "browser": "151.0.7922.34",
+  "os": {
+    "platform": "linux",
+    "arch": "x64",
+    "release": "7.0.0-38-generic",
+    "cpu": "Intel(R) Core(TM) i7-8565U CPU @ 1.80GHz"
+  },
+  "scenario": "Anonymous Flutter login, local uncompressed HTTP release build; unthrottled headless desktop; 10 fresh contexts with a reload each",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "limitations": [
+    "Flutter first-frame is not proof of business interaction readiness",
+    "Canvas LCP differs semantically from React DOM",
+    "No authenticated dataset or mutation journey measured",
+    "INP not measured because no interactions",
+    "JS heap excludes image/WASM/browser-process memory",
+    "API latency not measured; no backend login performed",
+    "Local HTTP server is not production CDN/compression/network"
+  ],
+  "runs": [
+    {
+      "run": 1,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 7925.700000000186,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 418.30000000074506,
+        "navigationId": 4225,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.40000000037252903,
+        "domainLookupStart": 2.900000000372529,
+        "domainLookupEnd": 3,
+        "connectStart": 3,
+        "secureConnectionStart": 0,
+        "connectEnd": 3.300000000745058,
+        "requestStart": 3.7000000001862645,
+        "responseStart": 12.100000000558794,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 12.100000000558794,
+        "responseEnd": 13.200000000186265,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 29.800000000745058,
+        "domContentLoadedEventStart": 29.800000000745058,
+        "domContentLoadedEventEnd": 29.800000000745058,
+        "domComplete": 418.30000000074506,
+        "loadEventStart": 418.30000000074506,
+        "loadEventEnd": 418.30000000074506,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 13.199999999254942
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 234
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 153.29999999981374
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 138.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 3
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 15.399999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 48.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 29.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 15.600000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 31.59999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 36.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 42.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 38.39999999944121
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 44
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 45.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 39.799999999813735
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 5365.199999999255
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 503.70000000018626
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 48
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 45.5
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 1,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 1091.4000000003725,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 516.5,
+        "navigationId": 8291,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 1.599999999627471,
+        "domainLookupEnd": 1.7000000001862645,
+        "connectStart": 1.7000000001862645,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.900000000372529,
+        "requestStart": 2,
+        "responseStart": 5.099999999627471,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 5.099999999627471,
+        "responseEnd": 6.400000000372529,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 153.20000000018626,
+        "unloadEventEnd": 153.20000000018626,
+        "domInteractive": 166.90000000037253,
+        "domContentLoadedEventStart": 166.90000000037253,
+        "domContentLoadedEventEnd": 167,
+        "domComplete": 516.5,
+        "loadEventStart": 516.5,
+        "loadEventEnd": 516.5,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 369
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 15.099999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 10.600000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 2.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 12.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 12.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 12.099999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 11.900000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 11.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 11.100000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 6.900000000372529
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 6.599999999627471
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/AssetManifest.bin.json",
+          "transferSize": 0,
+          "encodedBodySize": 2022,
+          "duration": 1.7999999998137355
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 2,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2442.100000000559,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 63.30000000074506,
+        "navigationId": 5117,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.6000000005587935,
+        "domainLookupStart": 2.800000000745058,
+        "domainLookupEnd": 3.1000000005587935,
+        "connectStart": 3.1000000005587935,
+        "secureConnectionStart": 0,
+        "connectEnd": 3.400000000372529,
+        "requestStart": 3.5,
+        "responseStart": 5,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 5,
+        "responseEnd": 6.400000000372529,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 28.5,
+        "domContentLoadedEventStart": 28.5,
+        "domContentLoadedEventEnd": 28.600000000558794,
+        "domComplete": 63.30000000074506,
+        "loadEventStart": 63.30000000074506,
+        "loadEventEnd": 63.30000000074506,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 19.299999999813735
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 268.70000000018626
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 150.90000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 256.29999999981374
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 2.3999999994412065
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 13.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 46.19999999925494
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 25.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 12.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 35.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 37.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 41.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 36.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 45.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 46.89999999944121
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 43.200000000186265
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 166
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 355.29999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 30.800000000745058
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 29.90000000037253
+        }
+      ],
+      "jsHeapUsed": 44700000
+    },
+    {
+      "run": 2,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 692.8999999994412,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 299.3999999994412,
+        "navigationId": 2044,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.20000000018626451,
+        "domainLookupStart": 1,
+        "domainLookupEnd": 1.099999999627471,
+        "connectStart": 1.099999999627471,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.2000000001862645,
+        "requestStart": 1.2999999998137355,
+        "responseStart": 2.099999999627471,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 2.099999999627471,
+        "responseEnd": 2.8999999994412065,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 16.09999999962747,
+        "unloadEventEnd": 16.09999999962747,
+        "domInteractive": 26.899999999441206,
+        "domContentLoadedEventStart": 26.899999999441206,
+        "domContentLoadedEventEnd": 27,
+        "domComplete": 299.3999999994412,
+        "loadEventStart": 299.3999999994412,
+        "loadEventEnd": 299.3999999994412,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 286.09999999962747
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 15.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 10.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 5.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 11.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 11.900000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 11.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 11.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 11.699999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 11.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 6.8999999994412065
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 6.6000000005587935
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 44700000
+    },
+    {
+      "run": 3,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2320.0999999996275,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 39,
+        "navigationId": 3199,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 1.599999999627471,
+        "domainLookupEnd": 1.7000000001862645,
+        "connectStart": 1.7000000001862645,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.7999999998137355,
+        "requestStart": 1.900000000372529,
+        "responseStart": 3,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3,
+        "responseEnd": 3.7999999998137355,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 18.09999999962747,
+        "domContentLoadedEventStart": 18.09999999962747,
+        "domContentLoadedEventEnd": 18.09999999962747,
+        "domComplete": 38.90000000037253,
+        "loadEventStart": 39,
+        "loadEventEnd": 39,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 11
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 206.29999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 93
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 155.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 3.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 13.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 46.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 21.600000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 14.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 30.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 37
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 35.59999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 37.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 40.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 43.39999999944121
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 37.40000000037253
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 161.5
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 328.59999999962747
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 23.09999999962747
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 28.800000000745058
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 3,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 644.4000000003725,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 298.59999999962747,
+        "navigationId": 4578,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 1.099999999627471,
+        "domainLookupEnd": 1.099999999627471,
+        "connectStart": 1.099999999627471,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.2999999998137355,
+        "requestStart": 1.400000000372529,
+        "responseStart": 2.2000000001862645,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 2.2000000001862645,
+        "responseEnd": 3.5,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 11.599999999627471,
+        "unloadEventEnd": 11.599999999627471,
+        "domInteractive": 22.40000000037253,
+        "domContentLoadedEventStart": 22.40000000037253,
+        "domContentLoadedEventEnd": 22.5,
+        "domComplete": 298.59999999962747,
+        "loadEventStart": 298.59999999962747,
+        "loadEventEnd": 298.59999999962747,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 290.5
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.199999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.1000000005587935
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 13.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 10
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 3.699999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 10.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 10.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 10.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 10.100000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 9.899999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 9.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 6
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 6.1000000005587935
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 4,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2004.4000000003725,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 41.799999999813735,
+        "navigationId": 5341,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 2,
+        "domainLookupEnd": 2.099999999627471,
+        "connectStart": 2.099999999627471,
+        "secureConnectionStart": 0,
+        "connectEnd": 2.400000000372529,
+        "requestStart": 2.599999999627471,
+        "responseStart": 3.599999999627471,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3.599999999627471,
+        "responseEnd": 4.599999999627471,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 21.5,
+        "domContentLoadedEventStart": 21.5,
+        "domContentLoadedEventEnd": 21.59999999962747,
+        "domComplete": 41.799999999813735,
+        "loadEventStart": 41.799999999813735,
+        "loadEventEnd": 41.799999999813735,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 13.299999999813735
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 236.79999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 155.20000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 127
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 2.699999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 8.300000000745058
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 40.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 28.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 18.699999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 39.09999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 40.19999999925494
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 37.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 42.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 45.10000000055879
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 46.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 42.5
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 132.69999999925494
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 375.5
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 38.89999999944121
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 37.5
+        }
+      ],
+      "jsHeapUsed": 44700000
+    },
+    {
+      "run": 4,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 724.7999999998137,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 307.1000000005588,
+        "navigationId": 5535,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.20000000018626451,
+        "domainLookupStart": 1.1000000005587935,
+        "domainLookupEnd": 1.1000000005587935,
+        "connectStart": 1.1000000005587935,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.2999999998137355,
+        "requestStart": 1.400000000372529,
+        "responseStart": 2.900000000372529,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 2.900000000372529,
+        "responseEnd": 3.7000000001862645,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 11.299999999813735,
+        "unloadEventEnd": 11.299999999813735,
+        "domInteractive": 21.600000000558794,
+        "domContentLoadedEventStart": 21.600000000558794,
+        "domContentLoadedEventEnd": 21.700000000186265,
+        "domComplete": 307.1000000005588,
+        "loadEventStart": 307.1000000005588,
+        "loadEventEnd": 307.1000000005588,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 301.3999999994412
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.3999999994412065
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 12.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 7.6000000005587935
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 3.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 9.600000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 9.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 9.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 9.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 9
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 8.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 5
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 4.900000000372529
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 44700000
+    },
+    {
+      "run": 5,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2235.800000000745,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 63.40000000037253,
+        "navigationId": 2523,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.30000000074505806,
+        "domainLookupStart": 3.300000000745058,
+        "domainLookupEnd": 3.300000000745058,
+        "connectStart": 3.300000000745058,
+        "secureConnectionStart": 0,
+        "connectEnd": 3.6000000005587935,
+        "requestStart": 3.7000000001862645,
+        "responseStart": 7.6000000005587935,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 7.6000000005587935,
+        "responseEnd": 8.700000000186265,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 36.5,
+        "domContentLoadedEventStart": 36.5,
+        "domContentLoadedEventEnd": 36.60000000055879,
+        "domComplete": 63.40000000037253,
+        "loadEventStart": 63.40000000037253,
+        "loadEventEnd": 63.40000000037253,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "low"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 14.700000000186265
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 403.80000000074506
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 184.70000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 163.70000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 3.6000000005587935
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 11.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 48
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 24.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 19.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 36
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 40
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 43.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 50.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 49
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 51.59999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 45.60000000055879
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 156.5
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 347.70000000018626
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 39.5
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 43.09999999962747
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 5,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 678,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 311.5,
+        "navigationId": 7966,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 1.099999999627471,
+        "domainLookupEnd": 1.2000000001862645,
+        "connectStart": 1.2000000001862645,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.2999999998137355,
+        "requestStart": 1.400000000372529,
+        "responseStart": 2.400000000372529,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 2.400000000372529,
+        "responseEnd": 3.900000000372529,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 10.700000000186265,
+        "unloadEventEnd": 10.700000000186265,
+        "domInteractive": 20.5,
+        "domContentLoadedEventStart": 20.5,
+        "domContentLoadedEventEnd": 20.5,
+        "domComplete": 311.5,
+        "loadEventStart": 311.5,
+        "loadEventEnd": 311.5,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 279.19999999925494
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.199999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.7000000001862645
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 14.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 8.899999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 3.7999999998137355
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 10.199999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 10.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 10.899999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 10.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 10.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 10.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 5.900000000372529
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 5.6000000005587935
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 6,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 1991.5,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 41.299999999813735,
+        "navigationId": 4096,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.39999999944120646,
+        "domainLookupStart": 1.5,
+        "domainLookupEnd": 1.5,
+        "connectStart": 1.5,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.7000000001862645,
+        "requestStart": 1.7000000001862645,
+        "responseStart": 3,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3,
+        "responseEnd": 3.8999999994412065,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 19.200000000186265,
+        "domContentLoadedEventStart": 19.200000000186265,
+        "domContentLoadedEventEnd": 19.299999999813735,
+        "domComplete": 41.200000000186265,
+        "loadEventStart": 41.299999999813735,
+        "loadEventEnd": 41.299999999813735,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 13.200000000186265
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 327.90000000037253
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 155
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 137.8999999994412
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 2.300000000745058
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 4.300000000745058
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 45.09999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 21.09999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 21.600000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 37
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 36.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 32.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 45.10000000055879
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 45.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 46.59999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 42.69999999925494
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 141
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 355.59999999962747
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 36.90000000037253
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 36.80000000074506
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 6,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 688.1000000005588,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 296.70000000018626,
+        "navigationId": 4589,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.40000000037252903,
+        "domainLookupStart": 1.300000000745058,
+        "domainLookupEnd": 1.5,
+        "connectStart": 1.5,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.800000000745058,
+        "requestStart": 1.900000000372529,
+        "responseStart": 3.5,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3.5,
+        "responseEnd": 4.300000000745058,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 10.800000000745058,
+        "unloadEventEnd": 10.800000000745058,
+        "domInteractive": 21.90000000037253,
+        "domContentLoadedEventStart": 21.90000000037253,
+        "domContentLoadedEventEnd": 21.90000000037253,
+        "domComplete": 296.70000000018626,
+        "loadEventStart": 296.70000000018626,
+        "loadEventEnd": 296.70000000018626,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 288.80000000074506
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.199999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.2999999998137355
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 13.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 10.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 10.900000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 11
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 10.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 10.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 10.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 10.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 6.6000000005587935
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 6.5
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 7,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2086.2999999998137,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 40.69999999925494,
+        "navigationId": 7939,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 1.5,
+        "domainLookupEnd": 1.699999999254942,
+        "connectStart": 1.699999999254942,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.7999999998137355,
+        "requestStart": 1.8999999994412065,
+        "responseStart": 2.699999999254942,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 2.699999999254942,
+        "responseEnd": 3.5,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 18.5,
+        "domContentLoadedEventStart": 18.59999999962747,
+        "domContentLoadedEventEnd": 18.59999999962747,
+        "domComplete": 40.69999999925494,
+        "loadEventStart": 40.69999999925494,
+        "loadEventEnd": 40.69999999925494,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 13.400000000372529
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 209.79999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 123.29999999981374
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 144.70000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 3.300000000745058
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 12.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 43.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 27.90000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 13.600000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 39
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 39.80000000074506
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 38
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 38.69999999925494
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 45
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 45.89999999944121
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 42.09999999962747
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 155.90000000037253
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 331.30000000074506
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 23.09999999962747
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 24.5
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 7,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 664.1999999992549,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 295.79999999981374,
+        "navigationId": 5163,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.19999999925494194,
+        "domainLookupStart": 1.8999999994412065,
+        "domainLookupEnd": 1.8999999994412065,
+        "connectStart": 1.8999999994412065,
+        "secureConnectionStart": 0,
+        "connectEnd": 2.099999999627471,
+        "requestStart": 2.099999999627471,
+        "responseStart": 5.099999999627471,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 5.099999999627471,
+        "responseEnd": 6.8999999994412065,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 18.09999999962747,
+        "unloadEventEnd": 18.09999999962747,
+        "domInteractive": 29.5,
+        "domContentLoadedEventStart": 29.5,
+        "domContentLoadedEventEnd": 29.5,
+        "domComplete": 295.79999999981374,
+        "loadEventStart": 295.79999999981374,
+        "loadEventEnd": 295.79999999981374,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 283.6000000005588
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 14.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 10.399999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 2.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 11.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 11.399999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 11.099999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 10.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 10.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 10.399999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 7.099999999627471
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 6.7999999998137355
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 8,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2049.9000000003725,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 39.799999999813735,
+        "navigationId": 8835,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.5,
+        "domainLookupStart": 1.7000000001862645,
+        "domainLookupEnd": 1.7999999998137355,
+        "connectStart": 1.7999999998137355,
+        "secureConnectionStart": 0,
+        "connectEnd": 2,
+        "requestStart": 2.1000000005587935,
+        "responseStart": 3,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3,
+        "responseEnd": 4,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 17.40000000037253,
+        "domContentLoadedEventStart": 17.5,
+        "domContentLoadedEventEnd": 17.5,
+        "domComplete": 39.799999999813735,
+        "loadEventStart": 39.799999999813735,
+        "loadEventEnd": 39.799999999813735,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 11.100000000558794
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 211.79999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 124.70000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 149.20000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 3.099999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 17.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 44.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 26.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 16.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 33.10000000055879
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 39
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 42.09999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 41.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 46.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 47
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 43.69999999925494
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 164.5
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 22.800000000745058
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 23.100000000558794
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 8,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 683.8000000007451,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 305,
+        "navigationId": 7802,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.30000000074505806,
+        "domainLookupStart": 1.400000000372529,
+        "domainLookupEnd": 1.6000000005587935,
+        "connectStart": 1.6000000005587935,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.7000000001862645,
+        "requestStart": 1.800000000745058,
+        "responseStart": 3,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3,
+        "responseEnd": 3.800000000745058,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 11.600000000558794,
+        "unloadEventEnd": 11.600000000558794,
+        "domInteractive": 22.100000000558794,
+        "domContentLoadedEventStart": 22.100000000558794,
+        "domContentLoadedEventEnd": 22.300000000745058,
+        "domComplete": 304.90000000037253,
+        "loadEventStart": 305,
+        "loadEventEnd": 305,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 298.40000000037253
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.099999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 12
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 4.2000000001862645
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 2.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 9.800000000745058
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 10.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 10
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 9.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 9.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 9
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 5.5
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 5.300000000745058
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 9,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2065,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 39.700000000186265,
+        "navigationId": 355,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.40000000037252903,
+        "domainLookupStart": 1.7999999998137355,
+        "domainLookupEnd": 1.7999999998137355,
+        "connectStart": 1.7999999998137355,
+        "secureConnectionStart": 0,
+        "connectEnd": 2,
+        "requestStart": 2.099999999627471,
+        "responseStart": 3.2000000001862645,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3.2000000001862645,
+        "responseEnd": 4.7000000001862645,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 18.59999999962747,
+        "domContentLoadedEventStart": 18.59999999962747,
+        "domContentLoadedEventEnd": 18.700000000186265,
+        "domComplete": 39.700000000186265,
+        "loadEventStart": 39.700000000186265,
+        "loadEventEnd": 39.700000000186265,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "low"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 11
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 208.29999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 84.69999999925494
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 172.79999999981374
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 3.2999999998137355
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 6.1000000005587935
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 48.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 29.59999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 16.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 35.59999999962747
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 35.89999999944121
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 37.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 41.89999999944121
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 46.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 47.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 40.60000000055879
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 150.6000000005588
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 342.79999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 26.799999999813735
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 27.40000000037253
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 9,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 811,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 380.29999999981374,
+        "navigationId": 5883,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.2999999998137355,
+        "domainLookupStart": 2.2000000001862645,
+        "domainLookupEnd": 2.2000000001862645,
+        "connectStart": 2.2000000001862645,
+        "secureConnectionStart": 0,
+        "connectEnd": 2.5,
+        "requestStart": 2.599999999627471,
+        "responseStart": 5.7000000001862645,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 5.7000000001862645,
+        "responseEnd": 7.2000000001862645,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 23.299999999813735,
+        "unloadEventEnd": 23.299999999813735,
+        "domInteractive": 36.89999999944121,
+        "domContentLoadedEventStart": 36.89999999944121,
+        "domContentLoadedEventEnd": 37,
+        "domComplete": 380.20000000018626,
+        "loadEventStart": 380.29999999981374,
+        "loadEventEnd": 380.29999999981374,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "low"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 362.5
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.2999999998137355
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.599999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 16.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 11.099999999627471
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 12.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 13
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 12.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 12.400000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 12.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 11.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 7.3999999994412065
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 7
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/AssetManifest.bin.json",
+          "transferSize": 0,
+          "encodedBodySize": 2022,
+          "duration": 1.2999999998137355
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 10,
+      "mode": "cold",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 2447,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 43,
+        "navigationId": 3835,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.0",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.30000000074505806,
+        "domainLookupStart": 1.900000000372529,
+        "domainLookupEnd": 2,
+        "connectStart": 2,
+        "secureConnectionStart": 0,
+        "connectEnd": 2.1000000005587935,
+        "requestStart": 2.300000000745058,
+        "responseStart": 3.300000000745058,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3.300000000745058,
+        "responseEnd": 4.300000000745058,
+        "transferSize": 1661,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 21.100000000558794,
+        "domContentLoadedEventStart": 21.100000000558794,
+        "domContentLoadedEventEnd": 21.100000000558794,
+        "domComplete": 43,
+        "loadEventStart": 43,
+        "loadEventEnd": 43,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 13394,
+          "encodedBodySize": 13094,
+          "duration": 13.099999999627471
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 223.5
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 120.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 6213705,
+          "encodedBodySize": 6213405,
+          "duration": 187.70000000018626
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 1733,
+          "encodedBodySize": 1433,
+          "duration": 2.8999999994412065
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 35176,
+          "encodedBodySize": 34876,
+          "duration": 15.899999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 876876,
+          "encodedBodySize": 876576,
+          "duration": 47.69999999925494
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 306024,
+          "encodedBodySize": 305724,
+          "duration": 41.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 31312,
+          "encodedBodySize": 31012,
+          "duration": 30.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 445404,
+          "encodedBodySize": 445104,
+          "duration": 45.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 488632,
+          "encodedBodySize": 488332,
+          "duration": 51.90000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 495448,
+          "encodedBodySize": 495148,
+          "duration": 54.200000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 466852,
+          "encodedBodySize": 466552,
+          "duration": 60.299999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 466488,
+          "encodedBodySize": 466188,
+          "duration": 62.5
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 504268,
+          "encodedBodySize": 503968,
+          "duration": 63.10000000055879
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 1772,
+          "encodedBodySize": 1472,
+          "duration": 54.5
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 63764,
+          "encodedBodySize": 63464,
+          "duration": 162.90000000037253
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 349.79999999981374
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 22.299999999813735
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 22.90000000037253
+        }
+      ],
+      "jsHeapUsed": 42100000
+    },
+    {
+      "run": 10,
+      "mode": "warm",
+      "title": "SoloHQ",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
+      "lcp": null,
+      "cls": 0,
+      "firstFrame": 870.1000000005588,
+      "navigation": {
+        "name": "http://127.0.0.1:8091/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 380.1000000005588,
+        "navigationId": 8804,
+        "initiatorType": "navigation",
+        "deliveryType": "cache",
+        "nextHopProtocol": "",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.40000000037252903,
+        "domainLookupStart": 1.6000000005587935,
+        "domainLookupEnd": 1.7000000001862645,
+        "connectStart": 1.7000000001862645,
+        "secureConnectionStart": 0,
+        "connectEnd": 1.900000000372529,
+        "requestStart": 2,
+        "responseStart": 3.2000000001862645,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 3.2000000001862645,
+        "responseEnd": 4.5,
+        "transferSize": 300,
+        "encodedBodySize": 1361,
+        "decodedBodySize": 1361,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 21.299999999813735,
+        "unloadEventEnd": 21.299999999813735,
+        "domInteractive": 33.90000000037253,
+        "domContentLoadedEventStart": 33.90000000037253,
+        "domContentLoadedEventEnd": 34,
+        "domComplete": 380.1000000005588,
+        "loadEventStart": 380.1000000005588,
+        "loadEventEnd": 380.1000000005588,
+        "type": "reload",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "high"
+        }
+      },
+      "resources": [
+        {
+          "name": "http://127.0.0.1:8091/flutter_bootstrap.js",
+          "transferSize": 0,
+          "encodedBodySize": 13094,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.wasm",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 377.09999999962747
+        },
+        {
+          "name": "https://www.gstatic.com/flutter-canvaskit/692136cb6582dbfc5af3fb33c2515a069f2f66d0/chromium/canvaskit.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/main.dart.js",
+          "transferSize": 0,
+          "encodedBodySize": 6213405,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/FontManifest.json",
+          "transferSize": 0,
+          "encodedBodySize": 1433,
+          "duration": 1.699999999254942
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/fonts/MaterialIcons-Regular.otf",
+          "transferSize": 0,
+          "encodedBodySize": 34876,
+          "duration": 1.900000000372529
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/fonts/Inter.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 876576,
+          "duration": 22.40000000037253
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/assets/NotoNaskhArabic-Regular.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 305724,
+          "duration": 13.799999999813735
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/lucide.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 31012,
+          "duration": 7
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w100.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 445104,
+          "duration": 16.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w200.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 488332,
+          "duration": 17.100000000558794
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w300.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 495148,
+          "duration": 16.899999999441206
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466552,
+          "duration": 16.300000000745058
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 466188,
+          "duration": 15.700000000186265
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 503968,
+          "duration": 15
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf",
+          "transferSize": 0,
+          "encodedBodySize": 1472,
+          "duration": 8.699999999254942
+        },
+        {
+          "name": "https://fonts.gstatic.com/s/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
+          "transferSize": 0,
+          "encodedBodySize": 63464,
+          "duration": 7.7000000001862645
+        },
+        {
+          "name": "https://accounts.google.com/gsi/client",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "duration": 0
+        },
+        {
+          "name": "http://127.0.0.1:8091/assets/AssetManifest.bin.json",
+          "transferSize": 0,
+          "encodedBodySize": 2022,
+          "duration": 3.900000000372529
+        }
+      ],
+      "jsHeapUsed": 42100000
+    }
+  ]
+}

@@ -1,0 +1,472 @@
+$ vitest run src/features/timesheets/timesheets.test.tsx --maxWorkers=1 -t sibling
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/timesheets/timesheets.test.tsx (15 tests | 3 failed | 12 skipped) 6488ms
+   × owner edits an unlocked project beside a LOCKED sibling without rewriting restricted entries 798ms
+   × member edits an unlocked project beside a APPROVED sibling without rewriting restricted entries 285ms
+   × newly denied sibling retains accepted project identity and retry never duplicates its create 5398ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/timesheets/timesheets.test.tsx > owner edits an unlocked project beside a LOCKED sibling without rewriting restricted entries
+Error: expect(element).toBeEnabled()
+
+Received element is not enabled:
+  <input
+  aria-describedby="_r_q_-hint"
+  class="input"
+  id="_r_q_"
+  inputmode="decimal"
+  name="rows.1.hours.0"
+  value="2"
+/>
+ ❯ src/features/timesheets/timesheets.test.tsx:424:62
+    422|     const dialog = screen.getByRole('dialog');
+    423|     expect(within(dialog).getByLabelText('Row 1 Mon hours')).toBeDisab…
+    424|     expect(within(dialog).getByLabelText('Row 2 Mon hours')).toBeEnabl…
+       |                                                              ^
+    425|     await user.click(within(dialog).getByRole('button', { name: 'Clear…
+    426|     expect(within(dialog).getByLabelText('Row 1 Mon hours')).toHaveVal…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/features/timesheets/timesheets.test.tsx > member edits an unlocked project beside a APPROVED sibling without rewriting restricted entries
+Error: expect(element).toBeEnabled()
+
+Received element is not enabled:
+  <input
+  aria-describedby="_r_1s_-hint"
+  class="input"
+  id="_r_1s_"
+  inputmode="decimal"
+  name="rows.1.hours.0"
+  value="2"
+/>
+ ❯ src/features/timesheets/timesheets.test.tsx:424:62
+    422|     const dialog = screen.getByRole('dialog');
+    423|     expect(within(dialog).getByLabelText('Row 1 Mon hours')).toBeDisab…
+    424|     expect(within(dialog).getByLabelText('Row 2 Mon hours')).toBeEnabl…
+       |                                                              ^
+    425|     await user.click(within(dialog).getByRole('button', { name: 'Clear…
+    426|     expect(within(dialog).getByLabelText('Row 1 Mon hours')).toHaveVal…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/features/timesheets/timesheets.test.tsx > newly denied sibling retains accepted project identity and retry never duplicates its create
+TestingLibraryElementError: Unable to find an element with the text: /Failed.*Locked timesheets cannot be modified/. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+
+Ignored nodes: comments, script, style
+[36m<div[39m
+  [33maria-describedby[39m=[32m"radix-_r_2f_"[39m
+  [33maria-labelledby[39m=[32m"radix-_r_2e_"[39m
+  [33mclass[39m=[32m"dialog-content"[39m
+  [33mdata-state[39m=[32m"open"[39m
+  [33mid[39m=[32m"radix-_r_2d_"[39m
+  [33mrole[39m=[32m"dialog"[39m
+  [33mstyle[39m=[32m"pointer-events: auto;"[39m
+  [33mtabindex[39m=[32m"-1"[39m
+[36m>[39m
+  [36m<h2[39m
+    [33mclass[39m=[32m"dialog-title"[39m
+    [33mid[39m=[32m"radix-_r_2e_"[39m
+  [36m>[39m
+    [0mWeekly timesheet[0m
+  [36m</h2>[39m
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+    [33mid[39m=[32m"radix-_r_2f_"[39m
+  [36m>[39m
+    [0mLog hours across projects. Individual entries save separately.[0m
+  [36m</p>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"dialog-body"[39m
+  [36m>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"form-field"[39m
+    [36m>[39m
+      [36m<label[39m
+        [33mclass[39m=[32m"field-label"[39m
+        [33mfor[39m=[32m"_r_2g_"[39m
+      [36m>[39m
+        [0mWorker[0m
+      [36m</label>[39m
+      [36m<select[39m
+        [33mclass[39m=[32m"input"[39m
+        [33mid[39m=[32m"_r_2g_"[39m
+      [36m>[39m
+        [36m<option[39m
+          [33mvalue[39m=[32m""[39m
+        [36m>[39m
+          [0mSelect worker[0m
+        [36m</option>[39m
+        [36m<option[39m
+          [33mvalue[39m=[32m"7"[39m
+        [36m>[39m
+          [0mAda Worker[0m
+        [36m</option>[39m
+      [36m</select>[39m
+    [36m</div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"page page-form"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"page-header"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-heading"[39m
+        [36m>[39m
+          [36m<h1>[39m
+            [0mWeekly hours[0m
+          [36m</h1>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<form[39m
+        [33mclass[39m=[32m"page-content"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"inline-alert inline-alert-info"[39m
+          [33mrole[39m=[32m"status"[39m
+        [36m>[39m
+          [36m<svg[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"lucide lucide-info"[39m
+            [33mfill[39m=[32m"none"[39m
+            [33mheight[39m=[32m"24"[39m
+            [33mstroke[39m=[32m"currentColor"[39m
+            [33mstroke-linecap[39m=[32m"round"[39m
+            [33mstroke-linejoin[39m=[32m"round"[39m
+            [33mstroke-width[39m=[32m"2"[39m
+            [33mviewBox[39m=[32m"0 0 24 24"[39m
+            [33mwidth[39m=[32m"24"[39m
+            [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+          [36m>[39m
+            [36m<circle[39m
+              [33mcx[39m=[32m"12"[39m
+              [33mcy[39m=[32m"12"[39m
+              [33mr[39m=[32m"10"[39m
+            [36m/>[39m
+            [36m<path[39m
+              [33md[39m=[32m"M12 16v-4"[39m
+            [36m/>[39m
+            [36m<path[39m
+              [33md[39m=[32m"M12 8h.01"[39m
+            [36m/>[39m
+          [36m</svg>[39m
+          [36m<div>[39m
+            [36m<div>[39m
+              [0mThis week includes locked or restricted approved entries. Hours cannot be edited.[0m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+        [36m<fieldset[39m
+          [33mclass[39m=[32m"field-stack"[39m
+          [33mdisabled[39m=[32m""[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page-actions"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-secondary control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mQuick fill [0m
+                [0m8[0m
+                [0mh[0m
+                [0m [0m
+                [0mMon–Sat[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-ghost control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mClear hours[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<span>[39m
+              [0m8[0m
+              [0mh/day · [0m
+              [0m48[0m
+              [0mh/week · [0m
+              [0m6[0m
+              [0m working days[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<section[39m
+            [33mclass[39m=[32m"detail-panel"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"form-field"[39m
+            [36m>[39m
+              [36m<label[39m
+                [33mclass[39m=[32m"field-label"[39m
+                [33mfor[39m=[32m"_r_36_"[39m
+              [36m>[39m
+                [0mRow 1 project[0m
+              [36m</label>[39m
+              [36m<select[39m
+                [33mclass[39m=[32m"input"[39m
+                [33mid[39m=[32m"_r_36_"[39m
+                [33mname[39m=[32m"rows.0.projectId"[39m
+              [36m>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m""[39m
+                [36m>[39m
+                  [0mGeneral / Overhead[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"5"[39m
+                [36m>[39m
+                  [0mSite[0m
+                [36m</option>[39m
+              [36m</select>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"metric-grid"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"form-field"[39m
+              [36m>[39m
+                [36m<label[39m
+                  [33mclass[39m=[32m"field-label"[39m
+                  [33mfor[39m=[32m"_r_37_"[39m
+                [36m>[39m
+                  [0mRow 1 Mon hours[0m
+                [36m</label>[39m
+                [36m<input[39m
+                  [33maria-describedby[39m=[32m"_r_37_-hint"[39m
+                  [33mclass[39m=[32m"input"[39m
+                  [33mid[39m=[32m"_r_37_"[39m
+                  [33minputmode[39m=[32m"decimal"[39m
+                  [33mname[39m=[32m"rows.0.hours.0"[39m
+                  [33mvalue[39m=[32m"8"[39m
+                [36m/>[39m
+                [36m<p[39m
+                  [33mclass[39m=[32m"field-hint"[39m
+                  [33mid[39m=[32m"_r_37_-hint"[39m
+                [36m>[39m
+                  [0m2026-10-12[0...
+
+Ignored nodes: comments, script, style
+[36m<div[39m
+  [33maria-describedby[39m=[32m"radix-_r_2f_"[39m
+  [33maria-labelledby[39m=[32m"radix-_r_2e_"[39m
+  [33mclass[39m=[32m"dialog-content"[39m
+  [33mdata-state[39m=[32m"open"[39m
+  [33mid[39m=[32m"radix-_r_2d_"[39m
+  [33mrole[39m=[32m"dialog"[39m
+  [33mstyle[39m=[32m"pointer-events: auto;"[39m
+  [33mtabindex[39m=[32m"-1"[39m
+[36m>[39m
+  [36m<h2[39m
+    [33mclass[39m=[32m"dialog-title"[39m
+    [33mid[39m=[32m"radix-_r_2e_"[39m
+  [36m>[39m
+    [0mWeekly timesheet[0m
+  [36m</h2>[39m
+  [36m<p[39m
+    [33mclass[39m=[32m"text-secondary"[39m
+    [33mid[39m=[32m"radix-_r_2f_"[39m
+  [36m>[39m
+    [0mLog hours across projects. Individual entries save separately.[0m
+  [36m</p>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"dialog-body"[39m
+  [36m>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"form-field"[39m
+    [36m>[39m
+      [36m<label[39m
+        [33mclass[39m=[32m"field-label"[39m
+        [33mfor[39m=[32m"_r_2g_"[39m
+      [36m>[39m
+        [0mWorker[0m
+      [36m</label>[39m
+      [36m<select[39m
+        [33mclass[39m=[32m"input"[39m
+        [33mid[39m=[32m"_r_2g_"[39m
+      [36m>[39m
+        [36m<option[39m
+          [33mvalue[39m=[32m""[39m
+        [36m>[39m
+          [0mSelect worker[0m
+        [36m</option>[39m
+        [36m<option[39m
+          [33mvalue[39m=[32m"7"[39m
+        [36m>[39m
+          [0mAda Worker[0m
+        [36m</option>[39m
+      [36m</select>[39m
+    [36m</div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"page page-form"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"page-header"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"page-heading"[39m
+        [36m>[39m
+          [36m<h1>[39m
+            [0mWeekly hours[0m
+          [36m</h1>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<form[39m
+        [33mclass[39m=[32m"page-content"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"inline-alert inline-alert-info"[39m
+          [33mrole[39m=[32m"status"[39m
+        [36m>[39m
+          [36m<svg[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"lucide lucide-info"[39m
+            [33mfill[39m=[32m"none"[39m
+            [33mheight[39m=[32m"24"[39m
+            [33mstroke[39m=[32m"currentColor"[39m
+            [33mstroke-linecap[39m=[32m"round"[39m
+            [33mstroke-linejoin[39m=[32m"round"[39m
+            [33mstroke-width[39m=[32m"2"[39m
+            [33mviewBox[39m=[32m"0 0 24 24"[39m
+            [33mwidth[39m=[32m"24"[39m
+            [33mxmlns[39m=[32m"http://www.w3.org/2000/svg"[39m
+          [36m>[39m
+            [36m<circle[39m
+              [33mcx[39m=[32m"12"[39m
+              [33mcy[39m=[32m"12"[39m
+              [33mr[39m=[32m"10"[39m
+            [36m/>[39m
+            [36m<path[39m
+              [33md[39m=[32m"M12 16v-4"[39m
+            [36m/>[39m
+            [36m<path[39m
+              [33md[39m=[32m"M12 8h.01"[39m
+            [36m/>[39m
+          [36m</svg>[39m
+          [36m<div>[39m
+            [36m<div>[39m
+              [0mThis week includes locked or restricted approved entries. Hours cannot be edited.[0m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+        [36m<fieldset[39m
+          [33mclass[39m=[32m"field-stack"[39m
+          [33mdisabled[39m=[32m""[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"page-actions"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-secondary control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mQuick fill [0m
+                [0m8[0m
+                [0mh[0m
+                [0m [0m
+                [0mMon–Sat[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"button button-ghost control-md"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"button-label"[39m
+              [36m>[39m
+                [0mClear hours[0m
+              [36m</span>[39m
+            [36m</button>[39m
+            [36m<span>[39m
+              [0m8[0m
+              [0mh/day · [0m
+              [0m48[0m
+              [0mh/week · [0m
+              [0m6[0m
+              [0m working days[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<section[39m
+            [33mclass[39m=[32m"detail-panel"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"form-field"[39m
+            [36m>[39m
+              [36m<label[39m
+                [33mclass[39m=[32m"field-label"[39m
+                [33mfor[39m=[32m"_r_36_"[39m
+              [36m>[39m
+                [0mRow 1 project[0m
+              [36m</label>[39m
+              [36m<select[39m
+                [33mclass[39m=[32m"input"[39m
+                [33mid[39m=[32m"_r_36_"[39m
+                [33mname[39m=[32m"rows.0.projectId"[39m
+              [36m>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m""[39m
+                [36m>[39m
+                  [0mGeneral / Overhead[0m
+                [36m</option>[39m
+                [36m<option[39m
+                  [33mvalue[39m=[32m"5"[39m
+                [36m>[39m
+                  [0mSite[0m
+                [36m</option>[39m
+              [36m</select>[39m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"metric-grid"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"form-field"[39m
+              [36m>[39m
+                [36m<label[39m
+                  [33mclass[39m=[32m"field-label"[39m
+                  [33mfor[39m=[32m"_r_37_"[39m
+                [36m>[39m
+                  [0mRow 1 Mon hours[0m
+                [36m</label>[39m
+                [36m<input[39m
+                  [33maria-describedby[39m=[32m"_r_37_-hint"[39m
+                  [33mclass[39m=[32m"input"[39m
+                  [33mid[39m=[32m"_r_37_"[39m
+                  [33minputmode[39m=[32m"decimal"[39m
+                  [33mname[39m=[32m"rows.0.hours.0"[39m
+                  [33mvalue[39m=[32m"8"[39m
+                [36m/>[39m
+                [36m<p[39m
+                  [33mclass[39m=[32m"field-hint"[39m
+                  [33mid[39m=[32m"_r_37_-hint"[39m
+                [36m>[39m
+                  [0m2026-10-12[0...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/features/timesheets/timesheets.test.tsx:455:31
+    453|   await user.type(within(dialog).getByLabelText('Row 2 Tue hours'), '3…
+    454|   await user.click(within(dialog).getByRole('button', {name:'Save time…
+    455|   expect(await within(dialog).findByText(/Failed.*Locked timesheets ca…
+       |                               ^
+    456|   expect(await within(dialog).findByText(/2026-10-13.*Saved.*#42/)).to…
+    457|   await waitFor(() => expect(within(dialog).getByLabelText('Row 1 Mon …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 12 skipped (15)
+   Start at  22:49:58
+   Duration  8.19s (tests 80%, environment 10%, import 5%, transform 3%, setup 2%)
+
+[ELIFECYCLE] Test failed. See above for more details.

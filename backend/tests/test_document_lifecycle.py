@@ -345,3 +345,38 @@ async def test_a_voided_invoice_drops_out_of_dashboard_summary_and_profitability
     before_profit = {p["id"]: p for p in before_dash["projects_profitability"]}[a.project_id]
     assert before_profit["revenue"] - profit["revenue"] == pytest.approx(1000)
     assert (await world.request("GET", f"{base}/projects/{a.project_id}/profitability", a.admin_id)).json()["revenue"] == pytest.approx(profit["revenue"])
+
+
+@pytest.mark.parametrize("status", ["draft", "open", "pending_approval", "rejected"])
+@pytest.mark.parametrize("operation", ["invoice", "project"])
+async def test_quote_creation_requires_approval_without_side_effects(db, status, operation):
+    org_id = await _org(db)
+    quote_id = await _doc(db, org_id, "quote", status)
+    documents_before = await db.query("SELECT id FROM documents WHERE org_id=?", [org_id])
+    projects_before = await db.query("SELECT id FROM projects WHERE org_id=?", [org_id])
+    events_before = await db.query("SELECT id FROM events WHERE org_id=?", [org_id])
+    with pytest.raises(HTTPException) as exc:
+        if operation == "invoice":
+            await domain.convert_quote_to_invoice(db, org_id, 1, quote_id,
+                DocumentPayload.model_validate({"kind": "invoice", "issue_date": "2026-01-01"}))
+        else:
+            await domain.create_project_from_quote(db, org_id, quote_id)
+    assert exc.value.status_code == 422
+    assert "approved" in str(exc.value.detail).lower()
+    assert await db.query("SELECT id FROM documents WHERE org_id=?", [org_id]) == documents_before
+    assert await db.query("SELECT id FROM projects WHERE org_id=?", [org_id]) == projects_before
+    assert await db.query("SELECT id FROM events WHERE org_id=?", [org_id]) == events_before
+    assert (await domain.verify_child(db, org_id, "documents", quote_id))["status"] == status
+
+
+@pytest.mark.parametrize("operation", ["invoice", "project"])
+async def test_approved_quote_can_create_invoice_or_project(db, operation):
+    org_id = await _org(db)
+    quote_id = await _doc(db, org_id, "quote", "approved")
+    if operation == "invoice":
+        result = await domain.convert_quote_to_invoice(db, org_id, 1, quote_id,
+            DocumentPayload.model_validate({"kind": "invoice", "issue_date": "2026-01-01", "items": ITEMS}))
+    else:
+        result = await domain.create_project_from_quote(db, org_id, quote_id)
+    assert result[operation]["id"]
+    assert result["quote"]["status"] == "approved"

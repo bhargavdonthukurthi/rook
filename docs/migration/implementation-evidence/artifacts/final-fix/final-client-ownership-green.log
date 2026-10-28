@@ -1,0 +1,10 @@
+$ vitest run src/features/clients/statement-lifecycle.test.tsx --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+   Start at  11:11:50
+   Duration  2.93s (tests 58%, environment 19%, import 11%, transform 8%, setup 4%)
+

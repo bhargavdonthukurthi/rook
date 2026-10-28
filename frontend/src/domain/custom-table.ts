@@ -1,0 +1,214 @@
+import { z } from "zod";
+import { sumMinor, toMinor } from "./money";
+const nullableIndex = z.number().int().safe().nullable().default(null);
+export const customTableSchema = z.object({
+  headers: z.array(z.string()),
+  rows: z.array(z.array(z.string())),
+  amountColumnIndex: nullableIndex,
+  quantityColumnIndex: nullableIndex,
+  rateColumnIndex: nullableIndex,
+  columnWidths: z.array(z.number().finite()).nullable().optional(),
+  rowHeights: z.array(z.number().finite()).nullable().optional(),
+  label: z.string().nullable().default(null),
+  showSubtotal: z.boolean().default(true),
+  showTotal: z.boolean().default(true),
+  boxedTotal: z.boolean().default(false),
+  fontSize: z.number().finite().nullable().default(null),
+  cellPadding: z.number().finite().nullable().default(null),
+  orientation: z.enum(["portrait", "landscape"]).nullable().optional(),
+  centerMergedCells: z.boolean().default(true),
+  hideHeaders: z.boolean().default(false),
+});
+export type CustomTable = z.infer<typeof customTableSchema>;
+export function customTable(value: unknown): CustomTable {
+  return customTableSchema.parse(value);
+}
+export function defaultTable(
+  options: {
+    boxedTotal?: boolean;
+    centerMergedCells?: boolean;
+    hideHeaders?: boolean;
+  } = {},
+): CustomTable {
+  return customTable({
+    headers: ["#", "Item description", "Quantity", "Rate", "Amount"],
+    rows: [["", "", "", "", ""]],
+    amountColumnIndex: 4,
+    quantityColumnIndex: 2,
+    rateColumnIndex: 3,
+    boxedTotal: options.boxedTotal ?? true,
+    centerMergedCells: options.centerMergedCells ?? true,
+    hideHeaders: options.hideHeaders ?? false,
+  });
+}
+export function hasAutoAmount(t: CustomTable): boolean {
+  return (
+    t.quantityColumnIndex !== null &&
+    t.rateColumnIndex !== null &&
+    t.quantityColumnIndex !== t.rateColumnIndex
+  );
+}
+export function isHeaderRow(t: CustomTable, r: number): boolean {
+  const row = t.rows[r];
+  return !!row && row.length > 1 && row.slice(1).every((c) => c === "<<");
+}
+export function convertToHeaderRow(
+  t: CustomTable,
+  r: number,
+  text?: string,
+): void {
+  const row = t.rows[r];
+  if (!row) return;
+  if (text !== undefined) row[0] = text;
+  for (let c = 1; c < t.headers.length; c++) row[c] = "<<";
+}
+export function splitHeaderRow(t: CustomTable, r: number): void {
+  const row = t.rows[r];
+  if (!row) return;
+  for (let c = 1; c < row.length; c++) if (row[c] === "<<") row[c] = "";
+}
+export function addHeaderRow(t: CustomTable, text = ""): void {
+  t.rows.push(t.headers.map((_, i) => (i === 0 ? text : "<<")));
+}
+export function verticalMergeSpan(
+  t: CustomTable,
+  r: number,
+  c: number,
+): [number, number] {
+  if (r < 0 || r >= t.rows.length || c < 0) return [r, r];
+  let start = r,
+    end = r;
+  while (start > 0 && t.rows[start]?.[c] === "^^") start--;
+  while (end + 1 < t.rows.length && t.rows[end + 1]?.[c] === "^^") end++;
+  return [start, end];
+}
+export function horizontalMergeSpan(
+  t: CustomTable,
+  r: number,
+  c: number,
+): [number, number] {
+  const row = t.rows[r];
+  if (!row || c < 0 || c >= row.length) return [c, c];
+  let start = c,
+    end = c;
+  while (start > 0 && row[start] === "<<") start--;
+  while (end + 1 < row.length && row[end + 1] === "<<") end++;
+  return [start, end];
+}
+function numericCell(t: CustomTable, r: number, c: number | null): number {
+  if (c === null || c < 0) return 0;
+  const raw = t.rows[r]?.[c]?.replace(/[^0-9.-]/g, "") ?? "";
+  // Dart double.tryParse consumes the entire value; parseFloat would accept invalid prefixes.
+  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(raw)) return 0;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : 0;
+}
+export function computedAmountForRow(t: CustomTable, r: number): number {
+  if (isHeaderRow(t, r)) return 0;
+  return hasAutoAmount(t)
+    ? numericCell(t, r, t.quantityColumnIndex) *
+        numericCell(t, r, t.rateColumnIndex)
+    : numericCell(t, r, t.amountColumnIndex);
+}
+export function subtotalMinor(t: CustomTable, exponent: number): number {
+  if (
+    t.amountColumnIndex === null ||
+    t.amountColumnIndex < 0 ||
+    t.amountColumnIndex >= t.headers.length
+  )
+    return 0;
+  return sumMinor(
+    t.rows.map((_, r) =>
+      isHeaderRow(t, r) ? 0 : toMinor(computedAmountForRow(t, r), exponent),
+    ),
+  );
+}
+/** Source clipboard grammar deliberately accepts an unfinished quoted cell and preserves whitespace. */
+export function parseClipboardGrid(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [],
+    cell = "",
+    quoted = false,
+    started = false;
+  const endCell = () => {
+    row.push(cell);
+    cell = "";
+    started = false;
+  };
+  const endRow = () => {
+    endCell();
+    rows.push(row);
+    row = [];
+  };
+  const s = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (quoted) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += ch;
+    } else if (ch === '"' && !started) {
+      quoted = true;
+      started = true;
+    } else if (ch === "\t") endCell();
+    else if (ch === "\n") endRow();
+    else {
+      cell += ch;
+      started = true;
+    }
+  }
+  if (cell || row.length || started) endRow();
+  return rows;
+}
+export function isEditable(t: CustomTable, r: number, c: number): boolean {
+  return (
+    r >= 0 &&
+    r < t.rows.length &&
+    c >= 0 &&
+    c < t.headers.length &&
+    !isHeaderRow(t, r) &&
+    !(hasAutoAmount(t) && c === t.amountColumnIndex) &&
+    t.rows[r]?.[c] !== "<<" &&
+    t.rows[r]?.[c] !== "^^"
+  );
+}
+export function contentRow(t: CustomTable, r: number, c: number): number {
+  const [start, end] = verticalMergeSpan(t, r, c);
+  return end > start && t.centerMergedCells
+    ? start + Math.floor((end - start) / 2)
+    : start;
+}
+export function pasteGrid(
+  t: CustomTable,
+  text: string,
+  row: number,
+  col: number,
+): number {
+  if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0)
+    return 0;
+  const grid = parseClipboardGrid(text);
+  if (
+    row + grid.length > 10000 ||
+    t.headers.length * (row + grid.length) > 100000
+  )
+    throw new RangeError("Clipboard grid exceeds table limits");
+  let written = 0;
+  for (let i = 0; i < grid.length; i++) {
+    const r = row + i;
+    while (r >= t.rows.length) t.rows.push(t.headers.map(() => ""));
+    if (isHeaderRow(t, r)) continue;
+    const line = t.rows[r]!;
+    while (line.length < t.headers.length) line.push("");
+    for (let j = 0; j < grid[i]!.length; j++) {
+      const c = col + j;
+      if (c >= t.headers.length) break;
+      if (!isEditable(t, r, c)) continue;
+      line[c] = grid[i]![j]!;
+      written++;
+    }
+  }
+  return written;
+}

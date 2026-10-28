@@ -1,0 +1,85 @@
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
+import { queryKey } from "../../auth/session";
+import { timesheetsApi, type TimesheetFilters } from "../../api/timesheets";
+import {
+  findWriteRecovery,
+  weekRecoveryKey,
+} from "../employee-finance/recovery";
+import { weekDates } from "./model";
+export function useTimesheets(filters: TimesheetFilters, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "timesheets", "list", JSON.stringify(filters)),
+    queryFn: async ({ signal }) => {
+      const recovery =
+        filters.employee_id &&
+        filters.start_date &&
+        !filters.project_id &&
+        !filters.status &&
+        filters.end_date === weekDates(filters.start_date)[6]
+          ? findWriteRecovery(
+              store,
+              context,
+              weekRecoveryKey(filters.employee_id, filters.start_date),
+            )
+          : undefined;
+      const version = recovery?.snapshot().version;
+      const rows = await timesheetsApi.list(
+        store.api,
+        context,
+        filters,
+        signal,
+      );
+      if (version !== undefined) recovery?.accept(version);
+      return rows;
+    },
+    enabled,
+    retry: false,
+  });
+}
+/** Period review reads cannot acknowledge a week editor's recovery receipts. */
+export function useMonthlyTimesheets(filters: TimesheetFilters, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "timesheets", "monthly", JSON.stringify(filters)),
+    queryFn: ({ signal }) => timesheetsApi.list(store.api, context, filters, signal),
+    enabled,
+    retry: false,
+  });
+}
+export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(
+      context,
+      "timesheets",
+      "summary",
+      JSON.stringify(filters),
+    ),
+    queryFn: ({ signal }) =>
+      timesheetsApi.summary(store.api, context, filters, signal),
+    enabled,
+    retry: false,
+  });
+}
+export const timesheetResources = [
+  "timesheets",
+  "timesheet",
+  "employees",
+  "employee",
+  "employee-finance",
+  "payroll",
+  "payroll-run",
+  "payslips",
+  "payslip",
+  "unbilled",
+  "profitability",
+  "portfolio",
+  "projects",
+  "project",
+] as const;

@@ -1,0 +1,18 @@
+✔ sampler rejects missing provenance before output/server/browser work (489.026936ms)
+✔ clean paths outside plan scratch accept exact current artifact and lock context (6.805622ms)
+✔ historical context refuses a newly compiled Flutter artifact (6.921977ms)
+✔ current artifact cannot be paired with an unrelated historical lock (4.258522ms)
+✔ missing public React config fails in preflight (3.962236ms)
+✔ malformed context cannot silently become provenance (3.290702ms)
+✔ build wrapper captures the successful compiler invocation's own current lock/artifact pair (63.023477ms)
+✔ failed compiler cannot emit a valid-looking provenance pair (50.86791ms)
+✔ build wrapper refuses overwriting a historical context before invoking compiler (95.746476ms)
+✔ resolved-lock input is explicit rather than inferred from repository or archive (9.471668ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 815.808953

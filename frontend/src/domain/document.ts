@@ -1,0 +1,196 @@
+import { z } from "zod";
+import { dateOnlySchema } from "./dates";
+import { customTableSchema, subtotalMinor } from "./custom-table";
+import {
+  computeBreakdown,
+  exponentForCurrency,
+  lineTotalMinor,
+  sumMinor,
+  type MoneyBreakdown,
+} from "./money";
+export type { MoneyBreakdown };
+export { dateOnly } from "./dates";
+const id = z.number().int().positive().safe().nullable().default(null);
+const text = z.string().default(""),
+  number = z.number().finite().default(0);
+export const lineItemSchema = z.object({
+  description: text,
+  quantity: z.number().finite().default(1),
+  unitPrice: number,
+  type: z.enum(["standard", "flatFee", "descriptionOnly"]).catch("standard"),
+});
+export type LineItem = z.infer<typeof lineItemSchema>;
+export const documentDraftSchema = z
+  .object({
+    id,
+    orgId: z.number().int().positive().safe(),
+    clientId: id,
+    projectId: id,
+    kind: z.enum(["invoice", "quote"]),
+    reference: text,
+    clientName: text,
+    clientEmail: text,
+    clientAddress: text,
+    status: z
+      .enum([
+        "draft",
+        "open",
+        "pending_approval",
+        "overdue",
+        "partially_paid",
+        "approved",
+        "paid",
+        "paid_retention",
+        "void",
+        "rejected",
+      ])
+      .catch("draft"),
+    issueDate: dateOnlySchema,
+    dueDate: dateOnlySchema.nullable().default(null),
+    notes: text,
+    taxPercent: number,
+    items: z.array(lineItemSchema).default([]),
+    project: text,
+    paymentTerms: text,
+    bankDetails: text,
+    pdfLayout: z.string().default("letterhead"),
+    subject: text,
+    salutation: text,
+    metaJson: z.record(z.string(), z.unknown()).default({}),
+    isCustomTable: z.boolean().default(false),
+    customTable: customTableSchema.nullable().default(null),
+    additionalTables: z.array(customTableSchema).nullable().default(null),
+    retentionPercent: number,
+    retentionAmount: number,
+    retentionReleaseDate: dateOnlySchema.nullable().default(null),
+    retentionStatus: z.string().default("held"),
+    discountValue: number,
+    discountIsPercent: z.boolean().default(true),
+    shippingCharges: number,
+    adjustment: number,
+    roundOff: number,
+    showSubtotal: z.boolean().optional(),
+    hideTableHeaders: z.boolean().default(false),
+    currencyCode: text,
+    storageKey: z.string().nullable().default(null),
+  })
+  .transform((d) => ({
+    ...d,
+    showSubtotal: d.showSubtotal ?? d.kind !== "quote",
+    hideTableHeaders:
+      d.hideTableHeaders || Boolean(d.metaJson?.hide_table_headers),
+  }));
+export type DocumentDraft = z.infer<typeof documentDraftSchema>;
+/** Saved server money remains authoritative; previews never replace these fields. */
+export type SavedDocumentMoney = Readonly<{
+  currencyCode: string;
+  totalMinor: number;
+  balanceDueMinor: number;
+}>;
+export function documentDraft(value: unknown): DocumentDraft {
+  return documentDraftSchema.parse(value);
+}
+export function documentCurrency(d: DocumentDraft): string {
+  return (
+    d.currencyCode ||
+    (typeof d.metaJson.currency === "string" ? d.metaJson.currency : "")
+  );
+}
+export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
+  const exponent = exponentForCurrency(documentCurrency(d));
+  const subtotal =
+    d.isCustomTable && d.customTable
+      ? sumMinor(
+          [d.customTable, ...(d.additionalTables ?? [])].map((t) =>
+            subtotalMinor(t, exponent),
+          ),
+        )
+      : sumMinor(
+          d.items.map((i) =>
+            lineTotalMinor(i.type, i.quantity, i.unitPrice, exponent),
+          ),
+        );
+  return computeBreakdown(subtotal, exponent, d);
+}
+export function itemsJson(d: DocumentDraft): string {
+  if (d.isCustomTable && d.customTable)
+    return JSON.stringify({
+      isCustomTable: true,
+      ...d.customTable,
+      additionalTables: d.additionalTables,
+    });
+  return JSON.stringify(d.items);
+}
+/** This versioned React draft boundary uses date-only values, never implicitly reads Flutter draft keys. */
+const fields = {
+  id: "id",
+  orgId: "org_id",
+  clientId: "client_id",
+  projectId: "project_id",
+  kind: "kind",
+  reference: "reference",
+  clientName: "client_name",
+  clientEmail: "client_email",
+  clientAddress: "client_address",
+  status: "status",
+  issueDate: "issue_date",
+  dueDate: "due_date",
+  notes: "notes",
+  taxPercent: "tax_percent",
+  project: "project",
+  paymentTerms: "payment_terms",
+  bankDetails: "bank_details",
+  pdfLayout: "pdf_layout",
+  subject: "subject",
+  salutation: "salutation",
+  metaJson: "meta_json",
+  isCustomTable: "is_custom_table",
+  customTable: "custom_table",
+  additionalTables: "additional_tables",
+  retentionPercent: "retention_percent",
+  retentionAmount: "retention_amount",
+  retentionReleaseDate: "retention_release_date",
+  retentionStatus: "retention_status",
+  discountValue: "discount_value",
+  discountIsPercent: "discount_is_percent",
+  shippingCharges: "shipping_charges",
+  adjustment: "adjustment",
+  roundOff: "round_off",
+  showSubtotal: "show_subtotal",
+  currencyCode: "currency_code",
+  storageKey: "storage_key",
+} as const;
+export function draftToJson(d: DocumentDraft): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(
+      Object.entries(fields).map(([key, wire]) => [
+        wire,
+        d[key as keyof typeof fields],
+      ]),
+    ),
+    items: d.items.map((i) => ({
+      description: i.description,
+      quantity: i.quantity,
+      unit_price: i.unitPrice,
+      type: i.type,
+    })),
+  };
+}
+export function draftFromJson(value: unknown): DocumentDraft {
+  const raw = z.record(z.string(), z.unknown()).parse(value);
+  const items = z
+    .array(z.record(z.string(), z.unknown()))
+    .parse(raw.items ?? [])
+    .map((i) => ({
+      description: i.description,
+      quantity: i.quantity,
+      unitPrice: i.unit_price,
+      type: i.type,
+    }));
+  return documentDraft({
+    ...Object.fromEntries(
+      Object.entries(fields).map(([key, wire]) => [key, raw[wire]]),
+    ),
+    items,
+  });
+}

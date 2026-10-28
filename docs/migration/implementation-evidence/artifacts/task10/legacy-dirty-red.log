@@ -1,0 +1,34 @@
+$ vitest run src/features/documents/documents.test.tsx -t 'Flutter import waits' --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/documents/documents.test.tsx (20 tests | 1 failed | 19 skipped) 1557ms
+   × Flutter import waits while current editor has unsaved changes, preserving the active local draft 1541ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/documents/documents.test.tsx > Flutter import waits while current editor has unsaved changes, preserving the active local draft
+Error: expect(element).toBeDisabled()
+
+Received element is not disabled:
+  <button
+  class="button button-secondary control-md"
+  type="button"
+/>
+ ❯ src/features/documents/documents.test.tsx:649:67
+    647|  handlers();const {user}=await coreSetup("/org/21/invoices/8/edit");
+    648|  await user.type(await screen.findByLabelText("Notes"),"Active edits");
+    649|  expect(screen.getByRole("button",{name:"Import Flutter draft"})).toBe…
+       |                                                                   ^
+    650| });
+    651|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 19 skipped (20)
+   Start at  16:28:08
+   Duration  3.95s (tests 42%, environment 25%, import 16%, transform 11%, setup 6%)
+
+[ELIFECYCLE] Test failed. See above for more details.

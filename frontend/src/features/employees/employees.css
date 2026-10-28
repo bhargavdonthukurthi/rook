@@ -1,0 +1,285 @@
+/* Employees feature styles. Tokens only: no raw colours, sizes, radii or shadows (design-standard 2). */
+
+/* ---- WorkerAvatar ---- */
+.worker-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.worker-avatar-initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-lg);
+  height: var(--control-lg);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  user-select: none;
+}
+.worker-avatar-sm .worker-avatar-initials {
+  width: var(--control-md);
+  height: var(--control-md);
+}
+.worker-avatar-lg .worker-avatar-initials {
+  width: var(--touch-target);
+  height: var(--touch-target);
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+}
+.worker-avatar-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--space-12);
+  height: var(--space-12);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.worker-avatar-dot.tone-success {
+  background: var(--success-fg);
+}
+.worker-avatar-dot.tone-warning {
+  background: var(--warning-fg);
+}
+.worker-avatar-dot.tone-danger {
+  background: var(--danger-fg);
+}
+.worker-avatar-dot.tone-info {
+  background: var(--info-fg);
+}
+
+/* ---- Worker identity cell (table + directory) ---- */
+.worker-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.worker-identity-text {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.worker-identity-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.worker-identity-name a {
+  font-weight: 600;
+  color: var(--text-primary);
+  /* Keep the name on one line: a table column may not shrink below it and overlap the next one. */
+  white-space: nowrap;
+}
+.worker-identity-code {
+  color: var(--text-muted);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-variant-numeric: tabular-nums;
+}
+.worker-contact {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.worker-contact a {
+  overflow-wrap: anywhere;
+}
+.worker-contact-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* ---- Directory cards ---- */
+.worker-directory {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-16);
+}
+.worker-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.worker-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+.worker-card-meta {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.worker-card-meta .worker-card-role {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.worker-card-pay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--border);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.worker-card-footer a {
+  white-space: nowrap;
+}
+.worker-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+/* ---- Reporting lines ---- */
+.reporting-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.reporting-line-text {
+  display: grid;
+  min-width: 0;
+}
+.reporting-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-12);
+}
+.reporting-heading {
+  margin: 0 0 var(--space-8);
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+/* ---- Compensation summary ---- */
+.compensation-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+.compensation-summary-amount {
+  font-size: var(--font-metric);
+  line-height: var(--line-metric);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.compensation-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+}
+.component-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.component-block {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.component-block .field-grid {
+  padding-top: 0;
+}
+.component-block-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+/* ---- Collapsed extra options at the end of a form ---- */
+.form-disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.form-disclosure > summary {
+  padding: var(--space-12) var(--space-16);
+  font-weight: 600;
+  cursor: pointer;
+}
+.form-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.form-disclosure > .field-grid {
+  padding: var(--space-16);
+}
+
+.worker-contact-line > svg {
+  flex: none;
+  width: var(--space-16);
+  height: var(--space-16);
+  color: var(--text-muted);
+}
+
+/* ---- Form grids (dialogs): two columns from 600px, one below ---- */
+.field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-16);
+  align-items: start;
+  min-width: 0;
+  padding-top: var(--space-16);
+}
+@media (min-width: 600px) {
+  .field-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .field-grid-wide {
+    grid-column: 1 / -1;
+  }
+}
+
+
+/* ---- Directory cards ---- */
+.worker-card {
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--shadow-control);
+  transition: box-shadow var(--motion-fast) ease-out;
+}
+.worker-card:hover {
+  box-shadow: var(--shadow-overlay);
+}

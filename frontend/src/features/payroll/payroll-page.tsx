@@ -1,0 +1,357 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Banknote, Plus, RefreshCw } from "lucide-react";
+import {
+  Button,
+  buttonVariants,
+  DataTable,
+  DateText,
+  DetailGrid,
+  DetailPanel,
+  FilterField,
+  InlineAlert,
+  ListHeader,
+  MoneyText,
+  RowActions,
+  Select,
+  StatCard,
+  StatusBadge,
+  statusLabel,
+  type FilterChip,
+} from "../../design-system";
+import { ListPage } from "../../layouts";
+import { useWorkspace } from "../../app/workspace-context";
+import { useWriteRecovery } from "../employee-finance/recovery";
+import { safeMessage } from "../../api/errors";
+import { localCalendarDate } from "../../domain/dates";
+import { usePayrollRuns } from "./hooks";
+import { RunDialog } from "./run-dialogs";
+import { disbursedNetForYear, type PayrollRun } from "./model";
+
+const STATUS_FILTERS = [
+  "ALL",
+  "DRAFT",
+  "CALCULATED",
+  "APPROVED",
+  "PAID",
+  "CANCELLED",
+] as const;
+const statusOptionLabel = (value: string) =>
+  value === "ALL" ? "All statuses" : statusLabel("payroll", value);
+
+export default function PayrollPage() {
+  const { context, role, organization } = useWorkspace(),
+    q = usePayrollRuns(),
+    creation = useWriteRecovery("payroll:create");
+  const [create, setCreate] = useState(false),
+    [status, setStatus] = useState<string>("ALL");
+
+  const runs = q.data ?? [];
+  const shown = runs.filter((r) => status === "ALL" || r.status === status);
+  const activeRun = runs.find((r) =>
+    ["DRAFT", "CALCULATED", "APPROVED"].includes(r.status),
+  );
+  const runPath = (id: number) => `/org/${context.orgId}/payroll/${id}`;
+  const year = Number(localCalendarDate(new Date()).slice(0, 4));
+  const canCreate = role !== "viewer";
+  const chips: FilterChip[] =
+    status === "ALL"
+      ? []
+      : [
+          {
+            id: "status",
+            label: `Status: ${statusOptionLabel(status)}`,
+            onRemove: () => setStatus("ALL"),
+          },
+        ];
+  const newRun = canCreate ? (
+    <Button
+      disabled={creation.state.required}
+      onClick={() => setCreate(true)}
+    >
+      <Plus aria-hidden="true" />
+      New pay run
+    </Button>
+  ) : undefined;
+
+  return (
+    <ListPage
+      title="Payroll & Payslips"
+      description="Create pay runs, review calculated pay, approve and disburse it, and open payslips."
+      metrics={
+        runs.length > 0 ? (
+          <PayrollSummary
+            rows={runs}
+            year={year}
+            fallbackCurrency={organization.currency}
+          />
+        ) : undefined
+      }
+      filters={
+        <ListHeader
+          icon={<Banknote />}
+          objectLabel="Payroll"
+          title="Pay runs"
+          primaryAction={newRun}
+          actions={
+            <Button
+              variant="secondary"
+              disabled={creation.state.pending || q.isFetching}
+              onClick={() => void q.refetch()}
+            >
+              <RefreshCw aria-hidden="true" />
+              Refresh
+            </Button>
+          }
+          resultCount={
+            q.isLoading || q.isError
+              ? undefined
+              : `${shown.length} of ${runs.length} pay ${runs.length === 1 ? "run" : "runs"}`
+          }
+          chips={chips}
+          onClearChips={() => setStatus("ALL")}
+        />
+      }
+    >
+      {creation.state.required && (
+        <InlineAlert tone="warning">
+          We could not confirm that your last pay run was saved. Refresh the
+          list and check it before creating another.
+        </InlineAlert>
+      )}
+
+      {activeRun && (
+        <DetailPanel
+          title="Active pay run in progress"
+          actions={
+            <Link
+              to={runPath(activeRun.id)}
+              className={buttonVariants({ variant: "primary", size: "sm" })}
+            >
+              Continue pay run
+            </Link>
+          }
+        >
+          <DetailGrid
+            aria-label="Active pay run"
+            items={[
+              {
+                label: "Pay run",
+                value: `${activeRun.title} (${activeRun.run_number})`,
+              },
+              {
+                label: "Status",
+                value: (
+                  <StatusBadge domain="payroll" value={activeRun.status} />
+                ),
+              },
+              {
+                label: "Pay period",
+                value: (
+                  <>
+                    <DateText value={activeRun.period_start} /> –{" "}
+                    <DateText value={activeRun.period_end} />
+                  </>
+                ),
+              },
+              {
+                label: "Pay date",
+                value: <DateText value={activeRun.pay_date} />,
+              },
+              {
+                label: `Net pay (${activeRun.employees_count} ${activeRun.employees_count === 1 ? "worker" : "workers"})`,
+                value: (
+                  <MoneyText
+                    minor={activeRun.total_net_minor}
+                    currency={activeRun.currency}
+                  />
+                ),
+              },
+            ]}
+          />
+        </DetailPanel>
+      )}
+
+      <DataTable<PayrollRun>
+        mode="client"
+        label="Payroll runs"
+        data={shown}
+        getRowId={(r) => String(r.id)}
+        loading={q.isLoading}
+        error={q.isError ? safeMessage(q.error) : undefined}
+        onRetry={() => void q.refetch()}
+        isFiltered={status !== "ALL"}
+        onResetFilters={() => setStatus("ALL")}
+        emptyTitle="No pay runs yet"
+        emptyDescription="Create a pay run to calculate pay for a period and generate payslips."
+        emptyAction={newRun}
+        filters={
+          <FilterField label="Status">
+            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+              {STATUS_FILTERS.map((s) => (
+                <option key={s} value={s}>
+                  {statusOptionLabel(s)}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+        }
+        columns={[
+          {
+            accessorKey: "title",
+            header: "Pay run",
+            cell: ({ row }) => (
+              <div>
+                <Link to={runPath(row.original.id)}>{row.original.title}</Link>
+                <p className="text-muted">{row.original.run_number}</p>
+              </div>
+            ),
+          },
+          {
+            accessorKey: "period_start",
+            header: "Pay period",
+            cell: ({ row }) => (
+              <span>
+                <DateText value={row.original.period_start} /> –{" "}
+                <DateText value={row.original.period_end} />
+              </span>
+            ),
+          },
+          {
+            accessorKey: "pay_date",
+            header: "Pay date",
+            cell: ({ row }) => <DateText value={row.original.pay_date} />,
+          },
+          {
+            accessorKey: "status",
+            header: "Status",
+            cell: ({ row }) => (
+              <StatusBadge domain="payroll" value={row.original.status} />
+            ),
+          },
+          {
+            accessorKey: "employees_count",
+            header: "Workers",
+            meta: { align: "right" },
+            cell: ({ row }) => (
+              <span className="tabular-nums">
+                {row.original.employees_count}
+              </span>
+            ),
+          },
+          {
+            accessorKey: "total_gross_minor",
+            header: "Gross pay",
+            meta: { align: "right" },
+            cell: ({ row }) => (
+              <MoneyText
+                minor={row.original.total_gross_minor}
+                currency={row.original.currency}
+              />
+            ),
+          },
+          {
+            accessorKey: "total_deductions_minor",
+            header: "Deductions",
+            meta: { align: "right" },
+            cell: ({ row }) => (
+              <span className="text-destructive">
+                {row.original.total_deductions_minor > 0 ? "-" : ""}
+                <MoneyText
+                  minor={row.original.total_deductions_minor}
+                  currency={row.original.currency}
+                />
+              </span>
+            ),
+          },
+          {
+            accessorKey: "total_net_minor",
+            header: "Net pay",
+            meta: { align: "right" },
+            cell: ({ row }) => (
+              <strong>
+                <MoneyText
+                  minor={row.original.total_net_minor}
+                  currency={row.original.currency}
+                />
+              </strong>
+            ),
+          },
+          {
+            id: "actions",
+            header: "",
+            meta: { align: "right", mobileLabel: "Actions" },
+            cell: ({ row }) => (
+              <RowActions
+                subject={row.original.title}
+                primary={{ label: "View", href: runPath(row.original.id) }}
+              />
+            ),
+          },
+        ]}
+      />
+
+      {create && <RunDialog key="new" close={() => setCreate(false)} />}
+    </ListPage>
+  );
+}
+
+function PayrollSummary({
+  rows,
+  year,
+  fallbackCurrency,
+}: {
+  rows: PayrollRun[];
+  year: number;
+  fallbackCurrency: string;
+}) {
+  const disbursed = disbursedNetForYear(rows, year);
+  const paidCount = rows.filter((r) => r.status === "PAID").length;
+  const inReview = rows.filter((r) =>
+    ["DRAFT", "CALCULATED"].includes(r.status),
+  ).length;
+  const approved = rows.filter((r) => r.status === "APPROVED").length;
+
+  return (
+    <div className="metric-grid">
+      <StatCard
+        label="Total pay runs"
+        value={rows.length}
+        scope={`${paidCount} disbursed to date`}
+      />
+      <StatCard
+        label="In review"
+        value={inReview}
+        scope={`${inReview} draft or calculated, not yet approved`}
+      />
+      <StatCard
+        label="Ready to disburse"
+        value={approved}
+        scope={`${approved} approved, awaiting payment`}
+      />
+      <StatCard
+        label="Disbursed net pay (YTD)"
+        scope={`Paid runs disbursed in ${year}`}
+        value={
+          disbursed.length ? (
+            <div>
+              {disbursed.map(({ currency, minor }) =>
+                minor === null ? (
+                  <p key={currency} className="text-muted">
+                    {currency}: total exceeds the supported limit.
+                  </p>
+                ) : (
+                  <div key={currency} className="tabular-nums">
+                    <MoneyText currency={currency} minor={minor} />
+                  </div>
+                ),
+              )}
+            </div>
+          ) : (
+            <MoneyText currency={fallbackCurrency} minor={0} />
+          )
+        }
+      />
+    </div>
+  );
+}

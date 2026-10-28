@@ -1,0 +1,446 @@
+/* Viewport fitting never rewrites persisted PDF dimensions. */
+.document-table-editor {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: var(--space-12);
+}
+.document-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+}
+.document-table-label {
+  flex: 1 1 12rem;
+  min-width: 0;
+  width: 12rem;
+  max-width: 100%;
+  min-height: var(--control-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-badge);
+  padding: var(--space-4) var(--space-8);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--font-body);
+  font-weight: 500;
+  transition:
+    border-color var(--motion-normal),
+    background-color var(--motion-normal);
+}
+.document-table-label::placeholder {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.document-table-label:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+.document-table-label:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+  background: var(--surface);
+}
+.document-table-actions,
+.document-table-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: center;
+}
+.document-table-toolbar-group + .document-table-toolbar-group {
+  padding-left: var(--space-8);
+  border-left: 1px solid var(--border);
+}
+.document-table-toolbar-group--manage {
+  margin-left: auto;
+}
+.document-table-actions svg,
+.document-table-editor button svg {
+  width: var(--space-16);
+  height: var(--space-16);
+  flex-shrink: 0;
+}
+.document-table-toolbar-group > button {
+  min-height: var(--control-sm);
+  font-size: 0.8125rem;
+}
+.document-table-editor .document-table-icon-action {
+  width: var(--control-sm);
+  min-width: var(--control-sm);
+  height: var(--control-sm);
+  padding: var(--space-8);
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.document-table-editor .document-table-icon-action:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.document-table-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-control);
+}
+.document-table-view-toggle button {
+  min-height: calc(var(--control-sm) - var(--space-4));
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-badge);
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+.document-table-view-toggle button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+}
+.document-table-shortcuts {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  padding: var(--space-4) var(--space-10);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.document-table-shortcuts summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: color var(--motion-normal);
+}
+.document-table-shortcuts summary:hover {
+  color: var(--text-primary);
+}
+.document-table-shortcuts[open] summary {
+  margin-bottom: var(--space-6);
+}
+.document-table-instructions,
+.document-table-selection {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-table-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  background: color-mix(in srgb, var(--brand) 9%, var(--surface));
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-badge);
+}
+.document-table-selection-hint {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-table-scroll {
+  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.document-table-grid {
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.document-table-grid--width {
+  width: 100%;
+}
+.document-table-grid--content {
+  min-width: 100%;
+}
+.document-table-grid th,
+.document-table-grid td {
+  position: relative;
+  border: 1px solid var(--border);
+  padding: 0;
+  vertical-align: top;
+  transition:
+    background-color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+.document-table-grid th {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+.document-table-heading {
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--space-48) + var(--space-4));
+  display: block;
+  box-sizing: border-box;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 500;
+  padding: var(--space-8);
+  padding-right: var(--space-24);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+.document-table-header-tools {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 1;
+}
+.document-table-editor .document-table-column-menu {
+  width: var(--space-24);
+  min-width: 0;
+  min-height: var(--space-24);
+  height: var(--space-24);
+  margin: 0;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-badge);
+  background: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+.document-table-column-menu:hover {
+  color: var(--text-primary);
+  background: var(--surface);
+}
+.document-table-cell {
+  width: 100%;
+  min-width: 0;
+  display: block;
+  box-sizing: border-box;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-8);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  min-height: calc(var(--control-md) + var(--space-2));
+  field-sizing: content;
+}
+.document-table-grid tbody tr:hover > td {
+  background: var(--surface-subtle);
+}
+.document-table-heading-row {
+  background: var(--surface-subtle);
+  font-weight: 600;
+}
+.document-table-grid td.document-table-merged-center {
+  vertical-align: middle;
+}
+.document-table-grid td[data-active] {
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.document-table-grid td[data-selected],
+.document-table-grid tbody tr:hover > td[data-selected] {
+  background: color-mix(in srgb, var(--brand) 9%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.document-table-heading:focus,
+.document-table-cell:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  background: var(--surface);
+}
+.document-table-grid .document-table-row-actions {
+  width: var(--space-48);
+  text-align: center;
+  vertical-align: middle;
+}
+.document-table-row-actions button {
+  max-width: 100%;
+  padding: var(--space-8);
+  color: var(--text-secondary);
+}
+.document-table-computed {
+  padding: var(--space-8);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.document-table-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-12);
+  align-items: center;
+  padding-top: var(--space-4);
+}
+.document-table-footer button {
+  min-height: var(--control-sm);
+  font-size: 0.8125rem;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-2xs);
+  transition: all var(--motion-normal);
+}
+.document-table-footer button:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+}
+.document-table-subtotal {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-14);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+.document-table-subtotal > span {
+  color: var(--text-primary);
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+.document-table-editor--expanded {
+  position: fixed;
+  inset: var(--space-16);
+  z-index: 45;
+  overflow: auto;
+  padding: var(--space-24);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-dialog);
+  align-content: start;
+}
+.document-table-menu {
+  max-height: min(75vh, 38rem);
+  max-width: min(24rem, calc(100vw - var(--space-32)));
+  overflow-y: auto;
+  z-index: 60;
+}
+.document-table-menu [role="menuitem"] {
+  min-height: var(--space-32);
+}
+@media (pointer: coarse) {
+  .document-table-editor button,
+  .document-table-menu [role="menuitem"],
+  .document-table-editor .document-table-column-menu {
+    min-height: var(--touch-target);
+  }
+  .document-table-editor .document-table-icon-action,
+  .document-table-editor .document-table-column-menu {
+    min-width: var(--touch-target);
+  }
+  .document-table-heading {
+    padding-right: var(--space-48);
+  }
+}
+@media (max-width: 40rem) {
+  .document-table-editor--expanded {
+    inset: var(--space-4);
+    padding: var(--space-8);
+  }
+  .document-table-toolbar-group--manage {
+    margin-left: 0;
+  }
+  .document-table-toolbar-group + .document-table-toolbar-group {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .document-table-label {
+    flex-basis: 100%;
+  }
+  .document-table-actions {
+    gap: var(--space-4);
+  }
+  .document-table-grid--width {
+    min-width: calc(var(--document-table-min-inline-size) * 1.75);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-table-label,
+  .document-table-grid th,
+  .document-table-grid td,
+  .document-table-editor button {
+    transition: none;
+  }
+}
+
+/* Document geometry is shared with export; density is a local view choice. */
+.document-table-grid {
+  font-size: var(--document-table-font-size, 0.75rem);
+  line-height: 1.2;
+}
+.document-table-heading,
+.document-table-cell,
+.document-table-computed {
+  padding: var(--document-table-v-padding, var(--space-4)) var(--document-table-padding, var(--space-4));
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.document-table-heading {
+  min-height: var(--space-32);
+  font-weight: 500;
+}
+.document-table-cell {
+  min-height: var(--document-table-cell-height, var(--space-32));
+}
+.document-table-header-tools {
+  opacity: 0;
+  transition: opacity var(--motion-fast);
+}
+.document-table-grid th:hover .document-table-header-tools,
+.document-table-grid th:focus-within .document-table-header-tools {
+  opacity: 1;
+}
+.document-table-density {
+  display: inline-flex;
+  gap: var(--space-4);
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-table-density select {
+  background: var(--surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  min-height: var(--control-sm);
+  padding-inline: var(--space-4);
+}
+.document-table-shortcuts {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-table-shortcuts summary {
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .document-table-header-tools {
+    opacity: 1;
+  }
+  .document-table-heading {
+    padding-right: var(--space-48);
+  }
+  .document-table-density select {
+    min-height: var(--touch-target);
+  }
+}
