@@ -5229,6 +5229,13 @@ _BASE_PAY_COMPONENT_NAMES = {
 _UNCALCULATED_PAY_TYPES = {"piece_rate", "project_fixed", "commission", "hybrid"}
 
 
+def _is_sunday(work_date: Any) -> bool:
+    try:
+        return datetime.strptime(str(work_date)[:10], "%Y-%m-%d").weekday() == 6
+    except ValueError:
+        return False
+
+
 def _is_base_pay_component(component: dict[str, Any]) -> bool:
     meta = component.get("meta_json")
     if isinstance(meta, str):
@@ -5420,6 +5427,19 @@ async def calculate_payroll_run(
             t for t in all_emp_timesheets
             if t["status"] not in ("APPROVED", "LOCKED") and t["id"] not in override_ids
         ]
+
+        # Special Sunday pay (agreement meta_json "sunday_multiplier"): approved Sunday work is paid at that
+        # multiple of the normal rate instead of regular/overtime, so it is taken out of the normal calculation.
+        sunday_mult = 0.0
+        try:
+            sunday_mult = float(comp_meta.get("sunday_multiplier") or 0)
+        except (TypeError, ValueError):
+            sunday_mult = 0.0
+        sunday_timesheets: list[dict[str, Any]] = []
+        if sunday_mult > 0:
+            sunday_timesheets = [t for t in payable_timesheets if _is_sunday(t["work_date"])]
+            sunday_ids = {t["id"] for t in sunday_timesheets}
+            payable_timesheets = [t for t in payable_timesheets if t["id"] not in sunday_ids]
 
         # Check for unapproved hours exception
         if unapproved_timesheets:
@@ -5720,6 +5740,42 @@ async def calculate_payroll_run(
                     "reference_type": None,
                     "reference_id": None,
                 })
+
+        if sunday_timesheets:
+            sunday_hours = sum(
+                float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"])))
+                for t in sunday_timesheets
+            )
+            sunday_dates = sorted({str(t["work_date"])[:10] for t in sunday_timesheets})
+            if pay_type == "daily":
+                sunday_unit, sunday_qty, sunday_base = "DAYS", float(len(sunday_dates)), float(base_rate_minor)
+            elif pay_type == "shift":
+                sunday_unit, sunday_qty, sunday_base = "SHIFTS", float(len(sunday_timesheets)), float(base_rate_minor)
+            elif pay_type == "hourly":
+                sunday_unit, sunday_qty, sunday_base = "HOURS", sunday_hours, float(base_rate_minor)
+            else:
+                # Salaried: Sunday hours are a premium on the hourly equivalent of the monthly pay.
+                sunday_unit, sunday_qty = "HOURS", sunday_hours
+                sunday_base = base_rate_minor / (float(period_workdays * std_hours_day) or 160.0)
+            sunday_amount = int(round(sunday_qty * sunday_base * sunday_mult))
+            ot_pay += sunday_amount
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Sunday Pay ({sunday_qty:g} {sunday_unit.lower()} @ {sunday_mult:g}x)",
+                "amount_minor": sunday_amount,
+                "unit": sunday_unit,
+                "quantity": sunday_qty,
+                "base_rate_minor": int(round(sunday_base)),
+                "multiplier": sunday_mult,
+                "effective_rate_minor": int(round(sunday_base * sunday_mult)),
+                "rate_source": "AGREEMENT",
+                "rule_used": f"Sunday {sunday_mult:g}x Multiplier",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in sunday_timesheets],
+                "work_dates": sunday_dates,
+                "reference_type": None,
+                "reference_id": None,
+            })
 
         # Allowances from compensation components
         allowances = 0

@@ -195,3 +195,66 @@ async def test_pay_types_payroll_does_not_calculate_are_flagged_not_silent(world
     assert pay_type in flagged[0]["message"]
     # The amount is unchanged (a fixed amount for the period); the warning asks for a manual check.
     assert slip["basic_salary_minor"] == 500_000
+
+
+# 2026-10-18 is a Sunday; 2026-10-19 is a Monday.
+async def _sunday_agreement(world, emp_id: int, multiplier: float | None, **fields):
+    meta = {"sunday_multiplier": multiplier} if multiplier else {}
+    return await _agreement(world, emp_id, meta_json=meta, **fields)
+
+
+def _lines(slip: dict, prefix: str) -> list[dict]:
+    return [line for line in slip["line_items"] if line["name"].startswith(prefix)]
+
+
+@pytest.mark.asyncio
+async def test_hourly_sunday_work_is_paid_at_the_sunday_multiplier_instead_of_regular(world):
+    emp_id = await _employee(world, "Sami Sunday", salary=100.0, employment_type="HOURLY")
+    await _sunday_agreement(world, emp_id, 2.0, pay_type="hourly", rate_minor=10000)
+    await _approved_hours(world, emp_id, "2026-10-19", total=8.0, regular=8.0)  # Monday
+    await _approved_hours(world, emp_id, "2026-10-18", total=8.0, regular=0.0, overtime=8.0)  # Sunday
+    slip, _ = await _payslip(world, emp_id)
+    sunday = _lines(slip, "Sunday Pay")
+    assert len(sunday) == 1
+    assert sunday[0]["amount_minor"] == 8 * 10000 * 2
+    assert sunday[0]["multiplier"] == 2.0
+    # Monday at the normal rate; Sunday not also paid as overtime.
+    assert slip["gross_pay_minor"] == 8 * 10000 + 8 * 10000 * 2
+    assert not _lines(slip, "Overtime")
+
+
+@pytest.mark.asyncio
+async def test_without_a_sunday_multiplier_sunday_is_paid_as_before(world):
+    emp_id = await _employee(world, "Nora Normal", salary=100.0, employment_type="HOURLY")
+    await _sunday_agreement(world, emp_id, None, pay_type="hourly", rate_minor=10000)
+    await _approved_hours(world, emp_id, "2026-10-18", total=8.0, regular=8.0)
+    slip, _ = await _payslip(world, emp_id)
+    assert not _lines(slip, "Sunday Pay")
+    assert slip["gross_pay_minor"] == 8 * 10000
+
+
+@pytest.mark.asyncio
+async def test_daily_worker_gets_the_multiplier_on_the_day_rate_for_a_sunday(world):
+    emp_id = await _employee(world, "Dina Daily", salary=100.0)
+    await _sunday_agreement(world, emp_id, 1.5, pay_type="daily", rate_minor=20000)
+    await _approved_hours(world, emp_id, "2026-10-18", total=8.0, regular=8.0)
+    slip, _ = await _payslip(world, emp_id)
+    sunday = _lines(slip, "Sunday Pay")
+    assert len(sunday) == 1
+    assert sunday[0]["amount_minor"] == 30000
+    assert sunday[0]["unit"] == "DAYS"
+
+
+@pytest.mark.asyncio
+async def test_monthly_salary_gets_a_sunday_premium_on_top_and_no_double_overtime(world):
+    emp_id = await _employee(world, "Mona Monthly", salary=100.0)
+    await _sunday_agreement(world, emp_id, 2.0, pay_type="monthly_salary", rate_minor=1_600_000)
+    await _approved_hours(world, emp_id, "2026-10-18", total=5.0, regular=0.0, overtime=5.0)
+    slip, _ = await _payslip(world, emp_id)
+    sunday = _lines(slip, "Sunday Pay")
+    assert len(sunday) == 1
+    assert sunday[0]["quantity"] == 5.0
+    assert sunday[0]["amount_minor"] > 0
+    assert slip["basic_salary_minor"] == 1_600_000
+    assert not _lines(slip, "Overtime")
+    assert slip["gross_pay_minor"] == 1_600_000 + sunday[0]["amount_minor"]
