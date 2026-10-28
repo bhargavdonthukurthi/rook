@@ -485,10 +485,10 @@ export const payTypeInfo: Record<
   hourly: { label: "Hourly", rateLabel: "Hourly rate", unit: "hour", overtime: true, help: "Paid for approved timesheet hours." },
   daily: { label: "Daily", rateLabel: "Daily rate", unit: "day", overtime: true, help: "Paid per day worked." },
   shift: { label: "Per shift", rateLabel: "Rate per shift", unit: "shift", overtime: true, help: "Paid per shift worked." },
-  piece_rate: { label: "Per piece", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
-  project_fixed: { label: "Fixed project fee", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
-  commission: { label: "Commission", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
-  hybrid: { label: "Hybrid", rateLabel: "Amount per pay period", unit: "period", overtime: false, help: "Not calculated automatically: payroll pays this amount once per period and asks you to check it." },
+  piece_rate: { label: "Per piece", rateLabel: "Rate per piece", unit: "piece", overtime: false, help: "Log the pieces completed as hours in the timesheet; every approved one is paid at this rate." },
+  project_fixed: { label: "Fixed project fee", rateLabel: "Project fee", unit: "project", overtime: false, help: "Paid once, in the pay run that contains this agreement's end date. Set an end date." },
+  commission: { label: "Commission", rateLabel: "Base pay per period", unit: "period", overtime: true, help: "A fixed base each period (can be 0). Add the commission as extra pay below: a fixed amount or a percentage of base pay." },
+  hybrid: { label: "Hybrid", rateLabel: "Base pay per period", unit: "period", overtime: true, help: "A fixed base each period plus overtime and any extra pay you add below." },
 };
 export function payTypeLabel(type: string): string {
   return payTypeInfo[type.toLowerCase()]?.label ?? type.replaceAll("_", " ");

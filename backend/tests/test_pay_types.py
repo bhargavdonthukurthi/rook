@@ -183,18 +183,89 @@ async def test_annual_salary_overtime_rate_is_derived_from_working_hours_in_a_ye
     assert agreement["overtime_rate_minor"] == 1500
 
 
-@pytest.mark.parametrize("pay_type", ["piece_rate", "project_fixed", "commission", "hybrid"])
+@pytest.mark.parametrize("pay_type", ["commission", "hybrid"])
 @pytest.mark.asyncio
-async def test_pay_types_payroll_does_not_calculate_are_flagged_not_silent(world, pay_type):
-    emp_id = await _employee(world, "Pia Piece", salary=100.0)
-    await _agreement(world, emp_id, pay_type=pay_type, rate_minor=500_000)
+async def test_commission_and_hybrid_pay_a_fixed_base_plus_fixed_and_percentage_extras(world, pay_type):
+    emp_id = await _employee(world, "Cora Commission", salary=100.0)
+    await _agreement(
+        world,
+        emp_id,
+        pay_type=pay_type,
+        rate_minor=500_000,
+        components=[
+            CompensationComponentPayload(name="Sales commission", component_type="EARNING", amount_minor=100_000),
+            CompensationComponentPayload(name="Target bonus", component_type="EARNING", amount_minor=0, percentage=10),
+            CompensationComponentPayload(name="Insurance", component_type="DEDUCTION", amount_minor=0, percentage=2),
+        ],
+    )
     slip, exceptions = await _payslip(world, emp_id)
-    flagged = [e for e in exceptions if e["type"] == "UNSUPPORTED_PAY_TYPE"]
-    assert len(flagged) == 1
-    assert flagged[0]["employee_id"] == emp_id
-    assert pay_type in flagged[0]["message"]
-    # The amount is unchanged (a fixed amount for the period); the warning asks for a manual check.
+    assert not [e for e in exceptions if e["employee_id"] == emp_id and "PAY_TYPE" in e["type"]]
     assert slip["basic_salary_minor"] == 500_000
+    assert slip["allowances_minor"] == 100_000 + 50_000  # fixed amount + 10% of base
+    assert slip["statutory_deductions_minor"] == 10_000  # 2% of base
+    assert slip["gross_pay_minor"] == 650_000
+
+
+@pytest.mark.asyncio
+async def test_percentage_extras_on_a_monthly_salary_are_a_share_of_the_base(world):
+    emp_id = await _employee(world, "Perry Percent", salary=100.0)
+    await _agreement(
+        world,
+        emp_id,
+        pay_type="monthly_salary",
+        rate_minor=400_000,
+        components=[CompensationComponentPayload(name="Housing", component_type="EARNING", amount_minor=0, percentage=25)],
+    )
+    slip, _ = await _payslip(world, emp_id)
+    assert slip["allowances_minor"] == 100_000
+
+
+@pytest.mark.asyncio
+async def test_piece_rate_pays_the_rate_for_every_piece_logged_and_approved(world):
+    emp_id = await _employee(world, "Pia Piece", salary=100.0)
+    await _agreement(world, emp_id, pay_type="piece_rate", rate_minor=500)
+    await _approved_hours(world, emp_id, "2026-10-12", total=20.0, regular=20.0)
+    await _approved_hours(world, emp_id, "2026-10-13", total=20.0, regular=20.0)
+    await _approved_hours(world, emp_id, "2026-10-14", total=10.0, regular=10.0)
+    slip, _ = await _payslip(world, emp_id)
+    assert slip["basic_salary_minor"] == 50 * 500
+    assert slip["gross_pay_minor"] == 25_000
+    assert [line for line in slip["line_items"] if line["unit"] == "PIECES"][0]["quantity"] == 50.0
+
+
+@pytest.mark.asyncio
+async def test_piece_rate_with_nothing_logged_pays_nothing(world):
+    emp_id = await _employee(world, "Pete Piece", salary=100.0)
+    await _agreement(world, emp_id, pay_type="piece_rate", rate_minor=500)
+    slip, _ = await _payslip(world, emp_id)
+    assert slip["gross_pay_minor"] == 0
+
+
+@pytest.mark.asyncio
+async def test_fixed_project_fee_is_paid_once_in_the_run_containing_the_end_date(world):
+    emp_id = await _employee(world, "Fred Fixed", salary=100.0)
+    await _agreement(world, emp_id, pay_type="project_fixed", rate_minor=900_000, effective_to="2026-10-20")
+    slip, exceptions = await _payslip(world, emp_id)
+    assert slip["basic_salary_minor"] == 900_000
+    assert not [e for e in exceptions if e["type"] == "PROJECT_FEE_NO_END_DATE"]
+
+
+@pytest.mark.asyncio
+async def test_fixed_project_fee_is_not_paid_in_a_run_before_the_end_date(world):
+    emp_id = await _employee(world, "Fay Fixed", salary=100.0)
+    await _agreement(world, emp_id, pay_type="project_fixed", rate_minor=900_000, effective_to="2026-12-31")
+    slip, _ = await _payslip(world, emp_id)
+    assert slip["basic_salary_minor"] == 0
+
+
+@pytest.mark.asyncio
+async def test_fixed_project_fee_without_an_end_date_pays_nothing_and_says_why(world):
+    emp_id = await _employee(world, "Finn Fixed", salary=100.0)
+    await _agreement(world, emp_id, pay_type="project_fixed", rate_minor=900_000)
+    slip, exceptions = await _payslip(world, emp_id)
+    flagged = [e for e in exceptions if e["type"] == "PROJECT_FEE_NO_END_DATE" and e["employee_id"] == emp_id]
+    assert len(flagged) == 1
+    assert slip["basic_salary_minor"] == 0
 
 
 # 2026-10-18 is a Sunday; 2026-10-19 is a Monday.

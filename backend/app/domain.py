@@ -5224,9 +5224,11 @@ _BASE_PAY_COMPONENT_NAMES = {
     "basic salary", "basic", "base salary", "basic pay", "base pay", "base rate", "salary",
     "monthly salary", "hourly rate", "daily rate",
 }
-# Pay types the agreement can record but payroll has no calculation for; they are paid as one fixed amount
-# per period and flagged so the amount is checked before the run is approved.
-_UNCALCULATED_PAY_TYPES = {"piece_rate", "project_fixed", "commission", "hybrid"}
+# How the less common pay types are paid:
+# - hybrid, commission: a fixed base per period (may be 0) plus overtime and the agreement's extra pay
+#   components; commission is entered as components (a fixed amount, or a percentage of base pay).
+# - piece_rate: rate x pieces, where each approved hour logged in the timesheet counts as one piece.
+# - project_fixed: the fee is paid once, in the run whose period contains the agreement's end date.
 
 
 def _is_sunday(work_date: Any) -> bool:
@@ -5403,17 +5405,23 @@ async def calculate_payroll_run(
             std_hours_day = 8.0
             std_hours_week = 40.0
 
-        if pay_type in _UNCALCULATED_PAY_TYPES:
-            exceptions.append({
-                "type": "UNSUPPORTED_PAY_TYPE",
-                "employee_id": emp_id,
-                "employee_name": emp["name"],
-                "message": (
-                    f"{emp['name']} is on a '{pay_type}' agreement, which payroll does not calculate. "
-                    "The rate is paid as one fixed amount for the period; check it before approving."
-                ),
-                "pay_type": pay_type,
-            })
+        project_fee_due = True
+        if pay_type == "project_fixed":
+            fee_end = str((comp or {}).get("effective_to") or "")[:10]
+            if not fee_end:
+                project_fee_due = False
+                exceptions.append({
+                    "type": "PROJECT_FEE_NO_END_DATE",
+                    "employee_id": emp_id,
+                    "employee_name": emp["name"],
+                    "message": (
+                        f"{emp['name']} has a fixed project fee with no end date, so nothing is paid. "
+                        "Set the agreement's end date; the fee is paid in the run that contains it."
+                    ),
+                    "pay_type": pay_type,
+                })
+            else:
+                project_fee_due = period_start <= fee_end <= period_end
 
         # Fetch all timesheets in the period for this employee
         all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
@@ -5688,8 +5696,54 @@ async def calculate_payroll_run(
                     "reference_id": None,
                 })
 
+        elif pay_type == "piece_rate":
+            pieces = sum(
+                float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"])))
+                for t in payable_timesheets
+            )
+            basic_pay = int(round(pieces * base_rate_minor))
+            total_reg_hours = pieces
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Piece Rate ({pieces:g} pieces)",
+                "amount_minor": basic_pay,
+                "unit": "PIECES",
+                "quantity": pieces,
+                "base_rate_minor": base_rate_minor,
+                "multiplier": 1.0,
+                "effective_rate_minor": base_rate_minor,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Piece Rate x Pieces",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in payable_timesheets],
+                "work_dates": [t["work_date"] for t in payable_timesheets],
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+        elif pay_type == "project_fixed":
+            basic_pay = base_rate_minor if project_fee_due else 0
+            if basic_pay:
+                line_items.append({
+                    "category": "EARNING",
+                    "name": "Fixed Project Fee",
+                    "amount_minor": basic_pay,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": basic_pay,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": basic_pay,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Project Fee Paid At End Date",
+                    "source_type": "agreement",
+                    "source_ids": [comp["id"]] if comp else [],
+                    "work_dates": [],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
         else:
-            # MONTHLY_SALARY or MONTHLY_WITH_LOP
+            # MONTHLY_SALARY, MONTHLY_WITH_LOP, ANNUAL_SALARY (per month), COMMISSION and HYBRID (fixed base)
             basic_pay = base_rate_minor
             line_items.append({
                 "category": "EARNING",
@@ -5783,7 +5837,7 @@ async def calculate_payroll_run(
             if c["component_type"] == "EARNING":
                 if _is_base_pay_component(c):
                     continue
-                amt = int(c["amount_minor"])
+                amt = int(c["amount_minor"]) or int(round(basic_pay * float(c.get("percentage") or 0) / 100.0))
                 allowances += amt
                 line_items.append({
                     "category": "EARNING",
@@ -5809,7 +5863,7 @@ async def calculate_payroll_run(
         statutory = 0
         for c in components:
             if c["component_type"] == "DEDUCTION":
-                amt = int(c["amount_minor"])
+                amt = int(c["amount_minor"]) or int(round(basic_pay * float(c.get("percentage") or 0) / 100.0))
                 statutory += amt
                 line_items.append({
                     "category": "DEDUCTION",

@@ -390,6 +390,12 @@ export function CompensationDialog({
               inputProps={{ type: "date" }}
             />
           </div>
+          {payType === "project_fixed" && !values.effective_to && (
+            <InlineAlert tone="warning">
+              A fixed project fee is paid in the pay run that contains the end
+              date. Without an end date nothing is paid.
+            </InlineAlert>
+          )}
           {window.error && (
             <InlineAlert tone="error">{window.error}</InlineAlert>
           )}
@@ -403,7 +409,7 @@ export function CompensationDialog({
 
         <FormSection
           title="Extra pay and deductions"
-          description="Allowances, bonuses or deductions on top of the rate above. Do not repeat the base pay here."
+          description="Allowances, bonuses, commission or deductions on top of the rate above. Enter an amount, or leave it 0 and set a percentage to take that share of base pay. Do not repeat the base pay here."
         >
           {fields.fields.map((field, i) => (
             <div key={field.id} className="component-block">
