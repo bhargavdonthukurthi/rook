@@ -780,6 +780,7 @@ async def save_employee(
                 name=comp_name,
                 amount=float(salary),
                 frequency="RECURRING",
+                meta_json={"base_pay": True},
             )],
         )
         await save_compensation(db, org_id, int(new_id), initial_comp)
@@ -822,6 +823,7 @@ async def save_employee(
                         name=comp_name,
                         amount=float(salary),
                         frequency="RECURRING",
+                        meta_json={"base_pay": True},
                     )],
                 )
                 await save_compensation(db, org_id, employee_id, initial_comp)
@@ -1206,6 +1208,9 @@ async def save_compensation(
         elif payload.pay_type in ("daily", "DAILY"):
             daily_hourly = rate_minor // 8 if rate_minor >= 8 else rate_minor
             overtime_rate_minor = int(round(daily_hourly * payload.overtime_multiplier))
+        elif payload.pay_type in ("annual_salary", "ANNUAL_SALARY"):
+            annual_hours = (payload.standard_hours_per_week * 52.0) if payload.standard_hours_per_week > 0 else 2080.0
+            overtime_rate_minor = int(round(rate_minor / annual_hours * payload.overtime_multiplier))
 
     values = [
         payload.pay_type,
@@ -5213,6 +5218,29 @@ async def get_payroll_run(
     return _shape_payroll_run(row)
 
 
+# Names that mean "the base pay itself". An earning component with one of these names, or one flagged
+# base_pay when it was created for a new employee, mirrors the agreement rate and is already paid through it.
+_BASE_PAY_COMPONENT_NAMES = {
+    "basic salary", "basic", "base salary", "basic pay", "base pay", "base rate", "salary",
+    "monthly salary", "hourly rate", "daily rate",
+}
+# Pay types the agreement can record but payroll has no calculation for; they are paid as one fixed amount
+# per period and flagged so the amount is checked before the run is approved.
+_UNCALCULATED_PAY_TYPES = {"piece_rate", "project_fixed", "commission", "hybrid"}
+
+
+def _is_base_pay_component(component: dict[str, Any]) -> bool:
+    meta = component.get("meta_json")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+    if isinstance(meta, dict) and meta.get("base_pay"):
+        return True
+    return (component.get("name") or "").strip().lower() in _BASE_PAY_COMPONENT_NAMES
+
+
 async def calculate_payroll_run(
     db: TursoPipelineClient,
     org_id: int,
@@ -5349,6 +5377,9 @@ async def calculate_payroll_run(
         if comp:
             pay_type = (comp["pay_type"] or "monthly_salary").lower()
             base_rate_minor = int(comp["rate_minor"])
+            if pay_type == "annual_salary":
+                # Paid in twelve parts; the rest of the run treats it like a monthly salary.
+                base_rate_minor = int(round(base_rate_minor / 12))
             overtime_rate_minor = int(comp["overtime_rate_minor"])
             std_hours_day = float(comp["standard_hours_per_day"] or 8.0)
             std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
@@ -5364,6 +5395,18 @@ async def calculate_payroll_run(
             overtime_rate_minor = 0
             std_hours_day = 8.0
             std_hours_week = 40.0
+
+        if pay_type in _UNCALCULATED_PAY_TYPES:
+            exceptions.append({
+                "type": "UNSUPPORTED_PAY_TYPE",
+                "employee_id": emp_id,
+                "employee_name": emp["name"],
+                "message": (
+                    f"{emp['name']} is on a '{pay_type}' agreement, which payroll does not calculate. "
+                    "The rate is paid as one fixed amount for the period; check it before approving."
+                ),
+                "pay_type": pay_type,
+            })
 
         # Fetch all timesheets in the period for this employee
         all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
@@ -5682,8 +5725,7 @@ async def calculate_payroll_run(
         allowances = 0
         for c in components:
             if c["component_type"] == "EARNING":
-                name_clean = (c.get("name") or "").strip().lower()
-                if name_clean in ("basic salary", "basic", "base salary", "basic pay"):
+                if _is_base_pay_component(c):
                     continue
                 amt = int(c["amount_minor"])
                 allowances += amt
