@@ -513,6 +513,7 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
   handlers();
   let resolve: (() => void) | undefined;
   let requested = false;
+  let completed = false;
   server.use(
     http.get(`${base}/organizations/21/employees/7/attachments`, () =>
       HttpResponse.json([
@@ -531,6 +532,7 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
       await new Promise<void>((r) => {
         resolve = r;
       });
+      completed = true;
       return new HttpResponse("private A file", {
         headers: { "Content-Type": "application/pdf" },
       });
@@ -550,6 +552,8 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
   await act(() => router.navigate("/org/21/employees/8"));
   await screen.findByRole("heading", { name: "Bea Worker" });
   await act(async () => resolve?.());
+  await waitFor(() => expect(completed).toBe(true));
+  await new Promise((r) => setTimeout(r, 20));
   expect(
     screen.queryByRole("dialog", { name: "File ready" }),
   ).not.toBeInTheDocument();
