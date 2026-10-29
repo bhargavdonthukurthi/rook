@@ -756,6 +756,8 @@ th {
   justify-content: space-between;
   gap: var(--space-16);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .page-heading {
   display: grid;
@@ -766,6 +768,8 @@ th {
   display: flex;
   gap: var(--space-8);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .breadcrumbs {
   color: var(--text-secondary);
