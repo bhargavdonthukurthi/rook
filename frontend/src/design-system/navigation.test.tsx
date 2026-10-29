@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   MemoryRouter,
@@ -70,7 +70,9 @@ describe("Tabs", () => {
     expect(screen.getByRole("tab", { name: "Details" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: "Related 3" })).toHaveFocus();
-    expect(screen.getByRole("tabpanel")).toHaveTextContent("Related panel");
+    await waitFor(() =>
+      expect(screen.getByRole("tabpanel")).toHaveTextContent("Related panel"),
+    );
     await user.keyboard("{End}");
     expect(screen.getByRole("tab", { name: "Activity" })).toHaveFocus();
     await user.keyboard("{Home}");
