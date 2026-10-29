@@ -432,7 +432,7 @@ for (const role of ["owner", "viewer"] as const) {
           height: link.getBoundingClientRect().height,
           width: link.getBoundingClientRect().width,
           // Plain text links inside table cells and prose notes are inline text, not button-styled targets.
-          inline: false,
+          inline: Boolean(link.closest("td, th, table, p, [data-inline-link]")),
         })),
         buttons: [
           ...document.querySelectorAll("main .page-actions button"),

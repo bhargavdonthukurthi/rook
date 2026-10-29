@@ -355,7 +355,13 @@ export function DataTable<T>({
         />
       ) : (
         <>
-          <div className="table-scroll" style={scrollStyle}>
+          <div
+            className="table-scroll"
+            style={scrollStyle}
+            role="region"
+            aria-label={`${label} table`}
+            tabIndex={0}
+          >
             <table role="table">
               <caption className="sr-only">{label}</caption>
               <thead role="rowgroup">
