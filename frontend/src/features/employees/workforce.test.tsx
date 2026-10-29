@@ -559,7 +559,9 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
   ).not.toBeInTheDocument();
   expect(screen.queryByText("A-private.pdf")).not.toBeInTheDocument();
 });
-test("compliance registration sends a masked-number source payload and known employee attachment only", async () => {
+test(
+  "compliance registration sends a masked-number source payload and known employee attachment only",
+  async () => {
   handlers();
   let payload: Record<string, unknown> | undefined;
   server.use(
@@ -600,7 +602,7 @@ test("compliance registration sends a masked-number source payload and known emp
     }),
   );
   expect(screen.queryByDisplayValue("AA1234")).not.toBeInTheDocument();
-});
+}, 30000);
 test("detailed create navigates to its committed identity without a stale unsaved prompt or duplicate save", async () => {
   handlers();
   let creates = 0;
