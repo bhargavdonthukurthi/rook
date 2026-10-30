@@ -3,6 +3,7 @@ import { act, fireEvent, screen, within, waitFor } from "@testing-library/react"
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, shownOption } from "../../test/select";
 // The selection bar is now the shared BulkActionBar ("N selected"), and success copy uses registry labels ("Rejected").
 
 const employee = (id: number, name: string) => ({ id, name, status: "Active", worker_type: "employee", joining_date: "2026-01-01" });
@@ -66,8 +67,8 @@ test.each(["project", "status", "search", "month", "view"] as const)("monthly se
   const { user } = await monthly();
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
   expect(screen.getByRole("region", { name: "Monthly selection" })).toHaveTextContent("1 selected");
-  if (scope === "project") await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "5");
-  if (scope === "status") await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "SUBMITTED");
+  if (scope === "project") await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
+  if (scope === "status") await chooseOption(user, screen.getByRole("combobox", { name: "Status" }), "Submitted");
   if (scope === "search") await user.type(screen.getByRole("searchbox", { name: "Search monthly employees" }), "Ada");
   if (scope === "month") {
     fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-09" } });
@@ -167,7 +168,7 @@ test("repeated monthly handoffs after a saved weekly edit open fresh requests wi
     await user.click(screen.getByRole("button", { name: "Review Ada Worker" }));
     await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: /Open week of/ })[0]!);
     const dialog = within(await screen.findByRole("dialog", { name: "Weekly Timesheet" }));
-    expect(dialog.getByLabelText("Worker *")).toHaveValue("7");
+    expect(shownOption(dialog.getByLabelText("Worker *"))).toBe("Ada Worker");
     expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
     if (save) {
       await user.clear(dialog.getByLabelText("Work Description / Notes (Optional)"));

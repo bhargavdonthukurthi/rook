@@ -22,8 +22,8 @@ import {
   FormField,
   IconButton,
   Input,
-  Select,
 } from "../../design-system/controls";
+import { Select } from "../../design-system/select";
 import { Dialog, DialogClose } from "../../design-system/dialogs";
 import {
   Tabs,

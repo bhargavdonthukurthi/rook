@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { chooseOption, shownOption } from "../../test/select";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { documentFormSchema, formDefaults } from "./schemas";
@@ -43,16 +45,20 @@ function TestWrapper({
 }
 
 describe("InvoiceExtras", () => {
-  it("applies payment term presets and updates dueDate and paymentTerms", () => {
+  it("applies payment term presets and updates dueDate and paymentTerms", async () => {
+    const user = userEvent.setup();
     render(<TestWrapper />);
 
     // The Net 7/15/30 pills became a "Payment terms preset" select (document-editor redesign).
     const preset = screen.getByRole("combobox", {
       name: "Payment terms preset",
     });
-    expect(screen.getByRole("option", { name: "Net 30" })).toBeInTheDocument();
-
-    fireEvent.change(preset, { target: { value: "30" } });
+    // The preset is a searchable combobox: its options appear once it is opened.
+    await user.click(preset);
+    expect(
+      await screen.findByRole("option", { name: "Net 30" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Net 30" }));
 
     const dueInput = screen.getByLabelText(/due date/i) as HTMLInputElement;
     expect(dueInput.value).toBe("2026-10-31");
@@ -82,14 +88,15 @@ describe("InvoiceExtras", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("applies a tax preset and initializes retention withholding", () => {
+  it("applies a tax preset and initializes retention withholding", async () => {
+    const user = userEvent.setup();
     render(<TestWrapper />);
 
     const taxSelect = screen.getByLabelText(/^tax$/i);
     expect(taxSelect).toBeInTheDocument();
 
-    fireEvent.change(taxSelect, { target: { value: "15" } });
-    expect(taxSelect).toHaveValue("15");
+    await chooseOption(user, taxSelect, "VAT (15%)");
+    expect(shownOption(taxSelect)).toBe("VAT (15%)");
 
     const addRetentionBtn = screen.getByRole("button", {
       name: /^add retention$/i,

@@ -3,6 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   server.resetHandlers();
@@ -67,8 +68,8 @@ for (const kind of ["quote", "invoice"] as const) {
         name: "Customize template",
         }),
     ).toHaveLength(1);
-    await user.selectOptions(layout, "compact_clean");
-    await user.selectOptions(preset, "clean_minimal");
+    await chooseOption(user, layout, /^Compact Clean/);
+    await chooseOption(user, preset, "Clean Minimalist");
     await user.click(
       screen.getByRole("button", { name: "Save draft" }),
     );

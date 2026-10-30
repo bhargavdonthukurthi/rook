@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { writeRecovery } from "../employee-finance/recovery";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, optionLabels, shownOption } from "../../test/select";
 export const run = {
   id: 1,
   org_id: 21,
@@ -131,8 +132,8 @@ test("members calculate without approval controls and selected override IDs use 
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Edit payroll" }));
   expect(
-    within(screen.getByRole("dialog")).getByLabelText("Currency"),
-  ).toHaveValue("KWD");
+    shownOption(within(screen.getByRole("dialog")).getByLabelText("Currency")),
+  ).toBe("KWD");
 });
 test("viewer sees persisted payroll amounts without mutation controls", async () => {
   handlers();
@@ -647,13 +648,12 @@ test("payroll list: registry status labels, filtered empty state, no nested cont
   await screen.findByRole("link", { name: "October Payroll" });
   // The filter is a FilterField: its visible label "Status" is the accessible name.
   const filter = screen.getByLabelText("Status");
-  expect(
-    within(filter).getByRole("option", { name: "Calculated" }),
-  ).toBeVisible();
-  expect(within(filter).queryByText("CALCULATED")).toBeNull();
+  const statusLabels = await optionLabels(user, filter);
+  expect(statusLabels).toContain("Calculated");
+  expect(statusLabels).not.toContain("CALCULATED");
   expect(document.querySelector("a button, button a")).toBeNull();
   expect(screen.getByRole("link", { name: "Continue pay run" })).toBeVisible();
-  await user.selectOptions(filter, "Cancelled");
+  await chooseOption(user, filter, "Cancelled");
   expect(await screen.findByText("No matching results")).toBeVisible();
   expect(screen.getByText("Status: Cancelled")).toBeVisible();
   await user.click(

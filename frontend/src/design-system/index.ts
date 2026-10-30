@@ -31,3 +31,4 @@ export * from "./combobox";
 export * from "./file-upload";
 export * from "./money-input";
 export * from "./quantity-input";
+export * from "./select";

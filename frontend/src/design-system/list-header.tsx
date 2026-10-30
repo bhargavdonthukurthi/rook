@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
-import { Button, Select } from "./controls";
+import { Button } from "./controls";
+import { Select } from "./select";
 import { cn } from "./utils";
 
 export type ListView = { id: string; label: string };

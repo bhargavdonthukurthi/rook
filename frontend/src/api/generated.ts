@@ -1,4 +1,55 @@
 // Generated from frontend/openapi.snapshot.json by scripts/generate-api.mjs. Do not edit.
+export type AccountAdjustmentPayload = {
+  entry_date: string;
+  direction: "DEBIT" | "CREDIT";
+  amount_minor: number;
+  note: string;
+};
+export type AccountOpeningPayload = {
+  entry_date: string;
+  amount_minor: number;
+  due_date?: string | null;
+  note?: string;
+};
+export type AccountPaymentPayload = {
+  entry_date: string;
+  amount_minor: number;
+  method: "cash" | "upi" | "card" | "bank";
+  note?: string;
+  reference_no?: string | null;
+};
+export type AccountRefundPayload = {
+  entry_date: string;
+  amount_minor: number;
+  method: "cash" | "upi" | "card" | "bank";
+  note?: string;
+  related_entry_id?: number | null;
+};
+export type AccountReturnPayload = {
+  entry_date: string;
+  lines?: AccountSaleLine[] | null;
+  amount_minor?: number | null;
+  note?: string;
+  refund_now?: boolean;
+  refund_method?: "cash" | "upi" | "card" | "bank" | null;
+};
+export type AccountSaleLine = {
+  description: string;
+  quantity: number | string;
+  unit_price_minor: number;
+  item_id?: number | null;
+};
+export type AccountSalePayload = {
+  entry_date: string;
+  lines?: AccountSaleLine[] | null;
+  amount_minor?: number | null;
+  due_date?: string | null;
+  note?: string;
+  reference_no?: string | null;
+  paid_now_minor?: number | null;
+  method?: "cash" | "upi" | "card" | "bank" | null;
+};
+export type AccountVoidPayload = { reason: string };
 export type AdvanceDisbursePayload = {
   disbursed_date?: string | null;
   payment_reference?: string;
@@ -84,6 +135,8 @@ export type CompensationPayload = {
   pay_type?:
     | "monthly_salary"
     | "monthly_with_lop"
+    | "monthly_timesheet_hours"
+    | "monthly_hourly_prorated"
     | "hourly"
     | "daily"
     | "shift"
@@ -296,12 +349,51 @@ export type GenerateContractInvoicePayload = {
   notes?: string;
   apply_retention?: boolean;
 };
+export type GoodsReceiptPayload = {
+  client_id: number;
+  description: string;
+  quantity_milli: number;
+  unit?: string;
+  entry_date?: string | null;
+  ticket_ref?: string;
+  note?: string;
+};
+export type GoodsReleasePayload = {
+  quantity_milli: number;
+  entry_date?: string | null;
+  note?: string;
+};
+export type GoodsUpdatePayload = {
+  description?: string | null;
+  unit?: string | null;
+  ticket_ref?: string | null;
+  note?: string | null;
+};
 export type HTTPValidationError = { detail?: ValidationError[] };
+export type ItemImportPayload = {
+  rows: ItemPayload[];
+  dry_run?: boolean;
+  on_duplicate?: "update" | "skip";
+};
+export type ItemPayload = {
+  meta_json?: Record<string, unknown>;
+  name: string;
+  sku?: string | null;
+  barcode?: string | null;
+  unit?: string;
+  category?: string;
+  price_minor: number;
+  cost_price_minor?: number | null;
+  tax_rate?: number | null;
+  track_stock?: boolean;
+  reorder_level_milli?: number | null;
+};
 export type LineItemPayload = {
   description?: string;
   quantity?: number;
   unit_price?: number;
   type?: "standard" | "flatFee" | "descriptionOnly";
+  item_id?: number | null;
 };
 export type LoanDisbursePayload = {
   disbursed_date?: string | null;
@@ -432,6 +524,7 @@ export type PaymentPayload = {
   method?: string;
   notes?: string;
 };
+export type PayrollCapabilities = { employee_scope?: boolean };
 export type PayrollPayPayload = {
   payment_reference?: string;
   paid_date?: string | null;
@@ -534,6 +627,14 @@ export type StatusPayload = {
     | "void"
     | "rejected";
 };
+export type StockMovementPayload = {
+  item_id: number;
+  quantity_milli: number;
+  reason: "opening" | "purchase" | "adjustment" | "return";
+  unit_cost_minor?: number | null;
+  note?: string;
+  movement_date?: string | null;
+};
 export type TaxRatePayload = {
   name: string;
   percent: number;
@@ -579,4 +680,3 @@ export type ValidationError = {
   input?: unknown;
   ctx?: Record<string, unknown>;
 };
-export type PayrollCapabilities = { employee_scope?: boolean };

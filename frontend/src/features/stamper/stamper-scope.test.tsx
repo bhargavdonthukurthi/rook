@@ -1,7 +1,8 @@
 import { beforeAll, afterAll, afterEach, test, expect, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, optionLabels, shownOption } from "../../test/select";
 import * as files from "./files";
 import * as exporter from "./export";
 import type { PdfImage } from "../../document-engine";
@@ -55,12 +56,8 @@ test("single-page documents have no page scope control", async () => {
 test("apply-to defaults to this page, offers all and last pages, and exports with the chosen scope", async () => {
   const { user, stamp } = await setup(3);
   const scope = screen.getByLabelText("Apply to");
-  expect(scope).toHaveValue("selected");
-  expect(
-    within(scope)
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["This page (page 1)", "All pages (3)", "Last page (page 3)"]);
+  expect(shownOption(scope)).toBe("This page (page 1)");
+  expect(await optionLabels(user, scope)).toEqual(["This page (page 1)", "All pages (3)", "Last page (page 3)"]);
 
   // Default scope keeps the previous behaviour: only the previewed page is stamped.
   await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
@@ -70,7 +67,7 @@ test("apply-to defaults to this page, offers all and last pages, and exports wit
     await screen.findByText(/Marks were applied to page 1\./),
   ).toBeVisible();
 
-  await user.selectOptions(scope, "all");
+  await chooseOption(user, scope, "All pages (3)");
   expect(screen.getAllByText("Applied on all 3 pages")).toHaveLength(2);
   await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
   await waitFor(() => expect(stamp).toHaveBeenCalledTimes(2));
@@ -81,7 +78,7 @@ test("apply-to defaults to this page, offers all and last pages, and exports wit
     screen.getByRole("button", { name: "Export stamped PDF" }),
   );
 
-  await user.selectOptions(scope, "last");
+  await chooseOption(user, scope, "Last page (page 3)");
   await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
   await waitFor(() => expect(stamp).toHaveBeenCalledTimes(3));
   expect(stamp.mock.calls[2]![3]).toBe("last");
@@ -92,12 +89,14 @@ test("apply-to defaults to this page, offers all and last pages, and exports wit
 });
 test("loading another document resets the scope to this page", async () => {
   const { user } = await setup(3);
-  await user.selectOptions(screen.getByLabelText("Apply to"), "all");
+  await chooseOption(user, screen.getByLabelText("Apply to"), "All pages (3)");
   await user.upload(
     screen.getByLabelText("Upload document"),
     new File(["pdf"], "second.pdf", { type: "application/pdf" }),
   );
-  expect(await screen.findByLabelText("Apply to")).toHaveValue("selected");
+  expect(shownOption(await screen.findByLabelText("Apply to"))).toBe(
+    "This page (page 1)",
+  );
 });
 test("canvas marks keep their keyboard alternatives", async () => {
   const { user } = await setup(1);

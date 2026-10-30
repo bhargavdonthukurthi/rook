@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { chooseOption } from "../../test/select";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { documentFormSchema, formDefaults } from "./schemas";
@@ -59,11 +61,12 @@ describe("LetterheadTemplateCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("switches to modern template and updates contextual description", () => {
+  it("switches to modern template and updates contextual description", async () => {
+    const user = userEvent.setup();
     render(<TestWrapper letterheadUrl="" initialLayout="letterhead" />);
 
     const select = screen.getByLabelText(/pdf template/i);
-    fireEvent.change(select, { target: { value: "modern" } });
+    await chooseOption(user, select, /^Clean Modern/);
 
     expect(
       screen.getByText(/renders your name, logo, and contact details directly/i),

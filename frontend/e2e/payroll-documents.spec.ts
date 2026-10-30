@@ -5,6 +5,7 @@ import {
   type APIRequestContext,
 } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseOption } from "./fixtures/select";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -218,6 +219,17 @@ test("built nine letter templates, audited worker PII, archive history PDF and d
   test.setTimeout(120000);
   await login(page, request);
   await page.goto("/org/21/letters");
+  const letterLabels: Record<string, string> = {
+    experience: "Experience Letter",
+    relieving: "Relieving Letter",
+    recommendation: "Letter of Recommendation",
+    warning: "Formal Warning",
+    termination: "Termination of Employment",
+    appreciation: "Letter of Appreciation",
+    promotion: "Promotion & Role Change",
+    salaryRevision: "Salary Revision",
+    undertaking: "Undertaking Letter",
+  };
   const types = [
     "experience",
     "relieving",
@@ -231,7 +243,10 @@ test("built nine letter templates, audited worker PII, archive history PDF and d
   ];
   await mkdir(artifacts, { recursive: true });
   for (const type of types) {
-    await page.getByLabel("Letter type", { exact: true }).selectOption(type);
+    await chooseOption(
+      page.getByLabel("Letter type", { exact: true }),
+      letterLabels[type]!,
+    );
     if (type === "undertaking")
       await page
         .getByLabel("Contractor / Client name", { exact: false })
@@ -303,9 +318,10 @@ test("built hidden worker warning has cancel/blank continue and no masked identi
   test.setTimeout(60000);
   await login(page, request, "member");
   await page.goto("/org/21/letters");
-  await page
-    .getByLabel("Letter type", { exact: true })
-    .selectOption("undertaking");
+  await chooseOption(
+    page.getByLabel("Letter type", { exact: true }),
+    "Undertaking Letter",
+  );
   await page
     .getByLabel("Contractor / Client name", { exact: false })
     .fill("Contractor");
@@ -640,9 +656,10 @@ test("built pending audited PII reveal is discarded on organization replacement"
 }, info) => {
   await login(page, request, "owner", { holdReveal: true });
   await page.goto("/org/21/letters");
-  await page
-    .getByLabel("Letter type", { exact: true })
-    .selectOption("undertaking");
+  await chooseOption(
+    page.getByLabel("Letter type", { exact: true }),
+    "Undertaking Letter",
+  );
   await page
     .getByLabel("Contractor / Client name", { exact: false })
     .fill("Contractor");
@@ -757,9 +774,10 @@ test("built uncertain archive survives failed history reads and fresh review per
   await page.getByLabel("Employee name", { exact: false }).fill("Ada First");
   await page.getByLabel("Joining date", { exact: true }).fill("");
   await page.getByLabel("Last working day", { exact: true }).fill("");
-  await page
-    .getByLabel("Letter type", { exact: true })
-    .selectOption("promotion");
+  await chooseOption(
+    page.getByLabel("Letter type", { exact: true }),
+    "Promotion & Role Change",
+  );
   await page.getByLabel("New role / title", { exact: true }).fill("Lead");
   await page
     .getByRole("button", { name: "Generate and archive PDF", exact: true })
@@ -1020,9 +1038,10 @@ test("review fix dirty letter History Cancel retains inputs workers and Leave pa
   await page
     .getByLabel("Employee name", { exact: false })
     .fill("Unfinished Ada");
-  await page
-    .getByLabel("Letter type", { exact: true })
-    .selectOption("undertaking");
+  await chooseOption(
+    page.getByLabel("Letter type", { exact: true }),
+    "Undertaking Letter",
+  );
   await page
     .getByLabel("Contractor / Client name", { exact: false })
     .fill("Private contractor draft");
@@ -1047,9 +1066,10 @@ test("review fix dirty letter History Cancel retains inputs workers and Leave pa
   await expect(
     page.getByLabel("Contractor / Client name", { exact: false }),
   ).toHaveValue("Private contractor draft");
-  await page
-    .getByLabel("Letter type", { exact: true })
-    .selectOption("experience");
+  await chooseOption(
+    page.getByLabel("Letter type", { exact: true }),
+    "Experience Letter",
+  );
   await expect(page.getByLabel("Employee name", { exact: false })).toHaveValue(
     "Unfinished Ada",
   );

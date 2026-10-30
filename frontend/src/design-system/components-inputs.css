@@ -45,10 +45,11 @@
   padding-inline-end: calc(var(--space-32) + var(--control-sm));
 }
 .combobox-popup {
-  position: absolute;
-  inset-inline: 0;
-  top: calc(100% + var(--space-4));
+  /* Placed with inline fixed coordinates from the control's position (see Combobox); this is the fallback. */
+  position: fixed;
   z-index: var(--z-header-menu);
+  width: max-content;
+  max-width: min(calc(var(--space-64) * 6), calc(100vw - var(--space-16)));
   max-height: calc(var(--row-height) * 7);
   overflow-y: auto;
   border: 1px solid var(--border);

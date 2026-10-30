@@ -55,6 +55,7 @@ export const documentFormSchema = z.object({
       quantity: decimal,
       unitPrice: decimal,
       type: z.enum(["standard", "flatFee", "descriptionOnly"]),
+      itemId: z.number().int().positive().safe().optional(),
     }),
   ),
   customFields: z.array(z.object({ label: z.string(), value: z.string() })),
