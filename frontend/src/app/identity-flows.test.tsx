@@ -50,7 +50,7 @@ const owner = {
   email: null,
   role: "owner",
 };
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 async function setup(path: string, login = true) {
@@ -64,8 +64,6 @@ async function setup(path: string, login = true) {
     queryClient,
     google: async () => null,
   });
-  if (login) await store.login("owner", "pass");
-  else await store.bootstrap();
   server.use(
     http.get(`${base}/organizations/:id`, ({ params }) =>
       HttpResponse.json({
@@ -92,6 +90,8 @@ async function setup(path: string, login = true) {
     ),
     http.get(`${base}/deleted-organizations`, () => HttpResponse.json([])),
   );
+  if (login) await store.login("owner", "pass");
+  else await store.bootstrap();
   const router = createMemoryRouter(createAppRoutes(), {
     initialEntries: [path],
   });
@@ -361,12 +361,14 @@ test("module nav retains Flutter timesheets/projects and payroll/employees alias
 test("late organization profile/modules from an old org cannot render in a new workspace", async () => {
   const entered = gate<void>();
   const release = gate<void>();
+  let completed = false;
   const { store, router } = await setup("/org/21/team");
   await screen.findByRole("heading", { name: "Team & Accounts" });
   server.use(
     http.get(`${base}/organizations/22`, async () => {
       entered.resolve();
       await release.promise;
+      completed = true;
       return HttpResponse.json({ ...organization, id: 22, name: "Stale Beta" });
     }),
   );
@@ -374,6 +376,8 @@ test("late organization profile/modules from an old org cannot render in a new w
   await entered.promise;
   await act(() => router.navigate("/org/21/team"));
   release.resolve();
+  await waitFor(() => expect(completed).toBe(true));
+  await new Promise((r) => setTimeout(r, 20));
   await screen.findByRole("heading", { name: "Team & Accounts" });
   expect(store.getSnapshot().orgId).toBe(21);
   expect(screen.queryByText("Stale Beta")).toBeNull();
