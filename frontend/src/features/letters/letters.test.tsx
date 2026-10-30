@@ -473,23 +473,24 @@ test("undertaking letter scales for large workforce: trade filter, view modes, s
     "employees",
   ]);
 
-  await user.selectOptions(
+  await chooseOption(
+    user,
     await screen.findByLabelText("Letter type"),
-    "undertaking",
+    "Undertaking Letter",
   );
 
   // 1. Verify Trade Filter Dropdown
   const roleSelect = await screen.findByLabelText("Filter by role");
   expect(roleSelect).toBeVisible();
-  expect(screen.getByText("All trades / roles (3)")).toBeInTheDocument();
+  expect(roleSelect).toHaveValue("All trades / roles (3)");
 
   // Filter to "Ele Forman"
-  await user.selectOptions(roleSelect, "Ele Forman");
+  await chooseOption(user, roleSelect, /^Ele Forman/);
   expect(screen.getByText("Rajesh Kadasu")).toBeVisible();
   expect(screen.queryByText("Chinna")).not.toBeInTheDocument();
 
   // Switch back to "all"
-  await user.selectOptions(roleSelect, "all");
+  await chooseOption(user, roleSelect, /^All trades/);
   expect(screen.getByText("Chinna")).toBeVisible();
 
   // 2. View Mode Toggle: Selected on Letter (3)
