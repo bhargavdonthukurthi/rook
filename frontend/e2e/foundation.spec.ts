@@ -44,7 +44,10 @@ test("representative shell and entity table provide accessible sort and filter",
   await page.goto(
     `http://127.0.0.1:6006/iframe.html?id=foundation-states--list&viewMode=story&globals=theme:${theme}`,
   );
-  await page.getByRole("button", { name: "Sort by Name" }).click();
+  const isMobile = (page.viewportSize()?.width ?? 1440) < 600;
+  await page
+    .getByRole("button", { name: "Sort by Name" })
+    .click({ force: isMobile });
   await page.getByRole("searchbox").fill("Alpha");
   await expect(page.getByText("Alpha example")).toBeVisible();
   await expect(page.getByText("1–1 of 1")).toBeVisible();

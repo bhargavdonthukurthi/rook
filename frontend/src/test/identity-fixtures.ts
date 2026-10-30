@@ -69,6 +69,53 @@ export const server = setupServer(
     `${base}/auth/logout`,
     () => new HttpResponse(null, { status: 204 }),
   ),
+  http.get(`${base}/organizations/:id/members`, () => HttpResponse.json([])),
+  http.get(`${base}/organizations/:id/employees`, () => HttpResponse.json([])),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/assignments`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/documents`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/attachments`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/compensations`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/financial-summary`,
+    () =>
+      HttpResponse.json({
+        total_advances_minor: 0,
+        total_loans_minor: 0,
+        total_reimbursements_minor: 0,
+        net_balance_minor: 0,
+        currency: "AED",
+      }),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/ledger`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/advances`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/loans`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(
+    `${base}/organizations/:id/employees/:empId/reimbursements`,
+    () => HttpResponse.json([]),
+  ),
+  http.get(`${base}/organizations/:id/pay-groups`, () => HttpResponse.json([])),
+  http.get(`${base}/deleted-organizations`, () => HttpResponse.json([])),
 );
 export function memoryStorage() {
   const entries = new Map<string, string>();

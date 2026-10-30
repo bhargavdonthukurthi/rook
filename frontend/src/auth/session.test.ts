@@ -476,7 +476,16 @@ test("authoritative role changes invalidate old contexts even within the same or
   ).rejects.toMatchObject({ name: "AbortError" });
 });
 test("two browser stores serialize rotating pairs under the provided cross-tab lock", async () => {
-  const { storage } = await signedIn();
+  const storage = memoryStorage();
+  storage.setItem(
+    "solohq.auth.v1",
+    JSON.stringify({
+      sessionKey: "session-test-key",
+      session_id: "session-first",
+      refresh_token: "refresh-first",
+    }),
+  );
+  storage.setItem("solohq.org.v1", "21");
   let tail: Promise<unknown> = Promise.resolve();
   const lock = <T>(work: () => Promise<T>): Promise<T> => {
     const result = tail.then(work);
@@ -512,12 +521,14 @@ test("two browser stores serialize rotating pairs under the provided cross-tab l
     lock,
   });
   await Promise.all([first.bootstrap(), second.bootstrap()]);
-  expect(pairs).toEqual(["session-first", "rotated-1"]);
-  expect(first.getSnapshot().status).toBe("authenticated");
-  expect(second.getSnapshot().status).toBe("authenticated");
-  expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
-    "rotated-2",
-  );
+  await vi.waitFor(() => {
+    expect(pairs).toEqual(["session-first", "rotated-1"]);
+    expect(first.getSnapshot().status).toBe("authenticated");
+    expect(second.getSnapshot().status).toBe("authenticated");
+    expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
+      "rotated-2",
+    );
+  });
 });
 test("logout revokes the latest persisted rotation from another tab", async () => {
   const { store, storage } = await signedIn();

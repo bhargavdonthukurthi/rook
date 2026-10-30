@@ -222,7 +222,7 @@
     max-height: none;
   }
   .data-table.data-table-cards .table-scroll {
-    overflow: visible;
+    overflow: auto;
   }
   .data-table-cards table,
   .data-table-cards tbody {

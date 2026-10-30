@@ -26,9 +26,11 @@ export class ApiError extends Error {
     status: number,
     message?: string,
     fields: Record<string, string> = {},
+    options?: ErrorOptions,
   ) {
     super(
       message ?? messages[status] ?? "The request failed. Please try again.",
+      options,
     );
     this.name = "ApiError";
     this.status = status;

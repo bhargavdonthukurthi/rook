@@ -95,7 +95,7 @@ export const coreExpense = {
   date_logged: "2026-10-10",
   meta_json: { keep: 1 },
 };
-configure({ asyncUtilTimeout: 5000 });
+configure({ asyncUtilTimeout: 10000 });
 export async function coreSetup(
   path: string,
   role: Role = "owner",

@@ -274,6 +274,7 @@ small {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+  flex-wrap: wrap;
 }
 .button-primary {
   background: var(--brand);
@@ -521,6 +522,8 @@ small {
 }
 .table-scroll {
   overflow: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 table {
   width: 100%;
@@ -756,6 +759,8 @@ th {
   justify-content: space-between;
   gap: var(--space-16);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .page-heading {
   display: grid;
@@ -766,6 +771,8 @@ th {
   display: flex;
   gap: var(--space-8);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .breadcrumbs {
   color: var(--text-secondary);
@@ -968,8 +975,13 @@ th {
 }
 .page-content {
   min-width: 0;
+  max-width: 100%;
   display: grid;
   gap: var(--section-gap);
+}
+.page-content > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .detail-grid {
   display: grid;
@@ -1227,6 +1239,12 @@ fieldset.field-stack {
   border: 1px solid;
   border-radius: var(--radius-control);
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+.inline-alert > div {
+  min-width: 0;
+  max-width: 100%;
 }
 .inline-alert > svg {
   flex-shrink: 0;
@@ -1759,6 +1777,8 @@ fieldset.field-stack {
     );
   gap: var(--space-16);
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 .dashboard-view .detail-panel {
   padding: var(--space-16);

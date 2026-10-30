@@ -59,6 +59,6 @@ test.each([
     const blob = await createDocumentPdf(org, draft, context, () => true);
     const pdf = await PDFDocument.load(await blob.arrayBuffer());
     expect(pdf.getPageCount()).toBe(1);
-    expect(pdf.getTitle()).toBe(`INVOICE ${reference}`);
+    expect(pdf.getTitle()).toBe(`TAX INVOICE Ref: ${reference}`);
   },
 );

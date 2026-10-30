@@ -183,7 +183,7 @@ export class ApiClient {
       if (error instanceof ApiError) throw error;
       if (!active() || controller.signal.aborted || isAbort(error))
         throw staleRequest();
-      throw new ApiError(0);
+      throw new ApiError(0, undefined, {}, { cause: error });
     } finally {
       this.controllers.delete(controller);
       options.signal?.removeEventListener("abort", abort);

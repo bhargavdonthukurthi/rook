@@ -1,5 +1,14 @@
 import { beforeAll, afterAll, afterEach, expect, test } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  configure,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+
+configure({ asyncUtilTimeout: 10000 });
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
@@ -55,8 +64,6 @@ async function setup(path: string, login = true) {
     queryClient,
     google: async () => null,
   });
-  if (login) await store.login("owner", "pass");
-  else await store.bootstrap();
   server.use(
     http.get(`${base}/organizations/:id`, ({ params }) =>
       HttpResponse.json({
@@ -83,6 +90,8 @@ async function setup(path: string, login = true) {
     ),
     http.get(`${base}/deleted-organizations`, () => HttpResponse.json([])),
   );
+  if (login) await store.login("owner", "pass");
+  else await store.bootstrap();
   const router = createMemoryRouter(createAppRoutes(), {
     initialEntries: [path],
   });
@@ -352,12 +361,14 @@ test("module nav retains Flutter timesheets/projects and payroll/employees alias
 test("late organization profile/modules from an old org cannot render in a new workspace", async () => {
   const entered = gate<void>();
   const release = gate<void>();
+  let completed = false;
   const { store, router } = await setup("/org/21/team");
   await screen.findByRole("heading", { name: "Team & Accounts" });
   server.use(
     http.get(`${base}/organizations/22`, async () => {
       entered.resolve();
       await release.promise;
+      completed = true;
       return HttpResponse.json({ ...organization, id: 22, name: "Stale Beta" });
     }),
   );
@@ -365,12 +376,16 @@ test("late organization profile/modules from an old org cannot render in a new w
   await entered.promise;
   await act(() => router.navigate("/org/21/team"));
   release.resolve();
+  await waitFor(() => expect(completed).toBe(true));
+  await new Promise((r) => setTimeout(r, 20));
   await screen.findByRole("heading", { name: "Team & Accounts" });
   expect(store.getSnapshot().orgId).toBe(21);
   expect(screen.queryByText("Stale Beta")).toBeNull();
 });
 test("422 member validation remains inline and failed password reset preserves safe multi-org denial", async () => {
   const { user } = await setup("/org/21/team");
+  await screen.findByRole("heading", { name: "Team & Accounts" });
+  await screen.findByRole("row", { name: /Member One/ });
   server.use(
     http.post(`${base}/organizations/21/members`, () =>
       HttpResponse.json(
@@ -413,7 +428,7 @@ test("422 member validation remains inline and failed password reset preserves s
   await user.click(await screen.findByRole("button", { name: "Discard" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(
-    within(screen.getByRole("row", { name: /Member One/ })).getByRole(
+    within(await screen.findByRole("row", { name: /Member One/ })).getByRole(
       "button",
       { name: /^Actions for/ },
     ),

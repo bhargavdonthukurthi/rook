@@ -46,6 +46,7 @@ export default tseslint.config(
     // These named wide-table regions need keyboard scrolling, including when all form controls are locked.
     // Axe mobile regression covers them; retain enforcement for every other noninteractive role.
     files: [
+      "src/design-system/data-table.tsx",
       "src/features/documents/table-editor.tsx",
       "src/features/documents/table-view.tsx",
       "src/features/documents/table-import-dialog.tsx",

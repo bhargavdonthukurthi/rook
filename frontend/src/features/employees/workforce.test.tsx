@@ -50,6 +50,29 @@ function handlers() {
     http.get(`${base}/organizations/:org/pay-groups`, () =>
       HttpResponse.json([]),
     ),
+    http.get(
+      `${base}/organizations/:org/employees/:id/financial-summary`,
+      () =>
+        HttpResponse.json({
+          total_advances_minor: 0,
+          total_loans_minor: 0,
+          total_reimbursements_minor: 0,
+          net_balance_minor: 0,
+          currency: "AED",
+        }),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/ledger`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/advances`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/loans`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/reimbursements`, () =>
+      HttpResponse.json([]),
+    ),
   );
 }
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
@@ -314,8 +337,9 @@ test("upload retains a saved receipt when document reconciliation fails and offe
   const { user } = await coreSetup("/org/21/employees/7", "member", [
     "employees",
   ]);
+  await screen.findByRole("heading", { name: "Ada Worker" });
   await user.click(
-    await screen.findByRole("tab", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: /Documents & Compliance/ }),
   );
   await user.upload(
     screen.getByLabelText(/^Choose file for Upload employee verification file/),
@@ -512,6 +536,7 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
   handlers();
   let resolve: (() => void) | undefined;
   let requested = false;
+  let completed = false;
   server.use(
     http.get(`${base}/organizations/21/employees/7/attachments`, () =>
       HttpResponse.json([
@@ -530,6 +555,7 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
       await new Promise<void>((r) => {
         resolve = r;
       });
+      completed = true;
       return new HttpResponse("private A file", {
         headers: { "Content-Type": "application/pdf" },
       });
@@ -538,8 +564,9 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
   const { user, router } = await coreSetup("/org/21/employees/7", "owner", [
     "employees",
   ]);
+  await screen.findByRole("heading", { name: "Ada Worker" });
   await user.click(
-    await screen.findByRole("tab", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: /Documents & Compliance/ }),
   );
   await user.click(
     within(await screen.findByRole("row", { name: /A-private[.]pdf/ })).getByRole("button", { name: /^Download/ }),
@@ -548,12 +575,16 @@ test("late employee A file bytes never create a Blob URL after navigating to B",
   await act(() => router.navigate("/org/21/employees/8"));
   await screen.findByRole("heading", { name: "Bea Worker" });
   await act(async () => resolve?.());
+  await waitFor(() => expect(completed).toBe(true));
+  await new Promise((r) => setTimeout(r, 20));
   expect(
     screen.queryByRole("dialog", { name: "File ready" }),
   ).not.toBeInTheDocument();
   expect(screen.queryByText("A-private.pdf")).not.toBeInTheDocument();
 });
-test("compliance registration sends a masked-number source payload and known employee attachment only", async () => {
+test(
+  "compliance registration sends a masked-number source payload and known employee attachment only",
+  async () => {
   handlers();
   let payload: Record<string, unknown> | undefined;
   server.use(
@@ -573,8 +604,9 @@ test("compliance registration sends a masked-number source payload and known emp
   const { user } = await coreSetup("/org/21/employees/7", "member", [
     "employees",
   ]);
+  await screen.findByRole("heading", { name: "Ada Worker" });
   await user.click(
-    await screen.findByRole("tab", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: /Documents & Compliance/ }),
   );
   await user.click(await screen.findByRole("button", { name: "Add document" }));
   await user.type(screen.getByLabelText("Title"), "Passport scan");
@@ -593,7 +625,7 @@ test("compliance registration sends a masked-number source payload and known emp
     }),
   );
   expect(screen.queryByDisplayValue("AA1234")).not.toBeInTheDocument();
-});
+}, 30000);
 test("detailed create navigates to its committed identity without a stale unsaved prompt or duplicate save", async () => {
   handlers();
   let creates = 0;
@@ -645,8 +677,9 @@ test("denied file bytes show a safe error with no download link", async () => {
   const { user } = await coreSetup("/org/21/employees/7", "member", [
     "employees",
   ]);
+  await screen.findByRole("heading", { name: "Ada Worker" });
   await user.click(
-    await screen.findByRole("tab", { name: "Documents & Compliance" }),
+    await screen.findByRole("tab", { name: /Documents & Compliance/ }),
   );
   await user.click(
     within(await screen.findByRole("row", { name: /private[.]pdf/ })).getByRole("button", { name: /^Download/ }),

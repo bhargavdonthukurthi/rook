@@ -183,6 +183,7 @@
 .related-list {
   display: grid;
   min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -196,6 +197,9 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface-subtle);
   min-height: var(--control-lg);
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .related-list-count {
   color: var(--text-secondary);
@@ -203,6 +207,7 @@
 }
 .related-list-body {
   min-width: 0;
+  max-width: 100%;
   padding: var(--space-16);
   overflow-x: auto;
 }
@@ -223,6 +228,8 @@
   padding: var(--space-8) var(--space-16);
   border-top: 1px solid var(--border);
   text-align: center;
+  min-width: 0;
+  max-width: 100%;
 }
 @media (pointer: coarse) {
   .related-list-footer a {
