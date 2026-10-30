@@ -21,6 +21,10 @@ import {
   Laptop,
   Scale,
   ShoppingBag,
+  Tags,
+  HandCoins,
+  Boxes,
+  PackageOpen,
   Sparkles,
   Plus,
   Trash2,
@@ -357,6 +361,25 @@ const MODULE_CONFIG: Record<
     icon: Stamp,
     description: "Official stamp and signature compositing on PDF files.",
   },
+  price_book: {
+    icon: Tags,
+    description: "Items with prices, SKUs, barcodes, categories and CSV import.",
+  },
+  customer_accounts: {
+    icon: HandCoins,
+    description:
+      "Credit sales, payments, returns and customer statements. Needs Clients.",
+  },
+  inventory: {
+    icon: Boxes,
+    description:
+      "Stock on hand, movements and automatic deduction on sales. Needs Price book.",
+  },
+  goods_ledger: {
+    icon: PackageOpen,
+    description:
+      "Goods you hold for customers: received, released, still held. Needs Clients.",
+  },
   team: {
     icon: ShieldCheck,
     description:
@@ -378,7 +401,8 @@ const PRESET_DESCRIPTIONS: Record<string, string> = {
     "Projects, estimates, invoices, payments, and document stamping.",
   agency: "Project delivery, client billing, payments, and employee records.",
   professional: "Client billing, proposals, letters, and document stamping.",
-  retail: "Clients, invoices, and payments for direct sales.",
+  retail:
+    "Clients, invoices, payments, a price book, and customer credit accounts.",
   custom: "All available modules, ready for your own configuration.",
 };
 

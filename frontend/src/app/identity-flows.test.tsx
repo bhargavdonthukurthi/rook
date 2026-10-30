@@ -212,7 +212,15 @@ test("onboarding posts selected modules and preset details, then revalidates new
     name: "New Company",
     business_type: "retail",
     currency: "INR",
-    enabled_modules: ["dashboard", "clients", "invoices", "payments", "team"],
+    enabled_modules: [
+      "dashboard",
+      "clients",
+      "invoices",
+      "payments",
+      "price_book",
+      "customer_accounts",
+      "team",
+    ],
   });
   expect(submitted).not.toHaveProperty("plan_id");
 });

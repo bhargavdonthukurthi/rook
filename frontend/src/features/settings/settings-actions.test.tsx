@@ -74,7 +74,15 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
   );
   await screen.findByText("Modules updated.");
   expect(bodies[1]).toEqual({
-    enabled_modules: ["dashboard", "clients", "invoices", "payments", "team"],
+    enabled_modules: [
+      "dashboard",
+      "clients",
+      "invoices",
+      "payments",
+      "team",
+      "price_book",
+      "customer_accounts",
+    ],
   });
 });
 test("notification approval records decision and handoff stays explicit; member has read-only decision access", async () => {

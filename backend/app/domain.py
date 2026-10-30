@@ -89,7 +89,7 @@ BUSINESS_TYPE_PRESETS: dict[str, BusinessTypePreset] = {
         features={"seal_stamping": True},
     ),
     "retail": BusinessTypePreset(
-        modules=("dashboard", "clients", "invoices", "payments", "team"),
+        modules=("dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts"),
         default_due_days=0,
         default_payment_terms="Due upon receipt.",
         retention_percent=0.0,
@@ -109,6 +109,15 @@ def entitled_modules(plan_id: str) -> set[str]:
     return set(PLAN_MODULE_MAP.get(plan_id, ()))
 
 
+# A module that cannot work without another one (retail modules). Checked wherever a module set is chosen:
+# create-organization, update_org_modules and apply_preset all go through resolve_module_selection.
+MODULE_REQUIRES: dict[str, frozenset[str]] = {
+    "inventory": frozenset({"price_book"}),
+    "customer_accounts": frozenset({"clients"}),
+    "goods_ledger": frozenset({"clients"}),
+}
+
+
 def resolve_module_selection(requested: list[str], plan_id: str) -> set[str]:
     unknown = set(requested) - set(CURRENT_MODULE_IDS)
     if unknown:
@@ -116,7 +125,12 @@ def resolve_module_selection(requested: list[str], plan_id: str) -> set[str]:
     disallowed = set(requested) - BASE_MODULE_IDS - entitled_modules(plan_id)
     if disallowed:
         raise HTTPException(status_code=403, detail=f"Your plan does not include module(s): {sorted(disallowed)}")
-    return set(requested) | BASE_MODULE_IDS
+    selected = set(requested) | BASE_MODULE_IDS
+    for module_id, needs in MODULE_REQUIRES.items():
+        missing = needs - selected
+        if module_id in selected and missing:
+            raise HTTPException(status_code=422, detail=f"Module '{module_id}' requires: {sorted(missing)}")
+    return selected
 
 
 def org_feature(org: dict[str, Any], name: str) -> bool:
@@ -467,6 +481,7 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
         "payroll_runs", "payslips",
         "employee_documents", "employee_assignments", "departments",
         "pay_groups", "pay_rate_rules", "employee_leaves",
+        "items", "stock_movements", "account_entries", "goods_ledger_entries",
     }:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:

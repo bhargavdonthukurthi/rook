@@ -10,7 +10,15 @@ from .turso import TursoPipelineClient
 CURRENT_MODULE_IDS = [
     "dashboard", "projects", "clients", "quotes", "invoices",
     "payments", "employees", "team", "letters", "doc_stamper",
+    # Retail modules (migration 29)
+    "price_book", "customer_accounts", "inventory", "goods_ledger",
 ]
+
+RETAIL_MODULE_IDS = ("price_book", "customer_accounts", "inventory", "goods_ledger")
+
+# The modules that existed when migration 6 backfilled org_modules. Migration 6 must not switch on modules that
+# were added later: migration 29 gives existing orgs the retail modules switched OFF.
+LEGACY_MODULE_IDS = [m for m in CURRENT_MODULE_IDS if m not in RETAIL_MODULE_IDS]
 
 # These statements describe the current Flutter-owned schema. CREATE IF NOT
 # EXISTS makes the first backend deployment safe for a populated Turso DB.
@@ -354,7 +362,7 @@ async def migrate(db: TursoPipelineClient) -> None:
                     [int(row["id"]), module_id],
                 )
                 for row in existing_orgs
-                for module_id in CURRENT_MODULE_IDS
+                for module_id in LEGACY_MODULE_IDS
             ])
 
         # Shared event log: notifications substrate, AI substrate, and audit/security log.
@@ -951,6 +959,75 @@ async def migrate(db: TursoPipelineClient) -> None:
             if not _is_duplicate_column(exc):
                 raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (28)")
+
+    if 29 not in versions:
+        # Retail modules: price book (items), inventory (stock movements), customer accounts (credit
+        # ledger) and goods held for customers. Money is *_minor; quantities are *_milli (3 decimals).
+        await db.execute('''CREATE TABLE IF NOT EXISTS items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            name TEXT NOT NULL, sku TEXT, barcode TEXT, unit TEXT NOT NULL DEFAULT 'each',
+            category TEXT NOT NULL DEFAULT '',
+            price_minor INTEGER NOT NULL DEFAULT 0, cost_price_minor INTEGER, tax_rate REAL,
+            track_stock INTEGER NOT NULL DEFAULT 0, reorder_level_milli INTEGER,
+            archived_at TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_items_org_name ON items(org_id, name COLLATE NOCASE)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_items_org_category ON items(org_id, category)")
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_items_org_sku ON items(org_id, sku COLLATE NOCASE) WHERE sku IS NOT NULL")
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_items_org_barcode ON items(org_id, barcode) WHERE barcode IS NOT NULL")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS stock_movements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+            quantity_milli INTEGER NOT NULL, reason TEXT NOT NULL,
+            reference_type TEXT, reference_id INTEGER, unit_cost_minor INTEGER,
+            note TEXT NOT NULL DEFAULT '', movement_date TEXT NOT NULL,
+            created_by_user_id INTEGER, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_stock_movements_item ON stock_movements(org_id, item_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_stock_movements_date ON stock_movements(org_id, movement_date)")
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_stock_movements_ref ON stock_movements(org_id, reference_type, reference_id, item_id, reason) "
+            "WHERE reference_id IS NOT NULL"
+        )
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS account_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER NOT NULL,
+            entry_type TEXT NOT NULL, direction TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT '', entry_date TEXT NOT NULL, due_date TEXT,
+            reference_no TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+            items_json TEXT NOT NULL DEFAULT '[]', related_entry_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'active', void_reason TEXT NOT NULL DEFAULT '', voided_at TEXT,
+            created_by_user_id INTEGER, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_account_entries_client ON account_entries(org_id, client_id, entry_date, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_account_entries_ref ON account_entries(org_id, reference_no)")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS goods_ledger_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER NOT NULL,
+            direction TEXT NOT NULL, parent_entry_id INTEGER, description TEXT NOT NULL DEFAULT '',
+            quantity_milli INTEGER NOT NULL, unit TEXT NOT NULL DEFAULT '', entry_date TEXT NOT NULL,
+            ticket_ref TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_goods_ledger_client ON goods_ledger_entries(org_id, client_id, entry_date)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_goods_ledger_parent ON goods_ledger_entries(org_id, parent_entry_id)")
+
+        # Existing orgs get the new modules switched OFF; owners turn them on in Settings > Modules.
+        existing_orgs = await db.query("SELECT id FROM orgs")
+        if existing_orgs:
+            await db.batch([
+                (
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, ?, 0)",
+                    [int(row["id"]), module_id],
+                )
+                for row in existing_orgs
+                for module_id in RETAIL_MODULE_IDS
+            ])
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (29)")
 
 
 
