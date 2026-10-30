@@ -394,6 +394,11 @@ test("undertaking letter UI allows customizing designation and worker fields", a
     "undertaking",
   );
 
+  // Open worker details table modal
+  const editTableButton = await screen.findByRole("button", {
+    name: /Edit worker details table/i,
+  });
+  await user.click(editTableButton);
   await screen.findByText("Customize Worker Details (1 selected)");
 
   const designationInput = screen.getByLabelText(
@@ -405,6 +410,9 @@ test("undertaking letter UI allows customizing designation and worker fields", a
   await user.clear(designationInput);
   await user.type(designationInput, "FORMEAN");
   expect(designationInput).toHaveValue("FORMEAN");
+
+  // Close worker table modal
+  await user.click(screen.getByRole("button", { name: "Done" }));
 
   // Fill required client name and open preview
   await user.type(
