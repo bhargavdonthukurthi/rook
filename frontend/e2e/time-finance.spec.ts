@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { mkdir, writeFile } from "node:fs/promises";
+import { chooseOption } from "./fixtures/select";
 const artifacts =
   "../.superpowers/sdd/2026-10-10-solohq-react-migration/artifacts/task8/browser-final-captures";
 const api = "http://127.0.0.1:4185";
@@ -275,8 +276,8 @@ test("built reimbursement create edit submit reject approve pay and 0-decimal or
   let dialog = page.getByRole("dialog");
   await dialog.getByLabel(/^Claim title/).fill("Site fuel");
   await dialog.getByLabel("Amount (KWD)").fill("1.234");
-  await dialog.getByLabel("Expense category").selectOption("FUEL");
-  await dialog.getByLabel("Attributed project").selectOption("5");
+  await chooseOption(dialog.getByLabel("Expense category"), "FUEL");
+  await chooseOption(dialog.getByLabel("Attributed project"), "Site");
   await dialog.getByLabel("Billable to client").check();
   await dialog
     .getByLabel("Receipt link (URL)")
@@ -325,7 +326,7 @@ test("built reimbursement create edit submit reject approve pay and 0-decimal or
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Pay EXP-3", exact: true }).click();
-  await page.getByLabel("Payment method").selectOption("PAYROLL");
+  await chooseOption(page.getByLabel("Payment method"), "Included in payroll");
   await page.getByLabel("Paid date").fill("2026-10-18");
   await page
     .getByLabel("Notes", { exact: true })

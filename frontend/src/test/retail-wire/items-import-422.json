@@ -1,0 +1,27 @@
+{
+  "detail": {
+    "dry_run": false,
+    "created": 1,
+    "updated": 0,
+    "skipped": 0,
+    "errors": [
+      {
+        "index": 1,
+        "field": "sku",
+        "message": "Duplicate SKU in this file (also row 0)"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "action": "create",
+        "item_id": null
+      },
+      {
+        "index": 1,
+        "action": "error",
+        "item_id": null
+      }
+    ]
+  }
+}

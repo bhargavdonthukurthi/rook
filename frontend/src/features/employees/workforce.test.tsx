@@ -4,6 +4,7 @@ import { screen, waitFor, within, act } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, optionLabels, shownOption } from "../../test/select";
 const row = {
   id: 7,
   org_id: 21,
@@ -486,9 +487,10 @@ test("termination submits dates and reassignment; restore preserves server lifec
   await user.click(screen.getByRole("menuitem", { name: "Terminate employment" }));
   await user.clear(screen.getByLabelText(/^Leaving date/));
   await user.type(screen.getByLabelText(/^Leaving date/), "2026-10-15");
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByLabelText("Reassign direct reports"),
-    "8",
+    "Bea Worker",
   );
   await user.type(screen.getByLabelText("Termination reason"), "Contract end");
   await user.click(screen.getByRole("button", { name: "Confirm termination" }));
@@ -1068,8 +1070,10 @@ test("quick add rejects an invalid work email and offers a real currency list", 
   await user.click(await screen.findByRole("button", { name: "Add employee" }));
   await user.type(screen.getByLabelText(/^Full name/), "New worker");
   await user.type(screen.getByLabelText("Work email"), "not-an-email");
+  // Not optionLabels(): it closes the list with Escape, which also reaches the dialog's own Escape handling.
+  await user.click(screen.getByLabelText("Currency"));
   expect(
-    within(screen.getByLabelText("Currency")).getByRole("option", { name: "KWD" }),
+    within(await screen.findByRole("listbox")).getByRole("option", { name: "KWD" }),
   ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Add staff" }));
   expect(await screen.findByText("Enter a valid email address.")).toBeVisible();
@@ -1095,15 +1099,13 @@ test("an empty workforce shows a first-use call to action and a single search bo
 });
 test("status filter is URL-addressable and uses registry labels", async () => {
   handlers();
-  const { router } = await coreSetup("/org/21/employees?status=Active", "owner", [
+  const { user, router } = await coreSetup("/org/21/employees?status=Active", "owner", [
     "employees",
   ]);
   await screen.findByRole("link", { name: "Ada Worker" });
-  expect(screen.getByLabelText("Status")).toHaveValue("Active");
-  expect(
-    within(screen.getByLabelText("Status")).getByRole("option", {
-      name: "Notice period",
-    }),
-  ).toBeInTheDocument();
+  expect(shownOption(screen.getByLabelText("Status"))).toBe("Active");
+  expect(await optionLabels(user, screen.getByLabelText("Status"))).toContain(
+    "Notice period",
+  );
   expect(router.state.location.search).toContain("status=Active");
 });

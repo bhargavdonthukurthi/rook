@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { chooseOption } from "../../test/select";
 import { useForm } from "react-hook-form";
 import { describe, expect, it } from "vitest";
 import { DocumentMetadata } from "./invoice-summary-panel";
@@ -34,7 +36,8 @@ function Harness({ locked = false }: { locked?: boolean }) {
 }
 
 describe("document metadata and bottom adjustments", () => {
-  it("renders each date once above items, with taxes below", () => {
+  it("renders each date once above items, with taxes below", async () => {
+    const user = userEvent.setup();
     render(<Harness />);
     const issue = screen.getByLabelText("Issue date");
     const tax = screen.getByRole("combobox", { name: "Tax rate preset" });
@@ -46,9 +49,10 @@ describe("document metadata and bottom adjustments", () => {
       table.compareDocumentPosition(tax) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // The Net 7/15/30 pills became a "Payment terms preset" select (document-editor redesign).
-    fireEvent.change(
+    await chooseOption(
+      user,
       screen.getByRole("combobox", { name: "Payment terms preset" }),
-      { target: { value: "30" } },
+      "Net 30",
     );
     expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-31");
     expect(screen.getByLabelText("Terms preview")).toHaveTextContent("30 days");
@@ -60,7 +64,8 @@ describe("document metadata and bottom adjustments", () => {
     fireEvent.change(issue, { target: { value: "2026-11-01" } });
     expect(screen.getByLabelText("Due date")).toHaveValue("2026-12-01");
   });
-  it("locks financial metadata while retaining issued invoice scheduling edits", () => {
+  it("locks financial metadata while retaining issued invoice scheduling edits", async () => {
+    const user = userEvent.setup();
     render(<Harness locked />);
     expect(screen.getByLabelText("Invoice number")).toBeDisabled();
     expect(screen.getByLabelText("Currency")).toBeDisabled();
@@ -70,9 +75,10 @@ describe("document metadata and bottom adjustments", () => {
     expect(
       screen.getByRole("combobox", { name: "Payment terms preset" }),
     ).not.toBeDisabled();
-    fireEvent.change(
+    await chooseOption(
+      user,
       screen.getByRole("combobox", { name: "Payment terms preset" }),
-      { target: { value: "30" } },
+      "Net 30",
     );
     expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-31");
     expect(

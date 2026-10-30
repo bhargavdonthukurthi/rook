@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState } from "react";
+import { Download, MessageCircle, Share2 } from "lucide-react";
+import {
+  Button,
+  buttonVariants,
+  Dialog,
+  InlineAlert,
+} from "../../design-system";
+import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { useResourceAction } from "../../api/resource-hooks";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
+import type { PdfDocumentSpec } from "../../document-engine/types";
+import { whatsappLink } from "./model";
+import { downloadBlob, sharePdf, type ShareOutcome } from "./share";
+
+export type PdfPreview = {
+  url: string;
+  blob: Blob;
+  filename: string;
+  title: string;
+  description: string;
+  /** Short text sent with the shared file and in the WhatsApp message. */
+  shareText: string;
+  /** Customer phone; used only to address the WhatsApp link when it carries an international prefix. */
+  phone: string;
+};
+export type PdfPreviewMeta = Omit<PdfPreview, "url" | "blob">;
+
+/**
+ * Renders a PDF spec with the document engine and keeps one preview object URL, revoked on close, on replacement and
+ * when the page unmounts. A render that finishes after the organization or session changed is dropped.
+ */
+export function usePdfPreview() {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const action = useResourceAction();
+  const [preview, setPreview] = useState<PdfPreview | null>(null);
+  const abort = useRef(new AbortController());
+  const urlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const owner = new AbortController();
+    abort.current = owner;
+    return () => {
+      owner.abort();
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    };
+  }, []);
+
+  function close() {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    urlRef.current = null;
+    setPreview(null);
+  }
+
+  async function render(spec: PdfDocumentSpec, meta: PdfPreviewMeta) {
+    const owner = abort.current;
+    const current = () => store.isCurrent(context) && !owner.signal.aborted;
+    const blob = await renderDocumentPdf(spec, current, owner.signal);
+    if (!current()) return;
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    const url = URL.createObjectURL(blob);
+    urlRef.current = url;
+    setPreview({ ...meta, url, blob });
+  }
+
+  return {
+    preview,
+    close,
+    pending: action.pending,
+    error: action.error,
+    show: (spec: PdfDocumentSpec, meta: PdfPreviewMeta) =>
+      action.run(() => render(spec, meta), [], ""),
+  };
+}
+
+/** The PDF in a dialog with Download and Share. When the browser cannot share files, Share downloads and offers WhatsApp. */
+export function PdfPreviewDialog({
+  preview,
+  onClose,
+}: {
+  preview: PdfPreview;
+  onClose: () => void;
+}) {
+  const [outcome, setOutcome] = useState<ShareOutcome | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState("");
+  async function share() {
+    setSharing(true);
+    setShareError("");
+    try {
+      setOutcome(
+        await sharePdf({
+          blob: preview.blob,
+          filename: preview.filename,
+          title: preview.title,
+          text: preview.shareText,
+          download: downloadBlob,
+        }),
+      );
+    } catch {
+      setShareError("The PDF could not be shared. Download it instead.");
+    } finally {
+      setSharing(false);
+    }
+  }
+  return (
+    <Dialog
+      open
+      title={preview.title}
+      description={preview.description}
+      size="lg"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      footer={
+        <>
+          <a
+            href={preview.url}
+            download={preview.filename}
+            className={buttonVariants({ variant: "secondary" })}
+          >
+            <Download aria-hidden="true" />
+            Download PDF
+          </a>
+          <Button pending={sharing} onClick={() => void share()}>
+            <Share2 aria-hidden="true" />
+            Share
+          </Button>
+        </>
+      }
+    >
+      {shareError && <InlineAlert tone="error">{shareError}</InlineAlert>}
+      {outcome === "downloaded" && (
+        <InlineAlert
+          tone="info"
+          title="PDF downloaded"
+          action={
+            <a
+              href={whatsappLink(preview.phone, preview.shareText)}
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              <MessageCircle aria-hidden="true" />
+              Open WhatsApp
+            </a>
+          }
+        >
+          This browser cannot share files directly. Attach the downloaded PDF
+          in WhatsApp or any other app.
+        </InlineAlert>
+      )}
+      <iframe
+        title={`${preview.title} PDF`}
+        src={preview.url}
+        className="document-preview"
+      />
+    </Dialog>
+  );
+}

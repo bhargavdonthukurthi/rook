@@ -1,0 +1,27 @@
+{
+  "client": {
+    "id": 4,
+    "name": "Meera",
+    "phone": "",
+    "email": ""
+  },
+  "currency": "INR",
+  "from": null,
+  "to": null,
+  "opening_balance_minor": 0,
+  "closing_balance_minor": 0,
+  "entries": [],
+  "summary": {
+    "total_sales_minor": 0,
+    "total_received_minor": 0,
+    "balance_due_minor": 0,
+    "credit_balance_minor": 0,
+    "overdue_minor": 0,
+    "oldest_overdue_days": 0,
+    "last_payment_date": null,
+    "total_returns_minor": 0,
+    "total_refunds_minor": 0,
+    "total_opening_minor": 0
+  },
+  "balances_by_currency": {}
+}

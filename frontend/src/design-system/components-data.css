@@ -295,3 +295,22 @@ h1.list-header-title {
   width: auto;
   max-width: 100%;
 }
+/* The searchable select is a wrapper around a text input: in toolbars it keeps the compact width the native select had
+   instead of stretching and squeezing the search box beside it. Long labels are cut with an ellipsis. */
+.filter-field .combobox,
+.list-header-views .combobox {
+  width: auto;
+  flex: none;
+}
+.filter-field .combobox-input,
+.list-header-views .combobox-input {
+  width: calc(var(--space-64) * 2.5);
+  max-width: 100%;
+}
+.pagination .combobox {
+  width: calc(var(--space-64) + var(--space-16));
+  flex: none;
+}
+.pagination .combobox-input {
+  width: 100%;
+}

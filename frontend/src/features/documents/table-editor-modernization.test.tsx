@@ -1,9 +1,15 @@
 import { useState } from "react";
 import { test, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { customTable, type CustomTable } from "../../domain/custom-table";
 import { DocumentTableEditor } from "./table-editor";
+import {
+  chooseOption,
+  optionLabels,
+  searchAndChoose,
+  shownOption,
+} from "../../test/select";
 function Harness({ disabled = false }: { disabled?: boolean }) {
   const [table, setTable] = useState<CustomTable>(
     customTable({
@@ -300,4 +306,55 @@ test("quiet toolbar keeps icon actions named and keyboard help collapsed until r
     "aria-pressed",
     "true",
   );
+});
+test("table density is a searchable select that keeps its value semantics", async () => {
+  const user = userEvent.setup();
+  render(<Harness />);
+  const density = screen.getByRole("combobox", { name: "Table density" });
+  expect(shownOption(density)).toBe("Compact");
+  expect(await optionLabels(user, density)).toEqual([
+    "Document",
+    "Compact",
+    "Comfortable",
+  ]);
+  await searchAndChoose(user, density, "comf", "Comfortable");
+  expect(shownOption(density)).toBe("Comfortable");
+  expect(document.querySelector("[data-density]")).toHaveAttribute(
+    "data-density",
+    "comfortable",
+  );
+});
+test("column settings use searchable selects for template, column roles and orientation", async () => {
+  const user = userEvent.setup();
+  render(<Harness />);
+  await user.click(screen.getByRole("button", { name: "Columns & Settings" }));
+
+  const quantity = await screen.findByRole("combobox", {
+    name: "Quantity column",
+  });
+  // The value is the column index; the option label is the header text.
+  expect(shownOption(quantity)).toBe("Quantity");
+  // Open the list (no Escape here: inside this dialog Escape would close the dialog first).
+  await user.click(quantity);
+  expect(
+    within(await screen.findByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["None", "Scope of work\nGround floor", "Quantity", "Amount"]);
+  await user.click(screen.getByRole("option", { name: "None" }));
+  expect(state().quantityColumnIndex).toBeNull();
+  await chooseOption(user, quantity, "Amount");
+  expect(state().quantityColumnIndex).toBe(2);
+
+  const orientation = screen.getByRole("combobox", { name: "PDF Orientation" });
+  expect(shownOption(orientation)).toBe("Automatic");
+  await chooseOption(user, orientation, "Landscape");
+  expect(state().orientation).toBe("landscape");
+  await chooseOption(user, orientation, "Automatic");
+  expect(state().orientation).toBeNull();
+
+  const template = screen.getByRole("combobox", { name: "Column Template" });
+  await searchAndChoose(user, template, "simple", /^Simple/);
+  expect(state().headers).toEqual(["#", "Item description", "Amount"]);
+  expect(state().quantityColumnIndex).toBeNull();
 });

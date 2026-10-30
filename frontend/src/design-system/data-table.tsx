@@ -19,7 +19,8 @@ import {
   type RowSelectionState,
   type OnChangeFn,
 } from "@tanstack/react-table";
-import { Button, SearchBar, FilterBar, Select } from "./controls";
+import { Button, SearchBar, FilterBar } from "./controls";
+import { Select } from "./select";
 import { EmptyState, ErrorState, LoadingState } from "./display";
 import { BulkActionBar } from "./bulk-action-bar";
 import { cn } from "./utils";

@@ -39,8 +39,15 @@ import { clientDisplayName, websiteHref } from "./schemas";
 import { ClientDialog } from "./client-dialog";
 import { ClientRelatedTab } from "./client-related-tab";
 import { ClientStatementTab } from "./client-statement-tab";
+import { ClientGoodsTab } from "../goods-ledger/client-goods-tab";
 import { buildStatement, statementPdfSpec } from "./statement";
-const CLIENT_TABS = ["details", "related", "statement"] as const;
+const CLIENT_TABS = [
+  "details",
+  "related",
+  "statement",
+  "goods",
+  "account",
+] as const;
 type ClientTab = (typeof CLIENT_TABS)[number];
 const statementUnavailable =
   "Statement totals require the projects and invoices modules and successful history reads.";
@@ -284,6 +291,12 @@ function ClientDetail({ id }: { id: number }) {
             <TabsTrigger value="details">Details</TabsTrigger>
             <TabsTrigger value="related">Related</TabsTrigger>
             <TabsTrigger value="statement">Statement</TabsTrigger>
+            {modules.includes("goods_ledger") && (
+              <TabsTrigger value="goods">Goods</TabsTrigger>
+            )}
+            {modules.includes("customer_accounts") && (
+              <TabsTrigger value="account">Account</TabsTrigger>
+            )}
           </TabsList>
         }
       >
@@ -356,6 +369,33 @@ function ClientDetail({ id }: { id: number }) {
             moneyError={moneyError}
             quotes={quotes.data ?? []}
           />
+        </TabsContent>
+        <TabsContent value="goods" className="page-content">
+          {modules.includes("goods_ledger") ? (
+            <ClientGoodsTab clientId={id} />
+          ) : (
+            <InlineAlert tone="info">Goods held module is disabled.</InlineAlert>
+          )}
+        </TabsContent>
+        <TabsContent value="account" className="page-content">
+          {modules.includes("customer_accounts") ? (
+            <DetailPanel title="Customer account">
+              <p className="text-secondary">
+                Credit sales, payments, returns and the running balance for this
+                customer.
+              </p>
+              <Link
+                to={`${base}/customer_accounts/${id}`}
+                className={buttonVariants({ variant: "secondary" })}
+              >
+                Open account statement
+              </Link>
+            </DetailPanel>
+          ) : (
+            <InlineAlert tone="info">
+              Customer accounts module is disabled.
+            </InlineAlert>
+          )}
         </TabsContent>
       </RecordPage>
       {edit && <ClientDialog current={client} close={() => setEdit(false)} />}

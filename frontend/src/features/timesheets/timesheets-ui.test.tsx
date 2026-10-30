@@ -3,6 +3,7 @@ import { screen, within, waitFor, fireEvent } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { optionLabels } from "../../test/select";
 
 const employee = {
   id: 7,
@@ -146,7 +147,7 @@ test("invalid view and month params fall back to safe defaults without crashing"
 
 test("hours read as 7.25 h (never 7.3), headings carry the month and status filter uses registry labels", async () => {
   setup();
-  await coreSetup(WEEK_URL, "owner", ["employees", "projects"]);
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects"]);
   const table = await screen.findByRole("table", { name: "Weekly timesheets" });
   expect(
     within(table).getByRole("columnheader", { name: /Mon 12 Oct/ }),
@@ -154,10 +155,9 @@ test("hours read as 7.25 h (never 7.3), headings carry the month and status filt
   expect(within(table).getAllByText("7.25 h").length).toBeGreaterThan(0);
   expect(within(table).queryByText(/7\.3/)).not.toBeInTheDocument();
   const status = screen.getByLabelText("Status");
-  expect(within(status).getByRole("option", { name: "Submitted" })).toBeVisible();
-  expect(
-    within(status).queryByRole("option", { name: "SUBMITTED" }),
-  ).not.toBeInTheDocument();
+  const labels = await optionLabels(user, status);
+  expect(labels).toContain("Submitted");
+  expect(labels).not.toContain("SUBMITTED");
   // Grand total row for the week.
   const totals = screen.getByRole("table", { name: "Week totals" });
   expect(within(totals).getAllByText("7.25 h").length).toBeGreaterThan(0);

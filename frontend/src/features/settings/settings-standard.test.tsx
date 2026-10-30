@@ -11,6 +11,7 @@ import { http, HttpResponse, delay } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreOrg, coreSetup } from "../../test/core-fixtures";
 import type { Role } from "../../api/contracts";
+import { optionLabels } from "../../test/select";
 
 // Design-standard behaviour of the settings screens: role-aware navigation, section search,
 // embedded taxes table, visible disabled reasons and server errors inside confirmation dialogs.
@@ -82,7 +83,7 @@ test.each<[Role, string[]]>([
 ])(
   "%s sees only the settings sections the role can use, in nav and mobile selector",
   async (role, expected) => {
-    await coreSetup("/org/21/settings/profile", role);
+    const { user } = await coreSetup("/org/21/settings/profile", role);
     const nav = await screen.findByRole("navigation", {
       name: "Settings sections",
     });
@@ -90,11 +91,7 @@ test.each<[Role, string[]]>([
     const selector = screen.getByRole("combobox", {
       name: "Settings section",
     });
-    expect(
-      within(selector)
-        .getAllByRole("option")
-        .map((option) => option.textContent),
-    ).toEqual(expected);
+    expect(await optionLabels(user, selector)).toEqual(expected);
   },
 );
 

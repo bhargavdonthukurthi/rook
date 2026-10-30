@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { chooseOption } from "./fixtures/select";
 import AxeBuilder from "@axe-core/playwright";
 import { writeFile } from "node:fs/promises";
 test("built authoring grid, real import, issue/PDF partial retry, payment and tenant clearing", async ({
@@ -117,7 +118,10 @@ test("built authoring grid, real import, issue/PDF partial retry, payment and te
     .getByRole("button", { name: "Record payment", exact: true })
     .click();
   await page.getByLabel(/^Payment amount/).fill("1.2345");
-  await page.getByLabel("Payment method", { exact: true }).selectOption("Cash");
+  await chooseOption(
+    page.getByLabel("Payment method", { exact: true }),
+    "Cash",
+  );
   await page.getByRole("button", { name: "Save payment" }).click();
   // The payment history is a related list on the Related tab; each row has a kebab menu.
   await page.getByRole("tab", { name: /^Related/ }).click();

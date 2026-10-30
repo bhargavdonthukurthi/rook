@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from .payroll_scope import canonicalize_employee_ids
 
@@ -368,6 +368,8 @@ class LineItemPayload(APIModel):
     quantity: float = 1
     unit_price: float = 0
     type: Literal["standard", "flatFee", "descriptionOnly"] = "standard"
+    # Optional price-book item (retail inventory): an issued invoice deducts stock for tracked items. Stored as "itemId".
+    item_id: int | None = Field(default=None, gt=0, validation_alias=AliasChoices("item_id", "itemId"))
 
 
 class CustomTablePayload(APIModel):

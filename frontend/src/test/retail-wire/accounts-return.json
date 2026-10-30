@@ -1,0 +1,46 @@
+{
+  "return": {
+    "id": 9,
+    "client_id": 3,
+    "entry_type": "RETURN",
+    "direction": "CREDIT",
+    "amount_minor": 399,
+    "currency": "INR",
+    "entry_date": "2026-02-20",
+    "due_date": null,
+    "reference_no": "RT-000001",
+    "method": "",
+    "note": "",
+    "lines": [
+      {
+        "description": "Basmati rice 5 kg",
+        "quantity": 1.0,
+        "unit_price_minor": 399,
+        "amount_minor": 399,
+        "item_id": 5,
+        "covered_minor": 399,
+        "coverage": "covered"
+      }
+    ],
+    "related_entry_id": null,
+    "status": "active",
+    "void_reason": "",
+    "voided_at": null,
+    "created_at": "2026-03-01T00:00:00Z",
+    "created_by_user_id": 10,
+    "running_balance_minor": 46097,
+    "settled_minor": 0,
+    "remaining_minor": 0,
+    "settlement": null,
+    "overdue": false,
+    "settles": [
+      {
+        "entry_id": 3,
+        "reference_no": "OB-000001",
+        "entry_date": "2026-01-01",
+        "amount_minor": 399
+      }
+    ]
+  },
+  "refund": null
+}

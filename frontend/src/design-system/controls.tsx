@@ -96,9 +96,6 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
 export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea {...props} className={cn("input textarea", className)} />;
 }
-export function Select({ className, ...props }: ComponentProps<"select">) {
-  return <select {...props} className={cn("input", className)} />;
-}
 export type FormFieldProps = {
   id?: string;
   label: string;
@@ -288,69 +285,20 @@ export function FilterField({
   );
 }
 
-/** Native select consumer: settings templates, client/project status and tenant entity choices. */
-export function RHFSelect<T extends FieldValues>({
-  control,
-  name,
-  label,
-  options,
-  disabled,
-  hint,
-  required,
-  onValueChange,
-}: {
-  control: Control<T>;
-  name: FieldPath<T>;
-  label: string;
-  options: readonly { value: string; label: string }[];
-  disabled?: boolean;
-  hint?: string;
-  required?: boolean;
-  onValueChange?: (value: string) => void;
-}) {
-  return (
-    <Controller
-      control={control}
-      name={name}
-      render={({ field, fieldState }) => (
-        <FormField
-          label={label}
-          hint={hint}
-          required={required}
-          error={fieldState.error?.message}
-        >
-          <Select
-            {...field}
-            value={field.value ?? ""}
-            disabled={disabled}
-            onChange={(event) => {
-              field.onChange(event);
-              onValueChange?.(event.target.value);
-            }}
-          >
-            {options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-      )}
-    />
-  );
-}
 export function RHFCheckbox<T extends FieldValues>({
   control,
   name,
   label,
   disabled,
   hint,
+  onValueChange,
 }: {
   control: Control<T>;
   name: FieldPath<T>;
   label: string;
   disabled?: boolean;
   hint?: string;
+  onValueChange?: (checked: boolean) => void;
 }) {
   const id = useId();
   return (
@@ -373,7 +321,10 @@ export function RHFCheckbox<T extends FieldValues>({
               ref={field.ref}
               onBlur={field.onBlur}
               checked={!!field.value}
-              onChange={(e) => field.onChange(e.target.checked)}
+              onChange={(e) => {
+                field.onChange(e.target.checked);
+                onValueChange?.(e.target.checked);
+              }}
               disabled={disabled}
               aria-invalid={fieldState.error ? true : undefined}
               aria-describedby={

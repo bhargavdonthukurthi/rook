@@ -262,14 +262,16 @@ it("clamps restored client pagination and reports the corrected controlled state
           state={state}
           onStateChange={setState}
         />
-        <output>{state.pagination.pageIndex}</output>
+        <output aria-label="page index">{state.pagination.pageIndex}</output>
       </>
     );
   }
   render(<Example />);
   expect(screen.getByText("Beta")).toBeVisible();
   expect(screen.getByText("3–3 of 3")).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent("1");
+  expect(
+    screen.getByRole("status", { name: "page index" }),
+  ).toHaveTextContent("1");
 });
 it.each([
   ["loading", 1],

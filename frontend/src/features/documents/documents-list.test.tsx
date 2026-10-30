@@ -3,6 +3,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 
 // List page of /invoices and /quotes (design-standard 4.1 / 5): status tabs with counts, URL filters,
 // filtered-empty and first-use states, RowActions and per-currency metrics.
@@ -112,7 +113,8 @@ test("a status in the URL is restored after reload and tab counts follow the cli
   expect(within(screen.getByRole("table")).queryByText("INV-1")).toBeNull();
 
   // The client filter is a FilterField: its visible label "Client" is the accessible name.
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByRole("combobox", { name: "Client" }),
     "Beta Ltd",
   );
@@ -141,7 +143,8 @@ test("filters that match nothing show the filtered-empty state and Clear filters
   const { user, router } = await open();
   await screen.findByRole("tab", { name: "All 4" });
   // The client filter is a FilterField: its visible label "Client" is the accessible name.
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByRole("combobox", { name: "Client" }),
     "Beta Ltd",
   );

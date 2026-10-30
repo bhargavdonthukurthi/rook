@@ -26,6 +26,7 @@ ORG_TABLES = (
     "timesheets", "employee_reimbursements", "employee_loans", "employee_advances", "employee_ledger",
     "employee_compensation", "employee_assignments", "employee_documents", "departments",
     "employees", "clients", "contracts",
+    "items", "stock_movements", "account_entries", "goods_ledger_entries",
     "idempotency_keys", "api_keys", "events", "org_modules", "org_members", "tax_rates",
 )
 PROJECT_CHILDREN = ("project_expenses", "project_milestones")

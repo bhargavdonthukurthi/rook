@@ -61,6 +61,12 @@ EVENT_TYPES = frozenset({
     # operational baseline (Phase 13)
     "employee.pii_viewed", "org.exported", "org.deletion_requested", "org.deletion_cancelled", "org.purged",
     "backup.completed", "backup.failed",
+    # retail: price book, inventory, customer accounts, goods held for customers
+    "item.created", "item.updated", "item.archived", "item.restored", "item.deleted", "items.imported",
+    "stock.adjusted", "stock.deducted", "stock.restored",
+    "account.sale_recorded", "account.payment_recorded", "account.return_recorded", "account.refund_recorded",
+    "account.opening_balance_set", "account.adjusted", "account.entry_voided",
+    "goods.received", "goods.released", "goods.updated", "goods.deleted",
 })
 
 

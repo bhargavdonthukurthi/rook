@@ -4,6 +4,7 @@ import { screen, within, waitFor, act } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreOrg } from "../../test/core-fixtures";
+import { chooseOption, shownOption } from "../../test/select";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   vi.restoreAllMocks();
@@ -74,7 +75,15 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
   );
   await screen.findByText("Modules updated.");
   expect(bodies[1]).toEqual({
-    enabled_modules: ["dashboard", "clients", "invoices", "payments", "team"],
+    enabled_modules: [
+      "dashboard",
+      "clients",
+      "invoices",
+      "payments",
+      "team",
+      "price_book",
+      "customer_accounts",
+    ],
   });
 });
 test("notification approval records decision and handoff stays explicit; member has read-only decision access", async () => {
@@ -195,9 +204,10 @@ test("branding upload retains unsaved template/name while save preserves newly r
     await screen.findByLabelText("Company name (Arabic)"),
     "Name",
   );
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByLabelText("Default PDF template"),
-    "modern",
+    "Modern (clean data-driven)",
   );
   await user.upload(
     screen.getByLabelText("Upload logo"),
@@ -206,7 +216,9 @@ test("branding upload retains unsaved template/name while save preserves newly r
     }) as unknown as File,
   );
   await screen.findByText("Uploaded.", {}, { timeout: 1000 });
-  expect(screen.getByLabelText("Default PDF template")).toHaveValue("modern");
+  expect(shownOption(screen.getByLabelText("Default PDF template"))).toBe(
+    "Modern (clean data-driven)",
+  );
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await screen.findByText("Changes saved.", {}, { timeout: 1000 });
   expect(saved).toMatchObject({
@@ -234,7 +246,8 @@ test("security uses event/date range query and actor filter; viewer/admin export
   );
   await screen.findByText("One");
   expect(url?.searchParams.get("until")).toMatch(/T23:59:59$/);
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByLabelText("Event type"),
     "payment.recorded",
   );

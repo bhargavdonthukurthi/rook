@@ -1,4 +1,4 @@
-from app.migrations import CURRENT_SCHEMA, migrate
+from app.migrations import CURRENT_SCHEMA, RETAIL_MODULE_IDS, migrate
 from fake_turso import FakeTursoClient
 import pytest_asyncio
 import pytest
@@ -39,8 +39,11 @@ async def test_migration_9_does_not_touch_org_modules(pre_existing_org_db):
     await migrate(pre_existing_org_db)
     rows = await pre_existing_org_db.query(
         "SELECT module_id, enabled FROM org_modules WHERE org_id = 1 ORDER BY module_id")
-    assert len(rows) == 10  # one per CURRENT_MODULE_IDS, from migration 6's own backfill
-    assert all(row["enabled"] == 1 for row in rows)
+    assert len(rows) == 14  # one per CURRENT_MODULE_IDS: 10 from migration 6's backfill, 4 retail from migration 29
+    enabled = {row["module_id"]: row["enabled"] for row in rows}
+    # An org that existed before the retail modules keeps everything it had, and the new modules start OFF.
+    assert all(enabled[m] == 1 for m in enabled if m not in RETAIL_MODULE_IDS)
+    assert all(enabled[m] == 0 for m in RETAIL_MODULE_IDS)
 
 
 async def test_migrate_is_idempotent_on_an_already_current_db(db):

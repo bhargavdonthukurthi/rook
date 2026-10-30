@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseOption } from "./fixtures/select";
 
 async function noOverflow(page: Page) {
   expect(
@@ -123,16 +124,19 @@ test("profile separates legal document identity from the workspace alias and val
   await page
     .getByLabel("Billing email", { exact: true })
     .fill("billing@example.test");
-  await page
-    .getByRole("combobox", { name: "Country", exact: true })
-    .selectOption("AE");
-  await page
-    .getByLabel("Phone country code", { exact: true })
-    .selectOption("+971");
+  await chooseOption(
+    page.getByRole("combobox", { name: "Country", exact: true }),
+    "United Arab Emirates",
+  );
+  await chooseOption(
+    page.getByLabel("Phone country code", { exact: true }),
+    "+971",
+  );
   await page.getByLabel("Phone number", { exact: true }).fill("501234567");
-  await page
-    .getByLabel("Emirate / State", { exact: true })
-    .selectOption("Dubai");
+  await chooseOption(
+    page.getByLabel("Emirate / State", { exact: true }),
+    "Dubai",
+  );
   await page.getByLabel("City", { exact: true }).fill("Dubai");
   await page
     .getByRole("textbox", { name: "Address line 1", exact: true })
@@ -230,15 +234,16 @@ test("profile separates legal document identity from the workspace alias and val
     exact: true,
   });
   await expect(legalStructure).toBeVisible();
-  await legalStructure.selectOption("LLC");
+  await chooseOption(legalStructure, "Limited Liability Company (LLC)");
   const optionFits = await legalStructure.evaluate((element) => {
-    const select = element as HTMLSelectElement;
+    // The dropdown is a searchable combobox: its input shows the chosen label.
+    const select = element as HTMLInputElement;
     const style = getComputedStyle(select);
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d")!;
     context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     return {
-      textWidth: context.measureText(select.selectedOptions[0]!.text).width,
+      textWidth: context.measureText(select.value).width,
       availableWidth:
         select.clientWidth -
         parseFloat(style.paddingLeft) -
@@ -286,7 +291,7 @@ test("profile separates legal document identity from the workspace alias and val
       .getByRole("link", { name: "Branding & Assets", exact: true })
       .click();
   } else {
-    await sectionSelector.selectOption("branding");
+    await chooseOption(sectionSelector, "Branding & Assets");
   }
   const branding = page.getByRole("region", {
     name: "Branding & Assets",

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { chooseOption } from "./fixtures/select";
 import { writeFileSync } from "node:fs";
 test("existing quote can explicitly become rates only across editor, detail, list and generated PDF", async ({
   page,
@@ -54,9 +55,10 @@ test("existing quote can explicitly become rates only across editor, detail, lis
   await page.getByLabel("Email or username").fill("owner");
   await page.getByLabel(/^Password/).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "Quote pricing" })
-    .selectOption("rates_only");
+  await chooseOption(
+    page.getByRole("combobox", { name: "Quote pricing" }),
+    "Rates only",
+  );
   await expect(page.locator(".document-editor-command-total")).toContainText(
     "Rates only",
   );

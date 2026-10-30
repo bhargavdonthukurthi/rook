@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { chooseOption } from "./fixtures/select";
 for (const kind of ["invoices", "quotes"]) {
   for (const mode of ["new", "edit"]) {
     test(`${kind} ${mode} editor has spaced commands and padded panels`, async ({
@@ -28,12 +29,14 @@ for (const kind of ["invoices", "quotes"]) {
       await expect(
         page.getByRole("button", { name: "Customize template", exact: true }),
       ).toHaveCount(1);
-      await page
-        .getByRole("combobox", { name: "PDF layout", exact: true })
-        .selectOption("compact_clean");
+      await chooseOption(
+        page.getByRole("combobox", { name: "PDF layout", exact: true }),
+        "Compact Clean",
+      );
+      // The combobox shows the chosen option's label, not its value.
       await expect(
         page.getByRole("combobox", { name: "PDF layout", exact: true }),
-      ).toHaveValue("compact_clean");
+      ).toHaveValue("Compact Clean (1-page high-density)");
 
       if (mode === "new" || kind === "invoices") {
         // The saved-client picker is a combobox: it shows the selected client's name, not the id.
@@ -61,7 +64,7 @@ for (const kind of ["invoices", "quotes"]) {
           panelStyle = getComputedStyle(panel);
         const elements = [
           ...document.querySelectorAll(
-            ".document-editor-commandbar button, .document-editor-commandbar select, .document-editor-commandbar h1",
+            ".document-editor-commandbar button, .document-editor-commandbar input[role='combobox'], .document-editor-commandbar h1",
           ),
         ];
         return {

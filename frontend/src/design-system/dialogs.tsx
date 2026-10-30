@@ -82,6 +82,17 @@ export function Dialog({
           <DialogPrimitive.Overlay className="dialog-overlay" />
           <DialogPrimitive.Content
             className={cn("dialog-content", `dialog-${size}`, className)}
+            // An open dropdown list takes Escape first: close the list, not the whole dialog.
+            onEscapeKeyDown={(event) => {
+              const target = event.target;
+              if (
+                target instanceof Element &&
+                target.closest(
+                  '.combobox-input[aria-expanded="true"]:not([data-dialog-escape="close"])',
+                )
+              )
+                event.preventDefault();
+            }}
             onOpenAutoFocus={(event) => {
               returnFocus.current =
                 document.activeElement instanceof HTMLElement

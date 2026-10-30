@@ -8,6 +8,7 @@ import { BulkActionBar } from "./bulk-action-bar";
 import { DataTable, selectionColumn, type DataTableProps } from "./data-table";
 import { FilterChips, ListHeader } from "./list-header";
 import { RowActions } from "./row-actions";
+import { chooseOption, optionLabels, shownOption } from "../test/select";
 
 type Row = { id: string; name: string; amount: number; note: string };
 const rows: Row[] = [
@@ -45,6 +46,18 @@ describe("DataTable list additions", () => {
     expect(screen.getByRole("region", { name: "trees" })).toHaveClass(
       "data-table-sticky",
     );
+  });
+
+  it("changes the page size through the Rows per page dropdown", async () => {
+    const user = userEvent.setup();
+    render(table({ pageSize: 2 }));
+    const control = screen.getByLabelText("Rows per page");
+    expect(shownOption(control)).toBe("2");
+    expect(screen.getByText("1–2 of 3")).toBeInTheDocument();
+    expect(await optionLabels(user, control)).toEqual(["2", "10", "20", "50"]);
+    await chooseOption(user, control, "10");
+    expect(shownOption(screen.getByLabelText("Rows per page"))).toBe("10");
+    expect(screen.getByText("1–3 of 3")).toBeInTheDocument();
   });
 
   it("embedded variant drops search and rows-per-page and shows the pager only with several pages", async () => {
@@ -374,9 +387,10 @@ describe("ListHeader and FilterChips", () => {
       "aria-live",
       "polite",
     );
-    await user.selectOptions(
+    await chooseOption(
+      user,
       screen.getByRole("combobox", { name: "Invoices list view" }),
-      "open",
+      "Open",
     );
     expect(onViewChange).toHaveBeenCalledWith("open");
     const chips = screen.getByRole("list", { name: "Active filters" });

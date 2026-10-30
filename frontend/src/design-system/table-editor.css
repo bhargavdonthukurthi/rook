@@ -418,13 +418,15 @@
   color: var(--text-secondary);
   font-size: var(--font-small);
 }
-.document-table-density select {
-  background: var(--surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+/* The table editor's dropdowns are shared searchable Selects kept as compact as the native selects they replaced. */
+.document-table-select .combobox-input {
   min-height: var(--control-sm);
-  padding-inline: var(--space-4);
+  padding-block: var(--space-2);
+  padding-inline-start: var(--space-8);
+  font-size: var(--font-small);
+}
+.document-table-density .document-table-select {
+  width: calc(var(--space-64) * 2);
 }
 .document-table-shortcuts {
   color: var(--text-secondary);
@@ -440,7 +442,7 @@
   .document-table-heading {
     padding-right: var(--space-48);
   }
-  .document-table-density select {
+  .document-table-select .combobox-input {
     min-height: var(--touch-target);
   }
 }

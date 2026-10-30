@@ -3,6 +3,7 @@ import { screen, within, waitFor, act } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 
 const quote = {
   id: 8,
@@ -109,9 +110,10 @@ test("editing an existing quote explicitly persists pricing intent and keeps ref
     }),
   );
   const { user } = await coreSetup("/org/21/quotes/8/edit");
-  await user.selectOptions(
+  await chooseOption(
+    user,
     await screen.findByRole("combobox", { name: "Quote pricing" }),
-    "rates_only",
+    "Rates only",
   );
   // "Rates only" is now also an option label of the Quote pricing select, so scope to the live total.
   expect(

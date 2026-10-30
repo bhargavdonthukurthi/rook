@@ -17,6 +17,7 @@ import { SessionStore } from "../auth/session";
 import { AuthProvider } from "../auth/provider";
 import { createAppRoutes } from "./router";
 import { chooseOrganization } from "../test/org-switcher";
+import { chooseOption, optionLabels } from "../test/select";
 import {
   base,
   gate,
@@ -201,9 +202,10 @@ test("onboarding posts selected modules and preset details, then revalidates new
     ),
   );
   const { user, store } = await setup("/organizations/new");
-  await user.selectOptions(
+  await chooseOption(
+    user,
     await screen.findByLabelText("Business type"),
-    "retail",
+    "Direct Sales & Quick Retail",
   );
   await user.type(screen.getByLabelText(/^Company name/), "New Company");
   await user.click(screen.getByRole("button", { name: "Create organization" }));
@@ -212,7 +214,15 @@ test("onboarding posts selected modules and preset details, then revalidates new
     name: "New Company",
     business_type: "retail",
     currency: "INR",
-    enabled_modules: ["dashboard", "clients", "invoices", "payments", "team"],
+    enabled_modules: [
+      "dashboard",
+      "clients",
+      "invoices",
+      "payments",
+      "price_book",
+      "customer_accounts",
+      "team",
+    ],
   });
   expect(submitted).not.toHaveProperty("plan_id");
 });
@@ -280,9 +290,10 @@ test("team can add, change role, reset password once, and remove with real API a
   await user.click(within(row()).getByRole("button", { name: /^Actions for/ }));
   await user.click(screen.getByRole("menuitem", { name: "Change role" }));
   const role = screen.getByRole("dialog");
-  await user.selectOptions(
+  await chooseOption(
+    user,
     within(role).getByLabelText("Organization role"),
-    "viewer",
+    "Viewer",
   );
   await user.click(within(role).getByRole("button", { name: "Save role" }));
   await waitFor(() => expect(changed).toEqual({ role: "viewer" }));
@@ -471,10 +482,7 @@ test("self demotion refreshes authoritative role and removes management controls
   const row = await screen.findByRole("row", { name: /A User/ });
   await user.click(within(row).getByRole("button", { name: /^Actions for/ }));
   await user.click(screen.getByRole("menuitem", { name: "Change role" }));
-  await user.selectOptions(
-    screen.getByLabelText("Organization role"),
-    "viewer",
-  );
+  await chooseOption(user, screen.getByLabelText("Organization role"), "Viewer");
   await user.click(screen.getByRole("button", { name: "Save role" }));
   await waitFor(() =>
     expect(
@@ -537,7 +545,7 @@ test("an admin cannot manage an owner and sees why", async () => {
 test("role filter narrows the team list, shows a chip and a filtered empty state", async () => {
   const { user, router } = await setup("/org/21/team");
   await screen.findByRole("row", { name: /Member One/ });
-  await user.selectOptions(screen.getByLabelText("Role"), "viewer");
+  await chooseOption(user, screen.getByLabelText("Role"), "Viewer");
   expect(await screen.findByText("No matching results")).toBeVisible();
   expect(
     screen.getByRole("list", { name: "Active filters" }),
@@ -584,10 +592,9 @@ test("organization picker shows human role labels, a create button and search", 
 test("create organization lists every supported currency, locks Dashboard and Team and keeps restore out of the form", async () => {
   const { user } = await setup("/organizations/new");
   const currency = await screen.findByLabelText("Operational currency");
-  expect(within(currency).getAllByRole("option").length).toBeGreaterThan(6);
-  expect(
-    within(currency).getByRole("option", { name: /^KWD/ }),
-  ).toBeInTheDocument();
+  const currencies = await optionLabels(user, currency);
+  expect(currencies.length).toBeGreaterThan(6);
+  expect(currencies.some((label) => /^KWD/.test(label))).toBe(true);
   const dashboard = screen.getByRole("checkbox", { name: "Dashboard" });
   const team = screen.getByRole("checkbox", { name: "Team & Accounts" });
   expect(dashboard).toBeChecked();

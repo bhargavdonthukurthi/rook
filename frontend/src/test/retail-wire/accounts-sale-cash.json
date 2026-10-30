@@ -1,0 +1,89 @@
+{
+  "sale": {
+    "id": 5,
+    "client_id": 3,
+    "entry_type": "SALE",
+    "direction": "DEBIT",
+    "amount_minor": 17998,
+    "currency": "INR",
+    "entry_date": "2026-02-01",
+    "due_date": "2026-02-16",
+    "reference_no": "S-CASH-1",
+    "method": "",
+    "note": "weekly shop",
+    "lines": [
+      {
+        "description": "Basmati rice 5 kg",
+        "quantity": 2.5,
+        "unit_price_minor": 399,
+        "amount_minor": 998,
+        "item_id": 5,
+        "covered_minor": 998,
+        "coverage": "covered"
+      },
+      {
+        "description": "Delivery",
+        "quantity": 1.0,
+        "unit_price_minor": 12000,
+        "amount_minor": 12000,
+        "item_id": null,
+        "covered_minor": 1502,
+        "coverage": "partial"
+      },
+      {
+        "description": "Loose tea",
+        "quantity": 33.333,
+        "unit_price_minor": 150,
+        "amount_minor": 5000,
+        "item_id": null,
+        "covered_minor": 0,
+        "coverage": "open"
+      }
+    ],
+    "related_entry_id": 6,
+    "status": "active",
+    "void_reason": "",
+    "voided_at": null,
+    "created_at": "2026-03-01T00:00:00Z",
+    "created_by_user_id": 10,
+    "running_balance_minor": 50996,
+    "settled_minor": 2500,
+    "remaining_minor": 15498,
+    "settlement": "partly_settled",
+    "overdue": true,
+    "settles": []
+  },
+  "payment": {
+    "id": 6,
+    "client_id": 3,
+    "entry_type": "PAYMENT",
+    "direction": "CREDIT",
+    "amount_minor": 2500,
+    "currency": "INR",
+    "entry_date": "2026-02-01",
+    "due_date": null,
+    "reference_no": "R-000001",
+    "method": "upi",
+    "note": "Cash sale",
+    "lines": [],
+    "related_entry_id": 5,
+    "status": "active",
+    "void_reason": "",
+    "voided_at": null,
+    "created_at": "2026-03-01T00:00:00Z",
+    "created_by_user_id": 10,
+    "running_balance_minor": 48496,
+    "settled_minor": 0,
+    "remaining_minor": 0,
+    "settlement": null,
+    "overdue": false,
+    "settles": [
+      {
+        "entry_id": 5,
+        "reference_no": "S-CASH-1",
+        "entry_date": "2026-02-01",
+        "amount_minor": 2500
+      }
+    ]
+  }
+}
