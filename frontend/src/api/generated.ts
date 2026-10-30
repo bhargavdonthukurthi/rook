@@ -29,6 +29,7 @@ export type AccountReturnPayload = {
   entry_date: string;
   lines?: AccountSaleLine[] | null;
   amount_minor?: number | null;
+  tax_rate?: number | null;
   note?: string;
   refund_now?: boolean;
   refund_method?: "cash" | "upi" | "card" | "bank" | null;
@@ -38,11 +39,13 @@ export type AccountSaleLine = {
   quantity: number | string;
   unit_price_minor: number;
   item_id?: number | null;
+  tax_rate?: number | null;
 };
 export type AccountSalePayload = {
   entry_date: string;
   lines?: AccountSaleLine[] | null;
   amount_minor?: number | null;
+  tax_rate?: number | null;
   due_date?: string | null;
   note?: string;
   reference_no?: string | null;
@@ -224,6 +227,7 @@ export type CustomTablePayload = {
   orientation?: string | null;
   center_merged_cells?: boolean;
 };
+export type CustomerPriceListPayload = { price_list_id: number | null };
 export type DocumentPayload = {
   meta_json?: Record<string, unknown>;
   client_id?: number | null;
@@ -439,7 +443,7 @@ export type MemberPayload = {
   display_name: string;
   email: string;
   password?: string;
-  role?: "owner" | "admin" | "member" | "viewer";
+  role?: "owner" | "admin" | "member" | "cashier" | "viewer";
   create_hr_employee?: boolean;
   department?: string;
   employee_role?: string;
@@ -460,6 +464,7 @@ export type OrganizationPayload = {
   business_type?:
     "subcontractor" | "agency" | "professional" | "retail" | "custom";
   enabled_modules?: string[] | null;
+  timezone?: string | null;
   tagline?: string;
   industry?: string;
   address?: string;
@@ -492,6 +497,10 @@ export type OrganizationPayload = {
   default_payment_terms?: string;
   default_due_days?: number;
   fiscal_year_start_month?: number;
+  account_sales_tax_enabled?: boolean | null;
+  account_sales_prices_include_tax?: boolean | null;
+  account_sales_tax_rate?: number | null;
+  account_sales_tax_label?: string | null;
 };
 export type PayGroupPayload = {
   meta_json?: Record<string, unknown>;
@@ -566,6 +575,19 @@ export type PayslipUpdatePayload = {
   meta_json?: Record<string, unknown>;
   notes?: string;
   adjustments?: PayslipLineItem[] | null;
+};
+export type PriceListItemsPayload = {
+  rows: {
+    item_id?: number | null;
+    sku?: string | null;
+    price_minor: number | null;
+  }[];
+  dry_run?: boolean;
+};
+export type PriceListPayload = {
+  meta_json?: Record<string, unknown>;
+  name: string;
+  description?: string;
 };
 export type ProjectPayload = {
   meta_json?: Record<string, unknown>;
@@ -671,7 +693,7 @@ export type TimesheetStatusPayload = {
   rejection_reason?: string;
 };
 export type UpdateMemberRolePayload = {
-  role: "owner" | "admin" | "member" | "viewer";
+  role: "owner" | "admin" | "member" | "cashier" | "viewer";
 };
 export type ValidationError = {
   loc: (string | number)[];
