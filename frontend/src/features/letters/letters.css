@@ -39,62 +39,85 @@
   color: var(--text-tertiary);
 }
 
-/* Worker selection checklist layout - sleek, compact cards */
-.worker-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--space-8);
-  margin: var(--space-12) 0;
-  max-height: 280px;
-  overflow-y: auto;
-  padding: var(--space-6);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
-}
-
-.worker-picker-card {
-  display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  cursor: pointer;
-  transition: all var(--motion-fast) ease-out;
-  user-select: none;
-}
-
-.worker-picker-card:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-hover, var(--surface));
-}
-
-.worker-picker-card--selected {
-  border-color: var(--focus-ring);
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--focus-ring);
-}
-
-.input.worker-picker-checkbox {
-  width: 16px;
-  min-height: 16px;
-  height: 16px;
-  padding: 0;
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.worker-picker-details {
+/* ========================================================
+   1. Clean Worker Selection Checklist
+   ======================================================== */
+.worker-picker-container {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
+  gap: var(--space-8);
+  margin: var(--space-8) 0 var(--space-16);
 }
 
-.worker-picker-name {
+.worker-picker-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.input.worker-picker-search {
+  max-width: 280px;
+  height: 32px;
+  min-height: 32px;
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-body-sm);
+}
+
+.worker-picker-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.worker-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-4) var(--space-8);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.worker-check-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid transparent;
+  transition: all var(--motion-fast) ease-out;
+}
+
+.worker-check-item:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+
+.worker-check-item--selected {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+
+.input.worker-check-box {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  accent-color: var(--focus-ring, #0f62fe);
+  cursor: pointer;
+  margin: 0;
+  flex-shrink: 0;
+  border-radius: var(--radius-xs, 2px);
+}
+
+.worker-check-name {
   font-size: var(--font-body-sm);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
@@ -103,7 +126,7 @@
   text-overflow: ellipsis;
 }
 
-.worker-picker-role {
+.worker-check-role {
   font-size: var(--font-caption);
   color: var(--text-secondary);
   white-space: nowrap;
@@ -111,196 +134,213 @@
   text-overflow: ellipsis;
 }
 
-.worker-picker-edited-tag {
+.worker-check-edited {
   color: var(--focus-ring);
-  font-weight: var(--weight-medium);
-  margin-left: var(--space-4);
+  font-weight: var(--weight-bold);
+  font-size: var(--font-caption);
+  margin-left: 2px;
 }
 
-/* Worker summary & quick-action bar */
-.worker-summary-panel {
+/* ========================================================
+   2. Inline "Customize Worker Details" Table
+   ======================================================== */
+.worker-overrides-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
   margin: var(--space-12) 0 var(--space-16);
-  padding: var(--space-12) var(--space-16);
+  padding: var(--space-16);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
-.worker-summary-header {
+.worker-overrides-header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
-}
-
-.worker-summary-info {
-  display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-8);
 }
 
-.worker-summary-count {
-  font-size: var(--font-body-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text-primary);
+.worker-overrides-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
-.worker-summary-overrides-badge {
+.worker-overrides-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--font-body);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.worker-overrides-count-badge {
   font-size: var(--font-caption);
   font-weight: var(--weight-medium);
-  padding: var(--space-2) var(--space-8);
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
 }
 
-.worker-summary-quick-designation {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
+.worker-overrides-subtitle {
+  font-size: var(--font-caption);
+  color: var(--text-secondary);
+  margin: 0;
 }
 
-.input.worker-quick-input {
-  height: 32px;
-  min-height: 32px;
-  padding: var(--space-4) var(--space-8);
-  font-size: var(--font-body-sm);
-  max-width: 200px;
-}
-
-.worker-summary-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-  padding-top: var(--space-8);
-  border-top: 1px solid var(--border-subtle);
-}
-
-/* Modal Table Editor */
-.worker-modal-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
-}
-
-.worker-modal-toolbar {
+.worker-overrides-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-8);
-  padding-bottom: var(--space-8);
-  border-bottom: 1px solid var(--border-subtle);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border-subtle);
 }
 
-.worker-modal-search {
-  flex: 1;
-  min-width: 200px;
-  max-width: 320px;
-}
-
-.worker-modal-batch {
+.worker-overrides-batch-group {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  flex-wrap: wrap;
 }
 
-.worker-modal-table-wrap {
+.worker-batch-label {
+  font-size: var(--font-caption);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.input.worker-batch-input {
+  height: 32px;
+  min-height: 32px;
+  width: 200px;
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-body-sm);
+}
+
+/* Scrollable, high-density spreadsheet table */
+.worker-table-container {
   width: 100%;
-  max-height: 52vh;
+  max-height: 400px;
   overflow: auto;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 
-.worker-customization-table {
+.worker-details-table {
   width: 100%;
-  min-width: 720px;
+  min-width: 860px;
   border-collapse: collapse;
   font-size: var(--font-body-sm);
 }
 
-.worker-customization-table th {
+.worker-details-table thead th {
   position: sticky;
   top: 0;
   z-index: 2;
   padding: var(--space-8) var(--space-10);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
   font-size: var(--font-caption);
   font-weight: var(--weight-bold);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   color: var(--text-secondary);
-  background: var(--surface-subtle);
-  border-bottom: 1px solid var(--border);
   text-align: left;
   white-space: nowrap;
 }
 
-.worker-customization-table td {
-  padding: var(--space-4) var(--space-6);
+.worker-details-table thead th.th-num {
+  width: 44px;
+  text-align: center;
+}
+
+.worker-details-table thead th.th-name {
+  min-width: 180px;
+  width: 20%;
+}
+
+.worker-details-table thead th.th-desig {
+  min-width: 160px;
+  width: 20%;
+}
+
+.worker-details-table thead th.th-nat {
+  min-width: 120px;
+  width: 14%;
+}
+
+.worker-details-table thead th.th-eid {
+  min-width: 160px;
+  width: 18%;
+}
+
+.worker-details-table thead th.th-expiry {
+  min-width: 130px;
+  width: 14%;
+}
+
+.worker-details-table thead th.th-company {
+  min-width: 120px;
+  width: 14%;
+}
+
+.worker-details-table tbody td {
+  padding: var(--space-4) var(--space-8);
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
 }
 
-.worker-customization-table tr:hover td {
+.worker-details-table tbody tr:hover td {
   background: var(--surface-subtle);
 }
 
-.worker-customization-table tr:last-child td {
+.worker-details-table tbody tr:last-child td {
   border-bottom: none;
 }
 
-.worker-cell-num {
+.worker-row-index {
   font-size: var(--font-caption);
   color: var(--text-tertiary);
   text-align: center;
+  font-weight: var(--weight-medium);
   user-select: none;
 }
 
-.input.worker-cell-input {
+/* Individual cell inputs */
+.input.worker-table-input {
   width: 100%;
-  height: 28px;
-  min-height: 28px;
-  padding: var(--space-2) var(--space-6);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  height: 32px;
+  min-height: 32px;
+  padding: var(--space-4) var(--space-8);
   font-size: var(--font-body-sm);
   color: var(--text-primary);
-  box-shadow: none;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   transition: all var(--motion-fast) ease-out;
 }
 
-.input.worker-cell-input:hover {
-  background: var(--surface);
-  border-color: var(--border-subtle);
+.input.worker-table-input:hover {
+  border-color: var(--border-strong);
 }
 
-.input.worker-cell-input:focus {
-  background: var(--surface);
+.input.worker-table-input:focus {
   border-color: var(--focus-ring);
   outline: none;
   box-shadow: 0 0 0 1px var(--focus-ring);
 }
 
-.input.worker-cell-input--highlight {
+.input.worker-table-input--modified {
+  border-left: 3px solid var(--focus-ring);
   font-weight: var(--weight-medium);
-  background: var(--surface);
-  border-color: var(--border-subtle);
-}
-
-.worker-modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-8);
-  width: 100%;
 }
 
 
