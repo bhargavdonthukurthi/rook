@@ -18,7 +18,8 @@
     "build-storybook": "storybook build",
     "test:e2e": "playwright test",
     "generate:api": "node scripts/generate-api.mjs",
-    "test:e2e:identity": "playwright test --config playwright.identity.config.ts"
+    "test:e2e:identity": "playwright test --config playwright.identity.config.ts",
+    "test:e2e:retail": "playwright test --config playwright.retail.config.ts"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.0",

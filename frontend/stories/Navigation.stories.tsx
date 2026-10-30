@@ -7,6 +7,8 @@ import { Badge } from "../src/design-system/badge";
 import { Breadcrumbs } from "../src/design-system/breadcrumbs";
 import { ButtonGroup } from "../src/design-system/button-group";
 import {
+  TabLink,
+  TabLinks,
   Tabs,
   TabsContent,
   TabsList,
@@ -69,6 +71,28 @@ export const TabsWithCounts: Story = {
       </Tabs>
     </div>
   ),
+};
+export const TabLinksRoutes: Story = {
+  render: function TabLinksExample() {
+    const path = useLocation().pathname;
+    return (
+      <div className="page">
+        <h1>Tab links</h1>
+        <TabLinks label="Price book views">
+          <TabLink to="/items" current={path !== "/lists"}>
+            Items
+          </TabLink>
+          <TabLink to="/lists" current={path === "/lists"}>
+            Price lists
+          </TabLink>
+        </TabLinks>
+        <p>
+          Each view is its own page, so these are links (aria-current marks the page) rather than tabs. Tab moves
+          between them and Enter follows one.
+        </p>
+      </div>
+    );
+  },
 };
 export const TabsOverflow: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },

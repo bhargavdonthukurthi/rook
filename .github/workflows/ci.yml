@@ -108,6 +108,8 @@ jobs:
       - run: pnpm test
       - name: Verify build
         run: pnpm build
+      - name: Verify Storybook builds
+        run: pnpm exec storybook build --output-dir "$RUNNER_TEMP/storybook-check" --quiet
 
   frontend-e2e:
     name: Playwright E2E & Browser Gates
@@ -131,6 +133,8 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - name: Existing shared foundation browser checks
         run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e
+      - name: Retail screens browser checks
+        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:retail
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
