@@ -419,3 +419,96 @@ test("undertaking letter UI allows customizing designation and worker fields", a
   expect(within(dialog).getByText("FORMEAN")).toBeVisible();
   expect(within(dialog).getByText("UDAI KIRAN")).toBeVisible();
 });
+
+test("undertaking letter scales for large workforce: trade filter, view modes, search and table curation", async () => {
+  const employeesList = [
+    {
+      id: 101,
+      org_id: 21,
+      name: "Rajesh Kadasu",
+      role: "Ele Forman",
+      nationality: "Indian",
+      national_id: "784198011111111",
+      passport_expiry: "2028-05-15",
+      pii_masked: false,
+    },
+    {
+      id: 102,
+      org_id: 21,
+      name: "Chinna",
+      role: "Electrician",
+      nationality: "Indian",
+      national_id: "784198022222222",
+      passport_expiry: "2027-08-20",
+      pii_masked: false,
+    },
+    {
+      id: 103,
+      org_id: 21,
+      name: "Siva Ramesh",
+      role: "Electrician",
+      nationality: "Indian",
+      national_id: "784198033333333",
+      passport_expiry: "2029-01-10",
+      pii_masked: false,
+    },
+  ];
+
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json(employeesList),
+    ),
+    http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
+  );
+
+  const { user } = await coreSetup("/org/21/letters", "member", [
+    "letters",
+    "employees",
+  ]);
+
+  await user.selectOptions(
+    await screen.findByLabelText("Letter type"),
+    "undertaking",
+  );
+
+  // 1. Verify Trade Filter Dropdown
+  const roleSelect = await screen.findByLabelText("Filter by role");
+  expect(roleSelect).toBeVisible();
+  expect(screen.getByText("All trades / roles (3)")).toBeInTheDocument();
+
+  // Filter to "Ele Forman"
+  await user.selectOptions(roleSelect, "Ele Forman");
+  expect(screen.getByText("Rajesh Kadasu")).toBeVisible();
+  expect(screen.queryByText("Chinna")).not.toBeInTheDocument();
+
+  // Switch back to "all"
+  await user.selectOptions(roleSelect, "all");
+  expect(screen.getByText("Chinna")).toBeVisible();
+
+  // 2. View Mode Toggle: Selected on Letter (3)
+  const selectedTab = screen.getByRole("tab", { name: /^Selected on Letter/ });
+  await user.click(selectedTab);
+  expect(screen.getByText("Rajesh Kadasu")).toBeVisible();
+
+  // 3. Customization Table curation: Remove Chinna from letter using the action button
+  const removeChinnaBtn = await screen.findByRole("button", {
+    name: "Remove Chinna from letter",
+  });
+  await user.click(removeChinnaBtn);
+
+  // Chinna is now removed from the letter
+  expect(screen.getByText("2 selected for letter")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Remove Chinna from letter" }),
+  ).not.toBeInTheDocument();
+
+  // 4. Customization Table search: filter to Rajesh
+  const tableSearchInput = screen.getByLabelText("Filter customization table");
+  await user.type(tableSearchInput, "Rajesh");
+  expect(
+    screen.getByLabelText("Worker Rajesh Kadasu designation"),
+  ).toBeVisible();
+  expect(
+    screen.queryByLabelText("Worker Siva Ramesh designation"),
+  ).not.toBeInTheDocument();
+});

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Download, Eye, FileText, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Eye, FileText, RefreshCw, Trash2, X } from "lucide-react";
 import {
   Button,
   DataTable,
@@ -13,6 +13,7 @@ import {
   RHFTextarea,
   RHFSelect,
   Input,
+  Select,
   DateText,
   ListHeader,
   RowActions,
@@ -297,6 +298,10 @@ function Generator() {
     [receipt, setReceipt] = useState<number>(),
     [batchDesignation, setBatchDesignation] = useState(""),
     [workerSearch, setWorkerSearch] = useState(""),
+    [selectedRole, setSelectedRole] = useState("all"),
+    [viewMode, setViewMode] = useState<"all" | "selected">("all"),
+    [displayLimit, setDisplayLimit] = useState(60),
+    [tableSearch, setTableSearch] = useState(""),
     [preview, setPreview] = useState<{
       spec: PdfDocumentSpec;
       values: LetterForm;
@@ -323,10 +328,14 @@ function Generator() {
   useEffect(() => {
     if (employees.data && !initialWorkers.current) {
       initialWorkers.current = true;
-      form.setValue(
-        "worker_ids",
-        employees.data.map((e) => e.id),
-      );
+      // Auto-select by default for small rosters (<=25). For large enterprise rosters (e.g. 1000 employees),
+      // leave unselected so users can choose trades/teams without freezing the browser.
+      if (employees.data.length <= 25) {
+        form.setValue(
+          "worker_ids",
+          employees.data.map((e) => e.id),
+        );
+      }
     }
   }, [employees.data, form]);
   const current = () => owner.current.active && store.isCurrent(context);
@@ -507,11 +516,113 @@ function Generator() {
     );
   };
 
+  const overridesMap = useMemo(
+    () => v.worker_overrides ?? {},
+    [v.worker_overrides],
+  );
+  const hasCustomOverrides = useMemo(
+    () =>
+      Object.keys(overridesMap).some(
+        (id) =>
+          v.worker_ids.includes(Number(id)) &&
+          Object.values(overridesMap[id] ?? {}).some(
+            (val) => typeof val === "string" && val.trim().length > 0,
+          ),
+      ),
+    [overridesMap, v.worker_ids],
+  );
+
+  const roleCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const e of employees.data ?? []) {
+      const roleName = e.role?.trim() || "Unassigned";
+      counts[roleName] = (counts[roleName] || 0) + 1;
+    }
+    return counts;
+  }, [employees.data]);
+
+  const uniqueRoles = useMemo(() => {
+    return Object.keys(roleCounts).sort((a, b) => a.localeCompare(b));
+  }, [roleCounts]);
+
+  const filteredEmployees = useMemo(() => {
+    const all = employees.data ?? [];
+    return all.filter((e) => {
+      if (viewMode === "selected" && !v.worker_ids.includes(e.id)) {
+        return false;
+      }
+      if (selectedRole !== "all") {
+        const eRole = e.role?.trim() || "Unassigned";
+        if (eRole !== selectedRole) return false;
+      }
+      if (workerSearch.trim()) {
+        const q = workerSearch.toLowerCase().trim();
+        const matchesName = e.name.toLowerCase().includes(q);
+        const matchesRole = (e.role ?? "").toLowerCase().includes(q);
+        const matchesNat = (e.nationality ?? "").toLowerCase().includes(q);
+        if (!matchesName && !matchesRole && !matchesNat) return false;
+      }
+      return true;
+    });
+  }, [employees.data, viewMode, v.worker_ids, selectedRole, workerSearch]);
+
+  const visibleEmployees = useMemo(() => {
+    return filteredEmployees.slice(0, displayLimit);
+  }, [filteredEmployees, displayLimit]);
+
+  const filteredIds = useMemo(
+    () => new Set(filteredEmployees.map((e) => e.id)),
+    [filteredEmployees],
+  );
+
+  const isAllFilteredSelected =
+    filteredEmployees.length > 0 &&
+    filteredEmployees.every((e) => v.worker_ids.includes(e.id));
+
+  const toggleAllFiltered = () => {
+    if (isAllFilteredSelected) {
+      form.setValue(
+        "worker_ids",
+        v.worker_ids.filter((id) => !filteredIds.has(id)),
+        { shouldDirty: true, shouldValidate: true },
+      );
+    } else {
+      const combined = Array.from(
+        new Set([...v.worker_ids, ...filteredEmployees.map((e) => e.id)]),
+      );
+      form.setValue("worker_ids", combined, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  };
+
+  const visibleTableWorkers = useMemo(() => {
+    return selectedWorkers.filter((e) => {
+      if (!tableSearch.trim()) return true;
+      const q = tableSearch.toLowerCase().trim();
+      const overrides = overridesMap[String(e.id)] ?? {};
+      const name = overrides.name ?? e.name;
+      const desig = overrides.designation ?? e.role ?? "";
+      const eid = overrides.national_id ?? e.national_id ?? e.passport_number ?? "";
+      const nat = overrides.nationality ?? e.nationality ?? "";
+      return (
+        name.toLowerCase().includes(q) ||
+        desig.toLowerCase().includes(q) ||
+        eid.toLowerCase().includes(q) ||
+        nat.toLowerCase().includes(q)
+      );
+    });
+  }, [selectedWorkers, tableSearch, overridesMap]);
+
   const applyBatchDesignation = (designation: string) => {
     if (!designation.trim()) return;
     const currentOverrides = form.getValues("worker_overrides") ?? {};
     const next = { ...currentOverrides };
-    for (const id of v.worker_ids) {
+    const targetIds = tableSearch.trim()
+      ? visibleTableWorkers.map((w) => w.id)
+      : v.worker_ids;
+    for (const id of targetIds) {
       next[String(id)] = {
         ...(next[String(id)] ?? {}),
         designation: designation.trim(),
@@ -523,24 +634,6 @@ function Generator() {
   const resetWorkerOverrides = () => {
     form.setValue("worker_overrides", {}, { shouldDirty: true });
   };
-
-  const overridesMap = v.worker_overrides ?? {};
-  const hasCustomOverrides = Object.keys(overridesMap).some(
-    (id) =>
-      v.worker_ids.includes(Number(id)) &&
-      Object.values(overridesMap[id] ?? {}).some(
-        (val) => typeof val === "string" && val.trim().length > 0,
-      ),
-  );
-
-  const filteredEmployees = (employees.data ?? []).filter((e) => {
-    if (!workerSearch.trim()) return true;
-    const q = workerSearch.toLowerCase().trim();
-    return (
-      e.name.toLowerCase().includes(q) ||
-      (e.role ?? "").toLowerCase().includes(q)
-    );
-  });
 
   return (
     <>
@@ -698,42 +791,122 @@ function Generator() {
                 </InlineAlert>
               )}
               <div className="worker-picker-container">
-                <div className="worker-picker-toolbar">
-                  <Input
-                    className="worker-picker-search"
-                    placeholder="Search worker by name or role..."
-                    value={workerSearch}
-                    onChange={(e) => setWorkerSearch(e.target.value)}
-                    aria-label="Search workers"
-                  />
-                  <div className="worker-picker-actions">
+                <div className="worker-picker-top-bar">
+                  <div className="worker-picker-search-group">
+                    <Input
+                      className="worker-picker-search"
+                      placeholder="Search workers (name, role, nat)..."
+                      value={workerSearch}
+                      onChange={(e) => {
+                        setWorkerSearch(e.target.value);
+                        setDisplayLimit(60);
+                      }}
+                      aria-label="Search workers"
+                    />
+                    <Select
+                      className="worker-picker-role-select"
+                      value={selectedRole}
+                      onChange={(e) => {
+                        setSelectedRole(e.target.value);
+                        setDisplayLimit(60);
+                      }}
+                      aria-label="Filter by role"
+                    >
+                      <option value="all">
+                        All trades / roles ({employees.data?.length ?? 0})
+                      </option>
+                      {uniqueRoles.map((role) => (
+                        <option key={role} value={role}>
+                          {role} ({roleCounts[role] ?? 0})
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div
+                    className="worker-picker-view-toggle"
+                    role="tablist"
+                    aria-label="Worker filter mode"
+                  >
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
                       type="button"
-                      onClick={() =>
-                        form.setValue(
-                          "worker_ids",
-                          employees.data?.map((e) => e.id) ?? [],
-                          { shouldDirty: true, shouldValidate: true },
-                        )
-                      }
+                      role="tab"
+                      aria-selected={viewMode === "all"}
+                      className={cn(
+                        "worker-toggle-btn",
+                        viewMode === "all" && "worker-toggle-btn--active",
+                      )}
+                      onClick={() => {
+                        setViewMode("all");
+                        setDisplayLimit(60);
+                      }}
                     >
-                      Select all workers
+                      All employees ({employees.data?.length ?? 0})
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
                       type="button"
-                      onClick={() =>
-                        form.setValue("worker_ids", [], {
-                          shouldDirty: true,
-                          shouldValidate: true,
-                        })
-                      }
+                      role="tab"
+                      aria-selected={viewMode === "selected"}
+                      className={cn(
+                        "worker-toggle-btn",
+                        viewMode === "selected" && "worker-toggle-btn--active",
+                      )}
+                      onClick={() => {
+                        setViewMode("selected");
+                        setDisplayLimit(60);
+                      }}
                     >
-                      Clear workers
+                      Selected on Letter ({selectedWorkers.length})
                     </Button>
+                  </div>
+                </div>
+
+                <div className="worker-picker-actions-bar">
+                  <div className="worker-picker-stats">
+                    <span className="worker-selected-badge">
+                      {selectedWorkers.length} selected for letter
+                    </span>
+                    {filteredEmployees.length !==
+                      (employees.data?.length ?? 0) && (
+                      <span>(showing {filteredEmployees.length} matching)</span>
+                    )}
+                  </div>
+
+                  <div className="worker-picker-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={toggleAllFiltered}
+                      disabled={filteredEmployees.length === 0}
+                    >
+                      {isAllFilteredSelected
+                        ? selectedRole !== "all"
+                          ? `Deselect all ${selectedRole}s`
+                          : "Deselect matching"
+                        : selectedRole !== "all"
+                          ? `Select all ${selectedRole}s`
+                          : "Select matching"}
+                    </Button>
+                    {selectedWorkers.length > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        onClick={() =>
+                          form.setValue("worker_ids", [], {
+                            shouldDirty: true,
+                            shouldValidate: true,
+                          })
+                        }
+                      >
+                        Clear workers
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -742,54 +915,83 @@ function Generator() {
                   role="group"
                   aria-label="Workers selection"
                 >
-                  {filteredEmployees.map((e) => {
-                    const isSelected = v.worker_ids.includes(e.id);
-                    const overrides = v.worker_overrides?.[String(e.id)];
-                    const hasOverride =
-                      overrides &&
-                      Object.values(overrides).some(
-                        (val) => typeof val === "string" && val.trim().length > 0,
+                  {visibleEmployees.length === 0 ? (
+                    <div className="worker-empty-state">
+                      {viewMode === "selected"
+                        ? "No workers currently selected for this letter. Switch to 'All employees' to pick workers."
+                        : "No workers match the selected trade or search criteria."}
+                    </div>
+                  ) : (
+                    visibleEmployees.map((e) => {
+                      const isSelected = v.worker_ids.includes(e.id);
+                      const overrides = v.worker_overrides?.[String(e.id)];
+                      const hasOverride =
+                        overrides &&
+                        Object.values(overrides).some(
+                          (val) =>
+                            typeof val === "string" && val.trim().length > 0,
+                        );
+                      return (
+                        <label
+                          key={e.id}
+                          htmlFor={`worker-select-${e.id}`}
+                          className={cn(
+                            "worker-check-item",
+                            isSelected && "worker-check-item--selected",
+                          )}
+                        >
+                          <Input
+                            id={`worker-select-${e.id}`}
+                            type="checkbox"
+                            className="worker-check-box"
+                            checked={isSelected}
+                            onChange={(event) =>
+                              form.setValue(
+                                "worker_ids",
+                                event.target.checked
+                                  ? [...v.worker_ids, e.id]
+                                  : v.worker_ids.filter((id) => id !== e.id),
+                                { shouldDirty: true, shouldValidate: true },
+                              )
+                            }
+                          />
+                          <span className="worker-check-name">{e.name}</span>
+                          {e.role && (
+                            <span className="worker-check-role">
+                              ({e.role})
+                            </span>
+                          )}
+                          {hasOverride && (
+                            <span
+                              className="worker-check-edited"
+                              title="Has customized details for this letter"
+                            >
+                              *
+                            </span>
+                          )}
+                        </label>
                       );
-                    return (
-                      <label
-                        key={e.id}
-                        htmlFor={`worker-select-${e.id}`}
-                        className={cn(
-                          "worker-check-item",
-                          isSelected && "worker-check-item--selected",
-                        )}
-                      >
-                        <Input
-                          id={`worker-select-${e.id}`}
-                          type="checkbox"
-                          className="worker-check-box"
-                          checked={isSelected}
-                          onChange={(event) =>
-                            form.setValue(
-                              "worker_ids",
-                              event.target.checked
-                                ? [...v.worker_ids, e.id]
-                                : v.worker_ids.filter((id) => id !== e.id),
-                              { shouldDirty: true, shouldValidate: true },
-                            )
-                          }
-                        />
-                        <span className="worker-check-name">{e.name}</span>
-                        {e.role && (
-                          <span className="worker-check-role">({e.role})</span>
-                        )}
-                        {hasOverride && (
-                          <span
-                            className="worker-check-edited"
-                            title="Has customized details for this letter"
-                          >
-                            *
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
+                    })
+                  )}
                 </div>
+
+                {filteredEmployees.length > displayLimit && (
+                  <div className="worker-picker-pagination">
+                    <span>
+                      Showing {visibleEmployees.length} of{" "}
+                      {filteredEmployees.length} employees
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={() => setDisplayLimit((prev) => prev + 60)}
+                    >
+                      Load more (
+                      {filteredEmployees.length - displayLimit} remaining)
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {form.formState.errors.worker_ids?.message && (
@@ -817,6 +1019,14 @@ function Generator() {
                     </div>
 
                     <div className="worker-overrides-toolbar">
+                      <Input
+                        className="worker-table-filter-input"
+                        placeholder="Filter table rows..."
+                        value={tableSearch}
+                        onChange={(ev) => setTableSearch(ev.target.value)}
+                        aria-label="Filter customization table"
+                      />
+
                       <div className="worker-overrides-batch-group">
                         <span className="worker-batch-label">
                           Quick apply designation:
@@ -864,10 +1074,16 @@ function Generator() {
                           <th className="th-eid">Emirates ID (EID)</th>
                           <th className="th-expiry">EID Expiry</th>
                           <th className="th-company">Company</th>
+                          <th
+                            className="th-action"
+                            title="Remove worker from letter"
+                          >
+                            ✕
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
-                        {selectedWorkers.map((e, idx) => {
+                        {visibleTableWorkers.map((e, idx) => {
                           const overrides = v.worker_overrides?.[String(e.id)] ?? {};
                           const defaultName = e.name;
                           const defaultRole = e.role || "";
@@ -976,6 +1192,27 @@ function Generator() {
                                     )
                                   }
                                 />
+                              </td>
+                              <td className="worker-row-action">
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="worker-action-remove-btn"
+                                  title={`Remove ${e.name} from letter`}
+                                  aria-label={`Remove ${e.name} from letter`}
+                                  onClick={() =>
+                                    form.setValue(
+                                      "worker_ids",
+                                      v.worker_ids.filter((id) => id !== e.id),
+                                      {
+                                        shouldDirty: true,
+                                        shouldValidate: true,
+                                      },
+                                    )
+                                  }
+                                >
+                                  <X size={14} aria-hidden="true" />
+                                </Button>
                               </td>
                             </tr>
                           );

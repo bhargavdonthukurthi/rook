@@ -40,7 +40,7 @@
 }
 
 /* ========================================================
-   1. Clean Worker Selection Checklist
+   1. Clean Worker Selection Checklist (Scales to 1,000+ employees)
    ======================================================== */
 .worker-picker-container {
   display: flex;
@@ -49,7 +49,7 @@
   margin: var(--space-8) 0 var(--space-16);
 }
 
-.worker-picker-toolbar {
+.worker-picker-top-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -57,12 +57,91 @@
   gap: var(--space-8);
 }
 
+.worker-picker-search-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  flex: 1;
+}
+
 .input.worker-picker-search {
-  max-width: 280px;
+  max-width: 260px;
   height: 32px;
   min-height: 32px;
   padding: var(--space-4) var(--space-8);
   font-size: var(--font-body-sm);
+}
+
+.select.worker-picker-role-select {
+  height: 32px;
+  min-height: 32px;
+  max-width: 240px;
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-body-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+
+.worker-picker-view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  padding: 2px;
+  gap: 2px;
+}
+
+.worker-toggle-btn {
+  padding: 4px 10px;
+  font-size: var(--font-caption);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-xs);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all var(--motion-fast) ease-out;
+}
+
+.worker-toggle-btn:hover {
+  color: var(--text-primary);
+}
+
+.worker-toggle-btn--active {
+  background: var(--surface);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.worker-picker-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-2) 0;
+}
+
+.worker-picker-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--font-caption);
+  color: var(--text-secondary);
+}
+
+.worker-selected-badge {
+  font-size: var(--font-caption);
+  font-weight: var(--weight-medium);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--focus-ring);
 }
 
 .worker-picker-actions {
@@ -139,6 +218,25 @@
   font-weight: var(--weight-bold);
   font-size: var(--font-caption);
   margin-left: 2px;
+}
+
+.worker-empty-state {
+  grid-column: 1 / -1;
+  padding: var(--space-16);
+  text-align: center;
+  font-size: var(--font-body-sm);
+  color: var(--text-tertiary);
+}
+
+.worker-picker-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--font-caption);
+  color: var(--text-secondary);
 }
 
 /* ========================================================
@@ -290,6 +388,40 @@
 .worker-details-table thead th.th-company {
   min-width: 120px;
   width: 14%;
+}
+
+.worker-details-table thead th.th-action {
+  width: 44px;
+  text-align: center;
+}
+
+.worker-action-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: all var(--motion-fast) ease-out;
+}
+
+.worker-action-remove-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--status-error, #da1e28);
+  border-color: var(--border-subtle);
+}
+
+.input.worker-table-filter-input {
+  height: 32px;
+  min-height: 32px;
+  max-width: 220px;
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-body-sm);
 }
 
 .worker-details-table tbody td {
