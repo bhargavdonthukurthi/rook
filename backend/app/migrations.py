@@ -1029,5 +1029,12 @@ async def migrate(db: TursoPipelineClient) -> None:
             ])
         await db.execute("INSERT INTO schema_migrations (version) VALUES (29)")
 
+    if 30 not in versions:
+        # Customer accounts: one bill/receipt number per organization (race-safe numbering; blank numbers are not constrained).
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_account_entries_ref ON account_entries(org_id, reference_no) WHERE reference_no <> ''"
+        )
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (30)")
+
 
 
