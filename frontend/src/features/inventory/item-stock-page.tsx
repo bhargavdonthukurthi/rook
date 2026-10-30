@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Boxes, SlidersHorizontal } from "lucide-react";
+import { Boxes, Pencil, Plus, SlidersHorizontal } from "lucide-react";
 import {
   Breadcrumbs,
   Button,
@@ -29,6 +29,7 @@ import {
 } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditRecords } from "../../auth/permissions";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
@@ -63,13 +64,14 @@ export default function ItemStockPage() {
 }
 
 function ItemStock({ id }: { id: number }) {
-  const { context, role, organization } = useWorkspace();
+  const { context, role, organization, modules } = useWorkspace();
   const item = useStockItem(id);
   const filters = useUrlFilters(FILTER_KEYS);
   const { params, values } = filters;
   const [adjusting, setAdjusting] = useState(false);
   const base = `/org/${context.orgId}`;
-  const canEdit = role !== "viewer";
+  const canEdit = canEditRecords(role);
+  const salesPage = modules.includes("sales");
   const tableState = readTableState(params);
   const { pageIndex, pageSize } = tableState.pagination;
   const movements = useStockMovements(
@@ -110,23 +112,35 @@ function ItemStock({ id }: { id: number }) {
         meta: { align: "right" },
         cell: ({ row }) => {
           const milli = row.original.quantity_milli;
-          return `${milli > 0 ? "+" : ""}${formatQuantity(milli)}`;
+          return `${milli > 0 ? "+" : ""}${formatQuantity(milli, unit)}`;
         },
       },
       {
         id: "reference",
         header: "Reference",
         enableSorting: false,
-        cell: ({ row }) =>
-          movementReference(
+        cell: ({ row }) => {
+          const text = movementReference(
             row.original.reference_type,
             row.original.reference_id,
-          ) || (
-            <>
-              <span aria-hidden="true">{"—"}</span>
-              <span className="sr-only">No reference</span>
-            </>
-          ),
+          );
+          if (!text)
+            return (
+              <>
+                <span aria-hidden="true">{"—"}</span>
+                <span className="sr-only">No reference</span>
+              </>
+            );
+          // A sale made through customer accounts points at its account entry (the movement carries no customer id, so
+          // the customer's statement cannot be reached from here); the Sales page opens that entry when it is on.
+          return salesPage &&
+            row.original.reason === "sale" &&
+            row.original.reference_type === "account_entry" ? (
+            <Link to={`${base}/sales/${row.original.reference_id}`}>{text}</Link>
+          ) : (
+            text
+          );
+        },
       },
       {
         id: "note",
@@ -141,7 +155,7 @@ function ItemStock({ id }: { id: number }) {
           ),
       },
     ],
-    [],
+    [unit, salesPage, base],
   );
 
   const crumbs = (current: string) => (
@@ -232,24 +246,36 @@ function ItemStock({ id }: { id: number }) {
           }
           fields={fields}
           actions={
-            canEdit ? (
-              <Button
-                disabled={!tracked}
-                title={
-                  tracked
-                    ? undefined
-                    : "Turn on Track stock for this item in the price book first."
-                }
-                onClick={() => setAdjusting(true)}
-              >
-                <SlidersHorizontal aria-hidden="true" />
-                Adjust stock
-              </Button>
-            ) : undefined
+            <>
+              {canEdit && modules.includes("price_book") && (
+                <Link
+                  to={`${base}/price_book?table.q=${encodeURIComponent(stockItem.sku || stockItem.name)}`}
+                  className={buttonVariants({ variant: "secondary" })}
+                >
+                  <Pencil aria-hidden="true" />
+                  Edit item
+                </Link>
+              )}
+              {canEdit && (
+                <Button onClick={() => setAdjusting(true)}>
+                  {tracked ? (
+                    <SlidersHorizontal aria-hidden="true" />
+                  ) : (
+                    <Plus aria-hidden="true" />
+                  )}
+                  {tracked ? "Adjust stock" : "Add stock"}
+                </Button>
+              )}
+            </>
           }
         />
       }
     >
+      {!canEdit && (
+        <p className="text-secondary">
+          You can view this item&apos;s stock but not change it.
+        </p>
+      )}
       <DetailPanel title="Stock movements">
         <DataTable
           mode="server"
@@ -302,7 +328,7 @@ function ItemStock({ id }: { id: number }) {
           emptyDescription={
             tracked
               ? "Record opening stock or a purchase to start the history for this item."
-              : "This item is not tracked. Turn on Track stock in the price book to record movements."
+              : "This item is not tracked yet. Add stock to start tracking it."
           }
           loading={movements.isPending && item.isSuccess}
           error={movements.isError ? safeMessage(movements.error) : undefined}

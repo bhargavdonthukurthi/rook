@@ -6,6 +6,7 @@ import {
 } from "../../api/items";
 import { parseMoneyText } from "../../design-system";
 import { exponentForCurrency } from "../../domain/money";
+import { normalizeUnit } from "./item-options";
 
 /** Pure logic behind the item import dialog: column matching, row parsing, batching and report merging. */
 
@@ -164,7 +165,7 @@ const TRUE_VALUES = new Set(["yes", "y", "true", "1", "tracked", "x"]);
 const FALSE_VALUES = new Set(["no", "n", "false", "0", ""]);
 
 /** Money text from a spreadsheet to minor units without floats; a leading currency code or symbol is tolerated. */
-function parsePrice(
+export function parsePrice(
   raw: string,
   exponent: number,
 ): { minor: number } | { error: string } {
@@ -246,7 +247,8 @@ export function buildImportRows(
     const barcode = cell(row, "barcode");
     if (barcode) payload.barcode = barcode;
     const unit = cell(row, "unit");
-    if (unit) payload.unit = unit;
+    // "Kg", "kilogram", "piece" and similar become the stored unit ("kg", "pcs"); unknown text is kept as given.
+    if (unit) payload.unit = normalizeUnit(unit);
     const category = cell(row, "category");
     if (category) payload.category = category;
     rows.push({

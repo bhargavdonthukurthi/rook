@@ -53,6 +53,13 @@ export const itemSchema = z.object({
   archived_at: optionalText,
   /** Null unless the inventory module is on and the item is stock-tracked. */
   stock_on_hand_milli: optionalMinor,
+  /**
+   * Price resolution (docs/retail-api-contract.md, "Price resolution"): only present when the request named a price
+   * list or a customer. `price_minor` stays the base price; the sale price is `effective_price_minor`.
+   */
+  effective_price_minor: z.number().int().safe().optional(),
+  price_source: z.enum(["list", "base"]).optional(),
+  price_list_id: idSchema.nullable().optional(),
   meta_json: metadataSchema,
   created_at: optionalText,
   updated_at: optionalText,
@@ -73,6 +80,8 @@ export type ItemPage = {
   offset: number;
 };
 export const itemPageSchema: z.ZodType<ItemPage> = pagedSchema(itemSchema);
+
+export const suggestedSkuSchema = z.object({ sku: z.string().min(1) });
 
 export const importActions = ["create", "update", "skip", "error"] as const;
 export type ImportAction = (typeof importActions)[number];
@@ -125,9 +134,23 @@ export type ItemFilters = {
   archived?: boolean;
   trackStock?: boolean;
   stock?: "low" | "negative";
+  /** Resolve prices through this list, or through this customer's default list (the list wins when both are set). */
+  priceListId?: number | null;
+  clientId?: number | null;
   limit: number;
   offset: number;
 };
+
+/** The two optional price-resolution query params; sent only when set so an unpriced request is unchanged. */
+function resolutionQuery(options: {
+  priceListId?: number | null;
+  clientId?: number | null;
+}) {
+  return {
+    price_list_id: options.priceListId ?? undefined,
+    client_id: options.clientId ?? undefined,
+  };
+}
 
 function listQuery(filters: ItemFilters) {
   return {
@@ -136,6 +159,7 @@ function listQuery(filters: ItemFilters) {
     archived: filters.archived ? true : undefined,
     track_stock: filters.trackStock,
     stock: filters.stock,
+    ...resolutionQuery(filters),
     limit: filters.limit,
     offset: filters.offset,
   };
@@ -158,7 +182,13 @@ export const itemsApi = {
   exact: (
     api: ApiClient,
     context: RequestContext,
-    match: { sku?: string; barcode?: string; archived?: boolean },
+    match: {
+      sku?: string;
+      barcode?: string;
+      archived?: boolean;
+      priceListId?: number | null;
+      clientId?: number | null;
+    },
     signal?: AbortSignal,
   ) =>
     api.request(`${orgPath(context)}/items`, {
@@ -168,6 +198,7 @@ export const itemsApi = {
         sku: match.sku,
         barcode: match.barcode,
         archived: match.archived ? true : undefined,
+        ...resolutionQuery(match),
         limit: 5,
         offset: 0,
       },
@@ -179,15 +210,36 @@ export const itemsApi = {
       signal,
       schema: z.array(z.string()),
     }),
+  /**
+   * The next free SKU for a category (`GRO-0001`; `ITM-0001` without one). Read-only: nothing is reserved, so the save
+   * can still answer 409 if another item took it meanwhile.
+   */
+  suggestSku: (
+    api: ApiClient,
+    context: RequestContext,
+    input: { category?: string; name?: string },
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/items/suggest-sku`, {
+      context,
+      signal,
+      query: {
+        category: input.category?.trim() || undefined,
+        name: input.name?.trim() || undefined,
+      },
+      schema: suggestedSkuSchema,
+    }),
   get: (
     api: ApiClient,
     context: RequestContext,
     id: number,
     signal?: AbortSignal,
+    options: { priceListId?: number | null; clientId?: number | null } = {},
   ) =>
     api.request(`${orgPath(context)}/items/${id}`, {
       context,
       signal,
+      query: resolutionQuery(options),
       schema: itemSchema,
     }),
   save: (
@@ -311,15 +363,42 @@ export function useItemCategories(enabled = true) {
   });
 }
 
-/** Server-side name/SKU/barcode search for the item picker (small page, tenant-keyed, only while enabled). */
-export function useItemSearch(text: string, enabled: boolean, limit = 8) {
+/**
+ * Server-side name/SKU/barcode search for the item picker (small page, tenant-keyed, only while enabled). With a price
+ * list or a customer the rows also carry `effective_price_minor` / `price_source` / `price_list_id`.
+ */
+export function useItemSearch(
+  text: string,
+  enabled: boolean,
+  opts: {
+    priceListId?: number | null;
+    clientId?: number | null;
+    limit?: number;
+  } = {},
+) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   const q = text.trim();
+  const limit = opts.limit ?? 8;
+  const priceListId = opts.priceListId ?? null;
+  const clientId = opts.clientId ?? null;
   return useQuery({
-    queryKey: queryKey(context, "items", "picker", q, limit),
+    queryKey: queryKey(
+      context,
+      "items",
+      "picker",
+      q,
+      limit,
+      priceListId,
+      clientId,
+    ),
     queryFn: ({ signal }) =>
-      itemsApi.list(store.api, context, { q, limit, offset: 0 }, signal),
+      itemsApi.list(
+        store.api,
+        context,
+        { q, limit, offset: 0, priceListId, clientId },
+        signal,
+      ),
     enabled: enabled && q.length > 0,
     retry: false,
     staleTime: 15_000,

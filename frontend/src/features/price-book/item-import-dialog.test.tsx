@@ -43,7 +43,11 @@ type ImportBody = {
 /** Import route double: a row with SKU "BAD" is an error; every other row is created (or updated when it is "RICE-5"). */
 function importHandler(
   bodies: ImportBody[],
-  options: { refuse?: (body: ImportBody) => boolean } = {},
+  options: {
+    refuse?: (body: ImportBody) => boolean;
+    /** Names (without a SKU) that match an existing item. */
+    updateNames?: string[];
+  } = {},
 ) {
   return http.post(
     `${base}/organizations/21/items/import`,
@@ -59,7 +63,7 @@ function importHandler(
         index,
         action: errors.some((e) => e.index === index)
           ? ("error" as const)
-          : row.sku === "RICE-5"
+          : row.sku === "RICE-5" || options.updateNames?.includes(row.name)
             ? ("update" as const)
             : ("create" as const),
         item_id: null,
@@ -291,4 +295,127 @@ test("an unreadable file shows the reader's message and keeps the dialog usable"
   expect(
     within(dialog).queryByRole("button", { name: "Check file" }),
   ).toBeNull();
+});
+
+type ImportRowBody = {
+  name: string;
+  sku?: string;
+  unit?: string;
+  category?: string;
+};
+
+/** suggest-sku route double: the next free number per category prefix, recording every request. */
+function suggestHandler(calls: (string | null)[]) {
+  const next: Record<string, string> = {
+    Dairy: "DAI-0007",
+    Beverages: "BEV-0003",
+  };
+  return http.get(
+    `${base}/organizations/21/items/suggest-sku`,
+    ({ request }) => {
+      const category = new URL(request.url).searchParams.get("category");
+      calls.push(category);
+      return HttpResponse.json({
+        sku: (category && next[category]) || "ITM-0001",
+      });
+    },
+  );
+}
+
+const skuSheet = [
+  ["Name", "Price", "Category", "SKU", "Unit"],
+  ["Milk", "1", "Dairy", "", "Litre"],
+  ["Cheese", "2", "Dairy", "", "KG"],
+  ["Rice", "3", "Groceries", "GRO-0009", "nos"],
+  ["Tea", "1", "Beverages", "", "carton"],
+  ["Widget", "4", "", "", "Bunch"],
+];
+
+test("the SKU option is off by default: no suggestion is requested and blank SKUs stay blank", async () => {
+  const bodies: ImportBody[] = [];
+  const calls: (string | null)[] = [];
+  server.use(importHandler(bodies), suggestHandler(calls));
+  const { user, dialog } = await openDialog(skuSheet);
+  const option = within(dialog).getByRole("checkbox", {
+    name: "Create a SKU for rows that have none",
+  });
+  expect(option).not.toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Check file" }));
+  await within(dialog).findByText(/Checked 5 rows: 5 new/);
+  expect(calls).toEqual([]);
+  expect(bodies).toHaveLength(1);
+  expect((bodies[0]?.rows as ImportRowBody[]).map((r) => r.sku)).toEqual([
+    undefined,
+    undefined,
+    "GRO-0009",
+    undefined,
+    undefined,
+  ]);
+  // Common unit words are stored as the standard short text; unknown text is kept.
+  expect((bodies[0]?.rows as ImportRowBody[]).map((r) => r.unit)).toEqual([
+    "l",
+    "kg",
+    "pcs",
+    "carton",
+    "Bunch",
+  ]);
+});
+
+test("creating SKUs for blank rows asks once per prefix, counts up inside the file and sends unique SKUs", async () => {
+  const bodies: ImportBody[] = [];
+  const calls: (string | null)[] = [];
+  server.use(importHandler(bodies), suggestHandler(calls));
+  const { user, dialog } = await openDialog(skuSheet);
+  await user.click(
+    within(dialog).getByRole("checkbox", {
+      name: "Create a SKU for rows that have none",
+    }),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Check file" }));
+  await within(dialog).findByText(/Checked 5 rows: 5 new/);
+  // One suggestion per prefix (Dairy twice in the file, still one request); a row with a SKU needs none.
+  expect(calls.sort()).toEqual(["Beverages", "Dairy", null].sort());
+  // First a plain dry run, then one with the new SKUs so the report matches what will be sent.
+  expect(bodies).toHaveLength(2);
+  const skus = (bodies[1]?.rows as ImportRowBody[]).map((r) => r.sku);
+  expect(skus).toEqual([
+    "DAI-0007",
+    "DAI-0008",
+    "GRO-0009",
+    "BEV-0003",
+    "ITM-0001",
+  ]);
+  expect(new Set(skus).size).toBe(skus.length);
+  const table = within(dialog).getByRole("table");
+  expect(within(table).getByText("DAI-0008 (generated)")).toBeVisible();
+  expect(within(table).getByText("GRO-0009")).toBeVisible();
+
+  await user.click(
+    within(dialog).getByRole("button", { name: "Import 5 items" }),
+  );
+  await within(dialog).findByText(/Import finished: 5 created/);
+  expect(bodies.at(-1)).toMatchObject({ dry_run: false });
+  expect(
+    (bodies.at(-1)?.rows as ImportRowBody[]).map((r) => r.sku),
+  ).toEqual(skus);
+});
+
+test("a blank-SKU row that matches an existing item by name keeps matching it and gets no SKU", async () => {
+  const bodies: ImportBody[] = [];
+  const calls: (string | null)[] = [];
+  server.use(
+    importHandler(bodies, { updateNames: ["Milk"] }),
+    suggestHandler(calls),
+  );
+  const { user, dialog } = await openDialog(skuSheet);
+  await user.click(
+    within(dialog).getByRole("checkbox", {
+      name: "Create a SKU for rows that have none",
+    }),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Check file" }));
+  await within(dialog).findByText(/Checked 5 rows: 4 new, 1 updated/);
+  const skus = (bodies.at(-1)?.rows as ImportRowBody[]).map((r) => r.sku);
+  // Milk updates the existing item; Cheese is the first new Dairy row and takes the suggested number.
+  expect(skus).toEqual([undefined, "DAI-0007", "GRO-0009", "BEV-0003", "ITM-0001"]);
 });

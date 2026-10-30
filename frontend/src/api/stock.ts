@@ -1,7 +1,9 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { ApiClient, type RequestContext } from "./client";
+import type { WriteOptions } from "./idempotency";
 import { orgPath } from "./organizations";
+import { keepPreviousWithin } from "./placeholder";
 import { itemsApi, type Item } from "./items";
 import { useAuth } from "../auth/provider";
 import { useWorkspace } from "../app/workspace-context";
@@ -50,7 +52,11 @@ const summarySchema = z.object({
   tracked_items: z.number().int(),
   low_stock_count: z.number().int(),
   negative_count: z.number().int(),
-  stock_value_minor: z.number().int(),
+  /** Null for a cashier or viewer (cost is hidden from them): the tile is hidden, never shown as zero. */
+  stock_value_minor: z.number().int().nullable(),
+  /** The part of the value that belongs to archived items; null with the value. */
+  archived_stock_value_minor: z.number().int().nullish(),
+  archived_items_with_stock: z.number().int().nullish(),
 });
 export type StockSummary = z.infer<typeof summarySchema>;
 
@@ -98,12 +104,19 @@ export const stockApi = {
       query: compact(filters),
       schema: pagedSchema(movementSchema),
     }),
-  record: (api: ApiClient, context: RequestContext, body: MovementPayload) =>
+  /** `write.idempotencyKey` (one per dialog open, see `useWriteKey`) makes a retry replay instead of recording twice. */
+  record: (
+    api: ApiClient,
+    context: RequestContext,
+    body: MovementPayload,
+    write?: WriteOptions,
+  ) =>
     api.request(`${orgPath(context)}/stock-movements`, {
       context,
       method: "POST",
       body,
       schema: movementSchema,
+      idempotencyKey: write?.idempotencyKey,
     }),
   summary: (api: ApiClient, context: RequestContext, signal?: AbortSignal) =>
     api.request(`${orgPath(context)}/stock/summary`, {
@@ -150,7 +163,8 @@ export function useStockMovements(filters: MovementFilters, enabled = true) {
     queryFn: ({ signal }) =>
       stockApi.movements(store.api, context, filters, signal),
     enabled,
-    placeholderData: keepPreviousData,
+    // The previous page stays on screen while the next filter loads, but never across organizations or sessions.
+    placeholderData: keepPreviousWithin(queryKey(context, "stock-movements")),
     retry: false,
   });
 }

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  ConfirmDialog,
   InlineAlert,
   Button,
   FormErrorSummary,
@@ -16,6 +17,7 @@ import { useAuth } from "../../auth/provider";
 import { mapFormError } from "../../auth/form-errors";
 import { isAbort, safeMessage } from "../../api/errors";
 import { organizationsApi } from "../../api/organizations";
+import { browserTimeZone, timeZoneOptions } from "../../domain/timezones";
 import {
   currencyCodes,
   enabledModules,
@@ -27,17 +29,29 @@ import {
   type OrgForm,
 } from "./presets";
 import { enabledDependents, moduleRequires } from "./module-rules";
+import { moduleDescription } from "./module-descriptions";
 
 const lockedHints: Record<string, string> = {
   dashboard: "Always on. It is the landing page of every workspace.",
   team: "Always on. You need it to manage who can sign in.",
 };
+/** How a business type is named in "Replace your module choices with the ... defaults?". */
+const presetShortNames: Record<string, string> = {
+  subcontractor: "Subcontracting",
+  agency: "Agency",
+  professional: "Professional Services",
+  retail: "Retail",
+  custom: "Custom",
+};
+const sameSet = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id) => b.includes(id));
 const fieldLabels: Record<string, string> = {
   name: "Company name",
   business_type: "Business type",
   tagline: "Tagline",
   industry: "Industry",
   currency: "Operational currency",
+  timezone: "Timezone",
   tax_id: "Tax ID / GST / VAT number",
   phone: "Phone",
   email: "Company email",
@@ -68,6 +82,12 @@ export default function CreateOrganization() {
   const context = store.capture();
   const navigate = useNavigate();
   const [error, setError] = useState("");
+  // The business type whose module defaults the checkboxes were last set from; the checkboxes count as "chosen by
+  // hand" when they differ from those defaults.
+  const appliedType = useRef<OrgForm["business_type"]>("subcontractor");
+  const [pendingType, setPendingType] = useState<
+    OrgForm["business_type"] | null
+  >(null);
   const form = useForm<OrgForm>({
     resolver: zodResolver(orgFormSchema),
     defaultValues: {
@@ -80,13 +100,39 @@ export default function CreateOrganization() {
       email: "",
       tax_id: "",
       currency: presets.subcontractor.currency,
+      timezone: browserTimeZone(),
     },
   });
+  const timezoneOptions = useMemo(
+    () => timeZoneOptions(form.getValues("timezone")),
+    [form],
+  );
   // A module another selected module needs stays checked and locked; selecting one checks what it needs.
   const selection = form.watch("modules");
   const selectedIds = Object.keys(moduleLabels).filter(
     (id) => selection[id] || lockedModules.includes(id),
   );
+  /** Switch the business type: currency follows at once; modules follow unless the person has chosen their own. */
+  function changeBusinessType(value: OrgForm["business_type"]) {
+    const preset = presets[value];
+    form.setValue("currency", preset.currency, { shouldDirty: true });
+    const chosen = enabledModules(form.getValues("modules"));
+    const current = enabledModules(
+      moduleSelection(presets[appliedType.current].modules),
+    );
+    const next = enabledModules(moduleSelection(preset.modules));
+    if (sameSet(chosen, current) || sameSet(chosen, next)) {
+      applyDefaults(value);
+      return;
+    }
+    setPendingType(value);
+  }
+  function applyDefaults(value: OrgForm["business_type"]) {
+    appliedType.current = value;
+    form.setValue("modules", moduleSelection(presets[value].modules), {
+      shouldDirty: true,
+    });
+  }
   function selectModule(id: string, checked: boolean) {
     if (!checked) return;
     for (const need of moduleRequires[id] ?? [])
@@ -119,6 +165,7 @@ export default function CreateOrganization() {
           "email",
           "tax_id",
           "currency",
+          "timezone",
         ]);
         setError(safeMessage(error));
       }
@@ -164,26 +211,23 @@ export default function CreateOrganization() {
               label="Business type"
               hint="The preset picks the default modules, payment terms and currency. You can change modules and currency below."
               options={businessTypeOptions}
-              onValueChange={(value) => {
-                const preset = presets[value as OrgForm["business_type"]];
-                form.setValue("modules", moduleSelection(preset.modules), {
-                  shouldDirty: true,
-                });
-                form.setValue("currency", preset.currency, {
-                  shouldDirty: true,
-                });
-              }}
+              onValueChange={(value) =>
+                changeBusinessType(value as OrgForm["business_type"])
+              }
             />
           </FormSection>
           <FormSection
             title="Modules"
-            description="Dashboard and Team & Accounts are always on. Inventory needs Price book, and Customer accounts and Goods held need Clients. You can change the other modules later without deleting data."
+            description="Dashboard and Team & Accounts are always on. Inventory needs Price book, Customer accounts and Goods held need Clients, and Sales needs Customer accounts. You can change the other modules later without deleting data."
           >
             <div className="field-stack">
               {Object.entries(moduleLabels).map(([id, label]) => {
                 const requiredBy = enabledDependents(id, selectedIds).map(
                   (dependent) =>
                     moduleLabels[dependent as keyof typeof moduleLabels],
+                );
+                const needs = (moduleRequires[id] ?? []).map(
+                  (need) => moduleLabels[need as keyof typeof moduleLabels],
                 );
                 return (
                   <RHFCheckbox
@@ -192,12 +236,16 @@ export default function CreateOrganization() {
                     name={`modules.${id}`}
                     label={label}
                     disabled={lockedModules.includes(id) || requiredBy.length > 0}
-                    hint={
+                    hint={[
+                      moduleDescription(id),
+                      needs.length > 0 ? `Needs ${needs.join(" and ")}.` : "",
                       lockedHints[id] ??
-                      (requiredBy.length > 0
-                        ? `Required by ${requiredBy.join(" and ")}. Clear that module first to turn this one off.`
-                        : undefined)
-                    }
+                        (requiredBy.length > 0
+                          ? `Required by ${requiredBy.join(" and ")}. Clear that module first to turn this one off.`
+                          : ""),
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     onValueChange={(checked) => selectModule(id, checked)}
                   />
                 );
@@ -225,6 +273,13 @@ export default function CreateOrganization() {
                 hint="New documents default to this currency. The business type suggests one; change it here if needed."
                 options={currencyOptions}
               />
+              <RHFSelect
+                control={form.control}
+                name="timezone"
+                label="Timezone"
+                hint="Used for today's date, overdue days and daily totals. Starts as this device's timezone."
+                options={timezoneOptions}
+              />
               <RHFField
                 control={form.control}
                 name="tax_id"
@@ -245,6 +300,20 @@ export default function CreateOrganization() {
           </FormSection>
         </fieldset>
       </FormPage>
+      {pendingType && (
+        <ConfirmDialog
+          open
+          destructive={false}
+          title={`Replace your module choices with the ${presetShortNames[pendingType]} defaults?`}
+          description="You changed some modules yourself. Replace swaps them for this business type's modules. Keep my choices leaves every checkbox as it is; the business type and currency still change."
+          confirmLabel="Replace"
+          cancelLabel="Keep my choices"
+          onConfirm={() => applyDefaults(pendingType)}
+          onOpenChange={(open) => {
+            if (!open) setPendingType(null);
+          }}
+        />
+      )}
       <div className="page page-form">
         <p className="text-secondary">
           Looking for an organization you deleted?{" "}

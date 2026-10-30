@@ -91,8 +91,10 @@ export function itemFormDefaults(current?: Item): ItemForm {
 
 /**
  * Wire payload for create/update. Blank optional fields are sent as null so an edit can clear them, and the stored
- * `meta_json` is carried through untouched. Cost is only sent to roles that can see it (`canSeeCost`); otherwise the
- * stored value is left alone by re-sending it.
+ * `meta_json` is carried through untouched. Cost is only taken from the form for roles that can see it (`canSeeCost`).
+ * Otherwise a stored cost is re-sent as it is (the PUT takes the whole item, so leaving it out would clear it), and a
+ * role that cannot see cost has none to re-send (the server shows it `null`), so the key is OMITTED: a cashier or viewer
+ * payload never carries `cost_price_minor: null` over a real cost.
  */
 export function itemPayload(
   values: ItemForm,
@@ -100,6 +102,9 @@ export function itemPayload(
   canSeeCost: boolean,
 ): ItemPayload {
   const tax = values.tax_rate.trim();
+  const cost = canSeeCost
+    ? values.cost_price_minor
+    : (current?.cost_price_minor ?? undefined);
   return {
     name: values.name.trim(),
     sku: values.sku.trim() || null,
@@ -107,9 +112,7 @@ export function itemPayload(
     unit: values.unit.trim(),
     category: values.category.trim(),
     price_minor: values.price_minor ?? 0,
-    cost_price_minor: canSeeCost
-      ? values.cost_price_minor
-      : (current?.cost_price_minor ?? null),
+    ...(cost === undefined ? {} : { cost_price_minor: cost }),
     tax_rate: tax ? Number(tax) : null,
     track_stock: values.track_stock,
     reorder_level_milli: values.track_stock ? values.reorder_level_milli : null,

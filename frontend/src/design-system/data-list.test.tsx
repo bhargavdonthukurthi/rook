@@ -37,15 +37,30 @@ const table = (props: Extra = {}) => (
   />
 );
 
+/** The element carrying the table's variant classes (the wrapper has no landmark name of its own). */
+const wrapper = () => screen.getByRole("table", { name: "trees" }).closest("section");
+
 describe("DataTable list additions", () => {
   it("keeps the default variant unchanged: search, rows per page and pager", () => {
     render(table());
     expect(screen.getByRole("searchbox")).toBeInTheDocument();
     expect(screen.getByLabelText("Rows per page")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
-    expect(screen.getByRole("region", { name: "trees" })).toHaveClass(
+    expect(wrapper()).toHaveClass(
       "data-table-sticky",
     );
+  });
+
+  it("does not name the table wrapper, so a panel or tile titled the same stays the only landmark with that name", () => {
+    render(
+      <section aria-label="trees">
+        {table()}
+      </section>,
+    );
+    expect(screen.getAllByRole("region", { name: "trees" })).toHaveLength(1);
+    // The table is still reachable by name: its scroll region and its caption.
+    expect(screen.getByRole("region", { name: "trees table" })).toBeVisible();
+    expect(screen.getByRole("table", { name: "trees" })).toBeVisible();
   });
 
   it("changes the page size through the Rows per page dropdown", async () => {
@@ -68,9 +83,7 @@ describe("DataTable list additions", () => {
     expect(
       screen.queryByRole("button", { name: "Next page" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "trees" })).not.toHaveClass(
-      "data-table-sticky",
-    );
+    expect(wrapper()).not.toHaveClass("data-table-sticky");
     unmount();
     render(table({ variant: "embedded", pageSize: 2 }));
     await user.click(screen.getByRole("button", { name: "Next page" }));
@@ -129,7 +142,7 @@ describe("DataTable list additions", () => {
   it("toggles density through the optional control", async () => {
     const user = userEvent.setup();
     render(table({ showDensityToggle: true }));
-    const region = screen.getByRole("region", { name: "trees" });
+    const region = wrapper();
     const toggle = screen.getByRole("button", { name: "Comfortable rows" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     await user.click(toggle);
@@ -139,7 +152,7 @@ describe("DataTable list additions", () => {
 
   it("honours a controlled density", () => {
     render(table({ density: "comfortable" }));
-    expect(screen.getByRole("region", { name: "trees" })).toHaveClass(
+    expect(wrapper()).toHaveClass(
       "data-table-comfortable",
     );
   });
@@ -152,7 +165,7 @@ describe("DataTable list additions", () => {
       "Total",
       "Note",
     ]);
-    expect(screen.getByRole("region", { name: "trees" })).toHaveClass(
+    expect(wrapper()).toHaveClass(
       "data-table-cards",
     );
     expect(screen.getAllByRole("columnheader")).toHaveLength(3);
@@ -160,7 +173,7 @@ describe("DataTable list additions", () => {
 
   it("can opt out of card mode", () => {
     render(table({ mobileCards: false }));
-    expect(screen.getByRole("region", { name: "trees" })).not.toHaveClass(
+    expect(wrapper()).not.toHaveClass(
       "data-table-cards",
     );
   });

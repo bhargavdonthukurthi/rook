@@ -402,8 +402,11 @@ small {
 }
 .dialog-content {
   position: fixed;
-  inset: 50% auto auto 50%;
-  transform: translate(-50%, -50%);
+  /* Centred with auto margins, not a transform: a transformed ancestor would become the containing block of the
+     fixed dropdown lists inside the dialog (Combobox, ItemPicker) and offset and clip them. */
+  inset: 0;
+  margin: auto;
+  height: fit-content;
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   overflow: auto;

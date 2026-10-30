@@ -139,6 +139,79 @@ test("combobox with no matches and no create handler renders the empty state", a
   expect(screen.getByRole("combobox")).not.toHaveAttribute("aria-controls");
 });
 
+test("an open combobox with nothing to list never points at a popup that is not there (ARIA 1.2, axe aria-required-attr)", async () => {
+  const user = userEvent.setup();
+  render(<ComboboxHarness />);
+  const input = screen.getByRole("combobox", { name: "Client" });
+  await user.click(input);
+  expect(input).toHaveAttribute("aria-expanded", "true");
+  expect(input).toHaveAttribute("aria-activedescendant");
+  await user.type(input, "zzz");
+  // No listbox is rendered, so the input is not expanded, controls nothing and has no active option; the empty text is
+  // still announced through the status region.
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(input).toHaveAttribute("aria-expanded", "false");
+  expect(input).not.toHaveAttribute("aria-controls");
+  expect(input).not.toHaveAttribute("aria-activedescendant");
+  expect(
+    input.parentElement?.querySelector("[role=status]"),
+  ).toHaveTextContent("No results");
+  // Typing again brings the list back with a valid popup relationship.
+  await user.clear(input);
+  await user.type(input, "acme");
+  expect(input).toHaveAttribute("aria-expanded", "true");
+  expect(input).toHaveAttribute("aria-controls", screen.getByRole("listbox").id);
+  const active = input.getAttribute("aria-activedescendant");
+  expect(document.getElementById(active ?? "")).toHaveTextContent("Acme Ltd");
+});
+
+test("an open combobox list drops a stale active option when the options change under it", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <Combobox
+      aria-label="Client"
+      options={clients}
+      value={null}
+      onValueChange={() => undefined}
+      filterOptions={false}
+      onQueryChange={() => undefined}
+    />,
+  );
+  const input = screen.getByRole("combobox", { name: "Client" });
+  await user.click(input);
+  expect(input).toHaveAttribute("aria-activedescendant");
+  // A server search answers with no rows while the old active index is still set.
+  rerender(
+    <Combobox
+      aria-label="Client"
+      options={[]}
+      value={null}
+      onValueChange={() => undefined}
+      filterOptions={false}
+      onQueryChange={() => undefined}
+    />,
+  );
+  expect(input).not.toHaveAttribute("aria-activedescendant");
+  expect(input).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the scrolling combobox listbox is keyboard focusable and a click in it keeps focus in the input", async () => {
+  const user = userEvent.setup();
+  render(<ComboboxHarness />);
+  const input = screen.getByRole("combobox", { name: "Client" });
+  await user.click(input);
+  const listbox = screen.getByRole("listbox");
+  // axe scrollable-region-focusable: the scroll container itself is in the tab sequence (tabindex -1 does not count).
+  expect(listbox).toHaveAttribute("tabindex", "0");
+  expect(listbox).toHaveAttribute("aria-label", "Client");
+  expect(input).toHaveAttribute("aria-controls", listbox.id);
+  expect(fireEvent.mouseDown(listbox)).toBe(false);
+  expect(input).toHaveFocus();
+  // Tab leaves the field and closes the list, so the extra stop never traps focus.
+  await user.tab();
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
 test("combobox clear button resets the selection and disabled/invalid states are exposed", async () => {
   const user = userEvent.setup();
   const { rerender } = render(<ComboboxHarness initial="a" />);

@@ -2,8 +2,10 @@ import type { AccountEntry, AccountStatement } from "../../api/accounts";
 import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
 import { customTable } from "../../domain/custom-table";
 import { decimalMoney, exponentForCurrency } from "../../domain/money";
+import { formatTaxRate } from "../../domain/sales-tax";
 import {
   coverageText,
+  entryTaxView,
   isSettleable,
   isVoid,
   methodLabel,
@@ -12,13 +14,25 @@ import {
   settlesText,
 } from "./model";
 
+/** What a taxed entry's PDF header says about the tax: its name ("GST", "VAT", "Tax") and the registration number. */
+export type PdfTax = { label: string; registrationNumber: string };
+
 export type PdfOrg = {
   id: number;
   name: string;
   currency: string;
   email?: unknown;
   phone?: unknown;
+  /** Only used by a PDF of an entry recorded with tax; every other PDF is the same with or without it. */
+  tax?: PdfTax;
 };
+
+/** "GST No.: 29ABCDE1234F1Z5" for the header of a taxed PDF; null when the shop has no registration number. */
+export function taxRegistrationLine(tax: PdfTax | undefined): string | null {
+  return tax && tax.registrationNumber
+    ? `${tax.label} No.: ${tax.registrationNumber}`
+    : null;
+}
 
 /** Plain decimal with the currency code in front, as in the invoice statement PDF. */
 export function pdfAmount(minor: number, currency: string): string {
@@ -58,6 +72,20 @@ export function entryDetails(
   return parts.join(" - ");
 }
 
+/** " - Subtotal ...; GST 18% ..." for a statement row of an entry recorded with tax; empty for every other entry. */
+function taxDetails(
+  entry: AccountEntry,
+  amount: (minor: number) => string,
+  label: string,
+): string {
+  const view = entryTaxView(entry);
+  if (!view) return "";
+  const rates = view.breakdown
+    .map((row) => `${formatTaxRate(row.rate)} ${amount(row.tax_minor)}`)
+    .join(", ");
+  return ` - Subtotal ${amount(view.subtotalMinor)}; ${label}${view.inclusive ? " (included)" : ""} ${rates || amount(view.taxMinor)}`;
+}
+
 /** The "status" cell: Paid / Partly paid / Open with the amount left, and Overdue. */
 export function entryStatus(entry: AccountEntry, currency: string): string {
   if (isVoid(entry)) return "VOID";
@@ -83,6 +111,17 @@ export function accountStatementPdfSpec(
   const currency = statement.currency || org.currency;
   const amount = (minor: number) => pdfAmount(minor, currency);
   const { client, summary, entries } = statement;
+  // Tax appears only when the statement carries some; otherwise the document is exactly what it was without tax support.
+  const taxCharged = summary.total_tax_minor ?? 0;
+  const taxed =
+    taxCharged > 0 || entries.some((entry) => entryTaxView(entry) !== null);
+  const tax: PdfTax | undefined = statement.tax
+    ? {
+        label: statement.tax.label || "Tax",
+        registrationNumber: statement.tax.registration_number,
+      }
+    : org.tax;
+  const taxLabel = tax?.label || "Tax";
   const period =
     statement.from || statement.to
       ? `Period: ${statement.from ?? "start"} to ${statement.to ?? "today"}`
@@ -105,6 +144,7 @@ export function accountStatementPdfSpec(
         "BALANCE DUE",
         "OVERDUE",
         "TOTAL SALES",
+        ...(taxCharged > 0 ? ["TAX CHARGED"] : []),
         "TOTAL RECEIVED",
         "CREDIT ON ACCOUNT",
       ],
@@ -113,6 +153,7 @@ export function accountStatementPdfSpec(
           amount(summary.balance_due_minor),
           amount(summary.overdue_minor),
           amount(summary.total_sales_minor),
+          ...(taxCharged > 0 ? [amount(taxCharged)] : []),
           amount(summary.total_received_minor),
           amount(summary.credit_balance_minor),
         ],
@@ -148,7 +189,7 @@ export function accountStatementPdfSpec(
           return [
             entry.entry_date,
             entry.reference_no || "—",
-            entryDetails(entry, entries),
+            entryDetails(entry, entries) + taxDetails(entry, amount, taxLabel),
             live && entry.direction === "DEBIT"
               ? amount(entry.amount_minor)
               : "",
@@ -183,9 +224,12 @@ export function accountStatementPdfSpec(
     branding: {
       orgId: org.id,
       name: org.name.toUpperCase() || "STATEMENT",
-      details: [org.email, org.phone].filter(
-        (v): v is string => typeof v === "string" && !!v,
-      ),
+      details: [
+        ...[org.email, org.phone].filter(
+          (v): v is string => typeof v === "string" && !!v,
+        ),
+        ...(taxed ? [taxRegistrationLine(tax) ?? ""].filter(Boolean) : []),
+      ],
     },
     blocks,
     page: { margin: 40 },

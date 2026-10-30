@@ -121,6 +121,10 @@ export async function coreSetup(
     http.get(`${base}/organizations/:id/clients`, () =>
       HttpResponse.json([coreClient]),
     ),
+    // One customer (the statement and the sale dialog read credit days and the display name from it).
+    http.get(`${base}/organizations/:id/clients/:clientId/overview`, () =>
+      HttpResponse.json({ client: coreClient, projects: [], documents: [] }),
+    ),
     http.get(`${base}/organizations/:id/projects`, () =>
       HttpResponse.json([coreProject]),
     ),

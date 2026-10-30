@@ -103,6 +103,8 @@ export type FormFieldProps = {
   hint?: string;
   error?: string;
   required?: boolean;
+  /** A small action shown at the end of the label row (for example "Paid in full" next to "Paid now"). */
+  labelAction?: ReactNode;
   children: ReactElement<ComponentProps<"input">>;
 };
 export function FormField({
@@ -112,6 +114,7 @@ export function FormField({
   hint,
   error,
   required,
+  labelAction,
   children,
 }: FormFieldProps) {
   const generatedId = useId();
@@ -126,10 +129,20 @@ export function FormField({
       .join(" ") || undefined;
   return (
     <div className="form-field">
-      <Label.Root htmlFor={id} className="field-label">
-        {label}
-        {required && <span aria-hidden="true"> *</span>}
-      </Label.Root>
+      {labelAction ? (
+        <div className="field-label-row">
+          <Label.Root htmlFor={id} className="field-label">
+            {label}
+            {required && <span aria-hidden="true"> *</span>}
+          </Label.Root>
+          {labelAction}
+        </div>
+      ) : (
+        <Label.Root htmlFor={id} className="field-label">
+          {label}
+          {required && <span aria-hidden="true"> *</span>}
+        </Label.Root>
+      )}
       {altLabel && (
         <label htmlFor={id} className="sr-only">
           {altLabel}

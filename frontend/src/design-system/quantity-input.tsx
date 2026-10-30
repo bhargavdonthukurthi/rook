@@ -2,7 +2,7 @@ import { useId, useState, type ComponentProps } from "react";
 import { cn } from "./utils";
 import {
   formatQuantity,
-  parseQuantity,
+  parseQuantityInput,
   quantityText,
 } from "../domain/quantity";
 
@@ -38,10 +38,19 @@ export function QuantityInput({
   ...inputProps
 }: QuantityInputProps) {
   const unitId = useId();
+  const hintId = useId();
   const [draft, setDraft] = useState<string | null>(null);
+  // Why the last keystroke was refused: announced politely and shown under the field until the next valid one.
+  const [refused, setRefused] = useState("");
   const isInvalid = invalid || ariaInvalid === true || ariaInvalid === "true";
   const draftResult =
-    draft === null ? null : parseQuantity(draft, allowNegative);
+    draft === null ? null : parseQuantityInput(draft, allowNegative);
+  // An ambiguous text ("1,500") keeps no value; it stays on screen with its hint so nothing is guessed.
+  const ambiguous =
+    draftResult?.ok === true && "ambiguous" in draftResult
+      ? draftResult.hint
+      : "";
+  const hint = refused || ambiguous;
   // An external change (form reset, server data) wins over stale draft text.
   const draftIsCurrent =
     draft !== null && draftResult?.ok === true && draftResult.milli === value;
@@ -68,21 +77,28 @@ export function QuantityInput({
         value={shown}
         aria-invalid={isInvalid ? true : undefined}
         aria-describedby={
-          [describedBy, unit ? unitId : undefined].filter(Boolean).join(" ") ||
-          undefined
+          [describedBy, unit ? unitId : undefined, hint ? hintId : undefined]
+            .filter(Boolean)
+            .join(" ") || undefined
         }
         onFocus={(event) => {
           setDraft(quantityText(value));
           onFocus?.(event);
         }}
         onChange={(event) => {
-          const result = parseQuantity(event.target.value, allowNegative);
-          if (!result.ok) return;
+          const result = parseQuantityInput(event.target.value, allowNegative);
+          if (!result.ok) {
+            setRefused(result.hint);
+            return;
+          }
+          setRefused("");
           setDraft(event.target.value);
           if (result.milli !== value) onChange(result.milli);
         }}
         onBlur={(event) => {
-          setDraft(null);
+          setRefused("");
+          // An ambiguous text stays visible with its hint instead of silently turning into an empty field.
+          if (!ambiguous) setDraft(null);
           onBlur?.(event);
         }}
       />
@@ -91,6 +107,9 @@ export function QuantityInput({
           {unit}
         </span>
       )}
+      <span id={hintId} className="money-input-hint" role="status">
+        {hint}
+      </span>
     </div>
   );
 }

@@ -13,10 +13,13 @@ import {
   Receipt,
   Stamp,
   Settings,
+  ShoppingCart,
   Tags,
   Users,
   Wallet,
 } from "lucide-react";
+import type { Role } from "../api/contracts";
+import { canReadBackOffice } from "../auth/permissions";
 import type { NavigationItem } from "../layouts/app-shell";
 export const moduleRegistry = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -27,6 +30,7 @@ export const moduleRegistry = [
   { id: "payments", label: "Payments Received", icon: Wallet },
   { id: "price_book", label: "Price book", icon: Tags },
   { id: "customer_accounts", label: "Customer accounts", icon: HandCoins },
+  { id: "sales", label: "Sales", icon: ShoppingCart },
   { id: "inventory", label: "Inventory", icon: Boxes },
   { id: "goods_ledger", label: "Goods held", icon: PackageOpen },
   { id: "employees", label: "Employees", icon: Contact },
@@ -36,7 +40,37 @@ export const moduleRegistry = [
   { id: "doc_stamper", label: "Doc Stamper", icon: Stamp },
   { id: "team", label: "Team & Accounts", icon: Users },
 ] as const;
-export function moduleVisible(id: string, enabled: readonly string[]): boolean {
+/**
+ * What a cashier may open (docs/retail-api-contract.md, "Roles and the cashier"): the retail modules. The server answers
+ * 403 to a cashier on everything else, so the screens are not offered. Payments received (`GET /payments`) is not
+ * retail: it is closed to a cashier like the rest.
+ */
+const cashierModules: readonly string[] = [
+  "dashboard",
+  "clients",
+  "customer_accounts",
+  "sales",
+  "price_book",
+  "inventory",
+  "goods_ledger",
+];
+/** Whether the role may open this module at all, whatever the organization has switched on. */
+export function moduleAllowedFor(id: string, role: Role | undefined): boolean {
+  return (
+    role === undefined || canReadBackOffice(role) || cashierModules.includes(id)
+  );
+}
+/** Settings and Team & Accounts (the organization's own pages) are closed to a cashier. */
+export function settingsAllowedFor(role: Role | undefined): boolean {
+  return role === undefined || canReadBackOffice(role);
+}
+/** `role` is optional only for callers that do not filter by role. */
+export function moduleVisible(
+  id: string,
+  enabled: readonly string[],
+  role?: Role,
+): boolean {
+  if (!moduleAllowedFor(id, role)) return false;
   if (id === "team") return true;
   if (id === "timesheets")
     return (
@@ -52,10 +86,11 @@ export function navigation(
   orgId: number,
   enabled: readonly string[],
   pathname: string,
+  role?: Role,
 ): NavigationItem[] {
   return [
     ...moduleRegistry
-      .filter((module) => moduleVisible(module.id, enabled))
+      .filter((module) => moduleVisible(module.id, enabled, role))
       .map((module) => ({
         label: module.label,
         icon: module.icon,
@@ -64,11 +99,15 @@ export function navigation(
           pathname === `/org/${orgId}/${module.id}` ||
           pathname.startsWith(`/org/${orgId}/${module.id}/`),
       })),
-    {
-      label: "Settings",
-      icon: Settings,
-      href: `/org/${orgId}/settings`,
-      current: pathname.startsWith(`/org/${orgId}/settings`),
-    },
+    ...(settingsAllowedFor(role)
+      ? [
+          {
+            label: "Settings",
+            icon: Settings,
+            href: `/org/${orgId}/settings`,
+            current: pathname.startsWith(`/org/${orgId}/settings`),
+          },
+        ]
+      : []),
   ];
 }

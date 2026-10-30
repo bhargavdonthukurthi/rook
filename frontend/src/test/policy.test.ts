@@ -53,7 +53,7 @@ const strictCheck = (
 ) => check(code, filename, strict);
 it("lists migrated folders only; unlisted folders keep the pre-ratchet behaviour", () => {
   expect(STRICT_FEATURE_DIRS).toEqual(
-    expect.arrayContaining(["clients", "payroll", "timesheets"]),
+    expect.arrayContaining(["clients", "payroll", "timesheets", "sales"]),
   );
   expect(STRICT_FEATURE_DIRS).not.toContain("documents");
   expect(

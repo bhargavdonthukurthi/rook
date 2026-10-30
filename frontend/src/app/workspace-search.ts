@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { RequestContext } from "../api/client";
+import type { Role } from "../api/contracts";
 import type { SearchEntry, WorkspaceSearch } from "../layouts/command-palette";
 import { moduleVisible } from "./module-registry";
 
@@ -41,6 +42,7 @@ export function collectSearchEntries(
   queryClient: QueryClient,
   context: RequestContext,
   modules: readonly string[],
+  role?: Role,
 ): SearchEntry[] {
   if (context.orgId === null) return [];
   const base = `/org/${context.orgId}`;
@@ -62,7 +64,12 @@ export function collectSearchEntries(
     const resource = query.queryKey[4];
     const part = query.queryKey[5];
     const data = query.state.data;
-    if (resource === "clients" && moduleVisible("clients", modules)) {
+    // A cashier lists customers but cannot open one (the customer record is a back-office read).
+    if (
+      resource === "clients" &&
+      moduleVisible("clients", modules, role) &&
+      role !== "cashier"
+    ) {
       for (const row of rows(data)) {
         const id = rowId(row.id);
         const legal = text(row.name);
@@ -142,6 +149,24 @@ export function collectSearchEntries(
           href: `${base}/price_book`,
         });
       }
+    } else if (
+      resource === "sales" &&
+      part === "list" &&
+      moduleVisible("sales", modules)
+    ) {
+      // The sales register caches a paged envelope; only the bills and customers already loaded are searched.
+      for (const row of rows(isRecord(data) ? data.data : undefined)) {
+        const id = rowId(row.id);
+        const reference = text(row.reference_no);
+        if (id === null || !reference) continue;
+        add({
+          id: `sale:${id}`,
+          group: "Sale",
+          label: reference,
+          detail: text(row.client_name),
+          href: `${base}/sales/${id}`,
+        });
+      }
     }
   }
   return entries;
@@ -151,13 +176,15 @@ export function collectSearchEntries(
 export function useWorkspaceSearch(
   context: RequestContext,
   modules: readonly string[],
+  role?: Role,
 ): WorkspaceSearch {
   const queryClient = useQueryClient();
   return useMemo<WorkspaceSearch>(
     () => ({
-      getEntries: () => collectSearchEntries(queryClient, context, modules),
+      getEntries: () =>
+        collectSearchEntries(queryClient, context, modules, role),
       subscribe: (listener) => queryClient.getQueryCache().subscribe(listener),
     }),
-    [queryClient, context, modules],
+    [queryClient, context, modules, role],
   );
 }

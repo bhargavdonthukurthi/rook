@@ -277,7 +277,9 @@ export function DataTable<T>({
         activeDensity === "comfortable" && "data-table-comfortable",
         mobileCards && "data-table-cards",
       )}
-      aria-label={label}
+      // Not a named landmark: the table already has its scroll region ("<label> table") and caption, and a name here
+      // repeated the title of the panel or summary tile next to it (a RelatedList "Who owes you", a tile "Items"), which
+      // axe reports as landmark-unique.
     >
       {showToolbar && (
         <FilterBar

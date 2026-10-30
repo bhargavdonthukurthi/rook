@@ -1,12 +1,12 @@
 import {
   useEffect,
   useId,
-  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
-  type CSSProperties,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   Controller,
@@ -16,6 +16,7 @@ import {
 } from "react-hook-form";
 import { ChevronDown, X } from "lucide-react";
 import { FormField } from "./controls";
+import { usePopupPlacement } from "./popup-placement";
 import { cn } from "./utils";
 
 export type ComboboxOption = {
@@ -47,16 +48,62 @@ export type ComboboxProps = Omit<
   clearable?: boolean;
   clearLabel?: string;
   invalid?: boolean;
+  /** Called with the text being typed, and with "" when the list closes. For options that a server searches. */
+  onQueryChange?: (query: string) => void;
+  /** False when `options` are already filtered by the typed text (a server search): they are listed as they come. */
+  filterOptions?: boolean;
+  /** Shows "Searching..." under the list while a server search is running. */
+  loading?: boolean;
+  /** A line under the list while it is open, for example "Showing the first 50. Keep typing to narrow the list." */
+  footerText?: string;
+  /** Shown under the empty text (for example a link to add the first record); the list stays open while it is used. */
+  emptyAction?: ReactNode;
 };
 
-function matches(option: ComboboxOption, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return (
-    option.label.toLowerCase().includes(needle) ||
-    (option.description?.toLowerCase().includes(needle) ?? false)
-  );
+/** An option with its text lowered once, so typing does not lowercase every label on every keystroke. */
+type Lowered = {
+  option: ComboboxOption;
+  label: string;
+  description: string;
+};
+function lowerAll(options: readonly ComboboxOption[]): Lowered[] {
+  return options.map((option) => ({
+    option,
+    label: option.label.toLowerCase(),
+    description: option.description?.toLowerCase() ?? "",
+  }));
 }
+
+/** The rows for the typed text (null: not editing, everything), and how many options matched in all. */
+function buildView(
+  entries: readonly Lowered[],
+  text: string | null,
+  {
+    maxResults,
+    canCreate,
+    filter,
+  }: { maxResults: number; canCreate: boolean; filter: boolean },
+): { items: Item[]; matchCount: number } {
+  const needle = text === null || !filter ? "" : text.trim().toLowerCase();
+  const matching = needle
+    ? entries.filter(
+        (entry) =>
+          entry.label.includes(needle) || entry.description.includes(needle),
+      )
+    : entries;
+  const items = matching
+    .slice(0, maxResults)
+    .map((entry): Item => ({ kind: "option", option: entry.option }));
+  const trimmed = text?.trim() ?? "";
+  if (
+    canCreate &&
+    trimmed &&
+    !entries.some((entry) => entry.label === trimmed.toLowerCase())
+  )
+    items.push({ kind: "create", query: trimmed });
+  return { items, matchCount: matching.length };
+}
+const NO_VIEW = { items: [] as Item[], matchCount: 0 };
 
 function isSelectable(item: Item | undefined): boolean {
   return (
@@ -80,6 +127,11 @@ export function Combobox({
   clearable = false,
   clearLabel = "Clear selection",
   invalid,
+  onQueryChange,
+  filterOptions = true,
+  loading = false,
+  footerText,
+  emptyAction,
   disabled,
   className,
   onBlur,
@@ -99,66 +151,40 @@ export function Combobox({
   const [activeIndex, setActiveIndex] = useState(-1);
   const wrapperRef = useRef<HTMLDivElement>(null);
   // The list is positioned against the viewport, so a scrolling parent (a table grid, a dialog body) never clips it.
-  const [placement, setPlacement] = useState<CSSProperties>();
+  const placement = usePopupPlacement(wrapperRef, open);
 
-  const selected = options.find((option) => option.value === value);
+  const selected = useMemo(
+    () => options.find((option) => option.value === value),
+    [options, value],
+  );
   const selectedLabel = selected?.label ?? "";
   const isInvalid = invalid || ariaInvalid === true || ariaInvalid === "true";
 
-  const buildItems = (text: string | null): Item[] => {
-    const filtered = options
-      .filter((option) => text === null || matches(option, text))
-      .slice(0, maxResults)
-      .map((option): Item => ({ kind: "option", option }));
-    const trimmed = text?.trim() ?? "";
-    const exact = options.some(
-      (option) => option.label.toLowerCase() === trimmed.toLowerCase(),
-    );
-    return onCreate && trimmed && !exact
-      ? [...filtered, { kind: "create", query: trimmed }]
-      : filtered;
-  };
-  const items = buildItems(query);
-  const matchCount = options.filter(
-    (option) => query === null || matches(option, query),
-  ).length;
-  const truncated = matchCount > maxResults;
+  // Nothing is lowercased, filtered or sliced while the list is closed; open, it is done once per options/text change.
+  const canCreate = onCreate !== undefined;
+  const lowered = useMemo(
+    () => (open ? lowerAll(options) : null),
+    [options, open],
+  );
+  const { items, matchCount } = useMemo(
+    () =>
+      lowered
+        ? buildView(lowered, query, {
+            maxResults,
+            canCreate,
+            filter: filterOptions,
+          })
+        : NO_VIEW,
+    [lowered, query, maxResults, canCreate, filterOptions],
+  );
+  const truncated = filterOptions && matchCount > maxResults;
 
   const optionCount = items.filter((item) => item.kind === "option").length;
   const showEmpty =
     open && optionCount === 0 && !items.some((i) => i.kind === "create");
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const box = wrapperRef.current?.getBoundingClientRect();
-      if (!box) return;
-      const gap = 4;
-      const below = window.innerHeight - box.bottom - gap * 2;
-      const above = box.top - gap * 2;
-      const flip = below < 200 && above > below;
-      // Open towards the left when the list would run off the right edge.
-      const alignRight = box.left + Math.max(box.width, 280) > window.innerWidth - 8;
-      setPlacement({
-        position: "fixed",
-        minWidth: box.width,
-        maxHeight: Math.max(120, Math.min(flip ? above : below, 320)),
-        ...(flip
-          ? { bottom: window.innerHeight - box.top + gap }
-          : { top: box.bottom + gap }),
-        ...(alignRight
-          ? { right: Math.max(8, window.innerWidth - box.right) }
-          : { left: box.left }),
-      });
-    };
-    place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-    };
-  }, [open]);
+  // ARIA 1.2: an expanded combobox must point at a popup that exists. With nothing to list ("No results") there is no
+  // listbox, so the input reports itself collapsed (the empty text is announced through the status region instead).
+  const listShown = open && items.length > 0;
 
   useEffect(() => {
     if (!open || activeIndex < 0) return;
@@ -175,20 +201,21 @@ export function Combobox({
     return -1;
   };
   const openList = () => {
-    const selectedIndex = items.findIndex(
-      (item) => item.kind === "option" && item.option.value === value,
-    );
+    // Opened with the whole list (not editing), so the first rows are the first options.
+    const visible = options.slice(0, maxResults);
+    const selectedIndex = visible.findIndex((option) => option.value === value);
     setOpen(true);
     setActiveIndex(
-      selectedIndex >= 0 && isSelectable(items[selectedIndex])
+      selectedIndex >= 0 && !visible[selectedIndex]?.disabled
         ? selectedIndex
-        : items.findIndex((item) => isSelectable(item)),
+        : visible.findIndex((option) => !option.disabled),
     );
   };
   const close = () => {
     setOpen(false);
     setQuery(null);
     setActiveIndex(-1);
+    onQueryChange?.("");
   };
   const choose = (item: Item | undefined) => {
     if (!item || !isSelectable(item)) return;
@@ -265,10 +292,13 @@ export function Combobox({
         className="input combobox-input"
         autoComplete="off"
         aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={open && items.length > 0 ? listboxId : undefined}
+        aria-expanded={listShown}
+        aria-controls={listShown ? listboxId : undefined}
         aria-activedescendant={
-          open && activeIndex >= 0 ? optionId(activeIndex) : undefined
+          // Never an option that is not rendered: a server search can empty the list while the old active index is kept.
+          listShown && activeIndex >= 0 && activeIndex < items.length
+            ? optionId(activeIndex)
+            : undefined
         }
         aria-invalid={isInvalid ? true : undefined}
         aria-describedby={
@@ -282,8 +312,13 @@ export function Combobox({
           const next = event.target.value;
           setQuery(next);
           setOpen(true);
+          onQueryChange?.(next);
           setActiveIndex(
-            buildItems(next).findIndex((item) => isSelectable(item)),
+            buildView(lowered ?? lowerAll(options), next, {
+              maxResults,
+              canCreate,
+              filter: filterOptions,
+            }).items.findIndex((item) => isSelectable(item)),
           );
         }}
         onClick={(event) => {
@@ -324,6 +359,11 @@ export function Combobox({
             <ul
               id={listboxId}
               role="listbox"
+              // The listbox is what scrolls, and a scrollable region must be keyboard reachable (axe
+              // scrollable-region-focusable). Focus stays in the input (Tab closes the list before it can land here).
+              tabIndex={0}
+              // Clicking the list (its scrollbar, padding) must not blur the input, which would close the list.
+              onMouseDown={(event) => event.preventDefault()}
               aria-label={
                 inputProps["aria-labelledby"]
                   ? undefined
@@ -385,7 +425,21 @@ export function Combobox({
               narrow the list.
             </p>
           )}
-          {showEmpty && <p className="combobox-empty">{emptyText}</p>}
+          {footerText && <p className="combobox-empty">{footerText}</p>}
+          {loading && <p className="combobox-empty">Searching…</p>}
+          {showEmpty && !loading && (
+            <p className="combobox-empty">{emptyText}</p>
+          )}
+          {showEmpty && !loading && emptyAction && (
+            // Used with the pointer while the input keeps focus, so blur does not close the list before the click lands.
+            <div
+              role="presentation"
+              className="combobox-empty-action"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {emptyAction}
+            </div>
+          )}
         </div>
       )}
     </div>

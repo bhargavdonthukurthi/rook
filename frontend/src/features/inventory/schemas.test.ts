@@ -1,8 +1,14 @@
 import { expect, test } from "vitest";
+import type { Item } from "../../api/items";
 import {
+  adjustDialogSchema,
   adjustFormSchema,
+  canRemoveFor,
   movementPayload,
   movementReference,
+  reasonLabels,
+  startTrackingPayload,
+  suggestedReason,
   type AdjustForm,
 } from "./schemas";
 
@@ -68,4 +74,78 @@ test("references are plain text built from the type and id", () => {
   expect(movementReference("goods_ledger", 3)).toBe("Goods ledger 3");
   expect(movementReference(null, 3)).toBe("");
   expect(movementReference("sale", null)).toBe("");
+});
+
+test("every manual reason has a plain label and only adjustments and returns can remove stock", () => {
+  expect(reasonLabels).toEqual({
+    opening: "Opening stock (what you already have)",
+    purchase: "Purchase / received from supplier",
+    adjustment: "Adjustment (count correction)",
+    return: "Customer return",
+  });
+  expect(canRemoveFor("opening")).toBe(false);
+  expect(canRemoveFor("purchase")).toBe(false);
+  expect(canRemoveFor("adjustment")).toBe(true);
+  expect(canRemoveFor("return")).toBe(false);
+});
+
+test("the suggested reason is Opening stock until an item has movements, then Purchase", () => {
+  expect(suggestedReason(null, undefined)).toBe("purchase");
+  expect(suggestedReason({ track_stock: false }, undefined)).toBe("opening");
+  expect(suggestedReason({ track_stock: true }, false)).toBe("opening");
+  expect(suggestedReason({ track_stock: true }, true)).toBe("purchase");
+  // Still loading the history: Purchase until it says otherwise.
+  expect(suggestedReason({ track_stock: true }, undefined)).toBe("purchase");
+});
+
+test("the dialog form needs an item and refuses to remove opening stock or purchases", () => {
+  const values = { ...form, item_id: 7 };
+  expect(adjustDialogSchema.safeParse(values).success).toBe(true);
+  expect(
+    adjustDialogSchema.safeParse({ ...values, item_id: null }).success,
+  ).toBe(false);
+  expect(
+    adjustDialogSchema.safeParse({ ...values, direction: "out" }).success,
+  ).toBe(false);
+  expect(
+    adjustDialogSchema.safeParse({
+      ...values,
+      direction: "out",
+      reason: "adjustment",
+    }).success,
+  ).toBe(true);
+});
+
+test("starting to track an item re-sends it unchanged with only track_stock switched on", () => {
+  const loaded: Item = {
+    id: 4,
+    name: "Salt",
+    sku: "SALT-1",
+    barcode: "123",
+    unit: "bag",
+    category: "Pantry",
+    price_minor: 1500,
+    cost_price_minor: 250,
+    tax_rate: 5,
+    track_stock: false,
+    reorder_level_milli: 2000,
+    archived_at: null,
+    stock_on_hand_milli: null,
+    meta_json: { keep: { nested: 1 } },
+    created_at: null,
+    updated_at: null,
+  };
+  expect(startTrackingPayload(loaded)).toEqual({
+    name: "Salt",
+    sku: "SALT-1",
+    barcode: "123",
+    unit: "bag",
+    category: "Pantry",
+    price_minor: 1500,
+    cost_price_minor: 250,
+    tax_rate: 5,
+    track_stock: true,
+    reorder_level_milli: 2000,
+    meta_json: { keep: { nested: 1 } },
+  });
 });

@@ -14,6 +14,7 @@ import {
   SearchX,
   Shield,
   ShieldCheck,
+  ShoppingCart,
   TriangleAlert,
   UserRound,
   type LucideIcon,
@@ -194,6 +195,7 @@ export const statusRegistry: Readonly<
     owner: status("Owner", "info", ShieldCheck),
     admin: status("Admin", "info", Shield),
     member: status("Member", "neutral", UserRound),
+    cashier: status("Cashier", "neutral", ShoppingCart),
     viewer: status("Viewer", "neutral", Eye),
   },
   // Inventory (features/inventory): on-hand state of a tracked item, and why a stock movement happened.
@@ -219,7 +221,7 @@ export const statusRegistry: Readonly<
   // Keys: lower-cased entry_type, the server's `settlement` value, plus `overdue`.
   account_entry: {
     sale: status("Sale", "info", ArrowUp),
-    opening: status("Opening balance", "neutral", Info),
+    opening: status("Previous balance", "neutral", Info),
     refund: status("Refund", "warning", ArrowUp),
     adjustment: status("Adjustment", "warning", Clock),
     payment: status("Payment", "success", ArrowDown),
@@ -228,6 +230,15 @@ export const statusRegistry: Readonly<
     open: status("Open", "warning", Clock),
     partly_settled: status("Partly paid", "warning", Info),
     settled: status("Paid", "success", CircleCheck),
+    overdue: status("Overdue", "danger", TriangleAlert),
+  },
+  // Sales register (features/sales): the server's sale `status` (paid | partly_paid | unpaid | void) plus `overdue`.
+  // "unpaid" reads "On credit": the customer was given time to pay.
+  sale: {
+    paid: status("Paid", "success", CircleCheck),
+    partly_paid: status("Partly paid", "warning", Info),
+    unpaid: status("On credit", "warning", Clock),
+    void: status("Void", "neutral", Minus),
     overdue: status("Overdue", "danger", TriangleAlert),
   },
   // Keys come from features/letters/model.ts letterTypes.

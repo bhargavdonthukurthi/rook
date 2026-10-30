@@ -82,7 +82,12 @@ type Logged = {
 /** In-memory goods ledger that filters like the server and records every request. */
 function goodsServer(
   initial: Holding[] = [suitcases, cloth, oldBag],
-  options: { releaseStatus?: number; deleteStatus?: number } = {},
+  options: {
+    releaseStatus?: number;
+    deleteStatus?: number;
+    /** On a refused release, someone else has meanwhile released down to this held quantity. */
+    heldAfterRefusal?: number;
+  } = {},
 ) {
   const log: Logged[] = [];
   const rows = structuredClone(initial);
@@ -155,11 +160,18 @@ function goodsServer(
         search: {},
         body,
       });
-      if (options.releaseStatus)
+      if (options.releaseStatus) {
+        if (options.heldAfterRefusal !== undefined) {
+          const row = rows.find((r) => r.id === Number(params.id))!;
+          row.released_milli = row.quantity_milli - options.heldAfterRefusal;
+          row.held_milli = options.heldAfterRefusal;
+          row.status = row.held_milli === 0 ? "released" : "partially_released";
+        }
         return HttpResponse.json(
           { detail: "Cannot release more than is still held" },
           { status: options.releaseStatus },
         );
+      }
       const row = rows.find((r) => r.id === Number(params.id))!;
       const quantity = Number(body.quantity_milli);
       row.released_milli += quantity;
@@ -261,7 +273,7 @@ test("shows the empty state, and viewers cannot receive goods", async () => {
   goodsServer([]);
   await coreSetup("/org/21/goods_ledger", "viewer", MODULES);
   await screen.findByText("No goods held right now");
-  expect(screen.queryByRole("button", { name: "Receive goods" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Take in goods" })).toBeNull();
   expect(
     screen.getByText("Holdings will appear here when goods are received."),
   ).toBeVisible();
@@ -271,12 +283,12 @@ test("receiving goods sends milli quantity, the chosen customer and the optional
   const log = goodsServer();
   const { user } = await coreSetup("/org/21/goods_ledger", "member", MODULES);
   await screen.findByText("Two suitcases");
-  await user.click(screen.getByRole("button", { name: "Receive goods" }));
-  const dialog = await screen.findByRole("dialog", { name: "Receive goods" });
+  await user.click(screen.getByRole("button", { name: "Take in goods" }));
+  const dialog = await screen.findByRole("dialog", { name: "Take in goods" });
 
   // Required fields are validated inline before anything is sent.
   await user.click(
-    within(dialog).getByRole("button", { name: "Receive goods" }),
+    within(dialog).getByRole("button", { name: "Take in goods" }),
   );
   expect(
     await within(dialog).findAllByText("Choose a customer"),
@@ -287,10 +299,14 @@ test("receiving goods sends milli quantity, the chosen customer and the optional
   await user.click(await screen.findByRole("option", { name: /Short Client/ }));
   await user.type(within(dialog).getByLabelText(/^Description/), "Tool box");
   await user.type(within(dialog).getByLabelText(/^Quantity/), "1.5");
-  await user.type(within(dialog).getByLabelText(/^Unit/), "box");
+  await chooseOption(
+    user,
+    within(dialog).getByRole("combobox", { name: /^Unit/ }),
+    "Box (box)",
+  );
   await user.type(within(dialog).getByLabelText(/^Ticket reference/), "T-200");
   await user.click(
-    within(dialog).getByRole("button", { name: "Receive goods" }),
+    within(dialog).getByRole("button", { name: "Take in goods" }),
   );
   await waitFor(() => expect(requests(log, "POST")).toHaveLength(1));
   expect(requests(log, "POST")[0]!.body).toEqual({
@@ -302,6 +318,7 @@ test("receiving goods sends milli quantity, the chosen customer and the optional
     ticket_ref: "T-200",
   });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText("Goods taken in.")).toBeVisible();
   // The list is refetched after the write.
   await screen.findByText("Tool box");
 });
@@ -507,7 +524,7 @@ test("viewers see holdings and releases but no write actions", async () => {
   goodsServer();
   const { user } = await coreSetup("/org/21/goods_ledger", "viewer", MODULES);
   await screen.findByText("Cloth bundle");
-  expect(screen.queryByRole("button", { name: "Receive goods" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Take in goods" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Release / })).toBeNull();
   await user.click(
     screen.getByRole("button", { name: "Actions for Cloth bundle" }),
@@ -534,7 +551,7 @@ test("a failing list shows an error with retry", async () => {
   ).toBeVisible();
 });
 
-test("client record Goods tab lists that customer's holdings with Receive and Release", async () => {
+test("client record Goods tab lists that customer's holdings with Take in and Release", async () => {
   const log = goodsServer();
   const { user } = await coreSetup(
     "/org/21/clients/4?tab=goods",
@@ -568,9 +585,9 @@ test("client record Goods tab lists that customer's holdings with Receive and Re
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   await user.click(
-    screen.getByRole("button", { name: "Receive goods in Goods held" }),
+    screen.getByRole("button", { name: "Take in goods in Goods held" }),
   );
-  const receive = await screen.findByRole("dialog", { name: "Receive goods" });
+  const receive = await screen.findByRole("dialog", { name: "Take in goods" });
   // The customer is fixed to this client.
   expect(
     within(receive).getByRole("combobox", { name: /Customer/ }),
@@ -578,7 +595,7 @@ test("client record Goods tab lists that customer's holdings with Receive and Re
   await user.type(within(receive).getByLabelText(/^Description/), "Umbrella");
   await user.type(within(receive).getByLabelText(/^Quantity/), "2");
   await user.click(
-    within(receive).getByRole("button", { name: "Receive goods" }),
+    within(receive).getByRole("button", { name: "Take in goods" }),
   );
   await waitFor(() => expect(requests(log, "POST")).toHaveLength(2));
   expect(requests(log, "POST")[1]!.body).toMatchObject({
@@ -599,7 +616,7 @@ test("the Goods tab is read-only for viewers", async () => {
   await coreSetup("/org/21/clients/4?tab=goods", "viewer", MODULES);
   await screen.findByText("Two suitcases");
   expect(
-    screen.queryByRole("button", { name: "Receive goods in Goods held" }),
+    screen.queryByRole("button", { name: "Take in goods in Goods held" }),
   ).toBeNull();
   expect(screen.queryByRole("button", { name: /^Release / })).toBeNull();
 });
@@ -635,8 +652,8 @@ test("a long customer list is searched by typing, in the filter and when receivi
   await waitFor(() => expect(lastList(log).search.client_id).toBe("1430"));
   expect(shownOption(screen.getByLabelText("Customer"))).toBe("Customer 0431");
 
-  await user.click(screen.getByRole("button", { name: "Receive goods" }));
-  const dialog = await screen.findByRole("dialog", { name: "Receive goods" });
+  await user.click(screen.getByRole("button", { name: "Take in goods" }));
+  const dialog = await screen.findByRole("dialog", { name: "Take in goods" });
   const customer = within(dialog).getByRole("combobox", { name: /Customer/ });
   await user.click(customer);
   await user.type(customer, "0500");
@@ -646,8 +663,119 @@ test("a long customer list is searched by typing, in the filter and when receivi
   await user.type(within(dialog).getByLabelText(/^Description/), "Parcel");
   await user.type(within(dialog).getByLabelText(/^Quantity/), "1");
   await user.click(
-    within(dialog).getByRole("button", { name: "Receive goods" }),
+    within(dialog).getByRole("button", { name: "Take in goods" }),
   );
   await waitFor(() => expect(requests(log, "POST")).toHaveLength(1));
   expect(requests(log, "POST")[0]!.body).toMatchObject({ client_id: 1499 });
+});
+
+test("after a refused release the dialog re-reads what is held and limits the quantity to it", async () => {
+  const log = goodsServer(undefined, {
+    releaseStatus: 409,
+    heldAfterRefusal: 1000,
+  });
+  const { user } = await coreSetup("/org/21/goods_ledger", "owner", MODULES);
+  await user.click(
+    await screen.findByRole("button", { name: "Release Two suitcases" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Release goods" });
+  expect(within(dialog).getByText("Up to 3 pcs.")).toBeVisible();
+  await user.type(within(dialog).getByLabelText(/^Quantity to release/), "2");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Release goods" }),
+  );
+  expect(
+    await within(dialog).findByText(/Only 1 pcs is still held now/),
+  ).toBeVisible();
+  // The hint, the description and the limit all use the current quantity.
+  expect(within(dialog).getByText("Up to 1 pcs.")).toBeVisible();
+  expect(within(dialog).getByText(/Still held: 1 pcs/)).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Release all" }));
+  expect(within(dialog).getByLabelText(/^Quantity to release/)).toHaveValue(
+    "1",
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Release goods" }),
+  );
+  await waitFor(() => expect(requests(log, "POST")).toHaveLength(2));
+  expect(requests(log, "POST")[1]!.body).toMatchObject({ quantity_milli: 1000 });
+});
+
+test("Release all sits on the quantity input's row, not under it", async () => {
+  goodsServer();
+  const { user } = await coreSetup("/org/21/goods_ledger", "owner", MODULES);
+  await user.click(
+    await screen.findByRole("button", { name: "Release Two suitcases" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Release goods" });
+  const input = within(dialog).getByLabelText(/^Quantity to release/);
+  const row = input.closest(".flex")!;
+  expect(
+    within(row as HTMLElement).getByRole("button", { name: "Release all" }),
+  ).toBeVisible();
+  // The hint is below the row, outside it.
+  expect(within(row as HTMLElement).queryByText("Up to 3 pcs.")).toBeNull();
+});
+
+test("the customer name opens the statement when customer accounts is on, else the client record", async () => {
+  goodsServer();
+  await coreSetup("/org/21/goods_ledger", "owner", [
+    ...MODULES,
+    "customer_accounts",
+  ]);
+  const row = (await screen.findByText("Two suitcases")).closest("tr")!;
+  expect(
+    within(row).getByRole("link", { name: "Legal Client" }),
+  ).toHaveAttribute("href", "/org/21/customer_accounts/4");
+});
+
+test("a held-over-30-days filter keeps only loaded rows that are old enough and is labelled as this page", async () => {
+  goodsServer([
+    suitcases,
+    holding({ id: 14, description: "Dusty trunk", entry_date: daysAgo(45) }),
+  ]);
+  const { user } = await coreSetup("/org/21/goods_ledger", "owner", MODULES);
+  await screen.findByText("Two suitcases");
+  expect(screen.getByText("Dusty trunk")).toBeVisible();
+  const toggle = screen.getByRole("button", {
+    name: "Held over 30 days (this page)",
+  });
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await user.click(toggle);
+  await waitFor(() => expect(screen.queryByText("Two suitcases")).toBeNull());
+  expect(screen.getByText("Dusty trunk")).toBeVisible();
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await user.click(toggle);
+  expect(await screen.findByText("Two suitcases")).toBeVisible();
+});
+
+test("the unit is a searchable dropdown that can create a unit, and Edit explains why it is locked", async () => {
+  const log = goodsServer();
+  const { user } = await coreSetup("/org/21/goods_ledger", "member", MODULES);
+  await user.click(await screen.findByRole("button", { name: "Take in goods" }));
+  const dialog = await screen.findByRole("dialog", { name: "Take in goods" });
+  const unit = within(dialog).getByRole("combobox", { name: /^Unit/ });
+  await user.click(unit);
+  await user.type(unit, "Crate");
+  await user.click(await screen.findByRole("option", { name: /Create/ }));
+  expect(shownOption(unit)).toBe("Crate");
+  await user.click(within(dialog).getByRole("combobox", { name: /Customer/ }));
+  await user.click(await screen.findByRole("option", { name: /Short Client/ }));
+  await user.type(within(dialog).getByLabelText(/^Description/), "Fruit");
+  await user.type(within(dialog).getByLabelText(/^Quantity/), "4");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Take in goods" }),
+  );
+  await waitFor(() => expect(requests(log, "POST")).toHaveLength(1));
+  expect(requests(log, "POST")[0]!.body).toMatchObject({ unit: "Crate" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await user.click(
+    screen.getByRole("button", { name: "Actions for Cloth bundle" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const edit = await screen.findByRole("dialog", { name: "Edit holding" });
+  const locked = within(edit).getByRole("combobox", { name: /^Unit/ });
+  expect(locked).toBeDisabled();
+  expect(locked).toHaveAccessibleDescription(/cannot change once goods have been released/);
 });

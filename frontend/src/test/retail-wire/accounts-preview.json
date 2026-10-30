@@ -5,15 +5,8 @@
       "entry_id": 3,
       "reference_no": "OB-000001",
       "entry_date": "2026-01-01",
-      "amount_minor": 6902,
-      "remaining_after_minor": 0
-    },
-    {
-      "entry_id": 4,
-      "reference_no": "S-000001",
-      "entry_date": "2026-02-01",
-      "amount_minor": 98,
-      "remaining_after_minor": 17900
+      "amount_minor": 7000,
+      "remaining_after_minor": 301
     }
   ],
   "credit_left_minor": 0

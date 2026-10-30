@@ -1,0 +1,74 @@
+/*
+ * Statement entries (customer-accounts/entry-table.tsx). Tokens only.
+ * Wide screens use the shared DataTable. Below 600px the shared card layout (one label/value row per column) is too tall
+ * for a ledger of dozens of entries, so each entry becomes a compact card of two lines:
+ *   line 1: date and reference, actions at the end
+ *   details (what it is, what it settled, its note)
+ *   line 2: the signed amount, then the balance owed
+ * The cells are addressed by position: date, reference, details, bill amount, paid or returned, balance, actions.
+ */
+.entry-sign {
+  display: none;
+}
+@media (max-width: 599px) {
+  .entry-table .data-table-cards tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "date ref actions"
+      "details details details"
+      "amount amount balance";
+    align-items: center;
+    column-gap: var(--space-8);
+    padding-block: var(--space-12);
+  }
+  .entry-table .data-table.data-table-cards td {
+    display: block;
+    min-height: 0;
+    padding: 0;
+  }
+  .entry-table .data-table.data-table-cards td[data-label]::before {
+    display: none;
+  }
+  .entry-table .data-table.data-table-cards td:nth-child(1) {
+    grid-area: date;
+    font-weight: 600;
+  }
+  .entry-table .data-table.data-table-cards td:nth-child(2) {
+    grid-area: ref;
+    color: var(--text-secondary);
+  }
+  .entry-table .data-table.data-table-cards td:nth-child(3) {
+    grid-area: details;
+    padding-block: var(--space-8);
+  }
+  .entry-table .data-table.data-table-cards td:nth-child(4),
+  .entry-table .data-table.data-table-cards td:nth-child(5) {
+    grid-area: amount;
+    justify-self: start;
+    font-weight: 600;
+  }
+  .entry-table .data-table.data-table-cards td:nth-child(6) {
+    grid-area: balance;
+    justify-self: end;
+    text-align: end;
+  }
+  .entry-table
+    .data-table.data-table-cards
+    td:nth-child(6)[data-label]::before {
+    display: inline;
+    margin-inline-end: var(--space-4);
+    font-weight: 400;
+  }
+  .entry-table .data-table.data-table-cards td:nth-child(7) {
+    grid-area: actions;
+    justify-self: end;
+  }
+  /* The amount that does not apply to this entry, and any empty cell, take no room on the card. */
+  .entry-table .data-table.data-table-cards td:has(> .entry-unset) {
+    display: none;
+  }
+  .entry-table .entry-sign {
+    display: inline;
+    margin-inline-end: var(--space-2);
+  }
+}

@@ -149,8 +149,8 @@ export function PdfPreviewDialog({
             </a>
           }
         >
-          This browser cannot share files directly. Attach the downloaded PDF
-          in WhatsApp or any other app.
+          This browser cannot share files directly. Attach the downloaded PDF in
+          WhatsApp or any other app.
         </InlineAlert>
       )}
       <iframe

@@ -57,3 +57,60 @@ describe("retail business-rule messages", () => {
     expect(shown("Traceback (most recent call last): boom", 500)).not.toContain("Traceback");
   });
 });
+
+describe("hardening, cashier, timezone and tax messages", () => {
+  it("shows the role, delete and currency rules exactly as the server words them", () => {
+    for (const [detail, status] of [
+      ["Only an owner or admin can refund money with a return", 403],
+      ["Only an owner or admin can record a return without lines while stock is tracked", 403],
+      ["Only an owner or admin can record a stock adjustment", 403],
+      ["This customer has account entries (sales, payments, returns or an opening balance) and cannot be deleted", 409],
+      ["This customer has goods in the goods ledger and cannot be deleted", 409],
+      ["The walk-in customer is a system customer and cannot be deleted", 409],
+      ["The currency cannot be changed once the organization has customer account entries or price-book items", 409],
+      ["This item is used on sales or invoices and cannot be deleted; archive it instead", 409],
+      ["This entry is already void", 409],
+    ] as const)
+      expect(shown(detail, status)).toBe(detail);
+  });
+
+  it("shows the cashier, timezone and tax messages", () => {
+    for (const [detail, status] of [
+      ["Your organization role cannot perform this action", 403],
+      ["A cashier can only record entries dated today", 403],
+      ["A cashier can only record a return by lines; ask an owner or admin to record it by amount", 403],
+      ["Unknown timezone; use an IANA name such as Asia/Kolkata or America/New_York", 422],
+      ["The tax rate must be between 0 and 100", 422],
+      ["The tax label must be at most 20 characters", 422],
+    ] as const)
+      expect(shown(detail, status)).toBe(detail);
+  });
+
+  it("shows the module-not-subscribed message but not a look-alike", () => {
+    expect(shown("Your organization is not subscribed to the 'price_book' module", 403)).toBe(
+      "Your organization is not subscribed to the 'price_book' module",
+    );
+    const fallback = ApiError.from(403, {}).message;
+    expect(shown("Your organization is not subscribed to the 'x; DROP' module", 403)).toBe(fallback);
+  });
+
+  it("shows the stock sign rule, as a string and as the validation-list entry FastAPI sends", () => {
+    const text = "a purchase must add stock (a positive quantity); use an adjustment to take stock out";
+    expect(shown(text, 422)).toBe(text);
+    expect(shown(text.replace("purchase", "return"), 422)).toContain("a return must add stock");
+    expect(
+      shown(text.replace("a purchase", "an opening"), 422),
+    ).toContain("an opening must add stock");
+    const listed = ApiError.from(422, {
+      detail: [{ type: "value_error", loc: ["body"], msg: `Value error, ${text}`, input: {} }],
+    });
+    expect(listed.message).toBe(text);
+    const fallback = ApiError.from(422, {}).message;
+    expect(shown("a sale must add stock (a positive quantity); use an adjustment to take stock out", 422)).toBe(fallback);
+    expect(
+      ApiError.from(422, {
+        detail: [{ type: "value_error", loc: ["body"], msg: `Value error, ${text}; DROP`, input: {} }],
+      }).message,
+    ).toBe(fallback);
+  });
+});

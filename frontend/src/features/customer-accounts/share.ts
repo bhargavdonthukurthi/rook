@@ -44,7 +44,11 @@ export async function sharePdf(request: ShareRequest): Promise<ShareOutcome> {
     nav.canShare({ files: [file] })
   ) {
     try {
-      await nav.share({ files: [file], title: request.title, text: request.text });
+      await nav.share({
+        files: [file],
+        title: request.title,
+        text: request.text,
+      });
       return "shared";
     } catch (error) {
       // Closing the share sheet is not a failure.

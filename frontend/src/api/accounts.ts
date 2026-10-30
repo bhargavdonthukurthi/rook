@@ -1,7 +1,9 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { ApiClient, type RequestContext } from "./client";
 import { orgPath } from "./organizations";
+import type { WriteOptions } from "./idempotency";
+import { keepPreviousWithin } from "./placeholder";
 import { useAuth } from "../auth/provider";
 import { useWorkspace } from "../app/workspace-context";
 import { queryKey } from "../auth/session";
@@ -34,11 +36,55 @@ export type EntryType = (typeof entryTypes)[number];
 export const paymentMethods = ["cash", "upi", "card", "bank"] as const;
 export type PaymentMethod = (typeof paymentMethods)[number];
 
+/**
+ * Optional sales tax (docs/retail-api-contract.md, "Sales tax"). Every field is additive and absent on an entry recorded
+ * while tax was off, so each is optional and nothing is invented for an old entry.
+ */
+const taxRate = z.number().finite().nullish();
+export const taxBreakdownSchema = z.object({
+  /** Percent. */
+  rate: z.number().finite(),
+  /** Before tax. */
+  taxable_minor: minor,
+  tax_minor: minor,
+});
+export type TaxBreakdown = z.infer<typeof taxBreakdownSchema>;
+/** The receipt header the server sends on a statement or a sale: the organization's current settings. */
+export const taxReceiptSchema = z.object({
+  enabled: z
+    .boolean()
+    .nullish()
+    .transform((value) => value ?? false),
+  label: text,
+  registration_number: text,
+  prices_include_tax: z
+    .boolean()
+    .nullish()
+    .transform((value) => value ?? false),
+  default_rate: taxRate,
+});
+export type TaxReceipt = z.infer<typeof taxReceiptSchema>;
+/** The tax fields of an entry or a sale row, shared by the statement, the sale responses and the sales register. */
+export const entryTaxShape = {
+  tax_minor: minor.nullish(),
+  /** The amount before tax, in both modes. */
+  subtotal_minor: minor.nullish(),
+  /** A plain-total sale's rate; null for a sale made from lines. */
+  tax_rate: taxRate,
+  /** The mode the entry was recorded in. */
+  prices_include_tax: z.boolean().nullish(),
+  tax_breakdown: z.array(taxBreakdownSchema).nullish(),
+};
+
 export const accountLineSchema = z.object({
   description: text,
   quantity: z.number().finite(),
   unit_price_minor: minor,
   amount_minor: minor,
+  tax_rate: taxRate,
+  tax_minor: minor.nullish(),
+  /** What the customer owes for the line (`amount_minor` plus its tax when exclusive). */
+  total_minor: minor.nullish(),
   item_id: z
     .number()
     .int()
@@ -111,6 +157,7 @@ export const accountEntrySchema = z.object({
     .array(settleSchema)
     .nullish()
     .transform((value) => value ?? []),
+  ...entryTaxShape,
 });
 export type AccountEntry = z.infer<typeof accountEntrySchema>;
 
@@ -151,6 +198,77 @@ export const accountsListSchema = pagedSchema(accountRowSchema).extend({
 });
 export type AccountsList = z.infer<typeof accountsListSchema>;
 
+/** Retail dashboard overview (docs/retail-api-contract.md, "Retail dashboard overview"). */
+const overviewTotalsSchema = z.object({
+  owed_minor: optionalMinor,
+  overdue_minor: optionalMinor,
+  customers_owing: z
+    .number()
+    .int()
+    .nullish()
+    .transform((value) => value ?? 0),
+  sales_today_minor: optionalMinor,
+  sales_month_minor: optionalMinor,
+  sales_count_month: z
+    .number()
+    .int()
+    .nullish()
+    .transform((value) => value ?? 0),
+  received_today_minor: optionalMinor,
+  received_month_minor: optionalMinor,
+  payments_count_month: z
+    .number()
+    .int()
+    .nullish()
+    .transform((value) => value ?? 0),
+});
+export const accountsOverviewSchema = z.object({
+  currency: text,
+  as_of: z.string(),
+  totals: overviewTotalsSchema,
+  trend: z.array(
+    z.object({
+      date: z.string(),
+      sales_minor: optionalMinor,
+      received_minor: optionalMinor,
+    }),
+  ),
+  top_debtors: z.array(
+    z.object({
+      client_id: z.number().int(),
+      name: text,
+      balance_minor: minor,
+      overdue_minor: optionalMinor,
+      oldest_overdue_days: z
+        .number()
+        .int()
+        .nullish()
+        .transform((value) => value ?? null),
+    }),
+  ),
+  recent: z.array(
+    z.object({
+      id: z.number().int(),
+      client_id: z.number().int(),
+      client_name: text,
+      entry_type: z.string(),
+      direction: z.enum(["DEBIT", "CREDIT"]),
+      amount_minor: minor,
+      entry_date: z.string(),
+      reference_no: text,
+      status: z
+        .string()
+        .nullish()
+        .transform((value) => value ?? "active"),
+    }),
+  ),
+});
+export type AccountsOverview = z.infer<typeof accountsOverviewSchema>;
+export type OverviewDebtor = AccountsOverview["top_debtors"][number];
+export type OverviewEntry = AccountsOverview["recent"][number];
+/** Trend window the server accepts is an integer from 7 to 90; the dashboard offers three of them. */
+export const OVERVIEW_DEFAULT_DAYS = 30;
+
 export const statementSchema = z.object({
   client: z.object({
     id: z.number().int(),
@@ -176,7 +294,10 @@ export const statementSchema = z.object({
       .nullish()
       .transform((value) => value ?? null),
     last_payment_date: dateOrNull,
+    /** Tax of the active sales minus tax of the returns made from lines; only when tax is on or an entry carries it. */
+    total_tax_minor: minor.nullish(),
   }),
+  tax: taxReceiptSchema.nullish(),
 });
 export type AccountStatement = z.infer<typeof statementSchema>;
 
@@ -217,6 +338,8 @@ export type LinePayload = {
   quantity: number;
   unit_price_minor: number;
   item_id?: number;
+  /** Percent (0 = zero-rated). Sent only while the organization charges tax; the server ignores it otherwise. */
+  tax_rate?: number;
 };
 export type SalePayload = {
   entry_date: string;
@@ -225,6 +348,8 @@ export type SalePayload = {
   reference_no?: string;
   lines?: LinePayload[];
   amount_minor?: number;
+  /** A plain-total sale's rate (percent); ignored by the server when `lines` are sent or tax is off. */
+  tax_rate?: number;
   paid_now_minor?: number;
   method?: PaymentMethod;
 };
@@ -273,6 +398,9 @@ export type AccountsListParams = {
 };
 export type StatementRange = { from?: string; to?: string };
 
+/** Every write takes the dialog's `Idempotency-Key` (see `useWriteKey`), so a retry never records an entry twice. */
+export type { WriteOptions };
+
 const root = (context: RequestContext) =>
   `${orgPath(context)}/customer-accounts`;
 const post = <T>(
@@ -281,7 +409,15 @@ const post = <T>(
   path: string,
   body: unknown,
   schema: z.ZodType<T>,
-) => api.request(path, { context, method: "POST", body, schema });
+  write?: WriteOptions,
+) =>
+  api.request(path, {
+    context,
+    method: "POST",
+    body,
+    schema,
+    idempotencyKey: write?.idempotencyKey,
+  });
 
 export const accountsApi = {
   list: (
@@ -295,6 +431,18 @@ export const accountsApi = {
       signal,
       query: { ...params },
       schema: accountsListSchema,
+    }),
+  getOverview: (
+    api: ApiClient,
+    context: RequestContext,
+    days: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${root(context)}/overview`, {
+      context,
+      signal,
+      query: { days },
+      schema: accountsOverviewSchema,
     }),
   statement: (
     api: ApiClient,
@@ -314,12 +462,13 @@ export const accountsApi = {
     context: RequestContext,
     clientId: number,
     amountMinor: number,
+    entryDate?: string,
     signal?: AbortSignal,
   ) =>
     api.request(`${root(context)}/${clientId}/settlement-preview`, {
       context,
       signal,
-      query: { amount_minor: amountMinor },
+      query: { amount_minor: amountMinor, entry_date: entryDate || undefined },
       schema: settlementPreviewSchema,
     }),
   recordSale: (
@@ -327,13 +476,22 @@ export const accountsApi = {
     context: RequestContext,
     clientId: number,
     body: SalePayload,
+    write?: WriteOptions,
   ) =>
-    post(api, context, `${root(context)}/${clientId}/sales`, body, saleResultSchema),
+    post(
+      api,
+      context,
+      `${root(context)}/${clientId}/sales`,
+      body,
+      saleResultSchema,
+      write,
+    ),
   recordPayment: (
     api: ApiClient,
     context: RequestContext,
     clientId: number,
     body: PaymentPayload,
+    write?: WriteOptions,
   ) =>
     post(
       api,
@@ -341,12 +499,14 @@ export const accountsApi = {
       `${root(context)}/${clientId}/payments`,
       body,
       accountEntrySchema,
+      write,
     ),
   recordReturn: (
     api: ApiClient,
     context: RequestContext,
     clientId: number,
     body: ReturnPayload,
+    write?: WriteOptions,
   ) =>
     post(
       api,
@@ -354,12 +514,14 @@ export const accountsApi = {
       `${root(context)}/${clientId}/returns`,
       body,
       returnResultSchema,
+      write,
     ),
   setOpeningBalance: (
     api: ApiClient,
     context: RequestContext,
     clientId: number,
     body: OpeningPayload,
+    write?: WriteOptions,
   ) =>
     post(
       api,
@@ -367,12 +529,14 @@ export const accountsApi = {
       `${root(context)}/${clientId}/opening-balance`,
       body,
       accountEntrySchema,
+      write,
     ),
   recordAdjustment: (
     api: ApiClient,
     context: RequestContext,
     clientId: number,
     body: AdjustmentPayload,
+    write?: WriteOptions,
   ) =>
     post(
       api,
@@ -380,12 +544,14 @@ export const accountsApi = {
       `${root(context)}/${clientId}/adjustments`,
       body,
       accountEntrySchema,
+      write,
     ),
   recordRefund: (
     api: ApiClient,
     context: RequestContext,
     clientId: number,
     body: RefundPayload,
+    write?: WriteOptions,
   ) =>
     post(
       api,
@@ -393,12 +559,14 @@ export const accountsApi = {
       `${root(context)}/${clientId}/refunds`,
       body,
       accountEntrySchema,
+      write,
     ),
   voidEntry: (
     api: ApiClient,
     context: RequestContext,
     entryId: number,
     reason: string,
+    write?: WriteOptions,
   ) =>
     post(
       api,
@@ -406,30 +574,80 @@ export const accountsApi = {
       `${root(context)}/entries/${entryId}/void`,
       { reason },
       accountEntrySchema,
+      write,
     ),
   walkIn: (api: ApiClient, context: RequestContext) =>
     post(api, context, `${root(context)}/walk-in`, {}, walkInSchema),
 };
 
 /**
- * Resources an account entry makes stale. Sales, returns and voids also move stock, so the item and stock keys owned
- * by the price book and inventory screens are refreshed too (a no-op while those modules are off).
+ * Resources a sale, a return or a void makes stale. They also move stock, so the item and stock keys owned by the price
+ * book and inventory screens are refreshed too (a no-op while those modules are off).
  */
 export const accountResources = [
   "accounts",
   "items",
   "stock-movements",
   "stock-summary",
-  "stock",
+  // The Sales register and its KPIs (api/sales.ts); a no-op while the sales module is off.
+  "sales",
 ] as const;
+/**
+ * A payment, opening balance, adjustment or refund only moves the customer's ledger. A payment also settles sales, so
+ * the Sales register (paid and balance of each sale, the KPIs) is refreshed too.
+ */
+export const ledgerResources = ["accounts", "sales"] as const;
 
-export function useAccountsList(params: AccountsListParams) {
+/** How long a customer list or search stays fresh; saving an entry still refreshes it at once. */
+export const ACCOUNTS_STALE_MS = 30_000;
+
+export type AccountsListOptions = { enabled?: boolean; staleTime?: number };
+
+export function useAccountsList(
+  params: AccountsListParams,
+  { enabled = true, staleTime = ACCOUNTS_STALE_MS }: AccountsListOptions = {},
+) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "accounts", "list", params),
     queryFn: ({ signal }) => accountsApi.list(store.api, context, params, signal),
-    placeholderData: keepPreviousData,
+    enabled,
+    staleTime,
+    // The previous page stays on screen while the next one loads, but never across organizations or sessions.
+    placeholderData: keepPreviousWithin(queryKey(context, "accounts")),
+    retry: false,
+  });
+}
+
+/** Customers shown by the sale dialog's picker: the server searches by name or phone and returns each balance. */
+export const CUSTOMER_SEARCH_LIMIT = 50;
+export function useCustomerSearch(q: string, enabled = true) {
+  return useAccountsList(
+    { q: q.trim() || undefined, limit: CUSTOMER_SEARCH_LIMIT, offset: 0 },
+    { enabled },
+  );
+}
+
+/**
+ * One call for the retail dashboard. The key sits under "accounts", so recording a sale or payment (which refreshes
+ * `accountResources`) refreshes it too. The previous window stays on screen while another one loads.
+ */
+export function useAccountsOverview(
+  days: number = OVERVIEW_DEFAULT_DAYS,
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "accounts", "overview", days),
+    queryFn: ({ signal }) =>
+      accountsApi.getOverview(store.api, context, days, signal),
+    enabled,
+    // Keep the previous window on screen, but never across organizations or sessions.
+    placeholderData: keepPreviousWithin(
+      queryKey(context, "accounts", "overview"),
+    ),
     retry: false,
   });
 }
@@ -449,20 +667,28 @@ export function useStatement(clientId: number, range: StatementRange) {
     queryFn: ({ signal }) =>
       accountsApi.statement(store.api, context, clientId, range, signal),
     enabled: Number.isSafeInteger(clientId),
-    placeholderData: keepPreviousData,
+    // A changed date range keeps the old rows on screen meanwhile; another customer or organization never does.
+    placeholderData: keepPreviousWithin(
+      queryKey(context, "accounts", "statement", clientId),
+    ),
     retry: false,
   });
 }
 
-/** What a payment of `amountMinor` would settle right now; disabled until there is a positive amount. */
+/**
+ * What a payment of `amountMinor` made on `entryDate` would settle; disabled until there is a positive amount. The date
+ * is part of the key, so a back-dated payment never shows the preview of today's, and a superseded request is aborted.
+ */
 export function useSettlementPreview(
   clientId: number | null,
   amountMinor: number | null,
+  entryDate?: string,
 ) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   const enabled =
     clientId !== null && amountMinor !== null && amountMinor > 0;
+  const date = entryDate && /^\d{4}-\d{2}-\d{2}$/.test(entryDate) ? entryDate : "";
   return useQuery({
     queryKey: queryKey(
       context,
@@ -470,6 +696,7 @@ export function useSettlementPreview(
       "preview",
       clientId ?? 0,
       amountMinor ?? 0,
+      date,
     ),
     queryFn: ({ signal }) =>
       accountsApi.preview(
@@ -477,9 +704,11 @@ export function useSettlementPreview(
         context,
         clientId ?? 0,
         amountMinor ?? 0,
+        date || undefined,
         signal,
       ),
     enabled,
+    staleTime: 0,
     retry: false,
   });
 }

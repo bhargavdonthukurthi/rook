@@ -13,7 +13,7 @@ import {
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { grantableRoles } from "../../auth/permissions";
+import { grantableRoles, roleDescription } from "../../auth/permissions";
 import { mapFormError } from "../../auth/form-errors";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
 import { teamApi } from "../../api/team";
@@ -60,6 +60,7 @@ export function AddMemberDialog({ close, run }: DialogProps) {
   });
   const submitting = form.formState.isSubmitting;
   const hr = form.watch("create_hr_employee");
+  const chosenRole = form.watch("role");
   async function add(values: AddForm) {
     setError("");
     try {
@@ -119,6 +120,7 @@ export function AddMemberDialog({ close, run }: DialogProps) {
         name="role"
         label="Access role"
         options={roleOptions(grantableRoles(role))}
+        hint={roleDescription(chosenRole)}
       />
       <RHFField
         control={form.control}
@@ -203,6 +205,7 @@ export function RoleDialog({
         name="role"
         label="Organization role"
         options={roleOptions(allowed)}
+        hint={roleDescription(form.watch("role"))}
       />
     </FormDialog>
   );

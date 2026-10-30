@@ -23,6 +23,9 @@ import { itemsApi, itemSchema, type Item, type ItemPayload } from "../api/items"
 import { accountsApi } from "../api/accounts";
 import { stockApi } from "../api/stock";
 import { goodsApi, goodsHoldingSchema } from "../api/goods";
+import { accountPaymentsApi } from "../api/account-payments";
+import { priceListsApi } from "../api/price-lists";
+import { salesApi } from "../api/sales";
 import { documentsApi } from "../api/documents";
 import { documentDraft } from "../domain/document";
 import { documentPayload, toDraft } from "../features/documents/model";
@@ -64,6 +67,9 @@ const GOODS = 910005;
 const CLIENT_EMPTY = 910006;
 const GOODS_SPARE = 910007;
 const DOCUMENT = 910008;
+const PRICE_LIST = 910009;
+const PRICE_LIST_SPARE = 910010;
+const SALE = 910011;
 
 const context: RequestContext = {
   sessionKey: "wire",
@@ -716,5 +722,175 @@ describe("goods ledger wire format", () => {
     if (!RECORD) expect(locked.message).toContain("cannot change once goods have been released");
     const undeletable = await fails("goods-remove-409", 409, () => goodsApi.remove(api, context, GOODS));
     if (!RECORD) expect(undeletable.message).toContain("delete the releases first");
+  });
+});
+
+// -------------------------------------------------------------------------- overview, payments list and SKU suggestion
+
+describe("retail dashboard, money received and SKU wire format", () => {
+  it("suggests the next free SKU for a category", async () => {
+    const suggestion = await ok("items-suggest-sku", () =>
+      itemsApi.suggestSku(api, context, { category: "Groceries", name: "Basmati rice 5 kg" }),
+    );
+    if (!RECORD) expect(suggestion.sku).toMatch(/^GRO-\d{4}$/);
+  });
+
+  it("reads the customer accounts overview", async () => {
+    const overview = await ok("accounts-overview", () => accountsApi.getOverview(api, context, 30));
+    if (!RECORD) {
+      expect(overview.trend).toHaveLength(30);
+      expect(overview.totals.owed_minor).toBeGreaterThan(0);
+      // "Today" is pinned to 2026-03-01 by the generator and the scenario's sales are dated in February.
+      expect(overview.as_of).toBe("2026-03-01");
+      expect(overview.totals.customers_owing).toBeGreaterThan(0);
+      expect(overview.top_debtors[0]?.name).toBe("Ravi");
+      expect(overview.recent.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("lists money received through customer accounts, with and without filters", async () => {
+    const all = await ok("accounts-payments", () =>
+      accountPaymentsApi.list(api, context, { limit: 50, offset: 0 }),
+    );
+    if (!RECORD) {
+      expect(all.total).toBeGreaterThan(1);
+      expect(all.data.every((row) => row.client_name === "Ravi")).toBe(true);
+      // A cash sale's linked payment is listed too, with the sale as its related entry.
+      expect(all.data.some((row) => row.related_entry_id !== null)).toBe(true);
+      expect(all.data.some((row) => row.settles.length > 0)).toBe(true);
+    }
+    const filtered = await ok("accounts-payments-filtered", () =>
+      accountPaymentsApi.list(api, context, {
+        method: "upi",
+        q: "rav",
+        date_from: "2026-02-01",
+        date_to: "2026-02-28",
+        limit: 50,
+        offset: 0,
+      }),
+    );
+    if (!RECORD) {
+      expect(filtered.data.length).toBeGreaterThan(0);
+      expect(filtered.data.every((row) => row.method.toLowerCase() === "upi")).toBe(true);
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------ price lists
+
+describe("price lists wire format", () => {
+  it("creates, renames, prices, assigns, archives, restores and deletes", async () => {
+    const created = await ok("price-lists-create", () =>
+      priceListsApi.create(api, context, { name: "Wholesale", description: "Trade customers" }),
+    );
+    if (!RECORD) {
+      expect(created).toMatchObject({ name: "Wholesale", item_count: 0, assigned_customer_count: 0, archived_at: null });
+    }
+    const renamed = await ok("price-lists-update", () =>
+      priceListsApi.update(api, context, PRICE_LIST, { name: "Wholesale trade", description: "Trade customers" }),
+    );
+    if (!RECORD) expect(renamed.name).toBe("Wholesale trade");
+    const one = await ok("price-lists-get", () => priceListsApi.get(api, context, PRICE_LIST));
+    if (!RECORD) expect(one.name).toBe("Wholesale trade");
+
+    // Bulk prices: a dry run reports what would change, a refused commit writes nothing, a commit saves.
+    const rows = [{ item_id: ITEM, price_minor: 11000 }];
+    const dry = await ok("price-lists-items-dry-run", () =>
+      priceListsApi.updateItems(api, context, PRICE_LIST, rows, { dryRun: true }),
+    );
+    if (!RECORD) {
+      expect(dry).toMatchObject({ dry_run: true, created: 1, updated: 0, removed: 0, errors: [] });
+      expect(dry.results[0]).toMatchObject({ index: 0, action: "create" });
+    }
+    await fails("price-lists-items-422", 422, () =>
+      priceListsApi.updateItems(api, context, PRICE_LIST, [...rows, { sku: "NO-SUCH-SKU", price_minor: 100 }], {
+        dryRun: false,
+      }),
+    );
+    const saved = await ok("price-lists-items-commit", () =>
+      priceListsApi.updateItems(api, context, PRICE_LIST, rows, { dryRun: false }),
+    );
+    if (!RECORD) expect(saved).toMatchObject({ dry_run: false, created: 1, errors: [] });
+    const items = await ok("price-lists-items", () =>
+      priceListsApi.items(api, context, PRICE_LIST, { only_overridden: true, limit: 50, offset: 0 }),
+    );
+    if (!RECORD) {
+      expect(items.total).toBe(1);
+      expect(items.data[0]).toMatchObject({ price_minor: 11000, effective_price_minor: 11000, source: "list" });
+      expect(items.data[0]?.base_price_minor).toBeGreaterThan(0);
+    }
+    const priced = await ok("items-list-priced", () =>
+      itemsApi.list(api, context, { q: "rice", priceListId: PRICE_LIST, limit: 50, offset: 0 }),
+    );
+    if (!RECORD) expect(priced.data[0]).toMatchObject({ effective_price_minor: 11000, price_source: "list" });
+
+    const assigned = await ok("price-lists-assign", () => priceListsApi.assign(api, context, CLIENT, PRICE_LIST));
+    if (!RECORD) expect(assigned).toMatchObject({ price_list_name: "Wholesale trade", price_list_archived: false });
+    const assignments = await ok("price-lists-assignments", () =>
+      priceListsApi.assignments(api, context, { price_list_id: PRICE_LIST, limit: 50, offset: 0 }),
+    );
+    if (!RECORD) {
+      expect(assignments.total).toBe(1);
+      expect(assignments.data[0]?.client_name).toBe("Ravi");
+    }
+    const blocked = await fails("price-lists-delete-409", 409, () => priceListsApi.remove(api, context, PRICE_LIST));
+    if (!RECORD) expect(blocked.message).toContain("assigned to customers");
+    const archived = await ok("price-lists-archive", () => priceListsApi.archive(api, context, PRICE_LIST));
+    if (!RECORD) expect(archived.archived_at).toBeTruthy();
+    const restored = await ok("price-lists-restore", () => priceListsApi.restore(api, context, PRICE_LIST));
+    if (!RECORD) expect(restored.archived_at).toBeNull();
+    const listed = await ok("price-lists-list", () =>
+      priceListsApi.list(api, context, { include_archived: true, limit: 50, offset: 0 }),
+    );
+    if (!RECORD) {
+      expect(listed.data.map((list) => list.name)).toEqual(expect.arrayContaining(["Staff", "Wholesale trade"]));
+      expect(listed.data.find((list) => list.name === "Wholesale trade")).toMatchObject({
+        item_count: 1,
+        assigned_customer_count: 1,
+      });
+    }
+    const unassigned = await ok("price-lists-unassign", () => priceListsApi.assign(api, context, CLIENT, null));
+    if (!RECORD) expect(unassigned.price_list_id).toBeNull();
+    await ok("price-lists-delete", () => priceListsApi.remove(api, context, PRICE_LIST_SPARE), 204);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------ sales
+
+describe("sales register wire format", () => {
+  it("lists the register, summarises a range and reads one sale", async () => {
+    const list = await ok("sales-list", () =>
+      salesApi.list(api, context, { status: "unpaid", sort: "amount_desc", include_void: false, limit: 50, offset: 0 }),
+    );
+    if (!RECORD) {
+      expect(list.total).toBeGreaterThan(0);
+      expect(list.data[0]).toMatchObject({ client_name: "Ravi", status: "unpaid" });
+    }
+    const everything = await ok("sales-list-all", () =>
+      salesApi.list(api, context, {
+        q: "ravi",
+        date_from: "2026-02-01",
+        date_to: "2026-02-28",
+        include_void: true,
+        limit: 50,
+        offset: 0,
+      }),
+    );
+    if (!RECORD) expect(everything.total).toBeGreaterThanOrEqual(list.total);
+    const summary = await ok("sales-summary", () =>
+      salesApi.summary(api, context, { date_from: "2026-02-01", date_to: "2026-02-28" }),
+    );
+    if (!RECORD) {
+      expect(summary.sales_count).toBeGreaterThan(0);
+      expect(summary.sales_total_minor).toBeGreaterThan(0);
+      expect(summary.by_day.length).toBeGreaterThan(0);
+      expect(summary.top_customers[0]?.name).toBe("Ravi");
+    }
+    const sale = await ok("sales-detail", () => salesApi.get(api, context, SALE));
+    if (!RECORD) {
+      expect(sale.lines).toHaveLength(3);
+      expect(sale.client_name).toBe("Ravi");
+      expect(sale.lines[0]).toMatchObject({ description: "Basmati rice 5 kg", quantity: 2.5 });
+    }
   });
 });

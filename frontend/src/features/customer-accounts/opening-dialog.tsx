@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -7,17 +8,19 @@ import {
   RHFMoneyInput,
   RHFTextarea,
 } from "../../design-system";
-import { accountResources, accountsApi } from "../../api/accounts";
+import { accountsApi, ledgerResources } from "../../api/accounts";
+import { useWriteKey } from "../../api/idempotency";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { localCalendarDate } from "../../domain/dates";
+import { today } from "../../domain/dates";
 import {
   mapAccountErrors,
   openingFormSchema,
   openingPayload,
   type OpeningForm,
 } from "./schemas";
+import "./sale.css";
 
 const labels: Record<string, string> = {
   entry_date: "Balance as of",
@@ -26,7 +29,7 @@ const labels: Record<string, string> = {
   note: "Note",
 };
 
-/** What the customer already owed before this account was started. Only one active opening balance is allowed. */
+/** What the customer already owed before this app was used. Only one active previous balance is allowed. */
 export function OpeningDialog({
   clientId,
   clientName,
@@ -38,24 +41,27 @@ export function OpeningDialog({
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
+  const write = useWriteKey();
+  const startDate = useMemo(() => today(organization), [organization]);
   const form = useForm<OpeningForm>({
     resolver: zodResolver(openingFormSchema),
     defaultValues: {
-      entry_date: localCalendarDate(new Date()),
+      entry_date: startDate,
       amount_minor: undefined,
       due_date: "",
       note: "",
     },
   });
-  const action = useResourceAction((error) =>
-    mapAccountErrors(error, form.setError),
+  const action = useResourceAction(
+    (error) => mapAccountErrors(error, form.setError),
+    { waitForRefresh: false },
   );
   return (
     <FormDialog
       open
-      title={`Opening balance for ${clientName}`}
-      description="The amount this customer owed before you started using the account. It is settled first."
-      submitLabel="Save opening balance"
+      title={`Previous balance for ${clientName}`}
+      description="What this customer already owed before you started using this app. It is cleared first."
+      submitLabel="Save previous balance"
       dirty={form.formState.isDirty}
       pending={action.pending}
       error={action.error}
@@ -63,53 +69,59 @@ export function OpeningDialog({
         if (!open && !action.pending) close();
       }}
       onSubmit={form.handleSubmit(async (v) => {
-        const ok = await action.run(
-          () =>
-            accountsApi.setOpeningBalance(
-              store.api,
-              context,
-              clientId,
-              openingPayload(v),
-            ),
-          accountResources,
-          "Opening balance saved.",
-        );
-        if (ok) {
+        // One request per attempt; a retry after a failure reuses the key so the server never records it twice.
+        await write.once(async () => {
+          const ok = await action.run(
+            () =>
+              accountsApi.setOpeningBalance(
+                store.api,
+                context,
+                clientId,
+                openingPayload(v),
+                { idempotencyKey: write.key() },
+              ),
+            ledgerResources,
+            "Previous balance saved.",
+          );
+          if (!ok) return;
+          write.renew();
           form.reset(v);
           close();
-        }
+        });
       })}
     >
-      {form.formState.submitCount > 0 && (
-        <FormErrorSummary
-          errors={form.formState.errors}
-          getLabel={(path) => labels[path] ?? path}
-        />
-      )}
-      <RHFMoneyInput
-        control={form.control}
-        name="amount_minor"
-        label={labels.amount_minor!}
-        currency={organization.currency}
-        required
-      />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <RHFField
+      <div className="entry-form entry-form-compact">
+        {form.formState.submitCount > 0 && (
+          <FormErrorSummary
+            errors={form.formState.errors}
+            getLabel={(path) => labels[path] ?? path}
+          />
+        )}
+        <RHFMoneyInput
           control={form.control}
-          name="entry_date"
-          label={labels.entry_date!}
+          name="amount_minor"
+          label={labels.amount_minor!}
+          currency={organization.currency}
           required
-          inputProps={{ type: "date" }}
         />
-        <RHFField
-          control={form.control}
-          name="due_date"
-          label={labels.due_date!}
-          hint="Leave empty to use the customer's credit days."
-          inputProps={{ type: "date" }}
-        />
+        <div className="entry-grid entry-grid-2">
+          <RHFField
+            control={form.control}
+            name="entry_date"
+            label={labels.entry_date!}
+            required
+            inputProps={{ type: "date" }}
+          />
+          <RHFField
+            control={form.control}
+            name="due_date"
+            label={labels.due_date!}
+            hint="Leave empty to use the customer's credit days."
+            inputProps={{ type: "date" }}
+          />
+        </div>
+        <RHFTextarea control={form.control} name="note" label={labels.note!} />
       </div>
-      <RHFTextarea control={form.control} name="note" label={labels.note!} />
     </FormDialog>
   );
 }

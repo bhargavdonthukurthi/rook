@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, afterEach, expect, test } from "vitest";
+import { beforeAll, afterAll, afterEach, beforeEach, expect, test } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
@@ -9,10 +9,25 @@ import {
   rice,
   type ItemRow,
 } from "../../test/item-fixtures";
+import { priceListWorld, registerPriceLists } from "../../test/price-list-fixtures";
 import { formatMoney } from "../../domain/money";
 import { chooseOption } from "../../test/select";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+// The page also reads the price list count (summary strip) and the stock summary; a shop with no lists by default.
+beforeEach(() => {
+  registerPriceLists(priceListWorld());
+  server.use(
+    http.get(`${base}/organizations/:id/stock/summary`, () =>
+      HttpResponse.json({
+        tracked_items: 1,
+        low_stock_count: 2,
+        negative_count: 0,
+        stock_value_minor: 0,
+      }),
+    ),
+  );
+});
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -28,20 +43,20 @@ test("lists items with price, tax, stock flag and on-hand; managers see cost", a
   expect(row).toHaveTextContent(money(12500));
   expect(row).toHaveTextContent(money(9800));
   expect(row).toHaveTextContent("5%");
-  expect(row).toHaveTextContent("Tracked");
   expect(row).toHaveTextContent("12.5 bag");
+  expect(row).not.toHaveTextContent("Not tracked");
   const other = screen.getByText(bag.name).closest("tr")!;
   // Untracked and unset values show a dash, never a fabricated figure.
-  expect(other).not.toHaveTextContent("Tracked");
+  expect(other).toHaveTextContent("Not tracked");
   expect(within(other).getAllByText("Not set").length).toBeGreaterThan(0);
   expect(screen.getByRole("columnheader", { name: "Cost" })).toBeVisible();
 });
 
-test("members edit but do not see cost or archive actions; viewers get no write actions", async () => {
+test("members edit and see cost (the server sends it to them) but get no archive actions; viewers get no write actions", async () => {
   registerItemList([rice]);
   await coreSetup("/org/21/price_book", "member", modules);
   await screen.findByText(rice.name);
-  expect(screen.queryByRole("columnheader", { name: "Cost" })).toBeNull();
+  expect(screen.getByRole("columnheader", { name: "Cost" })).toBeVisible();
   expect(
     screen.getByRole("button", { name: `Edit ${rice.name}` }),
   ).toBeVisible();
@@ -71,11 +86,13 @@ test("server paging sends limit and offset and reads the total from the envelope
   const { user } = await coreSetup("/org/21/price_book", "owner", modules);
   await screen.findByText("Item 00");
   expect(screen.getByText("1–20 of 45")).toBeVisible();
-  expect(requests.at(-1)?.get("limit")).toBe("20");
-  expect(requests.at(-1)?.get("offset")).toBe("0");
+  // The summary strip asks for one item to read the total; the table's own requests are the others.
+  const tableRequests = () => requests.filter((query) => query.get("limit") !== "1");
+  expect(tableRequests().at(-1)?.get("limit")).toBe("20");
+  expect(tableRequests().at(-1)?.get("offset")).toBe("0");
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await screen.findByText("Item 20");
-  expect(requests.at(-1)?.get("offset")).toBe("20");
+  expect(tableRequests().at(-1)?.get("offset")).toBe("20");
   expect(screen.getByText("21–40 of 45")).toBeVisible();
 });
 
@@ -203,9 +220,11 @@ test("add item validates required fields, then posts minor-unit money and trimme
   await user.type(within(dialog).getByLabelText(/^Price/), "1.5");
   await user.type(within(dialog).getByLabelText(/^Cost price/), "0.9");
   await user.type(within(dialog).getByLabelText(/^Tax rate/), "5");
-  await user.type(within(dialog).getByLabelText(/^Category/), "Hardware");
-  await user.click(
-    await within(dialog).findByRole("option", { name: 'Create "Hardware"' }),
+  // "Hardware" is one of the starter categories, so it is picked rather than created.
+  await chooseOption(
+    user,
+    within(dialog).getByLabelText(/^Category/),
+    "Hardware",
   );
   await user.click(
     within(dialog).getByRole("checkbox", { name: "Track stock" }),

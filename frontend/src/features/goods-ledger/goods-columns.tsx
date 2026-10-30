@@ -22,18 +22,23 @@ function Unset() {
 
 /** Columns shared by the Goods held list and the client record's Goods tab. */
 export function goodsColumns({
-  base,
+  customerHref,
   today,
   showCustomer,
   canEdit,
+  canCounter = canEdit,
   canManage,
   actions,
 }: {
-  base: string;
+  /** Where a customer's name leads: their statement when customer accounts is on, else the client record. */
+  customerHref: (clientId: number) => string;
   /** YYYY-MM-DD used for "days held". */
   today: string;
   showCustomer: boolean;
+  /** Edit a holding (owner, admin, member). */
   canEdit: boolean;
+  /** Release goods: the till does it too, so a cashier may. */
+  canCounter?: boolean;
   canManage: boolean;
   actions: GoodsActions;
 }): ColumnDef<GoodsHolding>[] {
@@ -51,7 +56,7 @@ export function goodsColumns({
       header: "Customer",
       enableSorting: false,
       cell: ({ row }) => (
-        <Link to={`${base}/clients/${row.original.client_id}`}>
+        <Link to={customerHref(row.original.client_id)}>
           {row.original.client_name}
         </Link>
       ),
@@ -148,7 +153,7 @@ export function goodsColumns({
           <RowActions
             subject={holding.description}
             primary={
-              canEdit && isStillHeld(holding)
+              canCounter && isStillHeld(holding)
                 ? {
                     label: "Release",
                     icon: <ArrowDownToLine />,
