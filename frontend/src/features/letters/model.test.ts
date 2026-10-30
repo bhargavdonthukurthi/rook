@@ -8,6 +8,7 @@ import {
   documentId,
   offerParagraphs,
   undertakingSpec,
+  defaultCompanyCode,
 } from "./model";
 import { employeeSchema } from "../employees/model";
 test("nine active templates only expose their source conditional fields", () => {
@@ -123,4 +124,125 @@ test("employment date validation applies only to the three source templates whic
         false,
       );
   }
+});
+
+test("undertakingSpec generates 2-page structure with UAE responsibility clauses and 7-column table", () => {
+  const worker1 = employeeSchema.parse({
+    id: 101,
+    org_id: 21,
+    name: "Udai Kiran",
+    role: "Electrician",
+    nationality: "Indian",
+    national_id: "784200095962096",
+    passport_expiry: "2028-03-29",
+    pii_masked: false,
+  });
+  const worker2 = employeeSchema.parse({
+    id: 102,
+    org_id: 21,
+    name: "Vishal Kumar",
+    role: "Helper",
+    nationality: "Indian",
+    national_id: "7841992907177455",
+    passport_expiry: "2028-10-19",
+    pii_masked: false,
+  });
+
+  const formValues = {
+    ...letterDefaults("Nikith Nova Technical Services L.L.C", "2026-10-30"),
+    type: "undertaking" as const,
+    client_name: "AG Engineering & Power",
+    client_short_name: "AGEPC",
+    client_address: "Dubai South, UAE.",
+    project:
+      "Design, Construction and Commissioning works of District Cooling Plant for Azizi Venice in Dubai South.",
+    project_site: "AZIZI DCP DUBAI SOUTH",
+    attn: "Mr. H.B. Kumar (sr. Project Manager)",
+    worker_ids: [101, 102],
+    worker_overrides: {
+      "101": {
+        designation: "FORMEAN",
+        company_name: "NNT",
+      },
+      "102": {
+        designation: "ELE",
+        company_name: "NNT",
+      },
+    },
+  };
+
+  const spec = undertakingSpec(
+    {
+      id: 21,
+      name: "Nikith Nova Technical Services L.L.C",
+      currency: "AED",
+    },
+    formValues,
+    [worker1, worker2],
+  );
+
+  // Page 1 assertions: Date, Client info, Subject, Responsibilities
+  const textBlocks = spec.blocks.filter((b) => b.type === "text");
+  const fullText = textBlocks.map((b) => (b as { text: string }).text).join("\n");
+
+  expect(fullText).toContain("Date:30/10/2026");
+  expect(fullText).toContain("AG Engineering & Power");
+  expect(fullText).toContain("Dubai South, UAE.");
+  expect(fullText).toContain("Kind: Attn: Mr. H.B. Kumar (sr. Project Manager)");
+  expect(fullText).toContain("Subject: Undertaking for the Employees");
+  expect(fullText).toContain(
+    "Design, Construction and Commissioning works of District Cooling Plant for Azizi Venice in Dubai South.",
+  );
+  expect(fullText).toContain("M/s. AGEPC");
+  expect(fullText).toContain("Employee Well-being:");
+  expect(fullText).toContain("Environmental Stewardship:");
+  expect(fullText).toContain("Compliance with DM Code of Construction Safety Practice:");
+  expect(fullText).toContain("AZIZI DCP DUBAI SOUTH project site");
+  expect(fullText).toContain("all the liabilities and claims");
+
+  // Page break verification
+  const pageBreakIndex = spec.blocks.findIndex((b) => b.type === "page-break");
+  expect(pageBreakIndex).toBeGreaterThan(0);
+
+  // Page 2 assertions: 7-column table with worker overrides
+  const tableBlock = spec.blocks.find((b) => b.type === "table");
+  expect(tableBlock).toBeDefined();
+  if (tableBlock && tableBlock.type === "table") {
+    expect(tableBlock.table.headers).toEqual([
+      "S.No",
+      "Name",
+      "Designation",
+      "Nationality",
+      "Emirates ID. No (EID)",
+      "EID (Expiry Date)",
+      "Company Name",
+    ]);
+    expect(tableBlock.table.rows).toHaveLength(2);
+    // Worker 1: designation overridden to FORMEAN, company NNT, expiry formatted
+    expect(tableBlock.table.rows[0]).toEqual([
+      "1",
+      "UDAI KIRAN",
+      "FORMEAN",
+      "INDIAN",
+      "784200095962096",
+      "29/03/2028",
+      "NNT",
+    ]);
+    // Worker 2: designation overridden to ELE, company NNT, expiry formatted
+    expect(tableBlock.table.rows[1]).toEqual([
+      "2",
+      "VISHAL KUMAR",
+      "ELE",
+      "INDIAN",
+      "7841992907177455",
+      "19/10/2028",
+      "NNT",
+    ]);
+  }
+});
+
+test("defaultCompanyCode extracts standard abbreviation or acronym", () => {
+  expect(defaultCompanyCode("Nikith Nova Technical Services L.L.C")).toBe("NNT");
+  expect(defaultCompanyCode("NNT Technical")).toBe("NNT");
+  expect(defaultCompanyCode("Al Futtaim Engineering")).toBe("AFE");
 });

@@ -47,6 +47,8 @@ import {
   letterMetadata,
   letterSpec,
   undertakingSpec,
+  defaultCompanyCode,
+  documentId,
   type LetterForm,
   type LetterRecord,
 } from "./model";
@@ -285,11 +287,15 @@ function Generator() {
       },
     }),
     v = form.watch();
+  const selectedWorkers = (employees.data ?? []).filter((e) =>
+    v.worker_ids.includes(e.id),
+  );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [hidden, setHidden] = useState(0),
     [stage, setStage] = useState("editing"),
     [receipt, setReceipt] = useState<number>(),
+    [batchDesignation, setBatchDesignation] = useState(""),
     [preview, setPreview] = useState<{
       spec: PdfDocumentSpec;
       values: LetterForm;
@@ -474,6 +480,49 @@ function Generator() {
       }
     }
   };
+
+  const updateWorkerOverride = (
+    workerId: number | string,
+    field:
+      | "name"
+      | "designation"
+      | "nationality"
+      | "national_id"
+      | "eid_expiry"
+      | "company_name",
+    val: string,
+  ) => {
+    const currentOverrides = form.getValues("worker_overrides") ?? {};
+    form.setValue(
+      "worker_overrides",
+      {
+        ...currentOverrides,
+        [String(workerId)]: {
+          ...(currentOverrides[String(workerId)] ?? {}),
+          [field]: val,
+        },
+      },
+      { shouldDirty: true },
+    );
+  };
+
+  const applyBatchDesignation = (designation: string) => {
+    if (!designation.trim()) return;
+    const currentOverrides = form.getValues("worker_overrides") ?? {};
+    const next = { ...currentOverrides };
+    for (const id of v.worker_ids) {
+      next[String(id)] = {
+        ...(next[String(id)] ?? {}),
+        designation: designation.trim(),
+      };
+    }
+    form.setValue("worker_overrides", next, { shouldDirty: true });
+  };
+
+  const resetWorkerOverrides = () => {
+    form.setValue("worker_overrides", {}, { shouldDirty: true });
+  };
+
   return (
     <>
       <FormPage
@@ -591,8 +640,23 @@ function Generator() {
               />
               <RHFField
                 control={form.control}
+                name="client_short_name"
+                label="Client short name (e.g. AGEPC)"
+              />
+              <RHFField
+                control={form.control}
+                name="client_address"
+                label="Client address (e.g. Dubai South, UAE.)"
+              />
+              <RHFField
+                control={form.control}
                 name="project"
                 label="Project name"
+              />
+              <RHFField
+                control={form.control}
+                name="project_site"
+                label="Project site location (e.g. AZIZI DCP DUBAI SOUTH)"
               />
               <RHFField
                 control={form.control}
@@ -639,27 +703,202 @@ function Generator() {
                   Clear workers
                 </Button>
               </div>
-              {(employees.data ?? []).map((e) => (
-                <FormField key={e.id} label={`${e.name} (${e.role})`}>
-                  <Input
-                    type="checkbox"
-                    checked={v.worker_ids.includes(e.id)}
-                    onChange={(event) =>
-                      form.setValue(
-                        "worker_ids",
-                        event.target.checked
-                          ? [...v.worker_ids, e.id]
-                          : v.worker_ids.filter((id) => id !== e.id),
-                        { shouldDirty: true, shouldValidate: true },
-                      )
-                    }
-                  />
-                </FormField>
-              ))}
+              <div className="worker-checklist">
+                {(employees.data ?? []).map((e) => (
+                  <FormField key={e.id} label={`${e.name} (${e.role})`}>
+                    <Input
+                      type="checkbox"
+                      checked={v.worker_ids.includes(e.id)}
+                      onChange={(event) =>
+                        form.setValue(
+                          "worker_ids",
+                          event.target.checked
+                            ? [...v.worker_ids, e.id]
+                            : v.worker_ids.filter((id) => id !== e.id),
+                          { shouldDirty: true, shouldValidate: true },
+                        )
+                      }
+                    />
+                  </FormField>
+                ))}
+              </div>
               {form.formState.errors.worker_ids?.message && (
                 <InlineAlert tone="error">
                   {form.formState.errors.worker_ids.message}
                 </InlineAlert>
+              )}
+
+              {selectedWorkers.length > 0 && (
+                <div
+                  className="worker-customization-section"
+                  aria-label="Worker details customization"
+                >
+                  <div className="worker-customization-header">
+                    <h4 className="worker-customization-title">
+                      Customize Worker Details ({selectedWorkers.length}{" "}
+                      selected)
+                    </h4>
+                    <p className="worker-customization-desc">
+                      Edit Designation (e.g. ELE, FORMEAN), Nationality,
+                      Emirates ID (EID), Expiry Date, or Company Name for this
+                      letter.
+                    </p>
+                  </div>
+
+                  <div className="worker-customization-toolbar">
+                    <span className="worker-customization-toolbar-label">
+                      Quick apply designation to all selected:
+                    </span>
+                    <Input
+                      className="worker-customization-toolbar-input"
+                      placeholder="e.g. ELE, FORMEAN"
+                      value={batchDesignation}
+                      onChange={(ev) => setBatchDesignation(ev.target.value)}
+                    />
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        applyBatchDesignation(batchDesignation);
+                      }}
+                      disabled={!batchDesignation.trim()}
+                    >
+                      Apply to all
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={resetWorkerOverrides}
+                    >
+                      Reset to defaults
+                    </Button>
+                  </div>
+
+                  <div className="worker-customization-table-wrap">
+                    {/* eslint-disable-next-line local/feature-policy */}
+                    <table className="worker-customization-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: "22%" }}>Worker Name</th>
+                          <th style={{ width: "18%" }}>Designation</th>
+                          <th style={{ width: "14%" }}>Nationality</th>
+                          <th style={{ width: "20%" }}>Emirates ID (EID)</th>
+                          <th style={{ width: "14%" }}>EID Expiry</th>
+                          <th style={{ width: "12%" }}>Company</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedWorkers.map((e) => {
+                          const overrides =
+                            v.worker_overrides?.[String(e.id)] ?? {};
+                          const defaultName = e.name;
+                          const defaultRole = e.role || "";
+                          const defaultNat = e.nationality || "INDIAN";
+                          const defaultDoc =
+                            documentId(e) ||
+                            e.national_id ||
+                            e.passport_number ||
+                            "";
+                          const defaultExpiry = e.passport_expiry
+                            ? e.passport_expiry.includes("-")
+                              ? e.passport_expiry.split("-").reverse().join("/")
+                              : e.passport_expiry
+                            : "";
+                          const defaultCo = defaultCompanyCode(
+                            organization.name,
+                          );
+
+                          return (
+                            <tr key={e.id}>
+                              <td>
+                                <Input
+                                  aria-label={`Worker ${e.name} name`}
+                                  value={overrides.name ?? defaultName}
+                                  placeholder={defaultName}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "name",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  aria-label={`Worker ${e.name} designation`}
+                                  value={overrides.designation ?? defaultRole}
+                                  placeholder={defaultRole || "Designation"}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "designation",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  aria-label={`Worker ${e.name} nationality`}
+                                  value={overrides.nationality ?? defaultNat}
+                                  placeholder={defaultNat}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "nationality",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  aria-label={`Worker ${e.name} Emirates ID`}
+                                  value={overrides.national_id ?? defaultDoc}
+                                  placeholder="Emirates ID"
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "national_id",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  aria-label={`Worker ${e.name} EID expiry`}
+                                  value={overrides.eid_expiry ?? defaultExpiry}
+                                  placeholder="DD/MM/YYYY"
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "eid_expiry",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  aria-label={`Worker ${e.name} company name`}
+                                  value={overrides.company_name ?? defaultCo}
+                                  placeholder={defaultCo}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "company_name",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               )}
             </FormSection>
           ) : (

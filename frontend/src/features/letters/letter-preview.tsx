@@ -10,13 +10,33 @@ function PreviewBody({ spec }: { spec: PdfDocumentSpec }) {
     <div className="letter-preview" aria-label="Letter preview" role="group">
       <h3 className="letter-preview-title">{spec.title}</h3>
       {spec.blocks.map((block, index) => {
+        if (block.type === "page-break")
+          return (
+            <div
+              key={index}
+              className="letter-preview-page-break"
+              aria-label="Page break"
+            >
+              <span className="letter-preview-page-break-tag">
+                Page Break (Page 2)
+              </span>
+            </div>
+          );
         if (block.type === "text")
           return block.bold ? (
-            <p key={index}>
+            <p
+              key={index}
+              style={block.align ? { textAlign: block.align } : undefined}
+            >
               <strong>{block.text}</strong>
             </p>
           ) : (
-            <p key={index}>{block.text}</p>
+            <p
+              key={index}
+              style={block.align ? { textAlign: block.align } : undefined}
+            >
+              {block.text}
+            </p>
           );
         if (block.type === "table") {
           const { headers, rows } = block.table;

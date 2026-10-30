@@ -364,3 +364,57 @@ test("preview shows the letter text without archiving, then generates from the p
   await screen.findByText(/Letter 5 archived successfully/);
   expect(archive).toHaveBeenCalledTimes(1);
 });
+
+test("undertaking letter UI allows customizing designation and worker fields", async () => {
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        {
+          id: 42,
+          org_id: 21,
+          name: "Udai Kiran",
+          role: "Electrician",
+          nationality: "Indian",
+          national_id: "784200095962096",
+          passport_expiry: "2028-03-29",
+          pii_masked: false,
+        },
+      ]),
+    ),
+    http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
+  );
+
+  const { user } = await coreSetup("/org/21/letters", "member", [
+    "letters",
+    "employees",
+  ]);
+
+  await user.selectOptions(
+    await screen.findByLabelText("Letter type"),
+    "undertaking",
+  );
+
+  await screen.findByText("Customize Worker Details (1 selected)");
+
+  const designationInput = screen.getByLabelText(
+    "Worker Udai Kiran designation",
+  );
+  expect(designationInput).toHaveValue("Electrician");
+
+  // User changes designation to "FORMEAN"
+  await user.clear(designationInput);
+  await user.type(designationInput, "FORMEAN");
+  expect(designationInput).toHaveValue("FORMEAN");
+
+  // Fill required client name and open preview
+  await user.type(
+    screen.getByLabelText(/^Contractor \/ Client name/),
+    "AG Engineering & Power",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Preview letter" }));
+
+  const dialog = await screen.findByRole("dialog", { name: "Preview letter" });
+  expect(within(dialog).getByText("FORMEAN")).toBeVisible();
+  expect(within(dialog).getByText("UDAI KIRAN")).toBeVisible();
+});
