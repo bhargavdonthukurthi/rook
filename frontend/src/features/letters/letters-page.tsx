@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Download, Edit3, Eye, FileText, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Eye, FileText, RefreshCw, Trash2 } from "lucide-react";
 import {
   Button,
   DataTable,
@@ -296,8 +296,7 @@ function Generator() {
     [stage, setStage] = useState("editing"),
     [receipt, setReceipt] = useState<number>(),
     [batchDesignation, setBatchDesignation] = useState(""),
-    [customizingOpen, setCustomizingOpen] = useState(false),
-    [tableFilter, setTableFilter] = useState(""),
+    [workerSearch, setWorkerSearch] = useState(""),
     [preview, setPreview] = useState<{
       spec: PdfDocumentSpec;
       values: LetterForm;
@@ -533,24 +532,13 @@ function Generator() {
         (val) => typeof val === "string" && val.trim().length > 0,
       ),
   );
-  const overridesCount = Object.keys(overridesMap).filter(
-    (id) =>
-      v.worker_ids.includes(Number(id)) &&
-      Object.values(overridesMap[id] ?? {}).some(
-        (val) => typeof val === "string" && val.trim().length > 0,
-      ),
-  ).length;
 
-  const filteredWorkers = selectedWorkers.filter((e) => {
-    if (!tableFilter.trim()) return true;
-    const q = tableFilter.toLowerCase().trim();
-    const overrides = v.worker_overrides?.[String(e.id)] ?? {};
+  const filteredEmployees = (employees.data ?? []).filter((e) => {
+    if (!workerSearch.trim()) return true;
+    const q = workerSearch.toLowerCase().trim();
     return (
-      (overrides.name ?? e.name).toLowerCase().includes(q) ||
-      (overrides.designation ?? e.role ?? "").toLowerCase().includes(q) ||
-      (overrides.nationality ?? e.nationality ?? "").toLowerCase().includes(q) ||
-      (overrides.national_id ?? documentId(e) ?? "").toLowerCase().includes(q) ||
-      (overrides.company_name ?? defaultCompanyCode(organization.name)).toLowerCase().includes(q)
+      e.name.toLowerCase().includes(q) ||
+      (e.role ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -709,94 +697,101 @@ function Generator() {
                   Enable Employees to select workers for an undertaking.
                 </InlineAlert>
               )}
-              <div className="page-actions">
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    form.setValue(
-                      "worker_ids",
-                      employees.data?.map((e) => e.id) ?? [],
-                      { shouldDirty: true, shouldValidate: true },
-                    )
-                  }
-                >
-                  Select all workers
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    form.setValue("worker_ids", [], {
-                      shouldDirty: true,
-                      shouldValidate: true,
-                    })
-                  }
-                >
-                  Clear workers
-                </Button>
-              </div>
-              <div
-                className="worker-picker-grid"
-                role="group"
-                aria-label="Workers selection"
-              >
-                {(employees.data ?? []).map((e) => {
-                  const isSelected = v.worker_ids.includes(e.id);
-                  const overrides = v.worker_overrides?.[String(e.id)];
-                  const hasOverride =
-                    overrides &&
-                    Object.values(overrides).some(
-                      (val) => typeof val === "string" && val.trim().length > 0,
-                    );
-                  return (
-                    <label
-                      key={e.id}
-                      htmlFor={`worker-select-${e.id}`}
-                      className={cn(
-                        "worker-picker-card",
-                        isSelected && "worker-picker-card--selected",
-                      )}
+              <div className="worker-picker-container">
+                <div className="worker-picker-toolbar">
+                  <Input
+                    className="worker-picker-search"
+                    placeholder="Search worker by name or role..."
+                    value={workerSearch}
+                    onChange={(e) => setWorkerSearch(e.target.value)}
+                    aria-label="Search workers"
+                  />
+                  <div className="worker-picker-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={() =>
+                        form.setValue(
+                          "worker_ids",
+                          employees.data?.map((e) => e.id) ?? [],
+                          { shouldDirty: true, shouldValidate: true },
+                        )
+                      }
                     >
-                      <Input
-                        id={`worker-select-${e.id}`}
-                        type="checkbox"
-                        className="worker-picker-checkbox"
-                        checked={isSelected}
-                        onChange={(event) =>
-                          form.setValue(
-                            "worker_ids",
-                            event.target.checked
-                              ? [...v.worker_ids, e.id]
-                              : v.worker_ids.filter((id) => id !== e.id),
-                            { shouldDirty: true, shouldValidate: true },
-                          )
-                        }
-                      />
-                      <div className="worker-picker-details">
-                        <span
-                          className="worker-picker-name"
-                          title={overrides?.name || e.name}
-                        >
-                          {overrides?.name || e.name}
-                          {hasOverride && (
-                            <span
-                              className="worker-picker-edited-tag"
-                              title="Has customized details for this letter"
-                            >
-                              *
-                            </span>
-                          )}
-                        </span>
-                        <span
-                          className="worker-picker-role"
-                          title={overrides?.designation || e.role || "Worker"}
-                        >
-                          {overrides?.designation || e.role || "Worker"}
-                        </span>
-                      </div>
-                    </label>
-                  );
-                })}
+                      Select all workers
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() =>
+                        form.setValue("worker_ids", [], {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                    >
+                      Clear workers
+                    </Button>
+                  </div>
+                </div>
+
+                <div
+                  className="worker-checklist-grid"
+                  role="group"
+                  aria-label="Workers selection"
+                >
+                  {filteredEmployees.map((e) => {
+                    const isSelected = v.worker_ids.includes(e.id);
+                    const overrides = v.worker_overrides?.[String(e.id)];
+                    const hasOverride =
+                      overrides &&
+                      Object.values(overrides).some(
+                        (val) => typeof val === "string" && val.trim().length > 0,
+                      );
+                    return (
+                      <label
+                        key={e.id}
+                        htmlFor={`worker-select-${e.id}`}
+                        className={cn(
+                          "worker-check-item",
+                          isSelected && "worker-check-item--selected",
+                        )}
+                      >
+                        <Input
+                          id={`worker-select-${e.id}`}
+                          type="checkbox"
+                          className="worker-check-box"
+                          checked={isSelected}
+                          onChange={(event) =>
+                            form.setValue(
+                              "worker_ids",
+                              event.target.checked
+                                ? [...v.worker_ids, e.id]
+                                : v.worker_ids.filter((id) => id !== e.id),
+                              { shouldDirty: true, shouldValidate: true },
+                            )
+                          }
+                        />
+                        <span className="worker-check-name">{e.name}</span>
+                        {e.role && (
+                          <span className="worker-check-role">({e.role})</span>
+                        )}
+                        {hasOverride && (
+                          <span
+                            className="worker-check-edited"
+                            title="Has customized details for this letter"
+                          >
+                            *
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
+
               {form.formState.errors.worker_ids?.message && (
                 <InlineAlert tone="error">
                   {form.formState.errors.worker_ids.message}
@@ -805,58 +800,188 @@ function Generator() {
 
               {selectedWorkers.length > 0 && (
                 <div
-                  className="worker-summary-panel"
-                  aria-label="Worker details summary"
+                  className="worker-overrides-section"
+                  aria-label="Worker details customization"
                 >
-                  <div className="worker-summary-header">
-                    <div className="worker-summary-info">
-                      <span className="worker-summary-count">
-                        <strong>{selectedWorkers.length}</strong>{" "}
-                        {selectedWorkers.length === 1
-                          ? "worker"
-                          : "workers"}{" "}
-                        selected
-                      </span>
-                      {overridesCount > 0 && (
-                        <span className="worker-summary-overrides-badge">
-                          {overridesCount} customized
+                  <div className="worker-overrides-header">
+                    <div className="worker-overrides-title-group">
+                      <h4 className="worker-overrides-title">
+                        Customize Worker Details
+                        <span className="worker-overrides-count-badge">
+                          {selectedWorkers.length} selected
                         </span>
-                      )}
+                      </h4>
+                      <p className="worker-overrides-subtitle">
+                        Edit Designation (e.g. ELE, FORMEAN), Nationality, Emirates ID (EID), Expiry Date, or Company Name for this letter.
+                      </p>
                     </div>
 
-                    <div className="worker-summary-quick-designation">
-                      <Input
-                        className="worker-quick-input"
-                        placeholder="Batch designation (e.g. ELE)"
-                        value={batchDesignation}
-                        onChange={(ev) => setBatchDesignation(ev.target.value)}
-                      />
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          applyBatchDesignation(batchDesignation);
-                        }}
-                        disabled={!batchDesignation.trim()}
-                      >
-                        Apply to all
-                      </Button>
+                    <div className="worker-overrides-toolbar">
+                      <div className="worker-overrides-batch-group">
+                        <span className="worker-batch-label">
+                          Quick apply designation:
+                        </span>
+                        <Input
+                          className="worker-batch-input"
+                          placeholder="e.g. ELE, FORMEAN"
+                          value={batchDesignation}
+                          onChange={(ev) => setBatchDesignation(ev.target.value)}
+                          aria-label="Batch designation"
+                        />
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          type="button"
+                          onClick={() => applyBatchDesignation(batchDesignation)}
+                          disabled={!batchDesignation.trim()}
+                        >
+                          Apply to all
+                        </Button>
+                      </div>
+
+                      {hasCustomOverrides && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          type="button"
+                          onClick={resetWorkerOverrides}
+                        >
+                          Reset to defaults
+                        </Button>
+                      )}
                     </div>
                   </div>
 
-                  <div className="worker-summary-actions">
-                    <Button
-                      variant="secondary"
-                      onClick={() => setCustomizingOpen(true)}
-                    >
-                      <Edit3 aria-hidden="true" />
-                      Edit worker details table ({selectedWorkers.length})
-                    </Button>
-                    {hasCustomOverrides && (
-                      <Button variant="ghost" onClick={resetWorkerOverrides}>
-                        Reset to defaults
-                      </Button>
-                    )}
+                  <div className="worker-table-container">
+                    {/* eslint-disable-next-line local/feature-policy */}
+                    <table className="worker-details-table">
+                      <thead>
+                        <tr>
+                          <th className="th-num">#</th>
+                          <th className="th-name">Worker Name</th>
+                          <th className="th-desig">Designation</th>
+                          <th className="th-nat">Nationality</th>
+                          <th className="th-eid">Emirates ID (EID)</th>
+                          <th className="th-expiry">EID Expiry</th>
+                          <th className="th-company">Company</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedWorkers.map((e, idx) => {
+                          const overrides = v.worker_overrides?.[String(e.id)] ?? {};
+                          const defaultName = e.name;
+                          const defaultRole = e.role || "";
+                          const defaultNat = e.nationality || "INDIAN";
+                          const defaultDoc =
+                            documentId(e) ||
+                            e.national_id ||
+                            e.passport_number ||
+                            "";
+                          const defaultExpiry = e.passport_expiry
+                            ? e.passport_expiry.includes("-")
+                              ? e.passport_expiry.split("-").reverse().join("/")
+                              : e.passport_expiry
+                            : "";
+                          const defaultCo = defaultCompanyCode(organization.name);
+
+                          return (
+                            <tr key={e.id}>
+                              <td className="worker-row-index">{idx + 1}</td>
+                              <td>
+                                <Input
+                                  className="worker-table-input"
+                                  aria-label={`Worker ${e.name} name`}
+                                  value={overrides.name ?? defaultName}
+                                  placeholder={defaultName}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(e.id, "name", ev.target.value)
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  className={cn(
+                                    "worker-table-input",
+                                    overrides.designation &&
+                                      "worker-table-input--modified",
+                                  )}
+                                  aria-label={`Worker ${e.name} designation`}
+                                  value={overrides.designation ?? defaultRole}
+                                  placeholder={defaultRole || "Designation"}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "designation",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  className="worker-table-input"
+                                  aria-label={`Worker ${e.name} nationality`}
+                                  value={overrides.nationality ?? defaultNat}
+                                  placeholder={defaultNat}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "nationality",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  className="worker-table-input"
+                                  aria-label={`Worker ${e.name} Emirates ID`}
+                                  value={overrides.national_id ?? defaultDoc}
+                                  placeholder="Emirates ID"
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "national_id",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  className="worker-table-input"
+                                  aria-label={`Worker ${e.name} EID expiry`}
+                                  value={overrides.eid_expiry ?? defaultExpiry}
+                                  placeholder="DD/MM/YYYY"
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "eid_expiry",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <Input
+                                  className="worker-table-input"
+                                  aria-label={`Worker ${e.name} company name`}
+                                  value={overrides.company_name ?? defaultCo}
+                                  placeholder={defaultCo}
+                                  onChange={(ev) =>
+                                    updateWorkerOverride(
+                                      e.id,
+                                      "company_name",
+                                      ev.target.value,
+                                    )
+                                  }
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -984,188 +1109,6 @@ function Generator() {
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
       </FormPage>
-      <Dialog
-        open={customizingOpen}
-        onOpenChange={setCustomizingOpen}
-        title={`Customize Worker Details (${selectedWorkers.length} selected)`}
-        description="Edit Designation (e.g. ELE, FORMEAN), Nationality, Emirates ID (EID), Expiry Date, or Company Name for this letter."
-        size="lg"
-      >
-        <div className="worker-modal-content">
-          <div className="worker-modal-toolbar">
-            <div className="worker-modal-search">
-              <Input
-                placeholder="Filter workers by name, role, nationality..."
-                value={tableFilter}
-                onChange={(e) => setTableFilter(e.target.value)}
-              />
-            </div>
-            <div className="worker-modal-batch">
-              <Input
-                className="worker-quick-input"
-                placeholder="e.g. ELE, FORMEAN"
-                value={batchDesignation}
-                onChange={(ev) => setBatchDesignation(ev.target.value)}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => applyBatchDesignation(batchDesignation)}
-                disabled={!batchDesignation.trim()}
-              >
-                Apply to all
-              </Button>
-              {hasCustomOverrides && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={resetWorkerOverrides}
-                >
-                  Reset all
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div className="worker-modal-table-wrap">
-            {/* eslint-disable-next-line local/feature-policy */}
-            <table className="worker-customization-table">
-              <thead>
-                <tr>
-                  <th style={{ width: "5%" }}>#</th>
-                  <th style={{ width: "22%" }}>Worker Name</th>
-                  <th style={{ width: "18%" }}>Designation</th>
-                  <th style={{ width: "14%" }}>Nationality</th>
-                  <th style={{ width: "18%" }}>Emirates ID (EID)</th>
-                  <th style={{ width: "12%" }}>EID Expiry</th>
-                  <th style={{ width: "11%" }}>Company</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredWorkers.map((e, idx) => {
-                  const overrides = v.worker_overrides?.[String(e.id)] ?? {};
-                  const defaultName = e.name;
-                  const defaultRole = e.role || "";
-                  const defaultNat = e.nationality || "INDIAN";
-                  const defaultDoc =
-                    documentId(e) ||
-                    e.national_id ||
-                    e.passport_number ||
-                    "";
-                  const defaultExpiry = e.passport_expiry
-                    ? e.passport_expiry.includes("-")
-                      ? e.passport_expiry.split("-").reverse().join("/")
-                      : e.passport_expiry
-                    : "";
-                  const defaultCo = defaultCompanyCode(organization.name);
-
-                  return (
-                    <tr key={e.id}>
-                      <td className="worker-cell-num">{idx + 1}</td>
-                      <td>
-                        <Input
-                          className="worker-cell-input"
-                          aria-label={`Worker ${e.name} name`}
-                          value={overrides.name ?? defaultName}
-                          placeholder={defaultName}
-                          onChange={(ev) =>
-                            updateWorkerOverride(e.id, "name", ev.target.value)
-                          }
-                        />
-                      </td>
-                      <td>
-                        <Input
-                          className={cn(
-                            "worker-cell-input",
-                            overrides.designation &&
-                              "worker-cell-input--highlight",
-                          )}
-                          aria-label={`Worker ${e.name} designation`}
-                          value={overrides.designation ?? defaultRole}
-                          placeholder={defaultRole || "Designation"}
-                          onChange={(ev) =>
-                            updateWorkerOverride(
-                              e.id,
-                              "designation",
-                              ev.target.value,
-                            )
-                          }
-                        />
-                      </td>
-                      <td>
-                        <Input
-                          className="worker-cell-input"
-                          aria-label={`Worker ${e.name} nationality`}
-                          value={overrides.nationality ?? defaultNat}
-                          placeholder={defaultNat}
-                          onChange={(ev) =>
-                            updateWorkerOverride(
-                              e.id,
-                              "nationality",
-                              ev.target.value,
-                            )
-                          }
-                        />
-                      </td>
-                      <td>
-                        <Input
-                          className="worker-cell-input"
-                          aria-label={`Worker ${e.name} Emirates ID`}
-                          value={overrides.national_id ?? defaultDoc}
-                          placeholder="Emirates ID"
-                          onChange={(ev) =>
-                            updateWorkerOverride(
-                              e.id,
-                              "national_id",
-                              ev.target.value,
-                            )
-                          }
-                        />
-                      </td>
-                      <td>
-                        <Input
-                          className="worker-cell-input"
-                          aria-label={`Worker ${e.name} EID expiry`}
-                          value={overrides.eid_expiry ?? defaultExpiry}
-                          placeholder="DD/MM/YYYY"
-                          onChange={(ev) =>
-                            updateWorkerOverride(
-                              e.id,
-                              "eid_expiry",
-                              ev.target.value,
-                            )
-                          }
-                        />
-                      </td>
-                      <td>
-                        <Input
-                          className="worker-cell-input"
-                          aria-label={`Worker ${e.name} company name`}
-                          value={overrides.company_name ?? defaultCo}
-                          placeholder={defaultCo}
-                          onChange={(ev) =>
-                            updateWorkerOverride(
-                              e.id,
-                              "company_name",
-                              ev.target.value,
-                            )
-                          }
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="worker-modal-footer">
-            <Button variant="primary" onClick={() => setCustomizingOpen(false)}>
-              Done
-            </Button>
-          </div>
-        </div>
-      </Dialog>
       {preview && (
         <LetterPreviewDialog
           spec={preview.spec}
