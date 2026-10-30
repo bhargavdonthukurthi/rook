@@ -50,7 +50,7 @@ const owner = {
   email: null,
   role: "owner",
 };
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 async function setup(path: string, login = true) {
