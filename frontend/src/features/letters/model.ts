@@ -38,6 +38,18 @@ export const letterLayouts = [
 ] as const;
 export type LetterLayout = (typeof letterLayouts)[number];
 
+export const undertakingWorkerOverrideSchema = z.object({
+  name: z.string().optional(),
+  designation: z.string().optional(),
+  nationality: z.string().optional(),
+  national_id: z.string().optional(),
+  eid_expiry: z.string().optional(),
+  company_name: z.string().optional(),
+});
+export type UndertakingWorkerOverride = z.infer<
+  typeof undertakingWorkerOverrideSchema
+>;
+
 export const letterSchema = z.object({
   id: idSchema,
   org_id: idSchema,
@@ -70,10 +82,16 @@ export const letterFormSchema = z
     new_role: z.string(),
     new_salary: z.string(),
     client_name: z.string(),
+    client_short_name: z.string().default(""),
+    client_address: z.string().default(""),
     project: z.string(),
+    project_site: z.string().default(""),
     po_box: z.string(),
     attn: z.string(),
     worker_ids: z.array(idSchema),
+    worker_overrides: z
+      .record(z.string(), undertakingWorkerOverrideSchema)
+      .default({}),
   })
   .superRefine((v, c) => {
     if (["experience", "relieving", "termination"].includes(v.type)) {
@@ -137,10 +155,14 @@ export function letterDefaults(
     new_role: "",
     new_salary: "",
     client_name: "",
+    client_short_name: "",
+    client_address: "",
     project: "",
+    project_site: "",
     po_box: "",
     attn: "",
     worker_ids: [],
+    worker_overrides: {},
   };
 }
 export function letterData(v: LetterForm): Record<string, string | number> {
@@ -285,11 +307,17 @@ export function baseLetterSpec(
     blocks,
   };
 }
-const text = (s: string, bold = false): PdfBlock => ({
+const text = (
+  s: string,
+  bold = false,
+  align: "left" | "right" | "center" = "left",
+  size = 11,
+): PdfBlock => ({
   type: "text",
   text: s,
   bold,
-  size: 11.5,
+  align,
+  size,
 });
 export function letterSpec(org: Org, v: LetterForm): PdfDocumentSpec {
   if (v.pdf_layout === "compact") {
@@ -381,40 +409,127 @@ export function letterSpec(org: Org, v: LetterForm): PdfDocumentSpec {
     text(org.name),
   ]);
 }
+export function defaultCompanyCode(name: string): string {
+  const upper = name.toUpperCase();
+  if (upper.includes("NIKITH") || upper.includes("NNT")) return "NNT";
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words
+      .map((w) => w[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 5);
+  }
+  return name.slice(0, 4).toUpperCase();
+}
+
 export function undertakingSpec(
   org: Org,
   v: LetterForm,
   workers: Employee[],
 ): PdfDocumentSpec {
-  return baseLetterSpec(org, "UNDERTAKING LETTER", [
-    text(`DATE: ${v.issue_date.split("-").reverse().join("/")}`),
-    text("To,"),
-    text(`M/S: ${v.client_name.toUpperCase()}`, true),
-    ...(v.project ? [text(`PROJECT: ${v.project.toUpperCase()}`, true)] : []),
-    ...(v.po_box ? [text(`PO.BOX.NO.${v.po_box}`, true)] : []),
-    ...(v.attn ? [text(`ATT: ${v.attn.toUpperCase()}`, true)] : []),
-    text("SUBJECT: UNDERTAKING LETTER", true),
-    text("Dear sir,"),
+  const issueDateFormatted = v.issue_date.includes("-")
+    ? v.issue_date.split("-").reverse().join("/")
+    : v.issue_date;
+  const clientShort =
+    v.client_short_name?.trim() ||
+    v.client_name.trim().split(/\s+/)[0] ||
+    v.client_name.trim();
+  const companyName = v.company_name?.trim() || org.name;
+  const projectSite =
+    v.project_site?.trim() || v.project?.trim() || "project";
+
+  const blocks: PdfBlock[] = [
+    text(`Date:${issueDateFormatted}`, true, "right"),
+    text("To", true),
+    text(v.client_name, true),
+    ...(v.client_address?.trim() ? [text(v.client_address.trim())] : []),
+    ...(v.po_box?.trim() ? [text(`PO.BOX.NO. ${v.po_box.trim()}`)] : []),
+    ...(v.attn?.trim() ? [text(`Kind: Attn: ${v.attn.trim()}`, true)] : []),
+    text("Subject: Undertaking for the Employees", true),
+    ...(v.project?.trim() ? [text(`Project: ${v.project.trim()}`, true)] : []),
     text(
-      `We hereby confirm that below mentioned workers are under NNT services supervision with valid emirates ID / passport. We would like to mobilize them to work with your company as per the signed sub-contractor agreement for the above project. In case of any injury, safety violation, and untoward incidents due to work at site, we will take full responsibility for the necessary action and we confirm that ${v.client_name.trim().split(" ")[0] || "CARAWAN"} will not be responsible for all the liabilities and claims.`,
+      `I would like the following workers of our organization (M/s ${companyName}) to work with your company (M/s. ${clientShort}) for the above-mentioned project.`,
     ),
+    text("Our scope of works for this project entails the following:", true),
+    text(
+      "As we embark on this project, during carrying out the above-mentioned scope of work, we commit to the following responsibilities:",
+      true,
+    ),
+    text(
+      "Employee Well-being: We will assume full responsibility for our employees in terms of their supervision, health, safety, salary, welfare, employee insurance, and compliance with all the UAE legal requirements while they are on the project.",
+    ),
+    text(
+      "Environmental Stewardship: Our organization is dedicated to environmental protection throughout our tenure on this project. We will adhere to environmentally responsible practices & seek to minimize any environmental impact & will comply with all applicable UAE legal requirements including EAAD & TADWEER (CWM) requirements for this project.",
+    ),
+    text(
+      "Compliance with DM Code of Construction Safety Practice: Our employees will strictly adhere to all the legal requirements of DM as per the client requirements, and our Site engineers, Incharges, and HSEO personnel will verify and ensure compliance.",
+    ),
+    text(
+      `In the unfortunate event of any injuries, incidents, accidents, property damage, or environmental impacts occurring during normal or extended work hours, including work during holidays due to our employees/activities, we will assume full responsibility. M/s. ${clientShort} will be relieved of all the liabilities and claims in such situations, and we will also take responsibility for any property damage caused by our employees or those of our subcontractors. Additionally, we accept full responsibility for any penalties imposed by legal authorities, clients, consultants, or the main contractor due to the misconduct of our workers & subcontractors or any breach of legal requirements while working at the ${projectSite} project site.`,
+    ),
+    { type: "page-break" },
     {
       type: "table",
       currency: org.currency,
       table: customTable({
-        headers: ["s.n", "name", "trade", "EID/passport no", "nationality"],
-        rows: workers.map((e, i) => [
-          String(i + 1),
-          e.name.toLowerCase(),
-          e.role.toLowerCase(),
-          documentId(e),
-          e.nationality.toLowerCase(),
-        ]),
+        headers: [
+          "S.No",
+          "Name",
+          "Designation",
+          "Nationality",
+          "Emirates ID. No (EID)",
+          "EID (Expiry Date)",
+          "Company Name",
+        ],
+        columnWidths: [35, 105, 65, 60, 110, 70, 60],
+        rows: workers.map((e, i) => {
+          const override = v.worker_overrides?.[String(e.id)] ?? {};
+          const name = (override.name?.trim() || e.name).toUpperCase();
+          const designation = (
+            override.designation?.trim() ||
+            e.role ||
+            "WORKER"
+          ).toUpperCase();
+          const nationality = (
+            override.nationality?.trim() ||
+            e.nationality ||
+            "INDIAN"
+          ).toUpperCase();
+          const eid = (
+            override.national_id?.trim() ||
+            documentId(e)
+          ).toUpperCase();
+          const rawExpiry =
+            override.eid_expiry?.trim() ||
+            (e as { passport_expiry?: string; visa_expiry?: string })
+              .passport_expiry ||
+            (e as { passport_expiry?: string; visa_expiry?: string })
+              .visa_expiry ||
+            "";
+          const formattedExpiry = rawExpiry.includes("-")
+            ? rawExpiry.split("-").reverse().join("/")
+            : rawExpiry;
+          const company = (
+            override.company_name?.trim() || defaultCompanyCode(org.name)
+          ).toUpperCase();
+          return [
+            String(i + 1),
+            name,
+            designation,
+            nationality,
+            eid,
+            formattedExpiry.toUpperCase(),
+            company,
+          ];
+        }),
         showSubtotal: false,
         showTotal: false,
       }),
     },
-  ]);
+  ];
+
+  return baseLetterSpec(org, "UNDERTAKING LETTER", blocks);
 }
 export type Offer = {
   candidate_name: string;
@@ -472,10 +587,14 @@ export function letterMetadata(v: LetterForm) {
     meta_json: undertaking
       ? {
           client_name: v.client_name,
+          client_short_name: v.client_short_name,
+          client_address: v.client_address,
           project: v.project,
+          project_site: v.project_site,
           po_box: v.po_box,
           attn: v.attn,
           worker_count: v.worker_ids.length,
+          worker_overrides: v.worker_overrides,
           pdf_layout: v.pdf_layout,
         }
       : letterData(v),

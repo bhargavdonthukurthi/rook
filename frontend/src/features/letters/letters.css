@@ -18,3 +18,128 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.letter-preview-page-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: var(--space-16) 0;
+  padding: var(--space-12) 0;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.letter-preview-page-break-tag {
+  font-size: var(--font-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* Worker selection checklist layout */
+.worker-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-8);
+  margin: var(--space-12) 0;
+}
+
+/* Worker details customization panel for Undertaking letters */
+.worker-customization-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  margin-top: var(--space-16);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.worker-customization-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.worker-customization-title {
+  font-size: var(--font-h3);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.worker-customization-desc {
+  font-size: var(--font-body-sm);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.worker-customization-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.worker-customization-toolbar-label {
+  font-size: var(--font-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.worker-customization-toolbar-input {
+  max-width: 180px;
+}
+
+.worker-customization-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.worker-customization-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: var(--font-body-sm);
+}
+
+.worker-customization-table th {
+  padding: var(--space-8) var(--space-12);
+  font-size: var(--font-caption);
+  font-weight: var(--weight-bold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.worker-customization-table td {
+  padding: var(--space-6) var(--space-8);
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.worker-customization-table tr:last-child td {
+  border-bottom: none;
+}
+
+.worker-customization-table .input {
+  height: 32px;
+  font-size: var(--font-body-sm);
+  padding: var(--space-4) var(--space-8);
+}
+
