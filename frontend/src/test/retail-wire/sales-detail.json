@@ -1,0 +1,53 @@
+{
+  "id": 4,
+  "reference_no": "S-000001",
+  "client_id": 3,
+  "client_name": "Ravi",
+  "entry_date": "2026-02-01",
+  "due_date": "2026-03-03",
+  "amount_minor": 17998,
+  "currency": "INR",
+  "settled_minor": 0,
+  "remaining_minor": 17998,
+  "status": "unpaid",
+  "overdue": false,
+  "is_cash_sale": false,
+  "method": null,
+  "line_count": 3,
+  "items_summary": "Basmati rice 5 kg, Delivery +1 more",
+  "note": "weekly shop",
+  "created_by_user_id": 10,
+  "lines": [
+    {
+      "description": "Basmati rice 5 kg",
+      "quantity": 2.5,
+      "unit_price_minor": 399,
+      "amount_minor": 998,
+      "item_id": 5,
+      "covered_minor": 0,
+      "coverage": "open"
+    },
+    {
+      "description": "Delivery",
+      "quantity": 1.0,
+      "unit_price_minor": 12000,
+      "amount_minor": 12000,
+      "item_id": null,
+      "covered_minor": 0,
+      "coverage": "open"
+    },
+    {
+      "description": "Loose tea",
+      "quantity": 33.333,
+      "unit_price_minor": 150,
+      "amount_minor": 5000,
+      "item_id": null,
+      "covered_minor": 0,
+      "coverage": "open"
+    }
+  ],
+  "settled_by": [],
+  "linked_payment": null,
+  "void": null,
+  "created_at": "2026-03-01T00:00:00Z"
+}

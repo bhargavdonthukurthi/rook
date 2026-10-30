@@ -1,0 +1,100 @@
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { base, server } from "../../test/identity-fixtures";
+import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, optionLabels } from "../../test/select";
+import type { Role } from "../../api/contracts";
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+const person = (user_id: number, name: string, role: Role) => ({
+  user_id,
+  display_name: name,
+  username: name.toLowerCase().replace(/\s/g, ""),
+  email: `${user_id}@example.test`,
+  role,
+  joined_at: "2026-01-01T00:00:00Z",
+});
+const members = [
+  person(7, "A User", "owner"),
+  person(8, "Till Person", "cashier"),
+  person(9, "Reader", "viewer"),
+];
+const CASHIER_LINE =
+  "Records sales, payments and returns at the counter; cannot change prices, stock, or refund; cost prices hidden.";
+
+async function openTeam(role: Role = "owner") {
+  const setup = await coreSetup("/org/21/team", role, ["team"]);
+  server.use(
+    http.get(`${base}/organizations/21/members`, () => HttpResponse.json(members)),
+  );
+  await screen.findByText("Till Person");
+  return setup;
+}
+
+test("the member list shows a cashier with the Cashier badge and the Role filter lists Cashier", async () => {
+  const { user } = await openTeam();
+  const row = screen.getByRole("row", { name: /Till Person/ });
+  expect(within(row).getByText("Cashier")).toBeVisible();
+  const labels = await optionLabels(user, screen.getByLabelText("Role"));
+  expect(labels).toEqual(["All roles", "Owner", "Admin", "Member", "Cashier", "Viewer"]);
+});
+
+test("an owner picks Cashier when adding a member, sees what a cashier can do, and the role is sent", async () => {
+  const { user } = await openTeam();
+  let posted: Record<string, unknown> | undefined;
+  server.use(
+    http.post(`${base}/organizations/21/members`, async ({ request }) => {
+      posted = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json(person(10, "New Cashier", "cashier"));
+    }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Add member" }));
+  const dialog = await screen.findByRole("dialog");
+  const roleField = within(dialog).getByLabelText("Access role");
+  expect(await optionLabels(user, roleField)).toEqual(["Owner", "Admin", "Member", "Cashier", "Viewer"]);
+  // One plain line per role, shown under the picker.
+  expect(within(dialog).getByText(/^Creates and edits records/)).toBeVisible();
+  await chooseOption(user, roleField, "Cashier");
+  expect(within(dialog).getByText(CASHIER_LINE)).toBeVisible();
+  await user.type(within(dialog).getByLabelText(/^Full name/), "New Cashier");
+  await user.type(within(dialog).getByLabelText(/^Work email/), "10@example.test");
+  await user.click(within(dialog).getByRole("button", { name: "Add member" }));
+  await waitFor(() => expect(posted).toBeDefined());
+  expect(posted).toMatchObject({ role: "cashier", display_name: "New Cashier" });
+});
+
+test("an admin can grant Cashier, Member and Viewer but not Admin or Owner", async () => {
+  const { user } = await openTeam("admin");
+  await user.click(await screen.findByRole("button", { name: "Add member" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await optionLabels(user, within(dialog).getByLabelText("Access role"))).toEqual([
+    "Member",
+    "Cashier",
+    "Viewer",
+  ]);
+});
+
+test("change role offers Cashier with its description and sends it", async () => {
+  const { user } = await openTeam();
+  let changed: unknown;
+  server.use(
+    http.put(`${base}/organizations/21/members/9/role`, async ({ request }) => {
+      changed = await request.json();
+      return HttpResponse.json({ status: "ok", role: "cashier" });
+    }),
+  );
+  const row = screen.getByRole("row", { name: /Reader/ });
+  await user.click(within(row).getByRole("button", { name: /^Actions for/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Change role" }));
+  const dialog = await screen.findByRole("dialog");
+  const roleField = within(dialog).getByLabelText("Organization role");
+  expect(within(dialog).getByText(/^Read-only access/)).toBeVisible();
+  await chooseOption(user, roleField, "Cashier");
+  expect(within(dialog).getByText(CASHIER_LINE)).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Save role" }));
+  await waitFor(() => expect(changed).toEqual({ role: "cashier" }));
+});

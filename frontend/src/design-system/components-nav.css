@@ -101,6 +101,7 @@
   color: var(--text-secondary);
   font-weight: 500;
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
   transition:
     background-color var(--motion-fast) ease-out,
@@ -111,7 +112,9 @@
   background: var(--surface-subtle);
   color: var(--text-primary);
 }
-.tabs-trigger[data-state="active"] {
+/* A TabLink (route navigation) marks the current page with aria-current instead of Radix's data-state. */
+.tabs-trigger[data-state="active"],
+.tabs-trigger[aria-current="page"] {
   box-shadow: inset 0 calc(-1 * var(--space-2)) 0 var(--brand);
   color: var(--text-primary);
 }

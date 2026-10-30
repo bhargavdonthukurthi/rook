@@ -8,6 +8,7 @@ export const moduleRequires: Readonly<Record<string, readonly string[]>> = {
   inventory: ["price_book"],
   customer_accounts: ["clients"],
   goods_ledger: ["clients"],
+  sales: ["customer_accounts"],
 };
 
 const name = (id: string) =>
@@ -33,10 +34,13 @@ export function enabledDependents(
     .map(([dependent]) => dependent);
 }
 
-/** `enabled` plus everything its modules require (one pass is enough: requirements are not chained). */
+/**
+ * `enabled` plus everything its modules require. Requirements are chained (Sales needs Customer accounts, which needs
+ * Clients), so the walk repeats until nothing new is added.
+ */
 export function withRequirements(enabled: readonly string[]): string[] {
   const result = new Set(enabled);
-  for (const id of enabled)
+  for (const id of result)
     for (const need of moduleRequires[id] ?? []) result.add(need);
   return [...result];
 }

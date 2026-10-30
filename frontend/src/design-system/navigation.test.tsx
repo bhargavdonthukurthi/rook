@@ -11,7 +11,15 @@ import { Badge } from "./badge";
 import { Breadcrumbs } from "./breadcrumbs";
 import { Button, FormField, Input, buttonVariants } from "./controls";
 import { ButtonGroup } from "./button-group";
-import { Tabs, TabsContent, TabsList, TabsTrigger, useTabParam } from "./tabs";
+import {
+  TabLink,
+  TabLinks,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  useTabParam,
+} from "./tabs";
 
 const TABS = ["details", "related", "activity"] as const;
 type TabId = (typeof TABS)[number];
@@ -122,6 +130,51 @@ describe("Tabs", () => {
       "true",
     );
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Details panel");
+  });
+});
+
+describe("TabLinks", () => {
+  function Where() {
+    return <p aria-label="path">{useLocation().pathname}</p>;
+  }
+  function renderLinks(path: string) {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <TabLinks label="Views">
+          <TabLink to="/one" current={path === "/one"}>
+            One
+          </TabLink>
+          <TabLink to="/two" current={path === "/two"}>
+            Two
+          </TabLink>
+        </TabLinks>
+        <Where />
+      </MemoryRouter>,
+    );
+  }
+  it("is a named navigation of links: aria-current marks the page, no tab roles or aria-controls", () => {
+    renderLinks("/two");
+    const nav = screen.getByRole("navigation", { name: "Views" });
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(nav.querySelector("[aria-controls]")).toBeNull();
+    expect(screen.getByRole("link", { name: "Two" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "One" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(screen.getByRole("link", { name: "One" })).toHaveClass("tabs-trigger");
+  });
+  it("moves with Tab and follows a link with Enter", async () => {
+    const user = userEvent.setup();
+    renderLinks("/one");
+    await user.tab();
+    expect(screen.getByRole("link", { name: "One" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Two" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByLabelText("path")).toHaveTextContent("/two");
   });
 });
 

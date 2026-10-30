@@ -14,6 +14,7 @@ import {
 import { DashboardPage, NotFoundPage, RouteCrashPage } from "../layouts";
 import { useAuth } from "../auth/provider";
 import {
+  BackOfficeBoundary,
   Landing,
   OrganizationBoundary,
   PendingFeature,
@@ -158,27 +159,35 @@ export function createAppRoutes(): RouteObject[] {
                       ],
                     },
                     {
-                      path: "team",
-                      lazy: async () => ({
-                        Component: (await import("../features/team/team-page"))
-                          .default,
-                      }),
+                      // Team & Accounts and Settings are closed to a cashier (the server refuses them everything outside the counter).
+                      element: <BackOfficeBoundary />,
+                      children: [
+                        {
+                          path: "team",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/team/team-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "settings/team",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/team/team-page")
+                            ).default,
+                          }),
+                        },
+                        ...["settings/:section", "settings"].map((path) => ({
+                          path,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/settings/settings-page")
+                            ).default,
+                          }),
+                        })),
+                      ],
                     },
-                    {
-                      path: "settings/team",
-                      lazy: async () => ({
-                        Component: (await import("../features/team/team-page"))
-                          .default,
-                      }),
-                    },
-                    ...["settings/:section", "settings"].map((path) => ({
-                      path,
-                      lazy: async () => ({
-                        Component: (
-                          await import("../features/settings/settings-page")
-                        ).default,
-                      }),
-                    })),
                     {
                       path: "clients",
                       element: <ModuleBoundary module="clients" />,
@@ -192,12 +201,19 @@ export function createAppRoutes(): RouteObject[] {
                           }),
                         },
                         {
+                          // A customer's record (documents, projects) is a back-office read: not for a cashier.
                           path: ":clientId",
-                          lazy: async () => ({
-                            Component: (
-                              await import("../features/clients/client-page")
-                            ).default,
-                          }),
+                          element: <BackOfficeBoundary />,
+                          children: [
+                            {
+                              index: true,
+                              lazy: async () => ({
+                                Component: (
+                                  await import("../features/clients/client-page")
+                                ).default,
+                              }),
+                            },
+                          ],
                         },
                       ],
                     },
@@ -210,6 +226,22 @@ export function createAppRoutes(): RouteObject[] {
                           lazy: async () => ({
                             Component: (
                               await import("../features/price-book/items-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "price-lists",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/price-book/price-lists-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "price-lists/:listId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/price-book/price-list-page")
                             ).default,
                           }),
                         },
@@ -232,6 +264,28 @@ export function createAppRoutes(): RouteObject[] {
                           lazy: async () => ({
                             Component: (
                               await import("../features/customer-accounts/statement-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "sales",
+                      element: <ModuleBoundary module="sales" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/sales/sales-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":entryId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/sales/sale-page")
                             ).default,
                           }),
                         },

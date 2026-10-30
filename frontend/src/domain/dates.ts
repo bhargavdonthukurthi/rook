@@ -37,3 +37,24 @@ export function localCalendarDate(clock: Date, timeZone?: string): DateOnly {
     parts.find((p) => p.type === type)!.value;
   return dateOnly(`${part("year")}-${part("month")}-${part("day")}`);
 }
+
+/**
+ * The calendar date "today" for defaults in forms (sale date, payment date, statement date). The one place that
+ * decides it, so a per-organization timezone can be switched on later: an organization that carries a valid IANA
+ * `timezone` gets that zone's date, everyone else the browser's local date.
+ */
+export function today(
+  organization?: { readonly [key: string]: unknown } | null,
+  clock: Date = new Date(),
+): DateOnly {
+  const raw = organization?.timezone;
+  const zone = typeof raw === "string" ? raw.trim() : "";
+  if (zone) {
+    try {
+      return localCalendarDate(clock, zone);
+    } catch {
+      // An unknown zone name falls back to the browser's date.
+    }
+  }
+  return localCalendarDate(clock);
+}

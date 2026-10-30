@@ -21,7 +21,7 @@ import {
   buttonVariants,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
-import { canManage } from "../../auth/permissions";
+import { canEditRecords, canManage } from "../../auth/permissions";
 import type { Role } from "../../api/contracts";
 import {
   ProfileSection,
@@ -104,7 +104,7 @@ const navigationGroups: readonly NavGroup[] = [
         label: "Notifications",
         subtitle: "Automated drafts & client communication queue",
         icon: Bell,
-        allowed: (role) => role !== "viewer",
+        allowed: canEditRecords,
       },
     ],
   },

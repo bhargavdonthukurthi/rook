@@ -51,13 +51,19 @@
   width: max-content;
   max-width: min(calc(var(--space-64) * 6), calc(100vw - var(--space-16)));
   max-height: calc(var(--row-height) * 7);
-  overflow-y: auto;
+  /* The listbox (not the popup) scrolls, so the scroll container is the focusable element axe expects; notes under it stay in view. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-raised);
   box-shadow: var(--shadow-overlay);
 }
 .combobox-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   margin: 0;
   padding: var(--space-4) 0;
   list-style: none;
@@ -100,6 +106,9 @@
 .combobox-empty {
   padding: var(--space-12);
   color: var(--text-secondary);
+}
+.combobox-empty-action {
+  padding: 0 var(--space-12) var(--space-12);
 }
 @media (pointer: coarse) {
   .combobox-option {
@@ -144,6 +153,22 @@
 }
 .money-input[data-currency-position="prefix"] .money-input-currency {
   inset-inline-start: var(--space-12);
+}
+/* Why a keystroke was refused, or why a text is ambiguous. Out of the flow so the field never shifts when it appears. */
+.money-input-hint {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  z-index: 1;
+  padding-block-start: var(--space-4);
+  color: var(--danger-fg);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  text-align: start;
+  pointer-events: none;
+}
+.money-input-hint:empty {
+  display: none;
 }
 
 /* FileUpload: dropzone, hidden-but-focusable input, selected list. */
@@ -269,4 +294,13 @@
   .file-upload-progress-bar {
     transition: none;
   }
+}
+
+/* FormField label row: the label with an optional small action at its end. */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
 }

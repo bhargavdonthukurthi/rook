@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { currencyExponents } from "../../domain/money";
+import { isValidTimeZone } from "../../domain/timezones";
 export const moduleLabels = {
   dashboard: "Dashboard",
   projects: "Projects",
@@ -9,6 +10,7 @@ export const moduleLabels = {
   payments: "Payments Received",
   price_book: "Price book",
   customer_accounts: "Customer accounts",
+  sales: "Sales",
   inventory: "Inventory",
   goods_ledger: "Goods held",
   employees: "Employees",
@@ -81,6 +83,7 @@ export const presets = {
       "team",
       "price_book",
       "customer_accounts",
+      "sales",
     ],
     dueDays: 0,
     terms: "Due upon receipt.",
@@ -119,6 +122,13 @@ export const orgFormSchema = z.object({
   currency: z
     .string()
     .refine((code) => currencyCodes.includes(code), "Choose a currency."),
+  // IANA name; the form preselects the browser's zone. It decides what "today" is for daily totals and overdue days.
+  timezone: z
+    .string()
+    .refine(
+      isValidTimeZone,
+      "Choose a timezone from the list, such as Asia/Kolkata.",
+    ),
 });
 export type OrgForm = z.infer<typeof orgFormSchema>;
 /** Module checkbox state for a preset's module list. */

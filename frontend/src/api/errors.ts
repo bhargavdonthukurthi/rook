@@ -37,15 +37,63 @@ const publicDetails = new Set([
   "The amount must be greater than 0",
   "due_date cannot be before entry_date",
   "from cannot be after to",
+  // Sales register (module sales): date range limits of GET /sales/summary.
+  "The date range cannot be longer than 366 days",
+  "Too many sales in this range; choose a shorter date range",
   "Quantity must be a number",
+  // Price lists (module price_book): fixed business-rule messages.
+  "A price list with this name already exists",
+  "This price list is archived; restore it to change its prices",
+  "An archived price list cannot be assigned to a customer",
+  "This price list is assigned to customers; unassign them or archive it instead",
+  // Hardening: role-gated money and stock actions, and records that cannot be deleted or re-currencied.
+  "Only an owner or admin can refund money with a return",
+  "Only an owner or admin can record a return without lines while stock is tracked",
+  "Only an owner or admin can record a stock adjustment",
+  "This customer has account entries (sales, payments, returns or an opening balance) and cannot be deleted",
+  "This customer has goods in the goods ledger and cannot be deleted",
+  "The walk-in customer is a system customer and cannot be deleted",
+  "The currency cannot be changed once the organization has customer account entries or price-book items",
+  "This item is used on sales or invoices and cannot be deleted; archive it instead",
+  // Cashier role and organization timezone.
+  "Your organization role cannot perform this action",
+  "A cashier can only record entries dated today",
+  "A cashier can only record a return by lines; ask an owner or admin to record it by amount",
+  "Unknown timezone; use an IANA name such as Asia/Kolkata or America/New_York",
+  // Sales tax settings and lines.
+  "The tax rate must be between 0 and 100",
+  "The tax label must be at most 20 characters",
 ]);
+// The sign rule of a stock movement. FastAPI reports it as a validation list entry ("Value error, a purchase must ..."),
+// so the same anchored pattern is also applied to the `msg` of a 422 list entry (see ApiError.from).
+const STOCK_SIGN =
+  /^(?:Value error, )?an? (?:opening|purchase|return) must add stock \(a positive quantity\); use an adjustment to take stock out$/;
 // Retail messages that carry one value (a SKU, a reference number, a quantity). Anchored patterns, never free text.
 const publicDetailPatterns = [
   /^(SKU|Barcode) '[^'\n]{1,100}' is already used by another item$/,
   /^Reference number [A-Za-z0-9-]{1,40} is already in use$/,
   /^Cannot release \d+: only \d+ is still held$/,
   /^(from|to|date_from|date_to) must be a date in YYYY-MM-DD format$/,
+  // A well-formed but impossible date: "to day 31 must be in range 1..28 for month 2 in year 2026".
+  /^(from|to) (?:day|month|year) -?\d{1,6} must be in range \d{1,6}\.\.\d{1,6}(?: for month \d{1,2} in year \d{1,6})?$/,
+  // "Your organization is not subscribed to the 'price_book' module": the module id is a short snake_case word.
+  /^Your organization is not subscribed to the '[a-z][a-z_]{0,39}' module$/,
+  // Stock movement sign: "a purchase must add stock (a positive quantity); use an adjustment to take stock out".
+  STOCK_SIGN,
 ];
+/** The `msg` of a 422 validation-list entry that is the stock sign rule, else undefined. Nothing else is read from the list. */
+function stockSignMessage(detail: unknown): string | undefined {
+  if (!Array.isArray(detail)) return undefined;
+  for (const entry of detail)
+    if (
+      entry &&
+      typeof entry === "object" &&
+      typeof (entry as { msg?: unknown }).msg === "string" &&
+      STOCK_SIGN.test((entry as { msg: string }).msg)
+    )
+      return (entry as { msg: string }).msg;
+  return undefined;
+}
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: Readonly<Record<string, string>>;
@@ -96,12 +144,13 @@ export class ApiError extends Error {
                 ? "Enter a shorter value."
                 : "Check this value.";
       }
+    const text = typeof detail === "string" ? detail : stockSignMessage(detail);
     return new ApiError(
       status,
-      typeof detail === "string" &&
-        (publicDetails.has(detail) ||
-          publicDetailPatterns.some((pattern) => pattern.test(detail)))
-        ? detail
+      text !== undefined &&
+        (publicDetails.has(text) ||
+          publicDetailPatterns.some((pattern) => pattern.test(text)))
+        ? text.replace(/^Value error, /, "")
         : undefined,
       fields,
     );

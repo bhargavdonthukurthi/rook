@@ -170,13 +170,13 @@ describe("profile submission validation", () => {
       }).phone,
     ).toBe("+81 9012345678");
   });
-  it("keeps unknown legacy phone and timezone defaults editable", () => {
+  it("keeps unknown legacy phone defaults editable and ignores a legacy timezone that is not an IANA name", () => {
     const loaded = profileDefaults(
       org({ phone: "050-old", meta_json: { timezone: "Legacy/Region" } }),
     );
     expect(loaded.phone_country_code).toBe("");
     expect(loaded.phone).toBe("050-old");
-    expect(loaded.timezone).toBe("Legacy/Region");
+    expect(loaded.timezone).toBe("UTC");
   });
   it("keeps legal identity distinct from workspace display name", () => {
     const loaded = profileDefaults(

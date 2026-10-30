@@ -1,14 +1,53 @@
 import { z } from "zod";
 import { dateOnly } from "../../domain/dates";
-import { recordableReasons, type MovementPayload } from "../../api/stock";
+import {
+  recordableReasons,
+  type MovementPayload,
+  type RecordableReason,
+} from "../../api/stock";
+import type { Role } from "../../api/contracts";
+import { can } from "../../auth/permissions";
+import type { Item, ItemPayload } from "../../api/items";
+import { itemFormDefaults, itemPayload } from "../price-book/schemas";
 
-export const reasonLabels: Record<(typeof recordableReasons)[number], string> =
-  {
-    opening: "Opening stock",
-    purchase: "Purchase",
-    adjustment: "Adjustment",
-    return: "Return",
-  };
+/** Every reason a person can record, worded for someone who has never used a stock system. */
+export const reasonLabels: Record<RecordableReason, string> = {
+  opening: "Opening stock (what you already have)",
+  purchase: "Purchase / received from supplier",
+  adjustment: "Adjustment (count correction)",
+  return: "Customer return",
+};
+
+/**
+ * Opening stock, purchases and customer returns only ever add stock (the server answers 422 otherwise); only an
+ * adjustment can take stock out.
+ */
+export function canRemoveFor(reason: RecordableReason): boolean {
+  return reason === "adjustment";
+}
+
+/**
+ * The reasons a role may record. An adjustment (count correction, the only way to take stock out) needs an owner or
+ * admin: the server answers 403 to anyone else. The server stays authoritative.
+ */
+export function reasonsFor(role: Role): RecordableReason[] {
+  return recordableReasons.filter(
+    (reason) => reason !== "adjustment" || can(role, "adjustStock"),
+  );
+}
+
+/**
+ * The reason to preselect: Opening stock while the item has no movements yet (or is not tracked yet), Purchase once
+ * it has some. `hasMovements` is undefined while that is still being looked up.
+ */
+export function suggestedReason(
+  item: Pick<Item, "track_stock"> | null,
+  hasMovements: boolean | undefined,
+): RecordableReason {
+  if (!item) return "purchase";
+  if (!item.track_stock) return "opening";
+  return hasMovements === false ? "opening" : "purchase";
+}
 
 const validDate = (value: string) => {
   try {
@@ -36,6 +75,39 @@ export const adjustFormSchema = z.object({
   movement_date: z.string().refine(validDate, "Enter a valid date."),
 });
 export type AdjustForm = z.infer<typeof adjustFormSchema>;
+
+/** The dialog form: the base form plus the chosen item, and the rule that opening stock and purchases cannot remove. */
+export const adjustDialogSchema = adjustFormSchema
+  .extend({
+    item_id: z
+      .number()
+      .int()
+      .nullable()
+      // Explicit boolean return: an inferred type predicate would narrow the form type to `number`.
+      .refine((value): boolean => value !== null, "Choose an item."),
+  })
+  .superRefine((values, context) => {
+    if (values.direction === "out" && !canRemoveFor(values.reason))
+      context.addIssue({
+        code: "custom",
+        path: ["direction"],
+        message:
+          "Opening stock, purchases and customer returns can only add stock.",
+      });
+  });
+export type AdjustDialogForm = z.infer<typeof adjustDialogSchema>;
+
+/**
+ * Body of the PUT that turns stock tracking on for an item: the loaded item exactly as the price-book item dialog would
+ * re-save it (cost and meta_json carried through, reorder level kept) with only `track_stock` switched on.
+ */
+export function startTrackingPayload(item: Item): ItemPayload {
+  return itemPayload(
+    { ...itemFormDefaults(item), track_stock: true },
+    item,
+    false,
+  );
+}
 
 /** Signed quantity of the form in thousandths (negative when stock is removed); null while empty. */
 export function signedQuantity(values: {

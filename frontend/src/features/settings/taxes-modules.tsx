@@ -1,6 +1,6 @@
 import { formatPercentagePoints } from "../../domain/number-format";
 import { mapFormError } from "../../auth/form-errors";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -25,6 +25,7 @@ import {
   HandCoins,
   Boxes,
   PackageOpen,
+  ShoppingCart,
   Sparkles,
   Plus,
   Trash2,
@@ -57,15 +58,18 @@ import {
   type TaxForm,
 } from "./schemas";
 import { moduleLabels, presets } from "../organizations/presets";
+import { moduleDescription } from "../organizations/module-descriptions";
+import { groupModules } from "./module-groups";
 import {
   autoEnabledNotice,
   blockedOffNotice,
   enabledDependents,
-  missingRequirements,
+  moduleRequires,
   withRequirements,
 } from "../organizations/module-rules";
 import { cn } from "../../design-system/utils";
 import { SettingsSection } from "../../layouts";
+import { SalesTaxSection } from "./sales-tax-section";
 
 /* =========================================================================
    Tax Dialog
@@ -278,6 +282,8 @@ export function TaxesSection() {
         />
       </SettingsSection>
 
+      <SalesTaxSection />
+
       {editing && (
         <TaxDialog
           current={editing === "new" ? undefined : editing}
@@ -317,80 +323,60 @@ const MODULE_CONFIG: Record<
   string,
   {
     icon: typeof LayoutDashboard;
-    description: string;
     isCore?: boolean;
   }
 > = {
   dashboard: {
     icon: LayoutDashboard,
-    description: "Executive KPIs, cashflow runway, and pending approvals.",
     isCore: true,
   },
   projects: {
     icon: FolderKanban,
-    description: "Contracts, BOQ milestones, site tracking, and profitability.",
   },
   clients: {
     icon: Users,
-    description: "Customer directory, billing addresses, and credit profiles.",
   },
   quotes: {
     icon: FileSpreadsheet,
-    description: "Commercial estimates, cost breakdowns, and client proposals.",
   },
   invoices: {
     icon: Receipt,
-    description: "Tax invoices, retention withholding, and payment schedules.",
   },
   payments: {
     icon: DollarSign,
-    description:
-      "Incoming payment recording, bank reconciliation, and receipts.",
   },
   employees: {
     icon: HardHat,
-    description:
-      "Staff directory, worker contracts, and workforce obligations.",
   },
   timesheets: {
     icon: Clock,
-    description: "Daily work logs, project hour allocations, and approvals.",
   },
   payroll: {
     icon: Calculator,
-    description: "Monthly salary generation, deductions, and pay slips.",
   },
   letters: {
     icon: Mail,
-    description: "Formal correspondence, letters of intent, and memos.",
   },
   doc_stamper: {
     icon: Stamp,
-    description: "Official stamp and signature compositing on PDF files.",
   },
   price_book: {
     icon: Tags,
-    description: "Items with prices, SKUs, barcodes, categories and CSV import.",
   },
   customer_accounts: {
     icon: HandCoins,
-    description:
-      "Credit sales, payments, returns and customer statements. Needs Clients.",
+  },
+  sales: {
+    icon: ShoppingCart,
   },
   inventory: {
     icon: Boxes,
-    description:
-      "Stock on hand, movements and automatic deduction on sales. Needs Price book.",
   },
   goods_ledger: {
     icon: PackageOpen,
-    description:
-      "Goods you hold for customers: received, released, still held. Needs Clients.",
   },
   team: {
     icon: ShieldCheck,
-    description:
-      "User accounts, role-based access control, and workspace invites.",
     isCore: true,
   },
 };
@@ -409,7 +395,7 @@ const PRESET_DESCRIPTIONS: Record<string, string> = {
   agency: "Project delivery, client billing, payments, and employee records.",
   professional: "Client billing, proposals, letters, and document stamping.",
   retail:
-    "Clients, invoices, payments, a price book, and customer credit accounts.",
+    "Clients, invoices, payments, a price book, customer credit accounts, and a sales register.",
   custom: "All available modules, ready for your own configuration.",
 };
 
@@ -430,16 +416,21 @@ const moduleName = (id: string) =>
 export function ModulesSection() {
   const { store } = useAuth();
   const { context, role, modules } = useWorkspace();
+  // A dependency notice belongs to the module row that caused it (`rowId`); one without a row is shown above the list.
   const [ruleNotice, setRuleNotice] = useState<{
     tone: "info" | "warning";
     text: string;
+    rowId?: string;
   } | null>(null);
+  // The module whose switch started the save in flight, so a refusal is shown beside it.
+  const saving = useRef<string | undefined>(undefined);
   // A 422 from the server means the chosen set broke a module dependency the UI rules should have caught.
   const action = useResourceAction((error) => {
     if (error instanceof ApiError && error.status === 422)
       setRuleNotice({
         tone: "warning",
-        text: "Some of these modules depend on each other: Inventory needs Price book, and Customer accounts and Goods held need Clients. Adjust the selection and try again.",
+        rowId: saving.current,
+        text: "Some of these modules depend on each other: Inventory needs Price book, Customer accounts and Goods held need Clients, and Sales needs Customer accounts. Adjust the selection and try again.",
       });
   });
   const [change, setChange] = useState<ModuleChange | null>(null);
@@ -447,7 +438,8 @@ export function ModulesSection() {
   const isOn = (id: string) =>
     modules.includes(id) || CORE_MODULES.includes(id);
 
-  async function save(enabled_modules: string[]) {
+  async function save(enabled_modules: string[], rowId?: string) {
+    saving.current = rowId;
     setRuleNotice(null);
     return action.run(
       () =>
@@ -478,10 +470,118 @@ export function ModulesSection() {
     });
   }
 
+  /** One module: its switch row with name, sentence, "Needs" chip, and any dependency notice that row caused. */
+  function renderModule(id: string) {
+    const label = moduleName(id);
+    const config = MODULE_CONFIG[id] ?? { icon: FolderKanban };
+    const Icon = config.icon;
+    const isCore = config.isCore || CORE_MODULES.includes(id);
+    const isEnabled = isOn(id);
+    const hintId = `settings-module-${id}-hint`;
+    const descriptionId = `settings-module-${id}-description`;
+    const needs = (moduleRequires[id] ?? []).map(moduleName);
+    const notice = ruleNotice?.rowId === id ? ruleNotice : null;
+
+    const toggle = () => {
+      if (!manage || action.pending || isCore) return;
+      if (isEnabled) {
+        // Modules other enabled modules depend on stay on until the dependents are turned off.
+        const dependents = enabledDependents(id, modules);
+        if (dependents.length > 0) {
+          setRuleNotice({
+            tone: "warning",
+            rowId: id,
+            text: blockedOffNotice(id, dependents),
+          });
+          return;
+        }
+        setRuleNotice(null);
+        setChange({
+          kind: "hide",
+          id,
+          label,
+          enabled: modules.filter((m) => m !== id),
+        });
+        return;
+      }
+      // Turning a module on also turns on the modules it needs.
+      const next = withRequirements([...modules, id]);
+      // Requirements are chained (Sales -> Customer accounts -> Clients): name everything that was added.
+      const added = next.filter(
+        (need) => need !== id && !modules.includes(need),
+      );
+      void save(next, id).then((saved) => {
+        if (saved && added.length > 0)
+          setRuleNotice({
+            tone: "info",
+            rowId: id,
+            text: autoEnabledNotice(id, added),
+          });
+      });
+    };
+
+    return (
+      <div key={id} className="settings-module-item">
+        <Button
+          variant="ghost"
+          role="switch"
+          aria-checked={isEnabled}
+          aria-label={label}
+          aria-describedby={
+            [descriptionId, isCore ? hintId : undefined]
+              .filter(Boolean)
+              .join(" ")
+          }
+          disabled={!manage || action.pending || isCore}
+          onClick={toggle}
+          className={cn("settings-module-row", isEnabled && "is-enabled")}
+        >
+          <span className="settings-module-main">
+            <span className="settings-module-icon">
+              <Icon aria-hidden="true" />
+            </span>
+            <span className="settings-module-text">
+              <span className="settings-module-name">
+                {label}
+                {isCore && <Badge>Core</Badge>}
+              </span>
+              <span id={descriptionId} className="settings-module-description">
+                {moduleDescription(id)}
+                {needs.length > 0 && (
+                  <>
+                    {" "}
+                    <Badge tone="info" className="settings-module-needs">
+                      Needs: {needs.join(", ")}
+                    </Badge>
+                  </>
+                )}
+              </span>
+            </span>
+          </span>
+          <span className="settings-module-state">
+            {isCore && (
+              <span id={hintId} className="settings-module-locked">
+                Always on
+              </span>
+            )}
+            <span aria-hidden="true" className="settings-switch">
+              <span className="settings-switch-thumb" />
+            </span>
+          </span>
+        </Button>
+        {notice && (
+          <div className="settings-module-notice">
+            <InlineAlert tone={notice.tone}>{notice.text}</InlineAlert>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="settings-section-stack">
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-      {ruleNotice && (
+      {ruleNotice && ruleNotice.rowId === undefined && (
         <InlineAlert tone={ruleNotice.tone}>{ruleNotice.text}</InlineAlert>
       )}
       {!manage && (
@@ -543,90 +643,23 @@ export function ModulesSection() {
         title="Platform modules"
         description="Disabling a module hides its menus and forms. All underlying data is preserved."
       >
-        <div className="settings-module-list">
-          {Object.entries(moduleLabels).map(([id, label]) => {
-            const config = MODULE_CONFIG[id] ?? {
-              icon: FolderKanban,
-              description: "Organization feature module.",
-            };
-            const Icon = config.icon;
-            const isCore = config.isCore || CORE_MODULES.includes(id);
-            const isEnabled = isOn(id);
-            const hintId = `settings-module-${id}-hint`;
-
-            const toggle = () => {
-              if (!manage || action.pending || isCore) return;
-              if (isEnabled) {
-                // Modules other enabled modules depend on stay on until the dependents are turned off.
-                const dependents = enabledDependents(id, modules);
-                if (dependents.length > 0) {
-                  setRuleNotice({
-                    tone: "warning",
-                    text: blockedOffNotice(id, dependents),
-                  });
-                  return;
-                }
-                setRuleNotice(null);
-                setChange({
-                  kind: "hide",
-                  id,
-                  label,
-                  enabled: modules.filter((m) => m !== id),
-                });
-                return;
-              }
-              // Turning a module on also turns on the modules it needs.
-              const added = missingRequirements(id, modules);
-              const next = withRequirements([...modules, id]);
-              void save(next).then((saved) => {
-                if (saved && added.length > 0)
-                  setRuleNotice({
-                    tone: "info",
-                    text: autoEnabledNotice(id, added),
-                  });
-              });
-            };
-
-            return (
-              <Button
-                key={id}
-                variant="ghost"
-                role="switch"
-                aria-checked={isEnabled}
-                aria-label={label}
-                aria-describedby={isCore ? hintId : undefined}
-                disabled={!manage || action.pending || isCore}
-                onClick={toggle}
-                className={cn("settings-module-row", isEnabled && "is-enabled")}
-              >
-                <span className="settings-module-main">
-                  <span className="settings-module-icon">
-                    <Icon aria-hidden="true" />
-                  </span>
-                  <span className="settings-module-text">
-                    <span className="settings-module-name">
-                      {label}
-                      {isCore && <Badge>Core</Badge>}
-                    </span>
-                    <span className="settings-module-description">
-                      {config.description}
-                    </span>
-                  </span>
-                </span>
-                <span className="settings-module-state">
-                  {isCore && (
-                    <span id={hintId} className="settings-module-locked">
-                      Always on
-                    </span>
-                  )}
-                  <span aria-hidden="true" className="settings-switch">
-                    <span className="settings-switch-thumb" />
-                  </span>
-                </span>
-              </Button>
-            );
-          })}
-        </div>
+        {groupModules(Object.keys(moduleLabels)).map((group) => (
+          <section
+            key={group.id}
+            className="settings-module-group"
+            aria-labelledby={`settings-module-group-${group.id}`}
+          >
+            <h3
+              id={`settings-module-group-${group.id}`}
+              className="settings-module-group-title"
+            >
+              {group.label}
+            </h3>
+            <div className="settings-module-list">
+              {group.modules.map((id) => renderModule(id))}
+            </div>
+          </section>
+        ))}
       </SettingsSection>
 
       {change && (
@@ -652,7 +685,10 @@ export function ModulesSection() {
             if (!open) setChange(null);
           }}
           onConfirm={async () => {
-            await save(change.enabled);
+            await save(
+              change.enabled,
+              change.kind === "hide" ? change.id : undefined,
+            );
             setChange(null);
           }}
         />

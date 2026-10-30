@@ -28,6 +28,7 @@ export * from "./row-actions";
 export * from "./list-header";
 export * from "./bulk-action-bar";
 export * from "./combobox";
+export * from "./popup-placement";
 export * from "./file-upload";
 export * from "./money-input";
 export * from "./quantity-input";

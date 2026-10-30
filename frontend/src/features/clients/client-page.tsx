@@ -34,6 +34,7 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditRecords } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { clientDisplayName, websiteHref } from "./schemas";
 import { ClientDialog } from "./client-dialog";
@@ -110,7 +111,7 @@ function ClientDetail({ id }: { id: number }) {
   });
   const client = clients.data?.find((c) => c.id === id);
   const base = `/org/${context.orgId}`;
-  const canEdit = role !== "viewer";
+  const canEdit = canEditRecords(role);
   const ready =
     modules.includes("projects") &&
     projects.isSuccess &&

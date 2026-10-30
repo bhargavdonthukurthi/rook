@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
 import { ApiClient, type RequestContext } from "./client";
+import type { WriteOptions } from "./idempotency";
 import { orgPath } from "./organizations";
 import { useAuth } from "../auth/provider";
 import { useWorkspace } from "../app/workspace-context";
@@ -136,24 +137,33 @@ export const goodsApi = {
       signal,
       schema: goodsSummarySchema,
     }),
-  receive: (api: ApiClient, context: RequestContext, body: ReceiveGoodsBody) =>
+  /** `write.idempotencyKey` (one per dialog open, see `useWriteKey`) makes a retry replay instead of recording twice. */
+  receive: (
+    api: ApiClient,
+    context: RequestContext,
+    body: ReceiveGoodsBody,
+    write?: WriteOptions,
+  ) =>
     api.request(`${orgPath(context)}/goods-ledger/receipts`, {
       context,
       method: "POST",
       body,
       schema: goodsHoldingSchema,
+      idempotencyKey: write?.idempotencyKey,
     }),
   release: (
     api: ApiClient,
     context: RequestContext,
     entryId: number,
     body: ReleaseGoodsBody,
+    write?: WriteOptions,
   ) =>
     api.request(`${orgPath(context)}/goods-ledger/${entryId}/releases`, {
       context,
       method: "POST",
       body,
       schema: goodsHoldingSchema,
+      idempotencyKey: write?.idempotencyKey,
     }),
   update: (
     api: ApiClient,

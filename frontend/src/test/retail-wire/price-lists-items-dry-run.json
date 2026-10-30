@@ -1,0 +1,15 @@
+{
+  "dry_run": true,
+  "created": 1,
+  "updated": 0,
+  "removed": 0,
+  "unchanged": 0,
+  "errors": [],
+  "results": [
+    {
+      "index": 0,
+      "action": "create",
+      "item_id": 5
+    }
+  ]
+}

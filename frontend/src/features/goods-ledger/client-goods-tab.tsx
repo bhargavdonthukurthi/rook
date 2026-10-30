@@ -5,9 +5,13 @@ import {
   type RelatedListState,
 } from "../../design-system";
 import { useGoodsList } from "../../api/goods";
-import { canManage } from "../../auth/permissions";
+import {
+  canEditRecords,
+  canManage,
+  canUseCounter,
+} from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
-import { localCalendarDate } from "../../domain/dates";
+import { today as shopToday } from "../../domain/dates";
 import { goodsColumns } from "./goods-columns";
 import { useGoodsDialogs } from "./use-goods-dialogs";
 
@@ -17,13 +21,15 @@ const CLIENT_GOODS_LIMIT = 200;
 const PAGE_SIZE = 10;
 
 /**
- * "Goods" tab on the client record: this customer's holdings with Receive and Release actions. The caller renders
+ * "Goods" tab on the client record: this customer's holdings with Take in and Release actions. The caller renders
  * it only when the goods_ledger module is enabled.
  */
 export function ClientGoodsTab({ clientId }: { clientId: number }) {
-  const { context, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
   const base = `/org/${context.orgId}`;
-  const canEdit = role !== "viewer";
+  const statements = modules.includes("customer_accounts");
+  const canEdit = canEditRecords(role);
+  const counter = canUseCounter(role);
   const manager = canManage(role);
   const query = useGoodsList({
     clientId,
@@ -34,18 +40,24 @@ export function ClientGoodsTab({ clientId }: { clientId: number }) {
     clientId,
     canDeleteReleases: manager,
   });
-  const today = useMemo(() => localCalendarDate(new Date()), []);
+  // Read on every render so "days held" is right after midnight too; the string is stable within a day.
+  // The shop's calendar day (the organization timezone), not the browser's.
+  const today = shopToday(organization);
   const columns = useMemo(
     () =>
       goodsColumns({
-        base,
+        customerHref: (id) =>
+          statements
+            ? `${base}/customer_accounts/${id}`
+            : `${base}/clients/${id}`,
         today,
         showCustomer: false,
         canEdit,
+        canCounter: counter,
         canManage: manager,
         actions,
       }),
-    [base, today, canEdit, manager, actions],
+    [base, statements, today, canEdit, counter, manager, actions],
   );
   const rows = query.data?.data ?? [];
   const state: RelatedListState = query.isPending
@@ -64,8 +76,8 @@ export function ClientGoodsTab({ clientId }: { clientId: number }) {
         emptyText="No goods held for this customer."
         errorText="Could not load the goods held for this customer."
         onRetry={() => void query.refetch()}
-        onNew={canEdit ? actions.receive : undefined}
-        newLabel="Receive goods"
+        onNew={counter ? actions.receive : undefined}
+        newLabel="Take in goods"
         flush
       >
         <DataTable

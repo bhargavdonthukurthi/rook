@@ -38,6 +38,14 @@ export function useTaxes() {
     retry: false,
   });
 }
+export type ResourceActionOptions = {
+  /**
+   * Default true: `run` resolves after every invalidated list has refetched. A dialog that closes on success sets this to
+   * false so it closes as soon as the write succeeds; the lists refresh in the background.
+   */
+  waitForRefresh?: boolean;
+};
+
 /**
  * Direct scoped actions avoid mutation caching, retries, and stale UI commits.
  *
@@ -47,7 +55,11 @@ export function useTaxes() {
  * so one outcome never shows twice; a page that stops reading it starts getting the toast. Toasts are
  * only emitted while the captured context is current, so a switched organization never receives them.
  */
-export function useResourceAction(onError?: (error: unknown) => void) {
+export function useResourceAction(
+  onError?: (error: unknown) => void,
+  options: ResourceActionOptions = {},
+) {
+  const waitForRefresh = options.waitForRefresh ?? true;
   const { store } = useAuth();
   const { context } = useWorkspace();
   const cache = useQueryClient();
@@ -69,12 +81,18 @@ export function useResourceAction(onError?: (error: unknown) => void) {
       try {
         await action();
         if (!store.isCurrent(context)) return false;
-        await Promise.all(
+        const refreshed = Promise.all(
           resources.map((resource) =>
             cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
           ),
         );
-        if (!store.isCurrent(context)) return false;
+        if (waitForRefresh) {
+          await refreshed;
+          if (!store.isCurrent(context)) return false;
+        } else {
+          // The write is done: report it now and let the lists refresh behind it (a failed refresh is not the write's failure).
+          refreshed.catch(() => undefined);
+        }
         setNotice(message);
         if (message && !readInline.current.notice)
           toast?.notify({ tone: "success", title: message });
@@ -92,7 +110,7 @@ export function useResourceAction(onError?: (error: unknown) => void) {
         if (store.isCurrent(context)) setPending(false);
       }
     },
-    [pending, store, context, cache, onError, toast],
+    [pending, store, context, cache, onError, toast, waitForRefresh],
   );
   return useMemo(
     () => ({

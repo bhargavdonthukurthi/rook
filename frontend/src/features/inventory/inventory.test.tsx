@@ -4,84 +4,21 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
 import type { Role } from "../../api/contracts";
-import { chooseOption } from "../../test/select";
+import { chooseOption, shownOption } from "../../test/select";
+import {
+  lentils,
+  modules,
+  movement,
+  openStock,
+  paged,
+  movementsRoute,
+  rice,
+  summary,
+} from "../../test/inventory-fixtures";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
-
-const modules = ["dashboard", "clients", "invoices", "price_book", "inventory"];
-const item = (id: number, over: Record<string, unknown> = {}) => ({
-  id,
-  name: `Item ${id}`,
-  sku: `SKU-${id}`,
-  barcode: null,
-  unit: "kg",
-  category: "Produce",
-  price_minor: 1500,
-  cost_price_minor: 1000,
-  tax_rate: null,
-  track_stock: true,
-  reorder_level_milli: 5000,
-  archived_at: null,
-  stock_on_hand_milli: 12500,
-  meta_json: {},
-  ...over,
-});
-const rice = item(1, { name: "Rice", stock_on_hand_milli: 12500 });
-const lentils = item(2, { name: "Lentils", stock_on_hand_milli: 4000 });
-const sugar = item(3, {
-  name: "Sugar",
-  stock_on_hand_milli: -250,
-  reorder_level_milli: null,
-});
-const summary = {
-  tracked_items: 3,
-  low_stock_count: 1,
-  negative_count: 1,
-  stock_value_minor: 123456,
-};
-const movement = (id: number, over: Record<string, unknown> = {}) => ({
-  id,
-  item_id: 1,
-  item_name: "Rice",
-  quantity_milli: 5000,
-  reason: "purchase",
-  reference_type: null,
-  reference_id: null,
-  unit_cost_minor: null,
-  note: null,
-  movement_date: "2026-10-05",
-  created_by_user_id: 7,
-  created_at: "2026-10-05T10:00:00Z",
-  ...over,
-});
-const paged = (data: unknown[], total = data.length, offset = 0) => ({
-  data,
-  total,
-  limit: 20,
-  offset,
-});
-
-async function openStock(role: Role = "owner", rows = [rice, lentils, sugar]) {
-  const requests: URL[] = [];
-  const setup = await coreSetup("/org/21/inventory", role, modules);
-  server.use(
-    http.get(`${base}/organizations/21/stock/summary`, () =>
-      HttpResponse.json(summary),
-    ),
-    http.get(`${base}/organizations/21/items/categories`, () =>
-      HttpResponse.json(["Dairy", "Produce"]),
-    ),
-    http.get(`${base}/organizations/21/items`, ({ request }) => {
-      const url = new URL(request.url);
-      requests.push(url);
-      return HttpResponse.json(paged(rows, rows.length));
-    }),
-  );
-  await setup.queryClient.invalidateQueries();
-  return { ...setup, requests };
-}
 
 test("stock list shows the summary, tracked items with status badges, quantities and value", async () => {
   await openStock();
@@ -107,7 +44,10 @@ test("stock list shows the summary, tracked items with status badges, quantities
 test("the stock list asks the server for tracked items and passes filters, search and paging", async () => {
   const { user, requests } = await openStock();
   await screen.findByRole("link", { name: "Rice" });
-  const last = () => requests[requests.length - 1]!.searchParams;
+  // Other requests (the untracked count, the dialog's item search) use other limits.
+  const last = () =>
+    requests.filter((url) => url.searchParams.get("limit") === "20").at(-1)!
+      .searchParams;
   expect(last().get("track_stock")).toBe("true");
   expect(last().get("limit")).toBe("20");
   expect(last().get("offset")).toBe("0");
@@ -140,8 +80,11 @@ test("stock list pages on the server", async () => {
     http.get(`${base}/organizations/21/items/categories`, () =>
       HttpResponse.json([]),
     ),
+    movementsRoute(),
     http.get(`${base}/organizations/21/items`, ({ request }) => {
       const url = new URL(request.url);
+      if (url.searchParams.get("track_stock") === "false")
+        return HttpResponse.json(paged([], 0));
       requests.push(url);
       const offset = Number(url.searchParams.get("offset"));
       return HttpResponse.json(
@@ -155,20 +98,32 @@ test("stock list pages on the server", async () => {
   expect(requests[requests.length - 1]!.searchParams.get("offset")).toBe("20");
 });
 
-test("an organization without stock-tracked items explains how to track stock", async () => {
+test("an organization without stock-tracked items explains how to start and offers Add stock", async () => {
   await openStock("owner", []);
   expect(await screen.findByText("No stock-tracked items yet")).toBeVisible();
-  expect(screen.getByText(/Turn on Track stock for an item/)).toBeVisible();
+  expect(
+    screen.getByText(/Add stock for an item in your price book/),
+  ).toBeVisible();
+  // One in the page header, one in the empty state.
+  expect(screen.getAllByRole("button", { name: "Add stock" })).toHaveLength(2);
+});
+
+test("a viewer's empty state points to the price book and offers no Add stock", async () => {
+  await openStock("viewer", []);
+  expect(await screen.findByText("No stock-tracked items yet")).toBeVisible();
   expect(screen.getByRole("link", { name: "Open price book" })).toHaveAttribute(
     "href",
     "/org/21/price_book",
   );
+  expect(screen.queryByRole("button", { name: "Add stock" })).toBeNull();
 });
 
 test("viewers can read stock but cannot adjust it", async () => {
   await openStock("viewer");
   await screen.findByRole("link", { name: "Rice" });
   expect(screen.queryByRole("button", { name: /^Adjust stock/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add stock" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Track stock/ })).toBeNull();
   expect(
     screen.getByRole("link", { name: "View movements Rice" }),
   ).toHaveAttribute("href", "/org/21/inventory/1");
@@ -200,7 +155,12 @@ test("adjusting stock validates the quantity, previews the result and posts a si
     await within(dialog).findByText("Enter a quantity greater than zero."),
   ).toBeVisible();
   expect(body).toBeUndefined();
-  await chooseOption(user, within(dialog).getByLabelText(/^Change/), "Remove stock");
+  await chooseOption(
+    user,
+    within(dialog).getByLabelText(/^Reason/),
+    "Adjustment (count correction)",
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Remove" }));
   await user.type(within(dialog).getByLabelText(/^Quantity/), "2.5");
   expect(
     within(dialog).getByText("On hand after this change: 10 kg"),
@@ -243,10 +203,9 @@ test("a purchase can carry a unit cost and warns when stock would go negative", 
     await screen.findByRole("button", { name: "Adjust stock Lentils" }),
   );
   const dialog = await screen.findByRole("dialog", { name: "Adjust stock" });
-  await chooseOption(
-    user,
-    within(dialog).getByLabelText(/^Reason/),
-    "Purchase",
+  // A tracked item that already has movements starts on Purchase.
+  expect(shownOption(within(dialog).getByLabelText(/^Reason/))).toBe(
+    "Purchase / received from supplier",
   );
   await user.type(within(dialog).getByLabelText(/^Quantity/), "1.25");
   await user.type(within(dialog).getByLabelText(/^Unit cost/), "1.5");
@@ -273,7 +232,12 @@ test("removing more than is on hand is allowed and shows a negative stock warnin
     await screen.findByRole("button", { name: "Adjust stock Lentils" }),
   );
   const dialog = await screen.findByRole("dialog", { name: "Adjust stock" });
-  await chooseOption(user, within(dialog).getByLabelText(/^Change/), "Remove stock");
+  await chooseOption(
+    user,
+    within(dialog).getByLabelText(/^Reason/),
+    "Adjustment (count correction)",
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Remove" }));
   await user.type(within(dialog).getByLabelText(/^Quantity/), "6");
   expect(
     within(dialog).getByText(/On hand after this change: -2 kg/),
@@ -361,11 +325,11 @@ test("item stock page shows highlights and the movement history with signed quan
   const table = await screen.findByRole("table", { name: "Stock movements" });
   const rows = within(table).getAllByRole("row");
   const sale = rows.find((row) => within(row).queryByText("Sale 12"))!;
-  expect(within(sale).getByText("-1")).toBeVisible();
+  expect(within(sale).getByText("-1 kg")).toBeVisible();
   expect(within(sale).getByText("Walk-in")).toBeVisible();
   expect(within(sale).getByText("Sale")).toBeVisible();
   const purchase = rows.find((row) => within(row).queryByText("Weekly order"))!;
-  expect(within(purchase).getByText("+5")).toBeVisible();
+  expect(within(purchase).getByText("+5 kg")).toBeVisible();
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
   expect(
     within(crumbs).getByRole("link", { name: "Inventory" }),
@@ -406,10 +370,22 @@ test("viewers see no adjust button on the item page", async () => {
   expect(screen.queryByRole("button", { name: "Adjust stock" })).toBeNull();
 });
 
-test("an item that is not stock-tracked cannot be adjusted", async () => {
-  await openItem("owner", { track_stock: false, stock_on_hand_milli: null });
+test("an item that is not stock-tracked offers Add stock, which starts tracking it", async () => {
+  const { user } = await openItem("owner", {
+    track_stock: false,
+    stock_on_hand_milli: null,
+  });
   expect(await screen.findByText("Not tracked")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Adjust stock" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Adjust stock" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add stock" }));
+  const dialog = await screen.findByRole("dialog", { name: "Add stock" });
+  expect(
+    within(dialog).getByText(
+      "Rice is not tracked yet. Adding stock will start tracking it.",
+    ),
+  ).toBeVisible();
+  // The item is fixed on its own page.
+  expect(within(dialog).getByLabelText(/^Item/)).toBeDisabled();
 });
 
 test("a missing item shows an error with a way back", async () => {

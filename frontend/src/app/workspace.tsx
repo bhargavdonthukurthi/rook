@@ -23,8 +23,14 @@ import { queryKey } from "../auth/session";
 import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
 import type { RequestContext } from "../api/client";
-import { effectiveRole } from "../auth/permissions";
-import { moduleRegistry, moduleVisible, navigation } from "./module-registry";
+import { canEditNonRetail, effectiveRole } from "../auth/permissions";
+import {
+  moduleAllowedFor,
+  moduleRegistry,
+  moduleVisible,
+  navigation,
+  settingsAllowedFor,
+} from "./module-registry";
 import { useWorkspace, WorkspaceContext } from "./workspace-context";
 import { useWorkspaceSearch } from "./workspace-search";
 const noModules: readonly string[] = [];
@@ -123,8 +129,9 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     context.orgId!,
     modules.data ?? [],
     location.pathname,
+    role,
   );
-  const search = useWorkspaceSearch(context, modules.data ?? noModules);
+  const search = useWorkspaceSearch(context, modules.data ?? noModules, role);
   return (
     <ThemeProvider
       brandSeed={
@@ -159,9 +166,14 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
             onCreate={() => void navigate("/organizations/new")}
           />
         }
-        settingsHref={`/org/${context.orgId}/settings/profile`}
+        // A cashier has no settings or notification pages: the server refuses them everything outside the counter.
+        settingsHref={
+          settingsAllowedFor(role)
+            ? `/org/${context.orgId}/settings/profile`
+            : undefined
+        }
         notificationsHref={
-          role !== "viewer"
+          canEditNonRetail(role)
             ? `/org/${context.orgId}/settings/notifications`
             : undefined
         }
@@ -208,20 +220,34 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     </ThemeProvider>
   );
 }
-/** Soft-toggle visibility is enforced before an owning feature mounts, including shadow-mode APIs. */
+/**
+ * Soft-toggle visibility is enforced before an owning feature mounts, including shadow-mode APIs. A role the module is
+ * closed to (a cashier outside the retail modules) gets the forbidden page, not "turned off".
+ */
 export function ModuleBoundary({ module }: { module: string }) {
-  const { modules } = useWorkspace();
-  return moduleVisible(module, modules) ? (
+  const { modules, role } = useWorkspace();
+  if (!moduleAllowedFor(module, role))
+    return <PendingFeature reason="forbidden" />;
+  return moduleVisible(module, modules, role) ? (
     <Outlet />
   ) : (
     <PendingFeature reason="disabled" />
   );
 }
+/** Pages that are not a module (Settings, Team & Accounts, a customer's record) and are closed to a cashier. */
+export function BackOfficeBoundary() {
+  const { role } = useWorkspace();
+  return settingsAllowedFor(role) ? (
+    <Outlet />
+  ) : (
+    <PendingFeature reason="forbidden" />
+  );
+}
 /** Resolve the default only after the captured workspace entitlements have loaded. */
 export function WorkspaceLanding() {
-  const { modules } = useWorkspace();
+  const { modules, role } = useWorkspace();
   const first = moduleRegistry.find((module) =>
-    moduleVisible(module.id, modules),
+    moduleVisible(module.id, modules, role),
   );
   return <Navigate replace to={first?.id ?? "team"} />;
 }

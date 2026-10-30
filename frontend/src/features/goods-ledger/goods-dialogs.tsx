@@ -29,13 +29,17 @@ import { useClients, useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
-import { localCalendarDate } from "../../domain/dates";
+import { useWriteKey } from "../../api/idempotency";
+import { canBackdate } from "../../auth/permissions";
+import { today } from "../../domain/dates";
+import { normalizeUnit, unitOptions } from "../../domain/units";
 import { clientDisplayName } from "../clients/schemas";
 import { RHFQuantityField } from "./quantity-field";
 import {
   DELETE_HAS_RELEASES_MESSAGE,
   OVER_RELEASE_MESSAGE,
   isConflict,
+  overReleaseMessageFor,
   quantityWithUnit,
 } from "./model";
 import {
@@ -51,6 +55,7 @@ import {
 } from "./schemas";
 
 const FIELD_GRID = "grid grid-cols-1 gap-4 sm:grid-cols-2";
+const PINNED_DATE_HINT = "Entries are dated today for your role.";
 
 const receiveLabels: Record<keyof ReceiveForm, string> = {
   client_id: "Customer",
@@ -63,7 +68,7 @@ const receiveLabels: Record<keyof ReceiveForm, string> = {
 };
 const receiveFields = Object.keys(receiveLabels) as Path<ReceiveForm>[];
 
-/** Receive goods from a customer. `clientId` fixes the customer (the client record's Goods tab). */
+/** Take in goods from a customer (the API calls this a receipt). `clientId` fixes the customer (the client record's Goods tab). */
 export function ReceiveGoodsDialog({
   clientId,
   close,
@@ -72,7 +77,9 @@ export function ReceiveGoodsDialog({
   close: () => void;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
+  // One Idempotency-Key per dialog open: a retry after an error or a timeout replays instead of taking the goods in twice.
+  const write = useWriteKey();
   const clients = useClients();
   const form = useForm<ReceiveForm>({
     resolver: zodResolver(receiveFormSchema),
@@ -81,7 +88,7 @@ export function ReceiveGoodsDialog({
       description: "",
       quantity_milli: null,
       unit: "",
-      entry_date: localCalendarDate(new Date()),
+      entry_date: today(organization),
       ticket_ref: "",
       note: "",
     },
@@ -90,6 +97,8 @@ export function ReceiveGoodsDialog({
     mapFormError(e, form.setError, receiveFields),
   );
   const unit = form.watch("unit");
+  // A cashier can only record today's date (the server refuses anything else).
+  const datePinned = !canBackdate(role);
   // A shop holds goods for real customers; the walk-in placeholder client cannot collect them later.
   const options = (clients.data ?? [])
     .filter((client) => client.meta_json.walk_in !== true)
@@ -103,27 +112,34 @@ export function ReceiveGoodsDialog({
     <FormDialog
       open
       size="md"
-      title="Receive goods"
+      title="Take in goods"
       description="Record goods a customer leaves with you. They stay on the list until released."
-      submitLabel="Receive goods"
+      submitLabel="Take in goods"
       dirty={form.formState.isDirty}
       pending={action.pending}
       error={action.error}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-      onSubmit={form.handleSubmit(async (values) => {
-        if (
-          await action.run(
-            () => goodsApi.receive(store.api, context, receivePayload(values)),
-            [GOODS_RESOURCE],
-            "Goods received.",
-          )
-        ) {
-          form.reset(values);
-          close();
-        }
-      })}
+      onSubmit={form.handleSubmit((values) =>
+        // A second click or Enter while one save is in flight sends nothing.
+        write.once(async () => {
+          if (
+            await action.run(
+              () =>
+                goodsApi.receive(store.api, context, receivePayload(values), {
+                  idempotencyKey: write.key(),
+                }),
+              [GOODS_RESOURCE],
+              "Goods taken in.",
+            )
+          ) {
+            write.renew();
+            form.reset(values);
+            close();
+          }
+        }),
+      )}
     >
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
@@ -156,18 +172,28 @@ export function ReceiveGoodsDialog({
           unit={unit || undefined}
           required
         />
-        <RHFField
+        <RHFCombobox
           control={form.control}
           name="unit"
           label={receiveLabels.unit}
-          hint="Optional, for example kg or pcs."
+          options={unitOptions([], unit)}
+          clearable
+          emptyText="No matching unit. Type a name to create one."
+          onCreate={(query) =>
+            form.setValue("unit", normalizeUnit(query), {
+              shouldDirty: true,
+              shouldValidate: true,
+            })
+          }
+          hint="Optional. How you count it, for example kg or pcs. Type to add your own."
         />
         <RHFField
           control={form.control}
           name="entry_date"
           label={receiveLabels.entry_date}
           required
-          inputProps={{ type: "date" }}
+          hint={datePinned ? PINNED_DATE_HINT : undefined}
+          inputProps={{ type: "date", disabled: datePinned }}
         />
         <RHFField
           control={form.control}
@@ -201,14 +227,19 @@ export function ReleaseGoodsDialog({
   close: () => void;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
   const cache = useQueryClient();
+  const write = useWriteKey();
+  const datePinned = !canBackdate(role);
   const [conflict, setConflict] = useState("");
+  // The row the dialog was opened with can go stale; after a refused release the current one is read again.
+  const [fresh, setFresh] = useState<GoodsHolding | null>(null);
+  const current = fresh ?? holding;
   const form = useForm<ReleaseForm>({
-    resolver: zodResolver(releaseFormSchema(holding)),
+    resolver: zodResolver(releaseFormSchema(current)),
     defaultValues: {
       quantity_milli: null,
-      entry_date: localCalendarDate(new Date()),
+      entry_date: today(organization),
       note: "",
     },
   });
@@ -219,9 +250,22 @@ export function ReleaseGoodsDialog({
       void cache.invalidateQueries({
         queryKey: queryKey(context, GOODS_RESOURCE),
       });
+      void goodsApi
+        .list(store.api, context, {
+          clientId: holding.client_id,
+          status: "all",
+          limit: 200,
+        })
+        .then((page) => {
+          const latest = page.data.find((row) => row.id === holding.id);
+          if (!latest) return;
+          setFresh(latest);
+          setConflict(overReleaseMessageFor(current.held_milli, latest));
+        })
+        .catch(() => undefined);
     }
   });
-  const stillHeld = quantityWithUnit(holding.held_milli, holding.unit);
+  const stillHeld = quantityWithUnit(current.held_milli, current.unit);
   return (
     <FormDialog
       open
@@ -235,25 +279,29 @@ export function ReleaseGoodsDialog({
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-      onSubmit={form.handleSubmit(async (values) => {
-        setConflict("");
-        if (
-          await action.run(
-            () =>
-              goodsApi.release(
-                store.api,
-                context,
-                holding.id,
-                releasePayload(values),
-              ),
-            [GOODS_RESOURCE],
-            "Goods released.",
-          )
-        ) {
-          form.reset(values);
-          close();
-        }
-      })}
+      onSubmit={form.handleSubmit((values) =>
+        write.once(async () => {
+          setConflict("");
+          if (
+            await action.run(
+              () =>
+                goodsApi.release(
+                  store.api,
+                  context,
+                  holding.id,
+                  releasePayload(values),
+                  { idempotencyKey: write.key() },
+                ),
+              [GOODS_RESOURCE],
+              "Goods released.",
+            )
+          ) {
+            write.renew();
+            form.reset(values);
+            close();
+          }
+        }),
+      )}
     >
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
@@ -261,36 +309,35 @@ export function ReleaseGoodsDialog({
           getLabel={(path) => releaseLabels[path as keyof ReleaseForm] ?? path}
         />
       )}
-      <div className="flex items-end gap-3">
-        <div className="min-w-0 flex-1">
-          <RHFQuantityField
-            control={form.control}
-            name="quantity_milli"
-            label={releaseLabels.quantity_milli}
-            unit={holding.unit || undefined}
-            required
-            hint={`Up to ${stillHeld}.`}
-          />
-        </div>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() =>
-            form.setValue("quantity_milli", holding.held_milli, {
-              shouldDirty: true,
-              shouldValidate: form.formState.submitCount > 0,
-            })
-          }
-        >
-          Release all
-        </Button>
-      </div>
+      <RHFQuantityField
+        control={form.control}
+        name="quantity_milli"
+        label={releaseLabels.quantity_milli}
+        unit={current.unit || undefined}
+        required
+        hint={`Up to ${stillHeld}.`}
+        action={
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() =>
+              form.setValue("quantity_milli", current.held_milli, {
+                shouldDirty: true,
+                shouldValidate: form.formState.submitCount > 0,
+              })
+            }
+          >
+            Release all
+          </Button>
+        }
+      />
       <RHFField
         control={form.control}
         name="entry_date"
         label={releaseLabels.entry_date}
         required
-        inputProps={{ type: "date" }}
+        hint={datePinned ? PINNED_DATE_HINT : undefined}
+        inputProps={{ type: "date", disabled: datePinned }}
       />
       <RHFTextarea
         control={form.control}
@@ -383,11 +430,25 @@ export function EditGoodsDialog({
         inputProps={{ disabled: locked }}
       />
       <div className={FIELD_GRID}>
-        <RHFField
+        <RHFCombobox
           control={form.control}
           name="unit"
           label={editLabels.unit}
-          inputProps={{ disabled: locked }}
+          disabled={locked}
+          options={unitOptions([], holding.unit)}
+          clearable={!locked}
+          emptyText="No matching unit. Type a name to create one."
+          onCreate={(query) =>
+            form.setValue("unit", normalizeUnit(query), {
+              shouldDirty: true,
+              shouldValidate: true,
+            })
+          }
+          hint={
+            locked
+              ? "The unit cannot change once goods have been released."
+              : "Type to add your own."
+          }
         />
         <RHFField
           control={form.control}

@@ -51,3 +51,31 @@ test("price-book items already loaded are searchable, scoped to the organization
   // Archived items, the categories list, other organizations and a disabled module add nothing.
   expect(collectSearchEntries(cache, alpha, ["clients"])).toEqual([]);
 });
+
+test("sales already loaded are searchable by bill number, scoped to the organization and the sales module", () => {
+  const cache = new QueryClient();
+  cache.setQueryData(
+    queryKey(alpha, "sales", "list", { limit: 50, offset: 0 }),
+    page([
+      { id: 12, reference_no: "S-000012", client_name: "Ravi" },
+      { id: 13, reference_no: "", client_name: "No bill number" },
+    ]),
+  );
+  cache.setQueryData(
+    queryKey(beta, "sales", "list", { limit: 50, offset: 0 }),
+    page([{ id: 99, reference_no: "S-000099", client_name: "Other org" }]),
+  );
+  // The summary is not a list of rows.
+  cache.setQueryData(queryKey(alpha, "sales", "summary", {}), { by_day: [] });
+
+  expect(collectSearchEntries(cache, alpha, ["sales"])).toEqual([
+    {
+      id: "sale:12",
+      group: "Sale",
+      label: "S-000012",
+      detail: "Ravi",
+      href: "/org/21/sales/12",
+    },
+  ]);
+  expect(collectSearchEntries(cache, alpha, ["clients"])).toEqual([]);
+});

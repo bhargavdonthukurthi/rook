@@ -23,7 +23,11 @@ import { clientsApi } from "../../api/clients";
 import type { Client } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import {
+  canEditRecords,
+  canManage,
+  canReadBackOffice,
+} from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { ClientDialog } from "./client-dialog";
 import { clientDisplayName, clientStatuses } from "./schemas";
@@ -89,18 +93,22 @@ export default function ClientsPage() {
         },
       ]
     : [];
-  const canEdit = role !== "viewer";
+  const canEdit = canEditRecords(role);
   const columns = useMemo<ColumnDef<Client>[]>(
     () => [
       {
         id: "name",
         accessorFn: clientDisplayName,
         header: "Client",
-        cell: ({ row }) => (
-          <Link to={`${base}/clients/${row.original.id}`}>
-            {clientDisplayName(row.original)}
-          </Link>
-        ),
+        // A cashier reads the list; a customer's record (documents, projects) is closed to them.
+        cell: ({ row }) =>
+          canReadBackOffice(role) ? (
+            <Link to={`${base}/clients/${row.original.id}`}>
+              {clientDisplayName(row.original)}
+            </Link>
+          ) : (
+            clientDisplayName(row.original)
+          ),
       },
       {
         accessorKey: "contact_name",
@@ -139,7 +147,8 @@ export default function ClientsPage() {
               icon: <FilePlus />,
               href: `${base}/invoices/new?clientId=${client.id}`,
             });
-          if (canManage(role))
+          // The walk-in customer is a system customer the server never deletes (409), so it gets no Delete action.
+          if (canManage(role) && client.meta_json.walk_in !== true)
             items.push({
               label: "Delete",
               icon: <Trash2 />,

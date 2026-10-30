@@ -1,0 +1,27 @@
+{
+  "data": [
+    {
+      "id": 4,
+      "reference_no": "S-000001",
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_date": "2026-02-01",
+      "due_date": "2026-03-03",
+      "amount_minor": 17998,
+      "currency": "INR",
+      "settled_minor": 0,
+      "remaining_minor": 17998,
+      "status": "unpaid",
+      "overdue": false,
+      "is_cash_sale": false,
+      "method": null,
+      "line_count": 3,
+      "items_summary": "Basmati rice 5 kg, Delivery +1 more",
+      "note": "weekly shop",
+      "created_by_user_id": 10
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

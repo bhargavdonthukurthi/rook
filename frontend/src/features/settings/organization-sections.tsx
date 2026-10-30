@@ -4,7 +4,7 @@ import {
   documentBrandStyle,
 } from "../../design-system/document-brand-style";
 import { mapFormError } from "../../auth/form-errors";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useForm, Controller, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -41,6 +41,8 @@ import { settingsApi } from "../../api/settings";
 import { ApiError } from "../../api/errors";
 import { BrandingPreview } from "./branding-preview";
 import { canManage } from "../../auth/permissions";
+import { timeZoneOptions } from "../../domain/timezones";
+import { TimezoneNotice } from "../../app/timezone-notice";
 import {
   organizationPayload,
   createProfileSchema,
@@ -48,6 +50,7 @@ import {
   PROFILE_PHONE_COUNTRY_CODES,
   profileDefaults,
   profilePatch,
+  profileTimezone,
   preferencesSchema,
   preferencesDefaults,
   preferencesPatch,
@@ -188,7 +191,12 @@ export function ProfileSection() {
     values.emirate,
     values.postal_code,
   ].some((value) => value?.trim());
-  const preview = profilePatch(values, organization.meta_json);
+  const loadedTimezone = profileTimezone(organization);
+  const preview = profilePatch(values, organization.meta_json, loadedTimezone);
+  const zoneOptions = useMemo(
+    () => timeZoneOptions(values.timezone || loadedTimezone),
+    [values.timezone, loadedTimezone],
+  );
 
   async function refreshMemberships() {
     try {
@@ -216,7 +224,7 @@ export function ProfileSection() {
                 context,
                 organizationPayload(
                   organization,
-                  profilePatch(v, organization.meta_json),
+                  profilePatch(v, organization.meta_json, loadedTimezone),
                 ),
               ),
             ["organization"],
@@ -226,7 +234,8 @@ export function ProfileSection() {
             form.reset({
               ...v,
               address:
-                profilePatch(v, organization.meta_json).address ?? v.address,
+                profilePatch(v, organization.meta_json, loadedTimezone)
+                  .address ?? v.address,
             });
             setSaved(true);
             await refreshMemberships();
@@ -252,6 +261,7 @@ export function ProfileSection() {
       )}
     >
       <UnsavedChangesGuard unsaved={dirty} />
+      <TimezoneNotice inSettings />
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
           errors={form.formState.errors}
@@ -608,17 +618,8 @@ export function ProfileSection() {
               control={form.control}
               name="timezone"
               label="Timezone"
-              options={[
-                ...new Set([
-                  "UTC",
-                  "Asia/Dubai",
-                  "Asia/Riyadh",
-                  "Asia/Kolkata",
-                  "Europe/London",
-                  "America/New_York",
-                  values.timezone || "UTC",
-                ]),
-              ].map((value) => ({ value, label: value }))}
+              hint="Used for today's date, overdue days and daily totals."
+              options={zoneOptions}
             />
           </div>
         </details>

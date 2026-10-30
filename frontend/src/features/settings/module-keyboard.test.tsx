@@ -84,7 +84,7 @@ test("core modules show a visible Always on hint and are locked", async () => {
   await queryClient.invalidateQueries();
   const dashboard = await screen.findByRole("switch", { name: "Dashboard" });
   expect(dashboard).toBeDisabled();
-  expect(dashboard).toHaveAccessibleDescription("Always on");
+  expect(dashboard).toHaveAccessibleDescription(/Always on$/);
   expect(within(dashboard).getByText("Always on")).toBeVisible();
   expect(
     within(screen.getByRole("switch", { name: "Clients" })).queryByText(

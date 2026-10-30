@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Organization } from "../../api/contracts";
 import type { OrganizationPayload } from "../../api/generated";
+import { isValidTimeZone } from "../../domain/timezones";
 export const requiredText = z.string().trim().min(1, "Required");
 export const decimal = z
   .string()
@@ -100,7 +101,13 @@ const profileFields = {
   billing_email: optionalEmail.optional(),
   country: z.string().transform(normalizeProfileCountry).optional(),
   date_format: z.string().optional(),
-  timezone: z.string().optional(),
+  timezone: z
+    .string()
+    .optional()
+    .refine(
+      (value) => !value || isValidTimeZone(value),
+      "Choose a timezone from the list, such as Asia/Kolkata",
+    ),
 };
 export function createProfileSchema({
   vatEnabled = false,
@@ -352,12 +359,31 @@ export function profileDefaults(org: Organization): ProfileForm {
       ),
     ),
     date_format: profileMetadataText(meta, "date_format", "DD/MM/YYYY"),
-    timezone: profileMetadataText(meta, "timezone", "UTC"),
+    timezone: profileTimezone(org),
   };
 }
+/**
+ * The zone the profile form shows. `orgs.timezone` (the top-level field) is the real one. Older screens kept a
+ * `meta_json.timezone` text: it is read only as a display fallback while the real zone is still the default UTC and
+ * the legacy text is a valid IANA name. Legacy data is never deleted.
+ */
+export function profileTimezone(org: Organization): string {
+  const stored =
+    typeof org.timezone === "string" && org.timezone.trim()
+      ? org.timezone.trim()
+      : "UTC";
+  if (stored !== "UTC") return stored;
+  const legacy = profileMetadataText(org.meta_json ?? {}, "timezone").trim();
+  return legacy && isValidTimeZone(legacy) ? legacy : stored;
+}
+/**
+ * `loadedTimezone` is what the form showed when it opened (`profileTimezone`). The top-level `timezone` is sent only
+ * when the person changed it, so saving any other profile field never rewrites it (a legacy display fallback included).
+ */
 export function profilePatch(
   v: ProfileForm,
   existingMeta: Record<string, unknown> = {},
+  loadedTimezone?: string,
 ): Partial<OrganizationPayload> {
   const {
     legal_entity_type,
@@ -380,13 +406,17 @@ export function profilePatch(
     legal_entity_type,
     billing_email,
     date_format,
-    timezone,
     display_name,
     vat_registered,
   })) {
     if (value !== undefined)
       metadata[key] = typeof value === "string" ? value.trim() : value;
   }
+  const zone = timezone?.trim();
+  const timezoneChanged =
+    zone !== undefined && zone !== "" && zone !== (loadedTimezone ?? zone);
+  // The legacy copy follows a change so an old reader and the new field never disagree.
+  if (timezoneChanged) metadata.timezone = zone;
   const normalizedCountry = normalizeProfileCountry(country ?? "");
   if (country !== undefined) metadata.country = normalizedCountry;
   const components = {
@@ -427,7 +457,13 @@ export function profilePatch(
           : `${phone_country_code}${rawPhone}`
         ).replace(/[^\d+]/g, "")
       : rawPhone;
-  return { ...rest, address: printableAddress, phone, meta_json: metadata };
+  return {
+    ...rest,
+    address: printableAddress,
+    phone,
+    meta_json: metadata,
+    ...(timezoneChanged ? { timezone: zone } : {}),
+  };
 }
 export function preferencesDefaults(org: Organization): PreferencesForm {
   const body = organizationPayload(org);

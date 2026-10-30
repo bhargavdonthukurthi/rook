@@ -903,13 +903,15 @@ test("contract rows use Edit plus a kebab: change-order transitions confirm firs
 test("SOV and change-order tables are embedded tables with a sticky first column and no search or rows-per-page chrome", async () => {
   handlers();
   await coreSetup("/org/21/projects/5?tab=contracts");
-  const sov = await screen.findByRole("region", { name: "SOV CNT-01" });
+  // The table wrapper is not a named landmark; its scroll region is "<label> table" and its parent is the sticky wrapper.
+  const sov = (await screen.findByRole("table", { name: "SOV CNT-01" })).closest("section")!;
   expect(sov).toHaveClass("data-table-embedded");
   expect(sov.parentElement).toHaveClass("sticky-first-column");
   expect(within(sov).queryByRole("searchbox")).toBeNull();
   expect(within(sov).queryByLabelText("Rows per page")).toBeNull();
   expect(
-    screen.getByRole("region", { name: "Change orders CNT-01" }).parentElement,
+    screen.getByRole("table", { name: "Change orders CNT-01" }).closest("section")
+      ?.parentElement,
   ).toHaveClass("sticky-first-column");
   expect(await screen.findByText(/Total SOV allocated/)).toBeVisible();
 });

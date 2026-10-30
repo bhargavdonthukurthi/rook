@@ -1,8 +1,14 @@
 import type { AccountEntry } from "../../api/accounts";
 import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
 import { customTable } from "../../domain/custom-table";
-import { methodLabel, quantityLabel, settlesText } from "./model";
-import { pdfAmount, type PdfOrg } from "./statement-pdf";
+import { formatTaxRate } from "../../domain/sales-tax";
+import {
+  entryTaxView,
+  methodLabel,
+  quantityLabel,
+  settlesText,
+} from "./model";
+import { pdfAmount, taxRegistrationLine, type PdfOrg } from "./statement-pdf";
 
 /**
  * Receipt page sizes in PDF points. The document engine does take a custom `page.width`/`page.height`, so a thermal
@@ -24,6 +30,10 @@ function header(
   customer: Customer,
   partyLabel: string,
 ): { spec: Omit<PdfDocumentSpec, "blocks" | "page">; blocks: PdfBlock[] } {
+  // The shop's tax registration number heads a receipt for an entry recorded with tax, and no other.
+  const registration = entryTaxView(entry)
+    ? taxRegistrationLine(org.tax)
+    : null;
   return {
     spec: {
       orgId: org.id,
@@ -32,9 +42,12 @@ function header(
       branding: {
         orgId: org.id,
         name: org.name.toUpperCase() || "RECEIPT",
-        details: [org.email, org.phone].filter(
-          (v): v is string => typeof v === "string" && !!v,
-        ),
+        details: [
+          ...[org.email, org.phone].filter(
+            (v): v is string => typeof v === "string" && !!v,
+          ),
+          ...(registration ? [registration] : []),
+        ],
       },
     },
     blocks: [
@@ -143,26 +156,72 @@ export function cashSaleReceiptPdfSpec(
     customer,
     "SOLD TO:",
   );
+  const taxView = entryTaxView(sale);
+  const taxName = org.tax?.label || "Tax";
   if (sale.lines.length > 0)
     blocks.push({
       type: "table",
       currency,
       table: customTable({
-        headers: ["ITEM", "QTY", "RATE", "AMOUNT"],
-        rows: sale.lines.map((line) => [
-          line.description,
-          quantityLabel(line.quantity),
-          pdfAmount(line.unit_price_minor, currency),
-          pdfAmount(line.amount_minor, currency),
-        ]),
+        headers: taxView
+          ? [
+              "ITEM",
+              "QTY",
+              taxView.inclusive ? "RATE (INCL. TAX)" : "RATE",
+              "TAX %",
+              "AMOUNT",
+            ]
+          : ["ITEM", "QTY", "RATE", "AMOUNT"],
+        rows: sale.lines.map((line) =>
+          taxView
+            ? [
+                line.description,
+                quantityLabel(line.quantity),
+                pdfAmount(line.unit_price_minor, currency),
+                typeof line.tax_rate === "number"
+                  ? formatTaxRate(line.tax_rate)
+                  : "",
+                pdfAmount(line.amount_minor, currency),
+              ]
+            : [
+                line.description,
+                quantityLabel(line.quantity),
+                pdfAmount(line.unit_price_minor, currency),
+                pdfAmount(line.amount_minor, currency),
+              ],
+        ),
         showSubtotal: false,
         showTotal: false,
         fontSize: 8,
         cellPadding: 4,
       }),
     });
-  else if (sale.note)
-    blocks.push({ type: "text", text: sale.note, size: 9 });
+  else if (sale.note) blocks.push({ type: "text", text: sale.note, size: 9 });
+  // With tax: Subtotal, the tax of each rate, then the total (which is what was owed, tax included).
+  if (taxView)
+    blocks.push(
+      {
+        type: "money",
+        label: "SUBTOTAL",
+        minor: taxView.subtotalMinor,
+        currency,
+      },
+      ...(taxView.breakdown.length > 0
+        ? taxView.breakdown.map((row) => ({
+            type: "money" as const,
+            label: `${taxName.toUpperCase()} ${formatTaxRate(row.rate)}${taxView.inclusive ? " (INCLUDED)" : ""}`,
+            minor: row.tax_minor,
+            currency,
+          }))
+        : [
+            {
+              type: "money" as const,
+              label: taxName.toUpperCase(),
+              minor: taxView.taxMinor,
+              currency,
+            },
+          ]),
+    );
   blocks.push(
     {
       type: "money",

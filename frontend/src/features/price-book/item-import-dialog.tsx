@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
@@ -11,6 +12,7 @@ import {
   FormField,
   InlineAlert,
   MoneyText,
+  RHFCheckbox,
   Select,
   type BadgeProps,
 } from "../../design-system";
@@ -19,6 +21,7 @@ import {
   itemsApi,
   type DuplicateRule,
   type ImportAction,
+  type ItemPayload,
 } from "../../api/items";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
@@ -37,6 +40,7 @@ import {
   type ImportFieldKey,
   type MergedReport,
 } from "./import-model";
+import { planSkus, skuPrefix } from "./sku-model";
 
 /** Same ceiling the spreadsheet reader enforces (10 MB); shown in the file field before reading. */
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -47,6 +51,8 @@ type Checked = {
   merged: MergedReport;
   /** The rows that were sent to the dry run, in order; `merged` indexes refer to this list. */
   sent: { rowNumber: number }[];
+  /** SKUs created for rows that had none, by spreadsheet row number. Empty unless the option was on. */
+  generated: ReadonlyMap<number, string>;
 };
 
 type Failure = {
@@ -69,6 +75,8 @@ type Outcome = {
 type PreviewRow = {
   rowNumber: number;
   name: string;
+  sku: string;
+  skuGenerated: boolean;
   price: number | null;
   action: ImportAction | "pending";
   issues: string;
@@ -112,6 +120,8 @@ export function ItemImportDialog({ close }: { close: () => void }) {
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);
   const [onDuplicate, setOnDuplicate] = useState<DuplicateRule>("update");
   const [skipInvalid, setSkipInvalid] = useState(false);
+  const [createSkus, setCreateSkus] = useState(false);
+  const skuForm = useForm({ defaultValues: { createSkus: false } });
   const [checked, setChecked] = useState<Checked | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -163,9 +173,12 @@ export function ItemImportDialog({ close }: { close: () => void }) {
           : index === undefined || !checked
             ? "pending"
             : (checked.merged.actions.get(index) ?? "pending");
+      const generated = checked?.generated.get(row.rowNumber);
       return {
         rowNumber: row.rowNumber,
         name: row.name,
+        sku: generated ?? row.payload?.sku ?? "",
+        skuGenerated: generated !== undefined,
         price: row.payload?.price_minor ?? null,
         action,
         issues: issues.join("; "),
@@ -239,25 +252,73 @@ export function ItemImportDialog({ close }: { close: () => void }) {
     resetCheck();
   }
 
+  /** The payload as it is sent: with the generated SKU when this row got one. */
+  function payloadFor(
+    row: { rowNumber: number; payload: ItemPayload | null },
+    generated: ReadonlyMap<number, string>,
+  ): ItemPayload {
+    const sku = generated.get(row.rowNumber);
+    return sku === undefined ? row.payload! : { ...row.payload!, sku };
+  }
+
   async function checkFile() {
-    const payloads = sendable.map((row) => row.payload!);
-    if (payloads.length === 0) return;
+    if (sendable.length === 0) return;
     setPhase("checking");
     resetCheck();
     try {
-      const reports = [];
-      for (const batch of chunk(payloads)) {
-        reports.push(
-          await itemsApi.importBatch(store.api, context, batch, {
-            dryRun: true,
-            onDuplicate,
-          }),
+      const dryRun = async (payloads: ItemPayload[]) => {
+        const reports = [];
+        for (const batch of chunk(payloads)) {
+          reports.push(
+            await itemsApi.importBatch(store.api, context, batch, {
+              dryRun: true,
+              onDuplicate,
+            }),
+          );
+          if (!store.isCurrent(context)) return null;
+        }
+        return mergeReports(reports);
+      };
+      let merged = await dryRun(sendable.map((row) => row.payload!));
+      if (!merged) return;
+      const generated = new Map<number, string>();
+      if (createSkus) {
+        // Only rows that would become new items get a SKU: a row without one that matches an existing item by name must
+        // keep matching it (a SKU would turn it into a second item).
+        const actions = merged.actions;
+        const needing = sendable.filter(
+          (row, index) => !row.payload!.sku && actions.get(index) === "create",
         );
-        if (!store.isCurrent(context)) return;
+        if (needing.length > 0) {
+          // One suggestion per prefix; the rest of that prefix's rows count up from it inside this file.
+          const suggestions = new Map<string, string>();
+          for (const row of needing) {
+            const prefix = skuPrefix(row.payload!.category);
+            if (suggestions.has(prefix)) continue;
+            const { sku } = await itemsApi.suggestSku(store.api, context, {
+              category: row.payload!.category,
+            });
+            if (!store.isCurrent(context)) return;
+            suggestions.set(prefix, sku);
+          }
+          const skus = planSkus(
+            needing.map((row) => row.payload!.category),
+            suggestions,
+          );
+          needing.forEach((row, index) =>
+            generated.set(row.rowNumber, skus[index]!),
+          );
+          // Check again with the new SKUs so the preview and the report describe exactly what will be sent.
+          merged = await dryRun(
+            sendable.map((row) => payloadFor(row, generated)),
+          );
+          if (!merged) return;
+        }
       }
       setChecked({
-        merged: mergeReports(reports),
+        merged,
         sent: sendable.map((row) => ({ rowNumber: row.rowNumber })),
+        generated,
       });
     } catch (caught) {
       if (store.isCurrent(context) && !isAbort(caught))
@@ -293,7 +354,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
         const report = await itemsApi.importBatch(
           store.api,
           context,
-          batch.map((row) => row.payload!),
+          batch.map((row) => payloadFor(row, checked.generated)),
           { dryRun: false, onDuplicate },
         );
         if (!store.isCurrent(context)) return;
@@ -318,7 +379,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
             const dry = await itemsApi.importBatch(
               store.api,
               context,
-              batch.map((row) => row.payload!),
+              batch.map((row) => payloadFor(row, checked.generated)),
               { dryRun: true, onDuplicate },
             );
             failure.rowErrors = dry.errors.map((item) => ({
@@ -359,6 +420,17 @@ export function ItemImportDialog({ close }: { close: () => void }) {
       header: "Name",
       enableSorting: false,
       cell: ({ row }) => row.original.name || "—",
+    },
+    {
+      id: "sku",
+      header: "SKU",
+      enableSorting: false,
+      cell: ({ row }) =>
+        row.original.sku
+          ? row.original.skuGenerated
+            ? `${row.original.sku} (generated)`
+            : row.original.sku
+          : "—",
     },
     {
       id: "price",
@@ -525,6 +597,17 @@ export function ItemImportDialog({ close }: { close: () => void }) {
                 <option value="skip">Skip the row</option>
               </Select>
             </FormField>
+            <RHFCheckbox
+              control={skuForm.control}
+              name="createSkus"
+              label="Create a SKU for rows that have none"
+              hint="New items get a code such as GRO-0001, based on their category (ITM-0001 without one). Items that already exist are not changed."
+              disabled={busy}
+              onValueChange={(next) => {
+                setCreateSkus(next);
+                resetCheck();
+              }}
+            />
             {requiredMissing && (
               <InlineAlert tone="warning">
                 Match the Name and Price columns to continue.

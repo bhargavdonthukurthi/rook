@@ -1,0 +1,43 @@
+/* Item picker dropdown (price-book/item-picker.tsx). Tokens only. The list itself is the shared .combobox-popup. */
+.combobox-popup.item-picker-popup {
+  max-width: min(calc(var(--space-64) * 8), calc(100vw - var(--space-16)));
+}
+.combobox-option.item-option {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-16);
+  border-inline-start: var(--space-2) solid transparent;
+}
+.combobox-option.item-option[data-active] {
+  border-inline-start-color: var(--brand);
+}
+/* The active row is marked by the highlight, so the shared tick (which would sit on the price) is not drawn. */
+.combobox-option.item-option[aria-selected="true"]::after {
+  content: none;
+}
+.item-option-main {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.item-option-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.item-option-meta {
+  overflow-wrap: anywhere;
+}
+.item-option-price {
+  font-weight: 500;
+  text-align: end;
+}
+/* "Wholesale" (the price list's name) next to a price that came from a list: muted, one line under the item. */
+.item-option-tag {
+  justify-self: start;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.item-option-tag::before {
+  content: "\2022\00a0";
+}
