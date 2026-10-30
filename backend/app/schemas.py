@@ -54,6 +54,9 @@ class OrganizationPayload(MetaJsonMixin):
     name: str = Field(min_length=1, max_length=255)
     business_type: BusinessType = "custom"
     enabled_modules: list[str] | None = None
+    # IANA zone name (e.g. "Asia/Kolkata"); the retail "today" is the organization's local day. Omitted: a new organization is UTC and
+    # an update keeps the stored zone. Validated against the tz database by the route's domain function (422 with a plain message).
+    timezone: str | None = Field(default=None, max_length=64)
 
     @field_validator("business_type", mode="before")
     @classmethod
@@ -90,6 +93,12 @@ class OrganizationPayload(MetaJsonMixin):
     default_payment_terms: str = ""
     default_due_days: int = Field(default=15, ge=0)
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+    # Optional sales tax on customer-account sales (docs/retail-api-contract.md, "Sales tax"). A field that is not sent leaves the stored
+    # value alone; ranges and the label length are checked in app/sale_tax.py, which answers with a plain-string 422.
+    account_sales_tax_enabled: bool | None = None
+    account_sales_prices_include_tax: bool | None = None
+    account_sales_tax_rate: float | None = None      # percent; an explicit null clears it (the organization's default tax rate is used)
+    account_sales_tax_label: str | None = None
 
 
 class TaxRatePayload(APIModel):
@@ -363,13 +372,25 @@ class ExpensePayload(MetaJsonMixin):
     date_logged: str
 
 
+# Sane bounds for invoice/quote lines: finite numbers (NaN and Infinity are rejected), a quantity up to a thousand million, a unit
+# price and a line amount up to 10^11 in major units (10^13 minor units at two decimals), so no sum can overflow a 64-bit integer.
+MAX_LINE_QUANTITY = 1_000_000_000
+MAX_LINE_AMOUNT = 100_000_000_000
+
+
 class LineItemPayload(APIModel):
     description: str = ""
-    quantity: float = 1
-    unit_price: float = 0
+    quantity: float = Field(default=1, ge=0, le=MAX_LINE_QUANTITY, allow_inf_nan=False)
+    unit_price: float = Field(default=0, ge=-MAX_LINE_AMOUNT, le=MAX_LINE_AMOUNT, allow_inf_nan=False)
     type: Literal["standard", "flatFee", "descriptionOnly"] = "standard"
     # Optional price-book item (retail inventory): an issued invoice deducts stock for tracked items. Stored as "itemId".
     item_id: int | None = Field(default=None, gt=0, validation_alias=AliasChoices("item_id", "itemId"))
+
+    @model_validator(mode="after")
+    def _amount_in_range(self) -> "LineItemPayload":
+        if abs(self.quantity * self.unit_price) > MAX_LINE_AMOUNT:
+            raise ValueError(f"the line amount (quantity x unit price) cannot exceed {MAX_LINE_AMOUNT}")
+        return self
 
 
 class CustomTablePayload(APIModel):
@@ -449,14 +470,14 @@ class MemberInvitePayload(APIModel):
     email: str
     display_name: str
     password: str = Field(min_length=8)
-    role: Literal["admin", "member", "viewer"]
+    role: Literal["admin", "member", "cashier", "viewer"]
 
 
 class MemberPayload(APIModel):
     display_name: str = Field(min_length=1, max_length=200)
     email: str = Field(min_length=3, max_length=254)
     password: str = ""
-    role: Literal["owner", "admin", "member", "viewer"] = "member"
+    role: Literal["owner", "admin", "member", "cashier", "viewer"] = "member"
     create_hr_employee: bool = True
     department: str = ""
     employee_role: str = ""
@@ -464,7 +485,7 @@ class MemberPayload(APIModel):
 
 
 class UpdateMemberRolePayload(APIModel):
-    role: Literal["owner", "admin", "member", "viewer"]
+    role: Literal["owner", "admin", "member", "cashier", "viewer"]
 
 
 class ResetPasswordPayload(APIModel):

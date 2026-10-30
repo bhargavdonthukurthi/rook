@@ -6,23 +6,21 @@ stored. Every query is scoped by ``org_id``; every write commits together with i
 """
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 from fastapi import HTTPException
 from pydantic import Field, StrictInt, field_validator
 
+from .customer_accounts import check_counter_date
 from .domain import verify_child
 from .events import Latest, UnitOfWork
+from .org_time import today_for_org
 from .schemas import APIModel
 from .turso import TursoPipelineClient
 
 TABLE = "goods_ledger_entries"
 MAX_MILLI = 10**12  # 1 billion units at 3 decimals; keeps sums far inside a 64-bit integer
-
-
-def _today() -> str:
-    return datetime.now(UTC).date().isoformat()
 
 
 def _clean_date(value: str | None) -> str | None:
@@ -196,7 +194,8 @@ async def summary(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
 
 async def receive(db: TursoPipelineClient, org_id: int, user_id: int, payload: GoodsReceiptPayload) -> dict[str, Any]:
     await verify_child(db, org_id, "clients", payload.client_id)
-    entry_date = payload.entry_date or _today()
+    entry_date = payload.entry_date or await today_for_org(db, org_id)
+    await check_counter_date(db, org_id, entry_date)
     uow = UnitOfWork(db, org_id)
     uow.add(
         f"INSERT INTO {TABLE} (org_id, client_id, direction, description, quantity_milli, unit, entry_date, ticket_ref, note, "
@@ -218,7 +217,8 @@ async def release(db: TursoPipelineClient, org_id: int, user_id: int, entry_id: 
         raise HTTPException(
             status_code=409, detail=f"Cannot release {payload.quantity_milli}: only {max(holding['held_milli'], 0)} is still held",
         )
-    entry_date = payload.entry_date or _today()
+    entry_date = payload.entry_date or await today_for_org(db, org_id)
+    await check_counter_date(db, org_id, entry_date)
     uow = UnitOfWork(db, org_id)
     # The balance check lives inside the INSERT, so two releases racing for the same stock cannot both pass: the statement
     # inserts nothing (affected_rows == 0) unless the quantity still held at that moment covers the request.

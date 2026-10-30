@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import HTTPException
@@ -69,19 +70,40 @@ async def _resolve_reference_id(db: TursoPipelineClient, org_id: int, reference:
     return int(row["id"]) if row else None
 
 
+def inventory_entitled(plan_id: str | None) -> bool:
+    """Whether the organization's plan includes the inventory module. The one rule both the item routes and the stock hooks use."""
+    from . import domain      # imported late: domain imports this module
+    return "inventory" in (domain.entitled_modules(str(plan_id or "")) | domain.BASE_MODULE_IDS)
+
+
 async def inventory_enabled(db: TursoPipelineClient, org_id: int) -> bool:
-    row = await db.one("SELECT 1 AS x FROM org_modules WHERE org_id = ? AND module_id = 'inventory' AND enabled = 1", [org_id])
-    return row is not None
+    """The inventory module is switched on for the org AND in its plan (the same rule as `routes_items._inventory_on`)."""
+    row = await db.one(
+        "SELECT o.plan_id AS plan_id FROM org_modules m JOIN orgs o ON o.id = m.org_id "
+        "WHERE m.org_id = ? AND m.module_id = 'inventory' AND m.enabled = 1", [org_id])
+    return row is not None and inventory_entitled(row["plan_id"])
+
+
+MAX_QUANTITY = Decimal(10**9)
+_MILLI_TOLERANCE = Decimal("0.000001")     # absorbs float noise in the sent number, never a real 4th decimal place
 
 
 def quantity_to_milli(quantity: Any) -> int:
-    """Decimal line quantity to integer thousandths. More than 3 decimals is a 422 (never silently rounded)."""
+    """Decimal line quantity to integer thousandths. More than 3 decimals is a 422 (never silently rounded); the quantity must be
+    finite and at most 10^9 in size. Done in Decimal on the number's shortest text form, so large quantities do not lose precision."""
     try:
-        scaled = float(quantity) * 1000
-    except (TypeError, ValueError):
+        if isinstance(quantity, bool):
+            raise InvalidOperation
+        exact = Decimal(str(quantity))
+    except (TypeError, ValueError, InvalidOperation):
         raise HTTPException(status_code=422, detail="Quantity must be a number") from None
-    milli = round(scaled)
-    if abs(scaled - milli) > 1e-6:
+    if not exact.is_finite():
+        raise HTTPException(status_code=422, detail="Quantity must be a finite number")
+    if abs(exact) > MAX_QUANTITY:
+        raise HTTPException(status_code=422, detail="Quantity is out of range")
+    scaled = exact * 1000
+    milli = scaled.to_integral_value(rounding=ROUND_HALF_UP)
+    if abs(scaled - milli) > _MILLI_TOLERANCE:
         raise HTTPException(status_code=422, detail="Quantity of a stock-tracked item can have at most 3 decimal places")
     return int(milli)
 
@@ -128,11 +150,11 @@ def _stage_movement(
 
 
 def _stage_event(uow: UnitOfWork, event_type: str, reference: StockReference, reference_id: int | None,
-                 moved: dict[int, int]) -> None:
+                 moved: dict[int, int], *, guarded: bool = False) -> None:
     uow.event(event_type, entity_type="stock_movements", entity_id=Latest("stock_movements"), payload={
         "reference_type": reference.type, "reference_id": reference_id,
         "items": [{"item_id": item_id, "quantity_milli": quantity} for item_id, quantity in moved.items()],
-    })
+    }, only_if_last_step_changed=guarded)
 
 
 async def _stage_lines(
@@ -190,10 +212,13 @@ async def stage_void_restore(
     reference: StockReference,
     movement_date: str,
     user_id: int | None,
+    only_if_last_step_changed: bool = False,
 ) -> None:
     """Reverse every movement recorded for this document (sale and return alike) with reason `void_restore` and the
     opposite sign (one row per item: the net of its sale and return rows). Emits `stock.restored` when anything moved. Safe
-    to call when nothing was recorded, and a second call after a restore is a no-op."""
+    to call when nothing was recorded, and a second call after a restore is a no-op. With `only_if_last_step_changed` the event is
+    written only when the unit of work's last step changed a row (the caller's guarded void), so a concurrent double void adds no
+    second `stock.restored` event."""
     reference_id = await _resolve_reference_id(db, org_id, reference)
     if reference_id is None:
         return
@@ -213,4 +238,4 @@ async def stage_void_restore(
     for item_id, quantity_milli in moved.items():
         _stage_movement(uow, org_id, item_id=item_id, quantity_milli=quantity_milli, reason="void_restore", reference=known,
                         reference_id=reference_id, movement_date=movement_date, user_id=user_id)
-    _stage_event(uow, "stock.restored", known, reference_id, moved)
+    _stage_event(uow, "stock.restored", known, reference_id, moved, guarded=only_if_last_step_changed)

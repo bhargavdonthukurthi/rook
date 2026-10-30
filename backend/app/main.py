@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import secrets
 from contextlib import asynccontextmanager
 from typing import Any
@@ -100,6 +101,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+
+
+def _json_safe(value: Any) -> Any:
+    """A validation error echoes the rejected input; NaN and Infinity cannot be written as JSON, so they become text."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError) -> Response:
+    from fastapi.encoders import jsonable_encoder
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(_json_safe(exc.errors()))})
 
 
 @app.exception_handler(Exception)
@@ -274,7 +292,7 @@ async def create_organization(payload: OrganizationPayload, request: Request, us
 
 
 @app.get("/api/v1/organizations/{org_id}", tags=["organizations"])
-async def get_organization(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> dict[str, Any]:
+async def get_organization(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.ORG_ROLES))) -> dict[str, Any]:
     return await domain.get_organization(db_for(request), user, org_id)
 
 
@@ -337,7 +355,7 @@ async def remove_member(org_id: int, user_id: int, request: Request, user: dict[
 # ----- Module entitlements ---------------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
-async def get_org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> list[str]:
+async def get_org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.ORG_ROLES))) -> list[str]:
     return await domain.list_org_modules(db_for(request), org_id)
 
 
@@ -1359,7 +1377,7 @@ async def generate_contract_invoice(
 
 
 @app.get("/api/v1/organizations/{org_id}/clients", tags=["clients"])
-async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
+async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.RETAIL_READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
     return await domain.list_clients(db_for(request), org_id)
 
 
@@ -1690,3 +1708,11 @@ from . import routes_accounts, routes_goods, routes_items, routes_stock  # noqa:
 
 for _retail_router in (routes_items.router, routes_accounts.router, routes_stock.router, routes_goods.router):
     app.include_router(_retail_router)
+
+from . import routes_price_lists  # noqa: E402
+
+app.include_router(routes_price_lists.router)
+
+from . import routes_sales  # noqa: E402
+
+app.include_router(routes_sales.router)

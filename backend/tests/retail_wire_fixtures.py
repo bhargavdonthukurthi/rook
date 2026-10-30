@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,14 +36,14 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(BACKEND))
 
 from api_world import make_world  # noqa: E402
-from app import customer_accounts, goods_ledger  # noqa: E402
+from app import customer_accounts, goods_ledger, org_time  # noqa: E402
 
 logging.disable(logging.WARNING)   # the app logs every request; keep the console for this script's own output
 
 TODAY = "2026-03-01"
 STAMP = "2026-03-01T00:00:00Z"
 TIMESTAMP_KEYS = {"created_at", "updated_at", "archived_at", "voided_at"}
-SENTINELS = {"ORG": 910000, "CLIENT": 910001, "ENTRY": 910002, "ITEM": 910003, "ITEM_PLAIN": 910004, "GOODS": 910005, "CLIENT_EMPTY": 910006, "GOODS_SPARE": 910007, "DOCUMENT": 910008}
+SENTINELS = {"ORG": 910000, "CLIENT": 910001, "ENTRY": 910002, "ITEM": 910003, "ITEM_PLAIN": 910004, "GOODS": 910005, "CLIENT_EMPTY": 910006, "GOODS_SPARE": 910007, "DOCUMENT": 910008, "PRICE_LIST": 910009, "PRICE_LIST_SPARE": 910010, "SALE": 910011}
 
 
 def normalise(value: Any) -> Any:
@@ -136,7 +137,7 @@ async def scenario(world, requests: dict[str, dict[str, Any]]) -> Replay:
     # --- customer accounts --------------------------------------------------------------------------------------
     ids = {"CLIENT": client, "ITEM": item, "CLIENT_EMPTY": empty}
     await r.send("accounts-opening", **ids)
-    await r.send("accounts-sale", **ids)
+    sale = (await r.send("accounts-sale", **ids))["sale"]["id"]
     await r.send("accounts-sale-cash", **ids)
     voidable = (await r.send("accounts-sale-total", **ids))["sale"]["id"]
     await r.send("accounts-payment", **ids)
@@ -155,6 +156,33 @@ async def scenario(world, requests: dict[str, dict[str, Any]]) -> Replay:
     await r.send("accounts-statement-range", **ids)
     await r.send("accounts-statement-empty", **ids)
     await r.send("accounts-list", **ids)
+
+    # --- retail dashboard overview, money received, price lists and the sales register (read what the scenario built) ---
+    await r.send("accounts-overview", **ids)
+    await r.send("accounts-payments", **ids)
+    await r.send("accounts-payments-filtered", **ids)
+    price_list = (await r.send("price-lists-create", **ids))["id"]
+    ids["PRICE_LIST"] = price_list
+    spare_list = (await r.raw("POST", "/price-lists", {"name": "Staff"}))["id"]
+    await r.send("price-lists-update", **ids)
+    await r.send("price-lists-get", **ids)
+    await r.send("price-lists-items-dry-run", **ids)
+    await r.send("price-lists-items-422", **ids)
+    await r.send("price-lists-items-commit", **ids)
+    await r.send("price-lists-items", **ids)
+    await r.send("items-list-priced", **ids)
+    await r.send("price-lists-assign", **ids)
+    await r.send("price-lists-assignments", **ids)
+    await r.send("price-lists-delete-409", **ids)
+    await r.send("price-lists-archive", **ids)
+    await r.send("price-lists-restore", **ids)
+    await r.send("price-lists-list", **ids)
+    await r.send("price-lists-unassign", **ids)
+    await r.send("price-lists-delete", PRICE_LIST_SPARE=spare_list, **ids)
+    await r.send("sales-list", **ids)
+    await r.send("sales-list-all", **ids)
+    await r.send("sales-summary", **ids)
+    await r.send("sales-detail", SALE=sale, **ids)
 
     # --- invoices with price-book lines (an issued invoice deducts stock, voiding it puts it back) -----------------
     document = (await r.send("documents-invoice-create", **ids))["id"]
@@ -182,6 +210,7 @@ async def scenario(world, requests: dict[str, dict[str, Any]]) -> Replay:
     await r.send("items-exact-sku")
     await r.send("items-exact-barcode-archived")
     await r.send("items-categories")
+    await r.send("items-suggest-sku")
     await r.send("items-get", ITEM=item)
     return r
 
@@ -190,6 +219,7 @@ async def main() -> None:
     requests = json.loads((OUT / "requests.json").read_text(encoding="utf-8"))
     customer_accounts._today = lambda: TODAY      # overdue flags and default dates must not depend on the wall clock
     goods_ledger._today = lambda: TODAY
+    org_time.utc_now = lambda: datetime(2026, 3, 1, 12, 0, tzinfo=UTC)      # "today" for the overview, sales and payments reads
     world = await make_world()
     try:
         replay = await scenario(world, requests)

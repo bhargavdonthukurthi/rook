@@ -1,6 +1,6 @@
 """Shared fixture world for API-level (HTTP) tests.
 
-Two organizations (A and B), each with four members (owner/admin/member/viewer)
+Two organizations (A and B), each with five members (owner/admin/member/viewer/cashier)
 and one of every kind of record, plus a user who belongs to no organization.
 The world is built once, serialized, and restored into a fresh in-memory
 database for every test, so tests may freely mutate or delete.
@@ -35,6 +35,7 @@ class OrgData:
     admin_id: int
     member_id: int
     viewer_id: int
+    cashier_id: int
     client_id: int
     project_id: int
     milestone_id: int
@@ -72,6 +73,7 @@ class OrgData:
     stock_item_id: int    # stock-tracked price-book item with one opening movement
     stock_movement_id: int  # that opening movement (1000 milli)
     account_entry_id: int   # customer_accounts SALE (1000 minor) for `client_id`
+    price_list_id: int      # active price list ("<tag> Wholesale") with one price (2000) for `retail_item_id`; no customer uses it
     draft_invoice_id: int
     draft_payload: dict
     api_key_id: int
@@ -80,7 +82,8 @@ class OrgData:
     slug: str
 
     def user_for(self, role: str) -> int:
-        return {"owner": self.owner_id, "admin": self.admin_id, "member": self.member_id, "viewer": self.viewer_id}[role]
+        return {"owner": self.owner_id, "admin": self.admin_id, "member": self.member_id, "viewer": self.viewer_id,
+                "cashier": self.cashier_id}[role]
 
 
 @dataclass(frozen=True)
@@ -91,15 +94,15 @@ class WorldIds:
 
 
 async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
-    owner, admin, member, viewer = (base_user_id + i for i in range(4))
-    for uid, role in ((owner, "owner"), (admin, "admin"), (member, "member"), (viewer, "viewer")):
+    owner, admin, member, viewer, cashier = (base_user_id + i for i in range(5))
+    for uid, role in ((owner, "owner"), (admin, "admin"), (member, "member"), (viewer, "viewer"), (cashier, "cashier")):
         await db.execute(
             "INSERT INTO users (id, username, email, display_name, password_hash, status) VALUES (?, ?, ?, ?, 'x', 'active')",
             [uid, f"{tag}-{role}", f"{tag}-{role}@example.com", f"{tag} {role}"])
     org = await domain.create_organization(
         db, {"id": owner, "is_super_admin": 0}, OrganizationPayload.model_validate({"name": f"Org {tag}", "business_type": "custom"}))
     org_id = int(org["id"])
-    for uid, role in ((admin, "admin"), (member, "member"), (viewer, "viewer")):
+    for uid, role in ((admin, "admin"), (member, "member"), (viewer, "viewer"), (cashier, "cashier")):
         await db.execute("INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)", [org_id, uid, role, owner])
 
     client = await domain.save_client(db, org_id, ClientPayload.model_validate({"name": f"{tag} Client"}))
@@ -355,10 +358,15 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
         db, org_id, owner, client["id"],
         customer_accounts.AccountSalePayload.model_validate({"entry_date": "2026-01-15", "amount_minor": 1000, "note": f"{tag} credit sale"}))
 
+    from app import price_lists
+    price_list = await price_lists.create_price_list(db, org_id, price_lists.PriceListPayload.model_validate({"name": f"{tag} Wholesale"}))
+    await db.execute("INSERT INTO price_list_items (org_id, price_list_id, item_id, price_minor) VALUES (?, ?, ?, 2000)",
+                     [org_id, price_list["id"], retail_item["id"]])
+
     disp_employee = await domain.save_employee(db, org_id, EmployeePayload.model_validate({"name": f"{tag} Disposable Employee", "joining_date": "2026-01-01"}))
 
     return OrgData(
-        org_id=org_id, owner_id=owner, admin_id=admin, member_id=member, viewer_id=viewer,
+        org_id=org_id, owner_id=owner, admin_id=admin, member_id=member, viewer_id=viewer, cashier_id=cashier,
         client_id=client["id"], project_id=project["id"], milestone_id=milestone["id"], expense_id=expense["id"],
         quote_id=quote["id"], invoice_id=invoice["id"], payment_id=payment["id"], employee_id=employee["id"],
         disposable_employee_id=disp_employee["id"], doc_id=int(emp_doc["id"]),
@@ -386,6 +394,7 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
         retail_item_id=int(retail_item["id"]),
         stock_item_id=int(stock_item.last_insert_id), stock_movement_id=int(stock_movement.last_insert_id),
         account_entry_id=int(account_sale["sale"]["id"]),
+        price_list_id=int(price_list["id"]),
         draft_invoice_id=draft_invoice["id"], draft_payload=draft_payload,
         api_key_id=agent_key["id"], api_key=agent_key["key"], draft_id=draft_id, slug=org["slug"])
 

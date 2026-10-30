@@ -16,6 +16,8 @@ from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event
 import math
 from .migrations import CURRENT_MODULE_IDS
 from . import pii
+from . import sale_tax
+from .org_time import DEFAULT_TIMEZONE, validate_timezone
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
 from .retail_stock import StockReference, stage_sale_deduction, stage_void_restore
 from .payroll_scope import InvalidPayrollScope, decode_employee_ids, eligible_employees, encode_employee_ids, select_eligible_employees
@@ -35,6 +37,19 @@ from .turso import TursoPipelineClient
 READ_ROLES = {"owner", "admin", "member", "viewer"}
 EDIT_ROLES = {"owner", "admin", "member"}
 MANAGE_ROLES = {"owner", "admin"}
+
+# The cashier is a counter person (ARCHITECTURE.md §10.1 rule 7): it is deliberately NOT in READ_ROLES / EDIT_ROLES, so every non-retail
+# route stays closed to it; the retail routes opt in through the sets below.
+CASHIER_ROLE = "cashier"
+ORG_ROLES = READ_ROLES | {CASHIER_ROLE}               # every role an organization member can have
+RETAIL_READ_ROLES = ORG_ROLES                         # retail reads: customers, accounts, items, price lists, stock levels, sales
+COUNTER_ROLES = EDIT_ROLES | {CASHIER_ROLE}           # what a counter does: record sales, payments, returns by lines, goods in / out
+COST_ROLES = EDIT_ROLES                               # who may see what an item costs, and so margin and stock value
+
+
+def can_see_cost(role: str | None) -> bool:
+    """Cost prices, margin and stock value are hidden from the cashier and the viewer. None = a trusted internal call."""
+    return role is None or role in COST_ROLES
 
 DEFAULT_PLAN_ID = "trial"
 # Must stay <= 53: Flutter Web is compiled to JS, where integers above 2**53 lose precision.
@@ -90,7 +105,7 @@ BUSINESS_TYPE_PRESETS: dict[str, BusinessTypePreset] = {
         features={"seal_stamping": True},
     ),
     "retail": BusinessTypePreset(
-        modules=("dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts"),
+        modules=("dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts", "sales"),
         default_due_days=0,
         default_payment_terms="Due upon receipt.",
         retention_percent=0.0,
@@ -116,6 +131,7 @@ MODULE_REQUIRES: dict[str, frozenset[str]] = {
     "inventory": frozenset({"price_book"}),
     "customer_accounts": frozenset({"clients"}),
     "goods_ledger": frozenset({"clients"}),
+    "sales": frozenset({"customer_accounts"}),
 }
 
 
@@ -236,7 +252,7 @@ async def membership(db: TursoPipelineClient, user: dict[str, Any], org_id: int)
     return str(member["role"])
 
 
-ROLE_RANK = {"viewer": 1, "member": 2, "admin": 3, "owner": 4}
+ROLE_RANK = {"viewer": 1, "cashier": 2, "member": 3, "admin": 4, "owner": 5}
 
 
 def check_role_grant(actor_role: str, new_role: str) -> None:
@@ -384,6 +400,7 @@ async def organizations_for_user(db: TursoPipelineClient, user: dict[str, Any]) 
 async def create_organization(db: TursoPipelineClient, user: dict[str, Any], payload: OrganizationPayload) -> dict[str, Any]:
     slug = slugify(payload.name)
     fields_set = payload.model_fields_set
+    timezone = validate_timezone(payload.timezone) if payload.timezone is not None else DEFAULT_TIMEZONE
     resolved = resolve_preset(
         payload.business_type,
         plan_id=DEFAULT_PLAN_ID,
@@ -403,15 +420,15 @@ async def create_organization(db: TursoPipelineClient, user: dict[str, Any], pay
                 tax_id, registration_number, founded_year, company_size, logo_url, stamp_url, signature_url, bank_details, currency,
                 letterhead_url, name_arabic, brand_color, default_pdf_template, quote_number_prefix, invoice_number_prefix,
                 next_quote_number, next_invoice_number, default_payment_terms, default_due_days, fiscal_year_start_month, created_by_user_id,
-                business_type, plan_id, meta_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                business_type, plan_id, meta_json, timezone)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                 [org_id, slug, payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email,
                  payload.website, payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size,
                  payload.logo_url, payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
                  payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
                  payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
                  resolved.payment_terms, resolved.due_days, payload.fiscal_year_start_month, user["id"],
-                 resolved.business_type, DEFAULT_PLAN_ID, json.dumps(resolved.meta_json)])
+                 resolved.business_type, DEFAULT_PLAN_ID, json.dumps(resolved.meta_json), timezone])
             break
         except Exception as exc:
             if "UNIQUE constraint failed: orgs.id" not in str(exc) or attempt == 4:
@@ -432,29 +449,51 @@ async def create_organization(db: TursoPipelineClient, user: dict[str, Any], pay
 
 async def get_organization(db: TursoPipelineClient, user: dict[str, Any], org_id: int) -> dict[str, Any]:
     if user.get("principal") != "agent":   # an API key is already bound to its organization by the request context
-        await require_org(db, user, org_id)
+        await require_org(db, user, org_id, ORG_ROLES)    # the cashier reads its organization too (currency, timezone, modules)
     org = await db.one("SELECT * FROM orgs WHERE id = ? AND status = 'active'", [org_id])
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return org
+    return await sale_tax.decorate_org(db, org)
+
+
+CURRENCY_LOCKED = "The currency cannot be changed once the organization has customer account entries or price-book items"
+
+
+async def _require_currency_unchanged_if_retail_data(db: TursoPipelineClient, org_id: int, new_currency: str) -> None:
+    """Retail amounts (account entries, item prices) are plain numbers in the org's currency, so changing it would silently
+    re-label them. Re-sending the same currency (or the same code written as a symbol) is fine."""
+    current = await db.one("SELECT currency FROM orgs WHERE id = ?", [org_id])
+    if not current:
+        return
+    old, new = current.get("currency"), new_currency
+    if str(old or "") == str(new or "") or (normalize_currency(old) is not None and normalize_currency(old) == normalize_currency(new)):
+        return
+    if await db.one("SELECT 1 AS x FROM account_entries WHERE org_id = ? LIMIT 1", [org_id]) or await db.one(
+            "SELECT 1 AS x FROM items WHERE org_id = ? LIMIT 1", [org_id]):
+        raise HTTPException(status_code=409, detail=CURRENCY_LOCKED)
 
 
 async def update_organization(db: TursoPipelineClient, user: dict[str, Any], org_id: int, payload: OrganizationPayload) -> dict[str, Any]:
     await require_org(db, user, org_id, MANAGE_ROLES)
+    await _require_currency_unchanged_if_retail_data(db, org_id, payload.currency)
+    timezone = validate_timezone(payload.timezone) if payload.timezone is not None else None     # omitted = keep the stored zone
+    tax_changes = sale_tax.settings_changes(payload)       # optional sales tax settings; only the fields sent, validated (422)
     uow = UnitOfWork(db, org_id)
     uow.add('''UPDATE orgs SET name=?, tagline=?, industry=?, address=?, phone=?, email=?, website=?,
         tax_id=?, registration_number=?, founded_year=?, company_size=?, logo_url=?, stamp_url=?, signature_url=?, bank_details=?, currency=?,
         letterhead_url=?, name_arabic=?, brand_color=?, default_pdf_template=?, quote_number_prefix=?, invoice_number_prefix=?,
         next_quote_number=?, next_invoice_number=?, default_payment_terms=?, default_due_days=?, fiscal_year_start_month=?,
-        meta_json=?, updated_at=datetime('now') WHERE id = ?''',
+        meta_json=?, timezone=COALESCE(?, timezone), updated_at=datetime('now') WHERE id = ?''',
         [payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email, payload.website,
          payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size, payload.logo_url,
          payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
          payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
          payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
          payload.default_payment_terms, payload.default_due_days, payload.fiscal_year_start_month,
-         json.dumps(payload.meta_json), org_id])
-    uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id)
+         json.dumps(payload.meta_json), timezone, org_id])
+    if tax_changes:
+        uow.add(*sale_tax.settings_update_sql(tax_changes, org_id))
+    uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id, payload=sale_tax.settings_event_payload(tax_changes))
     await uow.commit()
     return await get_organization(db, user, org_id)
 
@@ -482,6 +521,7 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
         "payroll_runs", "payslips",
         "employee_documents", "employee_assignments", "departments",
         "pay_groups", "pay_rate_rules", "employee_leaves",
+        "price_lists", "price_list_items",
         "items", "stock_movements", "account_entries", "goods_ledger_entries",
     }:
         raise RuntimeError("Invalid table")
@@ -1751,15 +1791,33 @@ async def list_clients(db: TursoPipelineClient, org_id: int) -> list[dict[str, A
     return await db.query("SELECT * FROM clients WHERE org_id = ? ORDER BY created_at DESC, id DESC", [org_id])
 
 
+RESERVED_CLIENT_META_KEYS = ("walk_in",)     # set by the system only (the retail walk-in customer), never by a client payload
+
+
+def _client_meta(payload_meta: dict[str, Any], existing_meta_json: str | None) -> dict[str, Any]:
+    """The meta_json to store: the payload's, minus the reserved keys, which keep whatever the stored row has (so a form that sends
+    the whole record back cannot unflag the walk-in customer, and no other customer can be flagged as one)."""
+    meta = {key: value for key, value in payload_meta.items() if key not in RESERVED_CLIENT_META_KEYS}
+    try:
+        stored = json.loads(existing_meta_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    for key in RESERVED_CLIENT_META_KEYS:
+        if isinstance(stored, dict) and key in stored:
+            meta[key] = stored[key]
+    return meta
+
+
 async def save_client(db: TursoPipelineClient, org_id: int, payload: ClientPayload, client_id: int | None = None) -> dict[str, Any]:
-    values = [payload.name, payload.contact_name, payload.email, payload.phone, payload.address, payload.industry, payload.website, payload.notes, payload.status, json.dumps(payload.meta_json)]
+    existing = await verify_child(db, org_id, "clients", client_id) if client_id is not None else None
+    meta = _client_meta(payload.meta_json, existing.get("meta_json") if existing else None)
+    values = [payload.name, payload.contact_name, payload.email, payload.phone, payload.address, payload.industry, payload.website, payload.notes, payload.status, json.dumps(meta)]
     uow = UnitOfWork(db, org_id)
     if client_id is None:
         uow.add('''INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
         uow.event("client.created", entity_type="clients", entity_id=Latest("clients"))
     else:
-        await verify_child(db, org_id, "clients", client_id)
         uow.add('''UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, website=?, notes=?, status=?, meta_json=?,
             updated_at=datetime('now') WHERE org_id = ? AND id = ?''', [*values, org_id, client_id])
         uow.event("client.updated", entity_type="clients", entity_id=client_id)
@@ -1769,11 +1827,33 @@ async def save_client(db: TursoPipelineClient, org_id: int, payload: ClientPaylo
 
 
 async def delete_client(db: TursoPipelineClient, org_id: int, client_id: int) -> None:
-    await verify_child(db, org_id, "clients", client_id)
+    client = await verify_child(db, org_id, "clients", client_id)
+    try:
+        walk_in = bool(json.loads(client.get("meta_json") or "{}").get("walk_in"))
+    except (TypeError, ValueError, AttributeError):
+        walk_in = False
+    if walk_in:
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_WALK_IN)
+    # Customer-account and goods history is kept for good (void entries included); a customer that has any is never hard-deleted.
+    if await db.one("SELECT 1 AS x FROM account_entries WHERE org_id = ? AND client_id = ? LIMIT 1", [org_id, client_id]):
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_ACCOUNT_ENTRIES)
+    if await db.one("SELECT 1 AS x FROM goods_ledger_entries WHERE org_id = ? AND client_id = ? LIMIT 1", [org_id, client_id]):
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_GOODS)
     uow = UnitOfWork(db, org_id)
-    uow.add("DELETE FROM clients WHERE org_id = ? AND id = ?", [org_id, client_id])
-    uow.event("client.deleted", entity_type="clients", entity_id=client_id)
-    await uow.commit()
+    # Guarded in SQL as well, so an entry recorded between the checks above and the delete still blocks it.
+    uow.add("DELETE FROM clients WHERE org_id = ? AND id = ? "
+            "AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND client_id = ?) "
+            "AND NOT EXISTS (SELECT 1 FROM goods_ledger_entries WHERE org_id = ? AND client_id = ?)",
+            [org_id, client_id, org_id, client_id, org_id, client_id])
+    uow.event("client.deleted", entity_type="clients", entity_id=client_id, only_if_last_step_changed=True)
+    results = await uow.commit()
+    if results[0].affected_rows == 0:
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_ACCOUNT_ENTRIES)
+
+
+CLIENT_DELETE_WALK_IN = "The walk-in customer is a system customer and cannot be deleted"
+CLIENT_DELETE_HAS_ACCOUNT_ENTRIES = "This customer has account entries (sales, payments, returns or an opening balance) and cannot be deleted"
+CLIENT_DELETE_HAS_GOODS = "This customer has goods in the goods ledger and cannot be deleted"
 
 
 async def list_projects(db: TursoPipelineClient, org_id: int, client_id: int | None = None) -> list[dict[str, Any]]:
