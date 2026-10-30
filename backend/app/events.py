@@ -67,6 +67,9 @@ EVENT_TYPES = frozenset({
     "account.sale_recorded", "account.payment_recorded", "account.return_recorded", "account.refund_recorded",
     "account.opening_balance_set", "account.adjusted", "account.entry_voided",
     "goods.received", "goods.released", "goods.updated", "goods.deleted",
+    # retail: price lists (named lists that override item prices; a customer's default list)
+    "price_list.created", "price_list.updated", "price_list.archived", "price_list.restored", "price_list.deleted",
+    "price_list.items_updated", "price_list.customer_assigned",
 })
 
 
@@ -111,6 +114,8 @@ class Latest:
     table: str
 
 
+# Tables with an org_id column whose ``Latest`` id is resolved inside the organization (add a table here when it is org-owned).
+ORG_SCOPED_LATEST = frozenset({"items", "stock_movements", "account_entries", "goods_ledger_entries"})
 _INSERT_TABLE = re.compile(r"^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)", re.I)
 _EVENT_SQL = (
     "INSERT INTO events (org_id, event_type, event_version, entity_type, entity_id, payload_json, actor_type, actor_id, "
@@ -142,7 +147,10 @@ def event_statement(
         raise ValueError(f"Unknown event type {event_type!r}: add it to events.EVENT_TYPES and ARCHITECTURE.md §10.2")
     actor = actor or current_actor()
     if isinstance(entity_id, Latest):
-        if subselect:
+        if subselect and org_id is not None and entity_id.table in ORG_SCOPED_LATEST:
+            # newest row of THIS organization, never another tenant's concurrent insert
+            entity_sql, entity_args = f"(SELECT MAX(id) FROM {entity_id.table} WHERE org_id = ?)", [org_id]
+        elif subselect:
             entity_sql, entity_args = f"(SELECT MAX(id) FROM {entity_id.table})", []
         else:
             entity_sql, entity_args = "?", [(ids_by_table or {}).get(entity_id.table)]
@@ -178,11 +186,12 @@ class UnitOfWork:
               payload: dict[str, Any] | None = None, only_if_last_step_changed: bool = False) -> None:
         """Queue an event. With ``only_if_last_step_changed`` the event is written only if the last queued step changed a row,
         so a compare-and-set update that lost a race leaves no event behind (works the same in transactional and plain mode).
-        Valid only for the first event of a unit of work."""
+        Valid only for the first event of a unit of work, or after other guarded events (a guarded event that follows a guarded one
+        fires exactly when the first did, because changes() then counts the first event's own insert)."""
         if event_type not in EVENT_TYPES:
             raise ValueError(f"Unknown event type {event_type!r}: add it to events.EVENT_TYPES and ARCHITECTURE.md §10.2")
-        if only_if_last_step_changed and (self._events or not self._steps):
-            raise ValueError("only_if_last_step_changed needs a step and must be the first event")
+        if only_if_last_step_changed and (not self._steps or any(not queued["guarded"] for queued in self._events)):
+            raise ValueError("only_if_last_step_changed needs a step and may only follow other guarded events")
         self._events.append({"event_type": event_type, "entity_type": entity_type, "entity_id": entity_id, "payload": payload,
                              "guarded": only_if_last_step_changed})
 

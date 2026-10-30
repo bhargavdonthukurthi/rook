@@ -6,6 +6,7 @@ thousandths (`*_milli`). Every query is scoped by `org_id`; every write goes thr
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -197,6 +198,37 @@ async def list_item_categories(db: TursoPipelineClient, org_id: int) -> list[str
     return [str(r["category"]) for r in rows]
 
 
+SKU_DEFAULT_PREFIX = "ITM"
+SKU_PREFIX_LETTERS = 3
+SKU_DIGITS = 4
+
+
+def sku_prefix(category: str | None) -> str:
+    """First up to three ASCII letters of the category, uppercased; "ITM" when the category has none."""
+    letters = "".join(ch for ch in (category or "") if ch.isascii() and ch.isalpha())[:SKU_PREFIX_LETTERS].upper()
+    return letters or SKU_DEFAULT_PREFIX
+
+
+async def suggest_item_sku(db: TursoPipelineClient, org_id: int, *, category: str | None = None, name: str | None = None) -> str:
+    """Next free `PREFIX-0001` style SKU for this org. Read-only: nothing is reserved, so a concurrent writer can still take it
+    (the item write answers 409 and the caller asks again). Archived items keep their SKUs, so they count. `name` is accepted for
+    forward compatibility and does not influence the suggestion yet."""
+    prefix = sku_prefix(category)
+    # The prefix is letters only, so it holds no LIKE wildcard; LIKE is ASCII case-insensitive like the unique index.
+    rows = await db.query("SELECT sku FROM items WHERE org_id = ? AND sku LIKE ?", [org_id, prefix + "-%"])
+    pattern = re.compile(rf"^{prefix}-(\d{{1,12}})$", re.IGNORECASE)
+    highest = 0
+    for row in rows:
+        found = pattern.match(str(row["sku"]))
+        if found:
+            highest = max(highest, int(found.group(1)))
+    while True:
+        highest += 1
+        candidate = f"{prefix}-{highest:0{SKU_DIGITS}d}"
+        if not await db.one("SELECT id FROM items WHERE org_id = ? AND sku = ? COLLATE NOCASE", [org_id, candidate]):
+            return candidate
+
+
 async def get_item(db: TursoPipelineClient, org_id: int, item_id: int, *, inventory_enabled: bool) -> dict[str, Any]:
     return await _fetch(db, org_id, item_id, inventory_enabled)
 
@@ -253,18 +285,44 @@ async def restore_item(db: TursoPipelineClient, org_id: int, item_id: int, *, in
     return await _fetch(db, org_id, item_id, inventory_enabled)
 
 
+def _item_reference_patterns(item_id: int) -> list[str]:
+    """LIKE patterns that find `"itemId": <id>` inside items_json and nothing longer (id 5 never matches 50): the number is always
+    followed by `,` or `}`. Both spacings json.dumps can produce are covered."""
+    return [f'%"itemId"{space}{item_id}{end}%' for space in (": ", ":") for end in (",", "}")]
+
+
+DELETE_HAS_MOVEMENTS = "This item has stock movements and cannot be deleted; archive it instead"
+DELETE_IS_REFERENCED = "This item is used on sales or invoices and cannot be deleted; archive it instead"
+
+
 async def delete_item(db: TursoPipelineClient, org_id: int, item_id: int) -> None:
     await _fetch(db, org_id, item_id, False)
+    patterns = _item_reference_patterns(item_id)
+    like = " OR ".join("items_json LIKE ?" for _ in patterns)
+    if await db.one("SELECT 1 AS x FROM stock_movements WHERE org_id = ? AND item_id = ? LIMIT 1", [org_id, item_id]):
+        raise HTTPException(status_code=409, detail=DELETE_HAS_MOVEMENTS)
+    if (await db.one(f"SELECT 1 AS x FROM account_entries WHERE org_id = ? AND ({like}) LIMIT 1", [org_id, *patterns])
+            or await db.one(f"SELECT 1 AS x FROM documents WHERE org_id = ? AND ({like}) LIMIT 1", [org_id, *patterns])):
+        raise HTTPException(status_code=409, detail=DELETE_IS_REFERENCED)
     uow = UnitOfWork(db, org_id)
-    # Guarded in SQL so a movement recorded between the check and the delete still blocks it; the event is written only if a row went.
+    # The item's prices in price lists go with it, under the same guards so a refused delete leaves them alone.
+    uow.add(
+        "DELETE FROM price_list_items WHERE org_id = ? AND item_id = ? "
+        "AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?) "
+        f"AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND ({like})) "
+        f"AND NOT EXISTS (SELECT 1 FROM documents WHERE org_id = ? AND ({like}))",
+        [org_id, item_id, org_id, item_id, org_id, *patterns, org_id, *patterns])
+    # Guarded in SQL so a movement or sale recorded between the checks and the delete still blocks it; the event is written only if a row went.
     uow.add(
         "DELETE FROM items WHERE id = ? AND org_id = ? "
-        "AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?)",
-        [item_id, org_id, org_id, item_id])
+        "AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?) "
+        f"AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND ({like})) "
+        f"AND NOT EXISTS (SELECT 1 FROM documents WHERE org_id = ? AND ({like}))",
+        [item_id, org_id, org_id, item_id, org_id, *patterns, org_id, *patterns])
     uow.event("item.deleted", entity_type="items", entity_id=item_id, only_if_last_step_changed=True)
     results = await uow.commit()
-    if results[0].affected_rows == 0:
-        raise HTTPException(status_code=409, detail="This item has stock movements and cannot be deleted; archive it instead")
+    if results[1].affected_rows == 0:
+        raise HTTPException(status_code=409, detail=DELETE_HAS_MOVEMENTS)
 
 
 # ----------------------------------------------------------------------------- import

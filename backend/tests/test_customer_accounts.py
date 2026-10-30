@@ -413,7 +413,7 @@ async def test_voiding_a_sale_or_return_asks_the_stock_module_to_restore_it(worl
     client = await new_client(world, a)
     restored = []
 
-    async def spy_restore(uow, db, org_id, *, reference, movement_date, user_id):
+    async def spy_restore(uow, db, org_id, *, reference, movement_date, user_id, **_):
         restored.append((org_id, reference.type, reference.id))
 
     monkeypatch.setattr(retail_stock, "stage_void_restore", spy_restore)

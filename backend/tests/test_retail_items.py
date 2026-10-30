@@ -52,8 +52,11 @@ async def test_create_with_every_field_then_get_and_update(world):
                       cost_price_minor=38000, tax_rate=5.5, track_stock=True, reorder_level_milli=2000, meta_json={"shelf": "A1"})
     assert (item["sku"], item["barcode"], item["unit"], item["category"]) == ("RICE-5", "8901234", "bag", "Grocery")
     assert item["tax_rate"] == 5.5 and item["track_stock"] is True and item["reorder_level_milli"] == 2000
-    got = (await world.request("GET", f"{base(world.a)}/{item['id']}", world.a.viewer_id)).json()
+    # Read as a member: a viewer sees the same item without its cost price (null; see test_cashier.py).
+    got = (await world.request("GET", f"{base(world.a)}/{item['id']}", world.a.member_id)).json()
     assert got == item
+    viewer_view = (await world.request("GET", f"{base(world.a)}/{item['id']}", world.a.viewer_id)).json()
+    assert viewer_view == {**item, "cost_price_minor": None}
     put = await world.request("PUT", f"{base(world.a)}/{item['id']}", world.a.member_id, json={
         "name": "Rice 10kg", "sku": "RICE-10", "price_minor": 80000, "category": "Grocery"})
     assert put.status_code == 200, put.text
@@ -374,7 +377,7 @@ async def test_every_route_needs_the_price_book_module(world):
     item = await make(world, world.a, name="Gated")
     await set_module(world, world.a, "price_book", False)
     for method, suffix, body in (
-        ("GET", "", None), ("GET", "/categories", None), ("POST", "", {"name": "x", "price_minor": 1}),
+        ("GET", "", None), ("GET", "/categories", None), ("GET", "/suggest-sku", None), ("POST", "", {"name": "x", "price_minor": 1}),
         ("POST", "/import", {"rows": [{"name": "x", "price_minor": 1}]}), ("GET", f"/{item['id']}", None),
         ("PUT", f"/{item['id']}", {"name": "x", "price_minor": 1}), ("POST", f"/{item['id']}/archive", None),
         ("POST", f"/{item['id']}/restore", None), ("DELETE", f"/{item['id']}", None),
@@ -387,3 +390,60 @@ async def test_every_route_needs_the_price_book_module(world):
 async def test_api_keys_cannot_use_the_item_routes_yet(world):
     response = await world.request_with_key("GET", base(world.a), world.a.api_key)
     assert response.status_code == 403
+
+
+# ---------------------------------------------------------------- suggest-sku
+
+async def suggest(world, org, role_id=None, **query):
+    qs = "&".join(f"{k}={v}" for k, v in query.items())
+    return await world.request("GET", base(org) + "/suggest-sku" + (f"?{qs}" if qs else ""), role_id or org.owner_id)
+
+
+async def test_suggest_sku_prefix_comes_from_the_category(world):
+    for category, prefix in (("Groceries", "GRO"), ("fruits %26 vegetables", "FRU"), ("  Ox", "OX"), ("12 Tools", "TOO"), ("Meat %26 Fish", "MEA")):
+        response = await suggest(world, world.a, category=category)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"sku": f"{prefix}-0001"}
+
+
+async def test_suggest_sku_defaults_to_itm_without_a_usable_category(world):
+    for query in ({}, {"category": ""}, {"category": "123"}, {"category": "%26%26"}, {"name": "Rice"}):
+        response = await suggest(world, world.a, **query)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"sku": "ITM-0001"}
+
+
+async def test_suggest_sku_continues_after_the_highest_used_number_and_never_returns_an_existing_sku(world):
+    await make(world, world.a, name="One", sku="GRO-0001")
+    await make(world, world.a, name="Five", sku="gro-0005")                   # lower case still counts
+    await make(world, world.a, name="Other prefix", sku="BEV-0099")
+    await make(world, world.a, name="Not numeric", sku="GRO-ABC")
+    await make(world, world.a, name="No dash", sku="GRO7")
+    assert (await suggest(world, world.a, category="Groceries")).json() == {"sku": "GRO-0006"}
+    assert (await suggest(world, world.a, category="Beverages")).json() == {"sku": "BEV-0100"}
+    assert (await suggest(world, world.a, category="Dairy")).json() == {"sku": "DAI-0001"}
+    # Archived items keep their SKU, so the number is not reused.
+    archived = await make(world, world.a, name="Archived", sku="GRO-0010")
+    assert (await world.request("POST", f"{base(world.a)}/{archived['id']}/archive", world.a.owner_id)).status_code == 200
+    got = (await suggest(world, world.a, category="Groceries")).json()["sku"]
+    assert got == "GRO-0011"
+    # The suggestion is free: using it succeeds, and the next one moves on.
+    await make(world, world.a, name="Uses suggestion", sku=got)
+    assert (await suggest(world, world.a, category="Groceries")).json() == {"sku": "GRO-0012"}
+
+
+async def test_suggest_sku_writes_nothing_and_ignores_another_orgs_skus(world):
+    await make(world, world.b, name="Org B", sku="GRO-0042")
+    before = await world.db.one("SELECT COUNT(*) AS n FROM items")
+    events = await world.db.one("SELECT COUNT(*) AS n FROM events")
+    assert (await suggest(world, world.a, category="Groceries")).json() == {"sku": "GRO-0001"}
+    assert (await suggest(world, world.b, category="Groceries")).json() == {"sku": "GRO-0043"}
+    assert (await world.db.one("SELECT COUNT(*) AS n FROM items"))["n"] == before["n"]
+    assert (await world.db.one("SELECT COUNT(*) AS n FROM events"))["n"] == events["n"]
+
+
+async def test_suggest_sku_is_readable_by_viewers_and_is_not_parsed_as_an_item_id(world):
+    response = await suggest(world, world.a, world.a.viewer_id, category="Toys")
+    assert response.status_code == 200 and response.json() == {"sku": "TOY-0001"}
+    assert "id" not in response.json()
+    assert (await suggest(world, world.a, world.a.viewer_id, category="x" * 101)).status_code == 422
