@@ -50,6 +50,29 @@ function handlers() {
     http.get(`${base}/organizations/:org/pay-groups`, () =>
       HttpResponse.json([]),
     ),
+    http.get(
+      `${base}/organizations/:org/employees/:id/financial-summary`,
+      () =>
+        HttpResponse.json({
+          total_advances_minor: 0,
+          total_loans_minor: 0,
+          total_reimbursements_minor: 0,
+          net_balance_minor: 0,
+          currency: "AED",
+        }),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/ledger`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/advances`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/loans`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:org/employees/:id/reimbursements`, () =>
+      HttpResponse.json([]),
+    ),
   );
 }
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));

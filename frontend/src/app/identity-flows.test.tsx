@@ -385,6 +385,7 @@ test("late organization profile/modules from an old org cannot render in a new w
 test("422 member validation remains inline and failed password reset preserves safe multi-org denial", async () => {
   const { user } = await setup("/org/21/team");
   await screen.findByRole("heading", { name: "Team & Accounts" });
+  await screen.findByRole("row", { name: /Member One/ });
   server.use(
     http.post(`${base}/organizations/21/members`, () =>
       HttpResponse.json(
