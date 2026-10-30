@@ -952,5 +952,40 @@ async def migrate(db: TursoPipelineClient) -> None:
                 raise
         await db.execute("INSERT INTO schema_migrations (version) VALUES (28)")
 
+    if 29 not in versions:
+        await db.execute('''CREATE TABLE IF NOT EXISTS payment_applications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL REFERENCES orgs(id),
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            contract_id INTEGER REFERENCES contracts(id),
+            application_number INTEGER NOT NULL,
+            reference TEXT NOT NULL,
+            issue_date TEXT NOT NULL,
+            subject TEXT NOT NULL DEFAULT '',
+            attention TEXT NOT NULL DEFAULT '',
+            client_name TEXT NOT NULL DEFAULT '',
+            client_address TEXT NOT NULL DEFAULT '',
+            project_name TEXT NOT NULL DEFAULT '',
+            retention_percent REAL NOT NULL DEFAULT 10.0,
+            tax_percent REAL NOT NULL DEFAULT 5.0,
+            contract_total_minor INTEGER NOT NULL DEFAULT 0,
+            previous_work_minor INTEGER NOT NULL DEFAULT 0,
+            current_work_minor INTEGER NOT NULL DEFAULT 0,
+            cumulative_work_minor INTEGER NOT NULL DEFAULT 0,
+            retention_amount_minor INTEGER NOT NULL DEFAULT 0,
+            overall_current_minor INTEGER NOT NULL DEFAULT 0,
+            tax_amount_minor INTEGER NOT NULL DEFAULT 0,
+            total_amount_minor INTEGER NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT 'AED',
+            status TEXT NOT NULL DEFAULT 'submitted',
+            storage_key TEXT,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payment_applications_org_proj ON payment_applications(org_id, project_id, application_number)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_payment_applications_org_contract ON payment_applications(org_id, contract_id)")
+        await db.execute("INSERT INTO schema_migrations (version) VALUES (29)")
+
 
 
