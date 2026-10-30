@@ -13,6 +13,8 @@ of "amount owed"; active credits (PAYMENT, RETURN, credit ADJUSTMENT) sorted the
 received". A debit is covered by the part of the money scale that overlaps it, a credit settles the debits its own interval
 overlaps, and money beyond the last debit is a credit balance that settles later debits as they are recorded. All arithmetic is
 integer minor units. Entries in different currencies never mix: each currency is settled on its own scale.
+A cash sale's payment (a PAYMENT whose related_entry_id names an active SALE) settles that sale directly first and leaves the
+scales for the amount it applied, so older open debts are not touched by it.
 """
 from __future__ import annotations
 
@@ -89,13 +91,42 @@ def _line_coverage(lines: list[dict[str, Any]], settled_minor: int) -> list[dict
     return out
 
 
+def _direct_applications(group: list[dict[str, Any]]) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
+    """A payment linked to a sale (a cash sale's payment: entry_type PAYMENT, related_entry_id naming an active SALE of this customer
+    and currency) settles THAT sale first, up to the sale's amount. Returns ({payment id: (sale id, amount applied)},
+    {sale id: amount settled directly}). A link to a void, missing or non-sale entry gives nothing: the payment is ordinary."""
+    sale_amounts = {int(e["id"]): int(e["amount_minor"]) for e in group
+                    if str(e.get("status") or "active") == "active" and e.get("entry_type") == "SALE"}
+    by_payment: dict[int, tuple[int, int]] = {}
+    by_sale: dict[int, int] = {}
+    for entry in group:
+        if str(entry.get("status") or "active") != "active" or entry.get("entry_type") != "PAYMENT" or not entry.get("related_entry_id"):
+            continue
+        try:
+            sale_id = int(entry["related_entry_id"])
+        except (TypeError, ValueError):
+            continue
+        if sale_id not in sale_amounts:
+            continue
+        applied = min(int(entry["amount_minor"]), sale_amounts[sale_id] - by_sale.get(sale_id, 0))
+        if applied > 0:
+            by_payment[int(entry["id"])] = (sale_id, applied)
+            by_sale[sale_id] = by_sale.get(sale_id, 0) + applied
+    return by_payment, by_sale
+
+
 def _settle_currency_group(group: list[dict[str, Any]], today: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Settle one currency. `group` is already sorted by (entry_date, id). Returns the derived entries (same order) and totals."""
+    """Settle one currency. `group` is already sorted by (entry_date, id). Returns the derived entries (same order) and totals.
+
+    The two scales leave out what linked cash-sale payments settle directly: a sale's scale interval is only its part not settled
+    directly, and a linked payment's scale interval is only its remainder (normally zero), so other debts are unaffected."""
     outs: list[dict[str, Any]] = []
-    debits: list[tuple[dict[str, Any], int, int]] = []     # (entry, start, end) on the scale of amounts owed
-    credits: list[tuple[dict[str, Any], int, int]] = []    # (entry, start, end) on the scale of money received
+    debits: list[tuple[dict[str, Any], int, int, int]] = []    # (entry, start, end, settled directly) on the scale of amounts owed
+    credits: list[tuple[dict[str, Any], int, int]] = []        # (entry, start, end) on the scale of money received
+    direct_by_payment, direct_by_sale = _direct_applications(group)
     owed = received = 0
     running = 0
+    pool_owed = pool_received = 0       # the same scales without the directly settled amounts
     totals: dict[str, Any] = {"total_sales_minor": 0, "total_received_minor": 0, "total_returns_minor": 0, "total_refunds_minor": 0,
                               "total_opening_minor": 0, "last_payment_date": None, "last_entry_date": None}
     for entry in group:
@@ -115,11 +146,15 @@ def _settle_currency_group(group: list[dict[str, Any]], today: str) -> tuple[lis
         amount = int(entry["amount_minor"])
         etype = str(entry["entry_type"])
         if out["direction"] == "DEBIT":
-            debits.append((out, owed, owed + amount))
+            direct = direct_by_sale.get(int(entry["id"]), 0)
+            debits.append((out, pool_owed, pool_owed + amount - direct, direct))
+            pool_owed += amount - direct
             owed += amount
             running += amount
         else:
-            credits.append((out, received, received + amount))
+            applied = direct_by_payment.get(int(entry["id"]), (0, 0))[1]
+            credits.append((out, pool_received, pool_received + amount - applied))
+            pool_received += amount - applied
             received += amount
             running -= amount
             # Credits are fully applied the moment they are recorded; their lines (returns) are all "covered".
@@ -139,9 +174,9 @@ def _settle_currency_group(group: list[dict[str, Any]], today: str) -> tuple[lis
         totals["last_entry_date"] = _day(entry["entry_date"])
 
     overdue_minor = overdue_count = oldest_overdue_days = 0
-    for out, start, end in debits:
-        amount = end - start
-        settled = max(0, min(end, received) - start)
+    for out, start, end, direct in debits:
+        amount = int(out["amount_minor"])
+        settled = direct + max(0, min(end, pool_received) - start)
         remaining = amount - settled
         out["settled_minor"] = settled
         out["remaining_minor"] = remaining
@@ -156,16 +191,26 @@ def _settle_currency_group(group: list[dict[str, Any]], today: str) -> tuple[lis
 
     # Which debits did each credit settle? Both scales are sorted, so one merge pass finds every overlap.
     first = 0
+    debit_outs = {int(d[0]["id"]): d[0] for d in debits}
     for out, c_start, c_end in credits:
+        direct_sale_id, direct_amount = direct_by_payment.get(int(out["id"]), (0, 0))
+        if direct_amount > 0:       # a cash-sale payment settles its own sale first
+            sale_out = debit_outs[direct_sale_id]
+            out["settles"].append({"entry_id": sale_out["id"], "reference_no": sale_out.get("reference_no", ""),
+                                   "entry_date": _day(sale_out["entry_date"]), "amount_minor": direct_amount})
         while first < len(debits) and debits[first][2] <= c_start:
             first += 1
         k = first
         while k < len(debits) and debits[k][1] < c_end:
-            d_out, d_start, d_end = debits[k]
+            d_out, d_start, d_end, _ = debits[k]
             overlap = min(c_end, d_end) - max(c_start, d_start)
             if overlap > 0:
-                out["settles"].append({"entry_id": d_out["id"], "reference_no": d_out.get("reference_no", ""),
-                                       "entry_date": _day(d_out["entry_date"]), "amount_minor": overlap})
+                same = next((s for s in out["settles"] if s["entry_id"] == d_out["id"]), None)
+                if same:
+                    same["amount_minor"] += overlap
+                else:
+                    out["settles"].append({"entry_id": d_out["id"], "reference_no": d_out.get("reference_no", ""),
+                                           "entry_date": _day(d_out["entry_date"]), "amount_minor": overlap})
             k += 1
 
     balance = owed - received

@@ -1,0 +1,18 @@
+{
+  "id": 6,
+  "name": "Carrier bag",
+  "sku": null,
+  "barcode": null,
+  "unit": "each",
+  "category": "",
+  "price_minor": 10,
+  "cost_price_minor": null,
+  "tax_rate": null,
+  "track_stock": false,
+  "reorder_level_milli": null,
+  "archived_at": null,
+  "stock_on_hand_milli": null,
+  "meta_json": {},
+  "created_at": "2026-03-01T00:00:00Z",
+  "updated_at": "2026-03-01T00:00:00Z"
+}

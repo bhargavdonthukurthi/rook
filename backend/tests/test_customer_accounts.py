@@ -334,6 +334,69 @@ async def test_voiding_only_the_payment_of_a_cash_sale_leaves_the_sale_open(worl
     assert (await void(world, a, body["sale"]["id"])).status_code == 200      # voiding the already-void payment is not an error
 
 
+async def cash_sale(world, org, client_id: int, amount: int, day: str, paid: int | None = None) -> dict:
+    response = await post(world, org, f"/customer-accounts/{client_id}/sales", {
+        "entry_date": day, "amount_minor": amount, "paid_now_minor": amount if paid is None else paid})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_a_cash_sale_settles_itself_and_leaves_older_debts_open(world):
+    a = world.a
+    client = await new_client(world, a)
+    opening = (await post(world, a, f"/customer-accounts/{client}/opening-balance", {"entry_date": "2025-12-01", "amount_minor": 5000})).json()
+    older = await sale(world, a, client, 800, "2026-01-05")
+    body = await cash_sale(world, a, client, 1250, "2026-02-01")
+    assert body["sale"]["settlement"] == "settled" and body["sale"]["remaining_minor"] == 0 and body["sale"]["settled_minor"] == 1250
+    assert body["payment"]["settles"] == [{"entry_id": body["sale"]["id"], "reference_no": body["sale"]["reference_no"],
+                                           "entry_date": "2026-02-01", "amount_minor": 1250}]
+    stmt = await statement(world, a, client)
+    by_id = {e["id"]: e for e in stmt["entries"]}
+    assert (by_id[opening["id"]]["settlement"], by_id[opening["id"]]["remaining_minor"]) == ("open", 5000)
+    assert (by_id[older["id"]]["settlement"], by_id[older["id"]]["remaining_minor"]) == ("open", 800)
+    assert by_id[body["sale"]["id"]]["settlement"] == "settled"
+    assert stmt["closing_balance_minor"] == 5800 and by_id[body["payment"]["id"]]["running_balance_minor"] == 5800
+
+
+async def test_an_ordinary_payment_after_a_cash_sale_still_settles_oldest_first_and_voiding_the_cash_sale_reopens_nothing(world):
+    a = world.a
+    client = await new_client(world, a)
+    opening = (await post(world, a, f"/customer-accounts/{client}/opening-balance", {"entry_date": "2025-12-01", "amount_minor": 5000})).json()
+    older = await sale(world, a, client, 800, "2026-01-05")
+    body = await cash_sale(world, a, client, 1250, "2026-02-01")
+    payment = await pay(world, a, client, 5500, "2026-02-20")
+    assert [(s["entry_id"], s["amount_minor"]) for s in payment["settles"]] == [(opening["id"], 5000), (older["id"], 500)]
+    assert (await void(world, a, body["sale"]["id"])).status_code == 200
+    by_id = {e["id"]: e for e in (await statement(world, a, client))["entries"]}
+    assert by_id[opening["id"]]["settlement"] == "settled" and (by_id[older["id"]]["settled_minor"], by_id[older["id"]]["remaining_minor"]) == (500, 300)
+    assert by_id[body["sale"]["id"]]["status"] == by_id[body["payment"]["id"]]["status"] == "void"
+
+
+async def test_a_part_paid_cash_sale_and_the_preview_agree_with_recording(world):
+    a = world.a
+    client = await new_client(world, a)
+    opening = (await post(world, a, f"/customer-accounts/{client}/opening-balance", {"entry_date": "2025-12-01", "amount_minor": 700})).json()
+    body = await cash_sale(world, a, client, 1000, "2026-02-01", paid=400)
+    assert (body["sale"]["settled_minor"], body["sale"]["remaining_minor"], body["sale"]["settlement"]) == (400, 600, "partly_settled")
+    preview = (await get(world, a, f"/customer-accounts/{client}/settlement-preview?amount_minor=1000")).json()
+    assert [(s["entry_id"], s["amount_minor"], s["remaining_after_minor"]) for s in preview["settles"]] == \
+           [(opening["id"], 700, 0), (body["sale"]["id"], 300, 300)]
+    payment = await pay(world, a, client, 1000, TODAY)
+    assert [(s["entry_id"], s["amount_minor"]) for s in payment["settles"]] == [(s["entry_id"], s["amount_minor"]) for s in preview["settles"]]
+    stmt = await statement(world, a, client)
+    assert stmt["closing_balance_minor"] == 300 and stmt["summary"]["total_received_minor"] == 1400
+
+
+async def test_voiding_only_a_cash_sales_payment_reopens_the_sale_and_changes_nothing_else(world):
+    a = world.a
+    client = await new_client(world, a)
+    opening = (await post(world, a, f"/customer-accounts/{client}/opening-balance", {"entry_date": "2025-12-01", "amount_minor": 500})).json()
+    body = await cash_sale(world, a, client, 300, "2026-02-01")
+    assert (await void(world, a, body["payment"]["id"])).status_code == 200     # voiding only the payment leaves the sale open
+    by_id = {e["id"]: e for e in (await statement(world, a, client))["entries"]}
+    assert by_id[body["sale"]["id"]]["settlement"] == "open" and by_id[opening["id"]]["settlement"] == "open"
+
+
 async def test_voiding_needs_a_reason_and_works_once(world):
     a = world.a
     client = await new_client(world, a)

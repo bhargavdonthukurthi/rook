@@ -93,6 +93,25 @@ async def test_commit_creates_and_updates_and_returns_ids(world):
     assert "Fresh" in categories and "Old" not in categories                    # categories come from the rows
 
 
+async def test_an_update_row_only_changes_the_fields_it_carries(world):
+    org = world.a.org_id
+    created = (await world.request("POST", f"/api/v1/organizations/{org}/items", world.a.owner_id, json=row(
+        "Tracked", sku="TR-1", price=100, cost_price_minor=60, tax_rate=5, track_stock=True, reorder_level_milli=5000, category="Dry",
+        unit="kg", meta_json={"shelf": "A1"}))).json()
+    # A file with only name/sku/price (no stock, cost, tax or reorder columns) must not untrack or wipe the item.
+    report = (await do_import(world, world.a, [row("Tracked", sku="TR-1", price=150)], dry_run=False)).json()
+    assert report["updated"] == 1
+    got = (await world.request("GET", f"/api/v1/organizations/{org}/items/{created['id']}", world.a.owner_id)).json()
+    assert (got["price_minor"], got["cost_price_minor"], got["tax_rate"], got["track_stock"], got["reorder_level_milli"]) == (150, 60, 5.0, True, 5000)
+    assert (got["category"], got["unit"], got["meta_json"]) == ("Dry", "kg", {"shelf": "A1"})
+    # A field the row does carry replaces the stored value, and an explicit null clears it.
+    report = (await do_import(world, world.a, [row("Tracked", sku="TR-1", price=150, cost_price_minor=None, track_stock=False, category="Wet")],
+                              dry_run=False)).json()
+    assert report["updated"] == 1
+    got = (await world.request("GET", f"/api/v1/organizations/{org}/items/{created['id']}", world.a.owner_id)).json()
+    assert (got["cost_price_minor"], got["track_stock"], got["category"], got["reorder_level_milli"]) == (None, False, "Wet", 5000)
+
+
 async def test_commit_records_one_event_carrying_counts_only(world):
     rows = [row(f"Bulk {i}", sku=f"B-{i}") for i in range(5)] + [row("A Widget", price=1)]
     per_item_events = "SELECT COUNT(*) AS n FROM events WHERE org_id = ? AND event_type IN ('item.created', 'item.updated')"

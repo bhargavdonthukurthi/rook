@@ -119,6 +119,10 @@ async def _check_unique(db: TursoPipelineClient, org_id: int, sku: str | None, b
             raise HTTPException(status_code=409, detail=f"Barcode '{barcode}' is already used by another item")
 
 
+_COLUMNS = ("name", "sku", "barcode", "unit", "category", "price_minor", "cost_price_minor", "tax_rate", "track_stock",
+            "reorder_level_milli", "meta_json")
+
+
 def _values(payload: ItemPayload) -> list[Any]:
     return [payload.name, payload.sku, payload.barcode, payload.unit, payload.category, payload.price_minor,
             payload.cost_price_minor, payload.tax_rate, 1 if payload.track_stock else 0, payload.reorder_level_milli,
@@ -134,6 +138,16 @@ _UPDATE_SQL = (
     "tax_rate = ?, track_stock = ?, reorder_level_milli = ?, meta_json = ?, updated_at = datetime('now') "
     "WHERE id = ? AND org_id = ?"
 )
+
+
+def _import_update(item: ItemPayload, item_id: int, org_id: int) -> tuple[str, list[Any]]:
+    """An import row updates only the fields it carries (name and price always): a file without a stock, cost or reorder
+    column must not untrack an item or wipe its reorder level and metadata. An explicit `null` still clears a field."""
+    columns = dict(zip(_COLUMNS, _values(item), strict=True))
+    chosen = ["name", "price_minor", *(c for c in _COLUMNS if c in item.model_fields_set and c not in ("name", "price_minor"))]
+    assignments = ", ".join(f"{column} = ?" for column in chosen)
+    return (f"UPDATE items SET {assignments}, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            [*(columns[c] for c in chosen), item_id, org_id])
 
 
 # ----------------------------------------------------------------------------- queries
@@ -358,7 +372,8 @@ async def import_items(db: TursoPipelineClient, org_id: int, payload: ItemImport
             create_steps[index] = uow.add(_INSERT_SQL, [org_id, *_values(item)])
         elif action == "update":
             assert match is not None
-            uow.add(_UPDATE_SQL, [*_values(item), int(match["id"]), org_id])
+            sql, args = _import_update(item, int(match["id"]), org_id)
+            uow.add(sql, args)
     uow.event("items.imported", entity_type="items",
               payload={"created": counts["create"], "updated": counts["update"], "skipped": counts["skip"],
                        "rows": len(plan), "on_duplicate": payload.on_duplicate})

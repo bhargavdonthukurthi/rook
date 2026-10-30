@@ -30,8 +30,15 @@ class Ledger:
     def opening(self, amount: int, day: str = "2025-12-01", due: str | None = None) -> int:
         return self._add("OPENING", amount, day, due_date=due or day)
 
-    def payment(self, amount: int, day: str = "2026-01-10") -> int:
-        return self._add("PAYMENT", amount, day)
+    def payment(self, amount: int, day: str = "2026-01-10", **extra) -> int:
+        return self._add("PAYMENT", amount, day, **extra)
+
+    def cash_sale(self, amount: int, day: str = "2026-02-01", paid: int | None = None) -> tuple[int, int]:
+        """A sale plus the payment recorded with it, linked both ways like `record_sale` does. Returns (sale id, payment id)."""
+        sale_id = self.sale(amount, day)
+        payment_id = self.payment(amount if paid is None else paid, day, related_entry_id=sale_id)
+        self.entries[sale_id - 1]["related_entry_id"] = payment_id
+        return sale_id, payment_id
 
     def ret(self, amount: int, day: str = "2026-01-10") -> int:
         return self._add("RETURN", amount, day)
@@ -204,6 +211,166 @@ def test_a_cash_sale_leaves_a_zero_balance():
     p = ledger.payment(1250, "2026-02-01")
     by_id, totals = ledger.compute()
     assert by_id[s]["settlement"] == "settled" and totals["balance_minor"] == 0 and by_id[p]["running_balance_minor"] == 0
+
+
+def test_a_cash_sale_settles_itself_and_leaves_an_older_opening_balance_open():
+    ledger = Ledger()
+    o = ledger.opening(5000, "2025-12-01")
+    s, p = ledger.cash_sale(1250, "2026-02-01")
+    by_id, totals = ledger.compute()
+    assert (by_id[s]["settled_minor"], by_id[s]["remaining_minor"], by_id[s]["settlement"]) == (1250, 0, "settled")
+    assert (by_id[o]["settled_minor"], by_id[o]["remaining_minor"], by_id[o]["settlement"]) == (0, 5000, "open")
+    assert by_id[p]["settles"] == [{"entry_id": s, "reference_no": f"S-{s}", "entry_date": "2026-02-01", "amount_minor": 1250}]
+    assert totals["balance_minor"] == 5000 and totals["settled_total_minor"] == 1250
+    assert by_id[o]["overdue"] and totals["overdue_minor"] == 5000
+
+
+def test_a_cash_sale_leaves_every_older_open_sale_open():
+    ledger = Ledger()
+    older = [ledger.sale(1000, "2026-01-01"), ledger.sale(700, "2026-01-02"), ledger.sale(300, "2026-01-03")]
+    s, p = ledger.cash_sale(900, "2026-02-01")
+    by_id, totals = ledger.compute()
+    assert [by_id[i]["settlement"] for i in older] == ["open", "open", "open"] and by_id[s]["settlement"] == "settled"
+    assert [by_id[i]["remaining_minor"] for i in older] == [1000, 700, 300]
+    assert [x["entry_id"] for x in by_id[p]["settles"]] == [s]
+    assert totals["balance_minor"] == 2000
+
+
+def test_a_cash_sale_dated_before_older_open_debts_is_still_settled_directly():
+    ledger = Ledger()
+    s, p = ledger.cash_sale(400, "2025-11-01")
+    o = ledger.opening(900, "2025-12-01")
+    by_id, _ = ledger.compute()
+    assert by_id[s]["settlement"] == "settled" and by_id[o]["settlement"] == "open" and [x["entry_id"] for x in by_id[p]["settles"]] == [s]
+
+
+def test_a_later_ordinary_payment_still_settles_oldest_first_and_skips_the_settled_cash_sale():
+    ledger = Ledger()
+    o = ledger.opening(5000, "2025-12-01")
+    old = ledger.sale(800, "2026-01-05")
+    s, p = ledger.cash_sale(1250, "2026-02-01")
+    later = ledger.sale(600, "2026-02-10")
+    pay = ledger.payment(5500, "2026-02-20")
+    by_id, totals = ledger.compute()
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[pay]["settles"]] == [(o, 5000), (old, 500)]
+    assert by_id[o]["settlement"] == "settled" and (by_id[old]["settled_minor"], by_id[old]["remaining_minor"]) == (500, 300)
+    assert by_id[s]["settlement"] == "settled" and by_id[later]["settlement"] == "open"
+    assert totals["balance_minor"] == 900 and totals["settled_total_minor"] == 6750
+    pay2 = ledger.payment(900, "2026-02-25")
+    by_id, totals = ledger.compute()
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[pay2]["settles"]] == [(old, 300), (later, 600)]
+    assert all(by_id[i]["settlement"] == "settled" for i in (o, old, s, later)) and totals["balance_minor"] == 0
+
+
+def test_a_part_paid_cash_sale_settles_its_paid_part_directly_and_the_rest_in_order():
+    ledger = Ledger()
+    o = ledger.opening(700, "2025-12-01")
+    s, p = ledger.cash_sale(1000, "2026-02-01", paid=400)
+    by_id, _ = ledger.compute()
+    assert (by_id[s]["settled_minor"], by_id[s]["remaining_minor"], by_id[s]["settlement"]) == (400, 600, "partly_settled")
+    assert by_id[o]["settlement"] == "open" and [(x["entry_id"], x["amount_minor"]) for x in by_id[p]["settles"]] == [(s, 400)]
+    pay = ledger.payment(1000, "2026-02-05")
+    by_id, totals = ledger.compute()
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[pay]["settles"]] == [(o, 700), (s, 300)]
+    assert (by_id[s]["settled_minor"], by_id[s]["remaining_minor"]) == (700, 300) and totals["balance_minor"] == 300
+
+
+def test_line_coverage_of_a_part_paid_cash_sale_follows_its_settled_amount():
+    ledger = Ledger()
+    ledger.opening(900, "2025-12-01")
+    s = ledger.sale(0, "2026-02-01", lines=[300, 500, 200])
+    ledger.payment(600, "2026-02-01", related_entry_id=s)
+    by_id, _ = ledger.compute()
+    assert [(l["covered_minor"], l["coverage"]) for l in by_id[s]["lines"]] == [(300, "covered"), (300, "partial"), (0, "open")]
+
+
+def test_an_over_large_linked_payment_settles_its_sale_and_the_remainder_joins_the_pool():
+    ledger = Ledger()
+    o = ledger.opening(500, "2025-12-01")
+    s, p = ledger.cash_sale(1000, "2026-02-01", paid=1300)
+    by_id, totals = ledger.compute()
+    assert by_id[s]["settlement"] == "settled" and (by_id[o]["settled_minor"], by_id[o]["remaining_minor"]) == (300, 200)
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[p]["settles"]] == [(s, 1000), (o, 300)]
+    assert totals["balance_minor"] == 200 and totals["credit_balance_minor"] == 0 and totals["settled_total_minor"] == 1300
+
+
+def test_two_linked_payments_cannot_apply_more_than_the_sale_amount_directly():
+    ledger = Ledger()
+    s = ledger.sale(1000, "2026-02-01")
+    p1 = ledger.payment(700, "2026-02-01", related_entry_id=s)
+    p2 = ledger.payment(700, "2026-02-01", related_entry_id=s)
+    by_id, totals = ledger.compute()
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[p1]["settles"]] == [(s, 700)]
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[p2]["settles"]] == [(s, 300)]
+    assert by_id[s]["settlement"] == "settled" and totals["credit_balance_minor"] == 400
+
+
+def test_voiding_a_cash_sale_reopens_nothing_else():
+    ledger = Ledger()
+    o = ledger.opening(5000, "2025-12-01")
+    old = ledger.sale(800, "2026-01-05")
+    s, p = ledger.cash_sale(1250, "2026-02-01")
+    before, _ = ledger.compute()
+    ledger.void(s)
+    ledger.void(p)
+    after, totals = ledger.compute()
+    for i in (o, old):
+        assert (after[i]["settled_minor"], after[i]["remaining_minor"], after[i]["settlement"]) == \
+               (before[i]["settled_minor"], before[i]["remaining_minor"], before[i]["settlement"]) == (0, after[i]["amount_minor"], "open")
+    assert after[s]["settlement"] is None and after[p]["settles"] == [] and totals["balance_minor"] == 5800
+
+
+def test_a_linked_payment_whose_sale_is_missing_or_void_behaves_as_an_ordinary_payment():
+    ledger = Ledger()
+    o = ledger.opening(500, "2025-12-01")
+    missing = ledger.payment(200, "2026-01-01", related_entry_id=999)
+    by_id, _ = ledger.compute()
+    assert by_id[o]["settled_minor"] == 200 and by_id[missing]["settles"][0]["entry_id"] == o
+    s = ledger.sale(1000, "2026-01-02")
+    p = ledger.payment(1000, "2026-01-02", related_entry_id=s)
+    ledger.void(s)                                       # only the sale is void here: the payment is ordinary again
+    by_id, totals = ledger.compute()
+    assert [(x["entry_id"], x["amount_minor"]) for x in by_id[p]["settles"]] == [(o, 300)]
+    assert by_id[o]["settlement"] == "settled" and totals["credit_balance_minor"] == 700
+
+
+def test_a_link_to_anything_but_a_sale_is_ignored():
+    ledger = Ledger()
+    o = ledger.opening(500, "2025-12-01")
+    p = ledger.payment(200, "2026-01-01", related_entry_id=o)
+    by_id, _ = ledger.compute()
+    assert by_id[o]["settled_minor"] == 200 and by_id[p]["settles"][0]["entry_id"] == o
+
+
+def test_cash_sales_keep_the_running_balance_and_totals_unchanged():
+    ledger = Ledger()
+    o = ledger.opening(5000, "2025-12-01")
+    s, p = ledger.cash_sale(1250, "2026-02-01")
+    by_id, totals = ledger.compute()
+    assert [by_id[i]["running_balance_minor"] for i in (o, s, p)] == [5000, 6250, 5000]
+    assert totals["total_sales_minor"] == 1250 and totals["total_received_minor"] == 1250 and totals["total_opening_minor"] == 5000
+    assert totals["balance_minor"] == totals["balance_due_minor"] == 5000 and totals["last_payment_date"] == "2026-02-01"
+
+
+def test_the_preview_equals_recording_when_the_history_has_cash_sales():
+    ledger = Ledger()
+    o = ledger.opening(700, "2025-12-01")
+    s1 = ledger.sale(500, "2026-01-02")
+    ledger.cash_sale(900, "2026-01-15")
+    s2 = ledger.sale(400, "2026-01-20")
+    for amount in (1, 700, 1200, 1600, 2500):
+        preview = preview_settlement(ledger.entries, amount, TODAY, currency="INR")
+        probe = Ledger()
+        probe.entries = [dict(e) for e in ledger.entries]
+        recorded = probe.payment(amount, TODAY)
+        by_id, _ = probe.compute()
+        assert [(s["entry_id"], s["amount_minor"]) for s in preview["settles"]] == \
+               [(s["entry_id"], s["amount_minor"]) for s in by_id[recorded]["settles"]]
+        for item in preview["settles"]:
+            assert item["remaining_after_minor"] == by_id[item["entry_id"]]["remaining_minor"]
+        assert preview["credit_left_minor"] == amount - sum(s["amount_minor"] for s in by_id[recorded]["settles"])
+    assert [s["entry_id"] for s in preview_settlement(ledger.entries, 1200, TODAY, currency="INR")["settles"]] == [o, s1]
+    assert [s["entry_id"] for s in preview_settlement(ledger.entries, 1300, TODAY, currency="INR")["settles"]] == [o, s1, s2]
 
 
 def test_running_balance_is_debits_minus_credits_over_active_entries():

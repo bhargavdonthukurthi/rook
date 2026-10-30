@@ -60,7 +60,7 @@ Define the default module sets and terms based on `payload.business_type`:
   * `default_due_days`: 14
   * `default_payment_terms`: `"Payment due within 14 days of invoice date."`
 * **`retail`**:
-  * Modules: `["dashboard", "clients", "invoices", "payments"]`
+  * Modules: `["dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts"]` (`inventory` and `goods_ledger` are optional add-ons; `inventory` needs `price_book`, `customer_accounts` and `goods_ledger` need `clients`)
   * `default_due_days`: 0
   * `default_payment_terms`: `"Due upon receipt."`
 * **`custom`**:

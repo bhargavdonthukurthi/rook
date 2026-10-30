@@ -1,0 +1,57 @@
+{
+  "sale": {
+    "id": 4,
+    "client_id": 3,
+    "entry_type": "SALE",
+    "direction": "DEBIT",
+    "amount_minor": 17998,
+    "currency": "INR",
+    "entry_date": "2026-02-01",
+    "due_date": "2026-03-03",
+    "reference_no": "S-000001",
+    "method": "",
+    "note": "weekly shop",
+    "lines": [
+      {
+        "description": "Basmati rice 5 kg",
+        "quantity": 2.5,
+        "unit_price_minor": 399,
+        "amount_minor": 998,
+        "item_id": 5,
+        "covered_minor": 0,
+        "coverage": "open"
+      },
+      {
+        "description": "Delivery",
+        "quantity": 1.0,
+        "unit_price_minor": 12000,
+        "amount_minor": 12000,
+        "item_id": null,
+        "covered_minor": 0,
+        "coverage": "open"
+      },
+      {
+        "description": "Loose tea",
+        "quantity": 33.333,
+        "unit_price_minor": 150,
+        "amount_minor": 5000,
+        "item_id": null,
+        "covered_minor": 0,
+        "coverage": "open"
+      }
+    ],
+    "related_entry_id": null,
+    "status": "active",
+    "void_reason": "",
+    "voided_at": null,
+    "created_at": "2026-03-01T00:00:00Z",
+    "created_by_user_id": 10,
+    "running_balance_minor": 32998,
+    "settled_minor": 0,
+    "remaining_minor": 17998,
+    "settlement": "open",
+    "overdue": false,
+    "settles": []
+  },
+  "payment": null
+}

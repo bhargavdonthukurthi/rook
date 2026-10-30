@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "client_id": 3,
+      "client_name": "Ravi",
+      "open_holdings": 1,
+      "held_lines": [
+        {
+          "description": "Basmati rice sack",
+          "unit": "kg",
+          "held_milli": 6000
+        }
+      ]
+    }
+  ],
+  "total_open_holdings": 1
+}
