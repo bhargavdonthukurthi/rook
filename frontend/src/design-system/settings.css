@@ -864,62 +864,12 @@ label.settings-item-row {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* Branding colour picker. The swatch fills come from the org's own brand colour (inline, user data). */
+/* Branding colour field (shared ColorField) and the live sample. The sample colours come from the org's own brand colour (inline, user data). */
 .settings-brand-picker {
   display: grid;
   gap: var(--space-12);
   padding-top: var(--space-12);
   border-top: 1px solid var(--border);
-}
-.settings-brand-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-12);
-}
-.settings-hex-field {
-  position: relative;
-  width: 7rem;
-}
-.settings-hex-field > span {
-  position: absolute;
-  top: 50%;
-  left: var(--space-12);
-  transform: translateY(-50%);
-  color: var(--text-muted);
-  font-family: var(--font-mono, ui-monospace, monospace);
-}
-.input.settings-hex-input {
-  padding-left: var(--space-24);
-  font-family: var(--font-mono, ui-monospace, monospace);
-}
-.button.settings-swatch-trigger {
-  border-color: var(--control-border);
-}
-.settings-swatch-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-}
-.button.settings-swatch {
-  width: var(--space-24);
-  min-height: var(--space-24);
-  height: var(--space-24);
-  padding: 0;
-  border: 1px solid var(--control-border);
-  border-radius: 50%;
-}
-.button.settings-swatch[aria-pressed="true"] {
-  outline: 2px solid var(--text-primary);
-  outline-offset: var(--space-2);
-}
-@media (pointer: coarse) {
-  .settings-content .button.settings-swatch {
-    width: var(--touch-target);
-    height: var(--touch-target);
-    border-radius: 50%;
-  }
 }
 .settings-brand-sample {
   display: flex;

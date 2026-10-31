@@ -36,6 +36,18 @@ import { requiresShaping } from "./text-shaping";
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
+/** Table header looks. Solid uses the brand colour; the other fills are fixed neutrals (charcoal, light tint, none). */
+const charcoal = rgb(24 / 255, 24 / 255, 27 / 255),
+  tint = rgb(241 / 255, 245 / 255, 249 / 255);
+const densityFactor = { compact: 0.6, standard: 1, relaxed: 1.5 } as const;
+function readableInk(fill: ReturnType<typeof rgb>) {
+  const lin = (v: number) =>
+    v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const luminance =
+    0.2126 * lin(fill.red) + 0.7152 * lin(fill.green) + 0.0722 * lin(fill.blue);
+  // Same rule as the template preview: white text when it reaches 4.5:1 on the fill, otherwise black.
+  return 1.05 / (luminance + 0.05) >= 4.5 ? white : black;
+}
 function brandColor(value?: string) {
   if (!value) return black;
   if (!/^#[0-9a-f]{6}$/i.test(value))
@@ -367,7 +379,21 @@ export async function renderPdfBytes(
         keepTogether: true,
       });
     const layout = resolveTableLayout(table, available, measure),
-      { widths, fontSize, hPadding, vPadding } = layout;
+      { widths, fontSize, hPadding } = layout;
+    // Density changes the row padding only; the heading keeps the table's own padding.
+    const headerPadding = layout.vPadding,
+      vPadding =
+        layout.vPadding * densityFactor[spec.tableStyle?.density ?? "standard"];
+    const grid = spec.tableStyle?.grid ?? "bordered";
+    const headerFill =
+      spec.tableStyle?.header === "solid"
+        ? color
+        : spec.tableStyle?.header === "charcoal"
+          ? charcoal
+          : spec.tableStyle?.header === "subtle"
+            ? tint
+            : white;
+    const headerInk = readableInk(headerFill);
     const prefix = (items: number[], end: number) =>
         items.slice(0, end).reduce((a, b) => a + b, 0),
       lineHeight = fontSize * 1.2;
@@ -433,7 +459,7 @@ export async function renderPdfBytes(
       ? 0
       : Math.max(...layout.headerLines.map((lines) => lines.length)) *
           lineHeight +
-        2 * vPadding;
+        2 * headerPadding;
     const header = () => {
       if (table.hideHeaders) return;
       ensure(headerHeight);
@@ -445,17 +471,27 @@ export async function renderPdfBytes(
           y: y - headerHeight,
           width: w,
           height: headerHeight,
-          borderWidth: 0.5,
-          borderColor: border,
-          color: white,
+          // Only the bordered grid frames every heading cell; the others keep the fill and a rule under it.
+          ...(grid === "bordered"
+            ? { borderWidth: 0.5, borderColor: border }
+            : {}),
+          color: headerFill,
         });
+        if (grid === "horizontal")
+          page.drawLine({
+            start: { x, y: y - headerHeight },
+            end: { x: x + w, y: y - headerHeight },
+            thickness: 0.5,
+            color: border,
+          });
         layout.headerLines[c]!.forEach((line, i) =>
           draw(
             line,
             x + (w - measure(line, fontSize, true)) / 2,
-            y - vPadding - fontSize - i * lineHeight,
+            y - headerPadding - fontSize - i * lineHeight,
             fontSize,
             "bold",
+            headerInk,
           ),
         );
       }
@@ -484,14 +520,22 @@ export async function renderPdfBytes(
             .slice(cell.row, cell.row + cell.rowSpan)
             .reduce((a, b) => a + b, 0),
           merged = cell.columnSpan > 1 || cell.rowSpan > 1;
-        page.drawRectangle({
-          x,
-          y: cellTop - cellHeight,
-          width: cell.cellWidth,
-          height: cellHeight,
-          borderWidth: 0.5,
-          borderColor: border,
-        });
+        if (grid === "bordered")
+          page.drawRectangle({
+            x,
+            y: cellTop - cellHeight,
+            width: cell.cellWidth,
+            height: cellHeight,
+            borderWidth: 0.5,
+            borderColor: border,
+          });
+        else if (grid === "horizontal")
+          page.drawLine({
+            start: { x, y: cellTop - cellHeight },
+            end: { x: x + cell.cellWidth, y: cellTop - cellHeight },
+            thickness: 0.5,
+            color: border,
+          });
         const centered = merged && table.centerMergedCells,
           contentTop =
             centered || cell.rowSpan === 1

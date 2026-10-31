@@ -1,5 +1,6 @@
 import {
   Banknote,
+  BarChart3,
   Boxes,
   Building2,
   Clock,
@@ -19,7 +20,7 @@ import {
   Wallet,
 } from "lucide-react";
 import type { Role } from "../api/contracts";
-import { canReadBackOffice } from "../auth/permissions";
+import { can, canReadBackOffice } from "../auth/permissions";
 import type { NavigationItem } from "../layouts/app-shell";
 export const moduleRegistry = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -88,17 +89,32 @@ export function navigation(
   pathname: string,
   role?: Role,
 ): NavigationItem[] {
+  // Reports live under the Sales module (`/sales/reports/...`): the Sales entry is not "current" there, the Reports entry is.
+  const reportsHref = `/org/${orgId}/sales/reports`;
+  const onReports =
+    pathname === reportsHref || pathname.startsWith(`${reportsHref}/`);
   return [
     ...moduleRegistry
       .filter((module) => moduleVisible(module.id, enabled, role))
-      .map((module) => ({
-        label: module.label,
-        icon: module.icon,
-        href: `/org/${orgId}/${module.id}`,
-        current:
-          pathname === `/org/${orgId}/${module.id}` ||
-          pathname.startsWith(`/org/${orgId}/${module.id}/`),
-      })),
+      .flatMap((module): NavigationItem[] => {
+        const href = `/org/${orgId}/${module.id}`;
+        const item: NavigationItem = {
+          label: module.label,
+          icon: module.icon,
+          href,
+          current:
+            (pathname === href || pathname.startsWith(`${href}/`)) &&
+            !(module.id === "sales" && onReports),
+        };
+        // A cashier gets no Reports entry (its day totals are reached from the Sales page); everyone who reads reports does.
+        return module.id === "sales" &&
+          (role === undefined || can(role, "viewReports"))
+          ? [
+              item,
+              { label: "Reports", icon: BarChart3, href: reportsHref, current: onReports },
+            ]
+          : [item];
+      }),
     ...(settingsAllowedFor(role)
       ? [
           {

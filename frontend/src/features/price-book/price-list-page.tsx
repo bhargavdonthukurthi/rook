@@ -58,6 +58,7 @@ import { PriceGridProvider, usePriceGridColumns } from "./price-grid";
 import { PriceListDialog } from "./price-list-dialog";
 import { updateRows, withEdit, type PriceEdit } from "./price-model";
 import { useDebounced } from "./use-debounced";
+import { ExportButton } from "../exports/public";
 import "./price-lists.css";
 
 const PriceImportDialog = lazy(() =>
@@ -332,6 +333,17 @@ function PriceListScreen({ id }: { id: number }) {
           fields={fields}
           actions={
             <>
+              <ExportButton
+                spec={{
+                  route: `price-lists/${id}/export`,
+                  name: `price-list-${current.name}`,
+                  query: {
+                    q: search,
+                    category,
+                    only_overridden: onlyPriced,
+                  },
+                }}
+              />
               {editable && (
                 <Button variant="secondary" onClick={() => setDialog("fill")}>
                   <Percent aria-hidden="true" />

@@ -13,6 +13,8 @@ import {
 } from "../design-system";
 import { DashboardPage, NotFoundPage, RouteCrashPage } from "../layouts";
 import { useAuth } from "../auth/provider";
+import { moduleVisible } from "./module-registry";
+import { useWorkspace } from "./workspace-context";
 import {
   BackOfficeBoundary,
   Landing,
@@ -100,6 +102,18 @@ function RouteError() {
         onRetry={() => window.location.reload()}
       />
     </StandaloneShell>
+  );
+}
+/**
+ * Document templates belong to quotes and invoices both. The route is open while either module is on for this role; a role
+ * that neither is open to (a cashier) gets the forbidden page, a workspace with both off gets "turned off".
+ */
+function DocumentTemplatesBoundary() {
+  const { modules, role } = useWorkspace();
+  return (
+    <ModuleBoundary
+      module={moduleVisible("quotes", modules, role) ? "quotes" : "invoices"}
+    />
   );
 }
 export function createAppRoutes(): RouteObject[] {
@@ -282,6 +296,23 @@ export function createAppRoutes(): RouteObject[] {
                           }),
                         },
                         {
+                          // Reports and the daily close live under the Sales module (a cashier gets only Day close).
+                          path: "reports",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/reports/reports-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "reports/:view",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/reports/reports-page")
+                            ).default,
+                          }),
+                        },
+                        {
                           path: ":entryId",
                           lazy: async () => ({
                             Component: (
@@ -344,6 +375,29 @@ export function createAppRoutes(): RouteObject[] {
                           lazy: async () => ({
                             Component: (
                               await import("../features/projects/project-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      // The template library serves quotes and invoices alike: open while either module is on.
+                      path: "documents/templates",
+                      element: <DocumentTemplatesBoundary />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/templates/template-gallery-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":templateId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/templates/template-editor-page")
                             ).default,
                           }),
                         },

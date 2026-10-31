@@ -76,6 +76,59 @@ export const entryTaxShape = {
   tax_breakdown: z.array(taxBreakdownSchema).nullish(),
 };
 
+/**
+ * Customer credit terms (docs/retail-api-contract.md, "Credit terms and limits"). Additive: the server sends them only for a
+ * customer with a credit term set, so each is optional and nothing is invented for a customer without terms.
+ */
+export const creditPolicies = ["off", "warn", "block"] as const;
+export type CreditPolicy = (typeof creditPolicies)[number];
+const creditShape = {
+  credit_days: z.number().int().nullish(),
+  credit_limit_minor: minor.nullish(),
+  /** What the customer owes now (never negative), organization currency. */
+  credit_used_minor: minor.nullish(),
+  /** Null without a limit. */
+  credit_available_minor: minor.nullish(),
+  over_limit: z.boolean().nullish(),
+};
+/** `credit_warning` of a sale recorded over the limit under the "warn" policy. */
+export const creditWarningSchema = z.object({
+  limit_minor: minor,
+  balance_after_minor: minor,
+  over_by_minor: minor,
+});
+export type CreditWarning = z.infer<typeof creditWarningSchema>;
+export const creditCheckSchema = z.object({
+  limit_minor: minor.nullish().transform((value) => value ?? null),
+  balance_minor: minor,
+  balance_after_minor: minor,
+  over_by_minor: optionalMinor,
+  policy: z.enum(creditPolicies),
+  allowed: z.boolean(),
+});
+export type CreditCheck = z.infer<typeof creditCheckSchema>;
+export const creditTermsSchema = z.object({
+  client_id: z.number().int(),
+  credit_days: z
+    .number()
+    .int()
+    .nullish()
+    .transform((value) => value ?? null),
+  credit_limit_minor: minor.nullish().transform((value) => value ?? null),
+  credit_used_minor: optionalMinor,
+  credit_available_minor: minor.nullish().transform((value) => value ?? null),
+  over_limit: z
+    .boolean()
+    .nullish()
+    .transform((value) => value ?? false),
+});
+export type CreditTerms = z.infer<typeof creditTermsSchema>;
+/** A key that is not sent stays as it is; null clears it. */
+export type CreditTermsPayload = {
+  credit_days?: number | null;
+  credit_limit_minor?: number | null;
+};
+
 export const accountLineSchema = z.object({
   description: text,
   quantity: z.number().finite(),
@@ -182,6 +235,7 @@ export const accountRowSchema = z.object({
     .transform((value) => value ?? null),
   last_payment_date: dateOrNull,
   last_entry_date: dateOrNull,
+  ...creditShape,
 });
 export type AccountRow = z.infer<typeof accountRowSchema>;
 
@@ -194,6 +248,8 @@ export const accountsListSchema = pagedSchema(accountRowSchema).extend({
       .nullish()
       .transform((value) => value ?? 0),
     overdue_minor: optionalMinor,
+    /** Present once some customer has a credit limit. */
+    customers_over_limit: z.number().int().nullish(),
   }),
 });
 export type AccountsList = z.infer<typeof accountsListSchema>;
@@ -275,6 +331,7 @@ export const statementSchema = z.object({
     name: text,
     phone: text,
     email: text,
+    ...creditShape,
   }),
   currency: text,
   from: dateOrNull,
@@ -319,6 +376,9 @@ export type SettlementPreview = z.infer<typeof settlementPreviewSchema>;
 const saleResultSchema = z.object({
   sale: accountEntrySchema,
   payment: accountEntrySchema.nullish().transform((value) => value ?? null),
+  credit_warning: creditWarningSchema
+    .nullish()
+    .transform((value) => value ?? null),
 });
 export type SaleResult = z.infer<typeof saleResultSchema>;
 const returnResultSchema = z.object({
@@ -352,6 +412,8 @@ export type SalePayload = {
   tax_rate?: number;
   paid_now_minor?: number;
   method?: PaymentMethod;
+  /** Owner / admin only: allow a sale that takes the customer over their limit under the "block" policy. */
+  override_credit_limit?: boolean;
 };
 export type PaymentPayload = {
   entry_date: string;
@@ -393,6 +455,7 @@ export type AccountsListParams = {
   only_owing?: boolean;
   overdue?: boolean;
   include_walk_in?: boolean;
+  over_limit?: boolean;
   limit?: number;
   offset?: number;
 };
@@ -470,6 +533,31 @@ export const accountsApi = {
       signal,
       query: { amount_minor: amountMinor, entry_date: entryDate || undefined },
       schema: settlementPreviewSchema,
+    }),
+  creditCheck: (
+    api: ApiClient,
+    context: RequestContext,
+    clientId: number,
+    amountMinor: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${root(context)}/${clientId}/credit-check`, {
+      context,
+      signal,
+      query: { amount_minor: amountMinor },
+      schema: creditCheckSchema,
+    }),
+  setCreditTerms: (
+    api: ApiClient,
+    context: RequestContext,
+    clientId: number,
+    body: CreditTermsPayload,
+  ) =>
+    api.request(`${root(context)}/${clientId}/credit-terms`, {
+      context,
+      method: "PUT",
+      body,
+      schema: creditTermsSchema,
     }),
   recordSale: (
     api: ApiClient,
@@ -591,12 +679,14 @@ export const accountResources = [
   "stock-summary",
   // The Sales register and its KPIs (api/sales.ts); a no-op while the sales module is off.
   "sales",
+  // Reports and the day's figures (api/reports.ts): every entry moves them; a no-op while the sales module is off.
+  "reports",
 ] as const;
 /**
  * A payment, opening balance, adjustment or refund only moves the customer's ledger. A payment also settles sales, so
  * the Sales register (paid and balance of each sale, the KPIs) is refreshed too.
  */
-export const ledgerResources = ["accounts", "sales"] as const;
+export const ledgerResources = ["accounts", "sales", "reports"] as const;
 
 /** How long a customer list or search stays fresh; saving an entry still refreshes it at once. */
 export const ACCOUNTS_STALE_MS = 30_000;
@@ -708,6 +798,42 @@ export function useSettlementPreview(
         signal,
       ),
     enabled,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+/**
+ * What taking `amountMinor` more on credit would do to the customer's balance under the organization's policy (read only).
+ * Disabled until there is a customer and a positive amount; the amount is part of the key, so a superseded answer is never
+ * shown for another amount, and a superseded request is aborted. Sits under "accounts", so a recorded sale refreshes it.
+ */
+export function useCreditCheck(
+  clientId: number | null,
+  amountMinor: number | null,
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const active =
+    enabled && clientId !== null && amountMinor !== null && amountMinor > 0;
+  return useQuery({
+    queryKey: queryKey(
+      context,
+      "accounts",
+      "credit-check",
+      clientId ?? 0,
+      amountMinor ?? 0,
+    ),
+    queryFn: ({ signal }) =>
+      accountsApi.creditCheck(
+        store.api,
+        context,
+        clientId ?? 0,
+        amountMinor ?? 0,
+        signal,
+      ),
+    enabled: active,
     staleTime: 0,
     retry: false,
   });

@@ -14,6 +14,7 @@ import {
   type BadgeProps,
 } from "../../design-system";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
+import { saveBlob } from "../../api/exports";
 import {
   PRICE_BATCH_SIZE,
   useUpdatePriceListItems,
@@ -83,14 +84,10 @@ const actionBadge: Record<
 };
 
 function downloadTemplate() {
-  const url = URL.createObjectURL(
+  saveBlob(
     new Blob([priceTemplateCsv], { type: "text/csv;charset=utf-8" }),
+    "price-list-template.csv",
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "price-list-template.csv";
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 const count = (value: number) => formatNumber(value);

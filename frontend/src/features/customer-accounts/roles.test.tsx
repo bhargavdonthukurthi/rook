@@ -12,6 +12,7 @@ import {
 } from "../../test/account-fixtures";
 import type { Role } from "../../api/contracts";
 import { localCalendarDate } from "../../domain/dates";
+import { addDays } from "./model";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
@@ -120,12 +121,14 @@ test("More actions: a cashier gets Record return only; Previous balance needs a 
   expect(await menuItems("admin")).toEqual([
     "Record return",
     "Previous balance",
+    "Edit credit terms",
     "Adjustment",
     "Refund",
   ]);
   expect(await menuItems("owner")).toEqual([
     "Record return",
     "Previous balance",
+    "Edit credit terms",
     "Adjustment",
     "Refund",
   ]);
@@ -249,4 +252,66 @@ test("a viewer gets no dialog from ?new=payment", async () => {
   await setup("/org/21/customer_accounts?new=payment", "viewer");
   await screen.findByRole("link", { name: "Short Client" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+/** The list route, with Short Client on 45 days of credit (a cashier gets this from the search row, never from the customer record). */
+function withCreditDays() {
+  server.use(
+    http.get(accounts, () =>
+      HttpResponse.json({
+        ...listResponse,
+        data: listResponse.data.map((row) =>
+          row.client_id === 4 ? { ...row, credit_days: 45 } : row,
+        ),
+      }),
+    ),
+  );
+}
+
+async function cashierCreditSale(chip?: string) {
+  const bodies: Record<string, unknown>[] = [];
+  const { user } = await setup("/org/21/customer_accounts", "cashier");
+  withCreditDays();
+  server.use(
+    http.post(`${accounts}/4/sales`, async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(
+        { sale: cashSale, payment: null },
+        { status: 201 },
+      );
+    }),
+  );
+  await screen.findByRole("link", { name: "Short Client" });
+  await user.click(screen.getByRole("button", { name: "Record sale" }));
+  const dialog = await screen.findByRole("dialog");
+  await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
+  await user.click(await screen.findByRole("option", { name: /Short Client/ }));
+  const today = localCalendarDate(new Date());
+  await waitFor(() =>
+    expect(within(dialog).getByLabelText("Due date")).toHaveValue(
+      addDays(today, 45),
+    ),
+  );
+  if (chip)
+    await user.click(
+      within(
+        within(dialog).getByRole("group", { name: "Quick due dates" }),
+      ).getByRole("button", { name: chip }),
+    );
+  await user.type(within(dialog).getByLabelText("Item 1 description"), "Rice");
+  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "1");
+  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "2");
+  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  return { body: bodies[0]!, today };
+}
+
+test("a cashier's credit sale shows the customer's credit days but sends no due date, so the server applies the customer's terms", async () => {
+  const { body } = await cashierCreditSale();
+  expect(body).not.toHaveProperty("due_date");
+});
+
+test("a due date the cashier chose is sent", async () => {
+  const { body, today } = await cashierCreditSale("30 days");
+  expect(body.due_date).toBe(addDays(today, 30));
 });

@@ -114,3 +114,42 @@ describe("hardening, cashier, timezone and tax messages", () => {
     ).toBe(fallback);
   });
 });
+
+
+describe("quantity, linked-entry, module-dependency and credit-terms messages", () => {
+  it("shows the exact strings the backend sends", () => {
+    for (const [text, status] of [
+      ["Quantity must be a finite number", 422],
+      ["Quantity is out of range", 422],
+      ["related_entry_id belongs to another customer", 422],
+      ["These credit terms were just changed; reload and try again", 409],
+      [
+        "A sale or payment for this day was just recorded or voided; review the totals and close the day again",
+        409,
+      ],
+    ] as const)
+      expect(shown(text, status)).toBe(text);
+    const fallback = ApiError.from(422, {}).message;
+    expect(shown("Quantity is out of range; see trace", 422)).toBe(fallback);
+  });
+
+  it("shows the module dependency message with its sorted list, but not a look-alike", () => {
+    const one = "Module 'inventory' requires: ['price_book']";
+    const two = "Module 'sales' requires: ['clients', 'customer_accounts']";
+    expect(shown(one, 422)).toBe(one);
+    expect(shown(two, 422)).toBe(two);
+    const fallback = ApiError.from(422, {}).message;
+    expect(shown("Module 'inventory' requires: []", 422)).toBe(fallback);
+    expect(shown("Module 'x; DROP' requires: ['price_book']", 422)).toBe(fallback);
+    expect(shown("Module 'inventory' requires: ['price_book'] and more", 422)).toBe(fallback);
+  });
+});
+
+describe("export messages", () => {
+  it("shows the 100,000-row limit of a CSV export as the server words it", () => {
+    const text =
+      "This export has more than 100,000 rows; narrow the filters and try again";
+    expect(shown(text, 422)).toBe(text);
+    expect(shown(`${text} (internal)`, 422)).toBe(ApiError.from(422, {}).message);
+  });
+});

@@ -1,0 +1,83 @@
+import { documentDraft, type DocumentDraft } from "../../../domain/document";
+import { calendarToday, newDocument } from "../model";
+import type { DocumentTemplateConfig } from "../template-customization";
+import {
+  orgDefaultLayout,
+  type TemplateKind,
+  type TemplateOrg,
+} from "./template-model";
+
+/**
+ * A sample document for the live template preview (rendered through the real `documentPdfSpec`).
+ *
+ * Sample data is limited to the CLIENT and the LINE ITEMS (clearly labelled "Sample ...") and a few figures. The
+ * organization side is real: its own name, address, tax number and bank details appear only when the organization has
+ * set them, and a blank organization field renders nothing. Nothing about the organization is ever invented
+ * (AGENTS rule 16). The currency is the organization's own.
+ */
+
+export const SAMPLE_REFERENCE = "SAMPLE-001";
+
+/** Whole major units, so a sample total is exact in any currency exponent (JPY 0, AED 2, KWD 3). */
+const SAMPLE_LINES = [
+  { description: "Sample item 1", quantity: 2, unitPrice: 1500 },
+  { description: "Sample item 2", quantity: 1, unitPrice: 800 },
+  { description: "Sample item 3", quantity: 4, unitPrice: 250 },
+] as const;
+
+const SAMPLE_TAX_PERCENT = 5;
+const SAMPLE_RETENTION_PERCENT = 5;
+
+/** What `newDocument` needs from the organization (an `Organization` fits). */
+export type SampleOrg = TemplateOrg & {
+  id: number;
+  currency: string;
+  meta_json: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export function sampleDraft(
+  org: SampleOrg,
+  kind: TemplateKind,
+  today: string = calendarToday(),
+): DocumentDraft {
+  // The organization's own defaults (terms, due days, bank details, currency) come from the same code a new document uses.
+  const base = newDocument(org, kind, today);
+  return documentDraft({
+    ...base,
+    reference: SAMPLE_REFERENCE,
+    clientName: "Sample Client",
+    clientEmail: "sample.client@example.com",
+    clientAddress: "Sample address, Sample city",
+    project: "Sample project",
+    subject: "Sample subject",
+    notes: "Sample note for the customer.",
+    taxPercent: SAMPLE_TAX_PERCENT,
+    retentionPercent: base.retentionPercent || SAMPLE_RETENTION_PERCENT,
+    items: SAMPLE_LINES.map((line) => ({ ...line, type: "standard" as const })),
+  });
+}
+
+/** The sample draft carrying a template's design and page layout, ready for `documentPdfSpec(org, draft)`. */
+export function previewDraft(
+  org: SampleOrg,
+  kind: TemplateKind,
+  template: { config: DocumentTemplateConfig; pdfLayout: string | null },
+  today?: string,
+): DocumentDraft {
+  const base = sampleDraft(org, kind, today);
+  const config = structuredClone(template.config);
+  return {
+    ...base,
+    pdfLayout: template.pdfLayout ?? orgDefaultLayout(org) ?? base.pdfLayout,
+    hideTableHeaders: config.hideTableHeaders,
+    // `documentPdfSpec` reads the document's own flag for the subtotal line, so the template's choice is copied into it
+    // exactly as the old studio did on apply (a quote otherwise defaults to no subtotal whatever the template says).
+    showSubtotal: config.showSubtotal,
+    metaJson: {
+      ...base.metaJson,
+      template_customization: config,
+      hide_table_headers: config.hideTableHeaders,
+    },
+  };
+}

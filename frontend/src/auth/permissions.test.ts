@@ -38,13 +38,22 @@ const matrix: Record<Action, Record<Role, boolean>> = {
   editCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   recordOpeningBalance: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   assignPriceList: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  editCreditTerms: { owner: true, admin: true, member: false, cashier: false, viewer: false },
   editItems: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   importItems: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  importCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   editPrices: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   recordStockMovement: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   editGoods: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   // Cost.
   seeCost: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  // Export: CSV downloads of lists; every read role, never the cashier.
+  export: { owner: true, admin: true, member: true, cashier: false, viewer: true },
+  // Reports: every read role; closing and reopening a day is owner / admin only; the cashier has neither (day totals aside).
+  viewReports: { owner: true, admin: true, member: true, cashier: false, viewer: true },
+  closeDay: { owner: true, admin: true, member: false, cashier: false, viewer: false },
+  // Document template library: owner and admin save and delete templates; everyone else only uses them.
+  editTemplates: { owner: true, admin: true, member: false, cashier: false, viewer: false },
   // Manage: owner and admin only.
   refund: { owner: true, admin: true, member: false, cashier: false, viewer: false },
   voidEntry: { owner: true, admin: true, member: false, cashier: false, viewer: false },
@@ -86,7 +95,11 @@ describe("role matrix", () => {
     expect(cashierCan.sort()).toEqual(
       ["recordSale", "recordPayment", "recordReturnByLines", "receiveGoods", "releaseGoods"].sort(),
     );
-    expect((Object.keys(matrix) as Action[]).filter((action) => can("viewer", action))).toEqual([]);
+    // A viewer changes nothing: it may only read (downloading a list as CSV and viewing reports are reading), never write.
+    const viewerCan = (Object.keys(matrix) as Action[]).filter((action) => can("viewer", action));
+    expect(viewerCan).toContain("export");
+    for (const write of ["recordSale", "recordPayment", "editItems", "recordStockMovement", "refund", "voidEntry", "adjustStock", "deleteItems"] as Action[])
+      expect(viewerCan).not.toContain(write);
   });
 });
 

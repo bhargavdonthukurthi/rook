@@ -107,6 +107,20 @@ export const importReportSchema = z.object({
       item_id: idSchema.nullish(),
     }),
   ),
+  /** Only present when some row carried an opening stock: how many will be recorded, and the rows where it is ignored. */
+  opening_stock_set: z.number().int().nonnegative().optional(),
+  warnings: z
+    .array(
+      z.object({
+        index: z.number().int().nonnegative(),
+        field: z
+          .string()
+          .nullish()
+          .transform((value) => value ?? ""),
+        message: z.string(),
+      }),
+    )
+    .optional(),
 });
 export type ImportReport = z.infer<typeof importReportSchema>;
 
@@ -123,6 +137,8 @@ export type ItemPayload = {
   track_stock?: boolean;
   reorder_level_milli?: number | null;
   meta_json?: Record<string, unknown>;
+  /** Import rows only: an exact decimal quantity in the item's unit as text, such as "7.250" (up to 3 decimals); the server records an opening stock movement. */
+  opening_stock?: string;
 };
 export type DuplicateRule = "update" | "skip";
 /** The server accepts at most this many rows per import request. */
@@ -280,11 +296,17 @@ export const itemsApi = {
     api: ApiClient,
     context: RequestContext,
     rows: ItemPayload[],
-    options: { dryRun: boolean; onDuplicate: DuplicateRule },
+    options: {
+      dryRun: boolean;
+      onDuplicate: DuplicateRule;
+      /** One per committing batch (see `useBatchKeys`), so a retry after a timeout cannot import the rows twice. Not used by a dry run. */
+      idempotencyKey?: string;
+    },
   ) =>
     api.request(`${orgPath(context)}/items/import`, {
       context,
       method: "POST",
+      idempotencyKey: options.dryRun ? undefined : options.idempotencyKey,
       body: {
         rows,
         dry_run: options.dryRun,

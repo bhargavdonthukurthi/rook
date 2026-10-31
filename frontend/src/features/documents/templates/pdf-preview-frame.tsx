@@ -1,0 +1,207 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  Dialog,
+  InlineAlert,
+  SkeletonCard,
+  cn,
+} from "../../../design-system";
+import { useAuth } from "../../../auth/provider";
+import { useWorkspace } from "../../../app/workspace-context";
+import type { Organization } from "../../../api/contracts";
+import { isAbort } from "../../../api/errors";
+import { DocumentEngineError } from "../../../document-engine/types";
+import { previewDraft } from "./sample";
+import type { TemplateKind } from "./template-model";
+import type { TemplateValue } from "./template-value";
+import "./templates.css";
+
+/** How long the settings must stay still before the preview is drawn again. */
+export const PREVIEW_DEBOUNCE_MS = 400;
+export const PREVIEW_FRAME_TITLE = "Template preview (sample data)";
+export const PREVIEW_CAPTION =
+  "Preview uses sample data. Your company details are real.";
+
+export interface TemplatePreview {
+  /** Object URL of the last PDF that was drawn successfully; kept while a newer one is drawn. */
+  url: string | null;
+  /** A newer design is waiting to be drawn or is being drawn. */
+  rendering: boolean;
+  /** Why the newest design could not be drawn; empty when it could. */
+  error: string;
+  retry: () => void;
+}
+
+export interface UseTemplatePreviewOptions {
+  org: Organization;
+  kind: TemplateKind;
+  value: TemplateValue;
+  /** Draw only while the preview can be seen (a hidden preview does no work). */
+  active?: boolean;
+  debounceMs?: number;
+}
+
+type Outcome = { token: string; error: string };
+
+/**
+ * Draws the template on the sample document with the real PDF engine: `createDocumentPdf` over
+ * `previewDraft(org, kind, value)`, the same spec builder a real document uses, so the preview is the PDF by
+ * construction. Changes are debounced; a draw that is overtaken is aborted and never shown; the previous frame stays
+ * until the next one is ready; every object URL is revoked once replaced and on unmount (AGENTS rules 14, 16, 17).
+ */
+export function useTemplatePreview({
+  org,
+  kind,
+  value,
+  active = true,
+  debounceMs = PREVIEW_DEBOUNCE_MS,
+}: UseTemplatePreviewOptions): TemplatePreview {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const [url, setUrl] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const latest = useRef({ org, kind, value });
+  const finished = useRef<string | null>(null);
+  const drawn = useRef(false);
+  const retried = useRef(false);
+  useEffect(() => {
+    latest.current = { org, kind, value };
+  });
+  // The organization is identified by id only: saving a template refreshes the organization object, which must not redraw.
+  const key = useMemo(
+    () => JSON.stringify([org.id, kind, value.config, value.pdfLayout]),
+    [org.id, kind, value],
+  );
+  const token = `${key}#${attempt}`;
+
+  useEffect(() => {
+    if (!active || finished.current === token) return;
+    const owner = new AbortController();
+    const timer = window.setTimeout(
+      () => {
+        void (async () => {
+          try {
+            retried.current = false;
+            const { org, kind, value } = latest.current;
+            // Lazy: the PDF builder and engine load only when a preview is first needed (AGENTS rule 16).
+            const { createDocumentPdf } = await import("../pdf");
+            const blob = await createDocumentPdf(
+              org,
+              previewDraft(org, kind, value),
+              context,
+              (current) => store.isCurrent(current),
+              owner.signal,
+            );
+            if (owner.signal.aborted) return;
+            finished.current = token;
+            drawn.current = true;
+            setUrl(URL.createObjectURL(blob));
+            setOutcome({ token, error: "" });
+          } catch (error) {
+            if (owner.signal.aborted || isAbort(error)) return;
+            finished.current = token;
+            setOutcome({
+              token,
+              // The engine words its own refusals for people ("a table word cannot fit"); anything else stays generic.
+              error:
+                error instanceof DocumentEngineError
+                  ? error.message
+                  : "The sample page could not be drawn. Try again.",
+            });
+          }
+        })();
+      },
+      drawn.current && !retried.current ? debounceMs : 0,
+    );
+    return () => {
+      window.clearTimeout(timer);
+      owner.abort();
+    };
+  }, [active, token, debounceMs, store, context]);
+
+  // The URL a newer frame replaced, and the last one when the page goes away.
+  useEffect(
+    () => () => {
+      if (url) URL.revokeObjectURL(url);
+    },
+    [url],
+  );
+
+  return {
+    url,
+    rendering: active && outcome?.token !== token,
+    error: outcome?.token === token ? outcome.error : "",
+    retry: () => {
+      // "Try again" is a request, not an edit: it draws at once.
+      retried.current = true;
+      setAttempt((count) => count + 1);
+    },
+  };
+}
+
+/** The drawn PDF in an iframe with its status line, an error with retry, and the sample-data caption. */
+export function PdfPreviewFrame({
+  preview,
+  className,
+}: {
+  preview: TemplatePreview;
+  className?: string;
+}) {
+  return (
+    <section className={cn("tpl-preview", className)} aria-label="Preview">
+      <p className="tpl-preview-status" role="status">
+        {preview.rendering && preview.url ? "Updating..." : ""}
+      </p>
+      {preview.error && (
+        <InlineAlert
+          tone="error"
+          title="The preview could not be drawn"
+          action={
+            <Button variant="secondary" size="sm" onClick={preview.retry}>
+              Try again
+            </Button>
+          }
+        >
+          {preview.error}
+        </InlineAlert>
+      )}
+      {preview.url ? (
+        <iframe
+          title={PREVIEW_FRAME_TITLE}
+          src={preview.url}
+          className="tpl-preview-frame"
+          data-updating={preview.rendering ? "true" : undefined}
+        />
+      ) : (
+        !preview.error && (
+          <SkeletonCard label="Preparing the preview" lines={6} />
+        )
+      )}
+      <p className="text-secondary">{PREVIEW_CAPTION}</p>
+    </section>
+  );
+}
+
+/** The same drawn PDF in the existing dialog pattern, for screens too narrow to show it beside the settings. */
+export function PreviewDialog({
+  open,
+  onOpenChange,
+  preview,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  preview: TemplatePreview;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Template preview"
+      description="A sample document drawn with your template and your company details."
+      size="lg"
+    >
+      <PdfPreviewFrame preview={preview} />
+    </Dialog>
+  );
+}

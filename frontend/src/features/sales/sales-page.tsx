@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Plus } from "lucide-react";
-import { Button } from "../../design-system";
+import { Button, buttonVariants } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { safeMessage } from "../../api/errors";
 import { useSalesSummary } from "../../api/sales";
@@ -93,11 +93,29 @@ export default function SalesPage() {
     </Button>
   ) : undefined;
 
+  // A cashier has no Reports menu entry: today's totals at the till are one link away (the only report it may open).
+  const dayTotals =
+    role === "cashier" ? (
+      <Link
+        to={`${base}/sales/reports/day-close`}
+        className={buttonVariants({ variant: "secondary" })}
+      >
+        Today&apos;s totals
+      </Link>
+    ) : undefined;
+
   return (
     <ListPage
       title="Sales"
       description="Every sale in one place, with what was paid and what is still owed."
-      actions={newSale}
+      actions={
+        dayTotals || newSale ? (
+          <>
+            {dayTotals}
+            {newSale}
+          </>
+        ) : undefined
+      }
     >
       <SalesRangeBar
         selection={selection}

@@ -65,6 +65,12 @@ export const orgSchema = z
     account_sales_tax_rate: z.number().finite().nullish(),
     account_sales_tax_label: z.string().nullish(),
     account_sales_default_tax_rate: z.number().finite().nullish(),
+    // Customer credit policy and bill number prefixes (docs/retail-api-contract.md, "Credit terms and limits", "Bill numbers"):
+    // additive, so an older response without them parses and reads as policy "off" and the S- / R- / RT- prefixes.
+    credit_limit_policy: z.string().nullish(),
+    account_sale_prefix: z.string().nullish(),
+    account_receipt_prefix: z.string().nullish(),
+    account_return_prefix: z.string().nullish(),
     meta_json: z
       .union([z.record(z.string(), z.unknown()), z.string()])
       .transform((v) => {

@@ -38,6 +38,7 @@ import { formatQuantity } from "../../domain/quantity";
 import { stockStatus, stockValueMinor } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
 import { useUrlFilters } from "./url-filters";
+import { ExportButton } from "../exports/public";
 
 const FILTER_KEYS = ["stock", "category", "view"] as const;
 const STOCK_FILTERS = ["low", "negative"] as const;
@@ -290,12 +291,27 @@ export default function StockPage() {
       title="Inventory"
       description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canEdit ? "" : " You can view stock but not change it."}`}
       actions={
-        canEdit ? (
-          <Button onClick={() => setDialog({ item: null })}>
-            <Plus aria-hidden="true" />
-            Add stock
-          </Button>
-        ) : undefined
+        <>
+          {!untrackedView && (
+            <ExportButton
+              spec={{
+                route: "stock/export",
+                name: "stock",
+                query: {
+                  q: tableState.globalFilter.trim(),
+                  category,
+                  stock,
+                },
+              }}
+            />
+          )}
+          {canEdit ? (
+            <Button onClick={() => setDialog({ item: null })}>
+              <Plus aria-hidden="true" />
+              Add stock
+            </Button>
+          ) : undefined}
+        </>
       }
       metrics={
         <SummaryStrip label="Stock summary">

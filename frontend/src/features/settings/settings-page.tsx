@@ -29,6 +29,7 @@ import {
   BrandingSection,
 } from "./organization-sections";
 import { TaxesSection, ModulesSection } from "./taxes-modules";
+import { RetailPreferenceSections } from "./retail-settings-sections";
 import { ApiKeysSection } from "./api-keys";
 import { NotificationsSection, SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
@@ -283,7 +284,10 @@ export default function SettingsPage() {
             ) : section === "profile" ? (
               <ProfileSection />
             ) : section === "general" ? (
-              <PreferencesSection />
+              <div className="settings-section-stack">
+                <PreferencesSection />
+                <RetailPreferenceSections />
+              </div>
             ) : section === "branding" ? (
               <BrandingSection />
             ) : section === "taxes" ? (

@@ -104,6 +104,8 @@ export const DEFAULT_BLOCK_ORDER: TemplateBlockId[] = [
 ];
 
 export interface DocumentTemplateConfig {
+  /** The preset this design started from (`TEMPLATE_PRESETS` id), so the editor can show the template that was chosen. */
+  presetId?: string;
   accentColor: string;
   headerLayout: HeaderLayout;
   documentTitle: string;
@@ -152,19 +154,7 @@ export interface DocumentTemplateConfig {
   hiddenBlocks?: TemplateBlockId[];
 }
 
-/* eslint-disable local/feature-policy -- document brand swatch data (design-standard §7) */
-/** Accent swatches offered in the template studio. User-facing document brand data, not application theme colours. */
-export const ACCENT_SWATCHES: readonly { label: string; hex: string }[] = [
-  { label: "Teal", hex: "#0f766e" },
-  { label: "Navy Blue", hex: "#1e3a8a" },
-  { label: "Amber Contractor", hex: "#b45309" },
-  { label: "Crimson Red", hex: "#be123c" },
-  { label: "Royal Purple", hex: "#6b21a8" },
-  { label: "Emerald Green", hex: "#047857" },
-  { label: "Slate Gray", hex: "#334155" },
-  { label: "Charcoal Dark", hex: "#18181b" },
-];
-
+/* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 export const DEFAULT_TEMPLATE_CONFIG: DocumentTemplateConfig = {
   accentColor: "#0f766e", // Teal
   headerLayout: "standard",
@@ -352,13 +342,71 @@ export const TEMPLATE_PRESETS: {
 ];
 /* eslint-enable local/feature-policy */
 
+/** Text fields that fall back to the default wording when left blank, as the PDF prints them. */
+const TEXT_FALLBACK_KEYS = [
+  "referencePrefix",
+  "recipientPrefix",
+  "notesTitle",
+  "termsTitle",
+  "signatoryName",
+  "signatoryTitle",
+  "stampBoxLabel",
+] as const;
+
+/** Default heading of a document kind: the PDF title and the preview title when none is typed. */
+export function defaultDocumentTitle(kind: "quote" | "invoice"): string {
+  return kind === "invoice" ? "TAX INVOICE" : "QUOTATION";
+}
+
+/**
+ * Complete design for a preset. Every field starts from the defaults, so nothing of the previously applied design
+ * (logo off, stamp label, signatory, density ...) leaks into the chosen one. A preset's own `documentTitle` is its
+ * quote heading ("QUOTATION / BOQ"); an invoice keeps the invoice heading.
+ */
+export function presetConfig(
+  presetId: string,
+  kind: "quote" | "invoice" = "quote",
+): DocumentTemplateConfig | null {
+  const preset = TEMPLATE_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return null;
+  return {
+    ...DEFAULT_TEMPLATE_CONFIG,
+    ...preset.config,
+    presetId: preset.id,
+    documentTitle:
+      kind === "quote" && preset.config.documentTitle
+        ? preset.config.documentTitle
+        : defaultDocumentTitle(kind),
+    blockOrder: [...(preset.config.blockOrder ?? DEFAULT_BLOCK_ORDER)],
+    hiddenBlocks: [...(preset.config.hiddenBlocks ?? [])],
+  };
+}
+
+/** Preset ids that are also `pdf_layout` values: choosing such a template selects its own page layout. */
+const PRESET_PDF_LAYOUTS: readonly string[] = [
+  "classic_corporate",
+  "construction_subcontractor",
+  "letterhead",
+];
+export function presetPdfLayout(presetId: string): string | undefined {
+  return PRESET_PDF_LAYOUTS.includes(presetId) ? presetId : undefined;
+}
+
 /** Read template config from document metaJson, falling back to organization or defaults. */
 export function getTemplateConfig(
   metaJson?: Record<string, unknown> | null,
   org?: Organization | null,
   kind: "quote" | "invoice" = "quote",
 ): DocumentTemplateConfig {
-  const saved = (metaJson?.template_customization as Partial<DocumentTemplateConfig>) ?? {};
+  const raw = metaJson?.template_customization;
+  const saved: Partial<DocumentTemplateConfig> =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Partial<DocumentTemplateConfig>)
+      : {};
+  // A missing or null saved value never overwrites a default.
+  const present = Object.fromEntries(
+    Object.entries(saved).filter(([, value]) => value != null),
+  ) as Partial<DocumentTemplateConfig>;
   const rawColor =
     saved.accentColor ||
     (typeof org?.brand_color === "string" ? org.brand_color : null) ||
@@ -377,13 +425,20 @@ export function getTemplateConfig(
     ? saved.hiddenBlocks
     : [];
 
-  return {
+  const config: DocumentTemplateConfig = {
     ...DEFAULT_TEMPLATE_CONFIG,
+    ...present,
     documentTitle:
-      saved.documentTitle || (kind === "invoice" ? "TAX INVOICE" : "QUOTATION"),
+      (typeof saved.documentTitle === "string" && saved.documentTitle.trim()) ||
+      defaultDocumentTitle(kind),
     accentColor,
-    ...saved,
     blockOrder,
     hiddenBlocks,
   };
+  for (const key of TEXT_FALLBACK_KEYS) {
+    const value = present[key];
+    if (typeof value !== "string" || !value.trim())
+      config[key] = DEFAULT_TEMPLATE_CONFIG[key];
+  }
+  return config;
 }

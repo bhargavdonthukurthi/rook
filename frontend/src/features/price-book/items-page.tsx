@@ -52,6 +52,7 @@ import { stockStatus } from "../../domain/stock";
 import { ItemDialog } from "./item-dialog";
 import { PriceBookTabs } from "./price-book-tabs";
 import { useDebounced } from "./use-debounced";
+import { ExportButton } from "../exports/public";
 
 const ItemImportDialog = lazy(() =>
   import("./item-import-dialog").then((module) => ({
@@ -457,7 +458,18 @@ export default function ItemsPage() {
           objectLabel="Price book"
           title={archived ? "Archived items" : "All items"}
           primaryAction={addItem}
-          actions={importItems}
+          actions={
+            <>
+              {importItems}
+              <ExportButton
+                spec={{
+                  route: "items/export",
+                  name: "items",
+                  query: { q: search, category, archived },
+                }}
+              />
+            </>
+          }
           chips={chips}
           onClearChips={() => changeFilters({ category: "", archived: false })}
         />

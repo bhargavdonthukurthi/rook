@@ -26,6 +26,7 @@ import {
   type SaleRow,
 } from "../../api/sales";
 import { canManage } from "../../auth/permissions";
+import { ExportButton } from "../exports/public";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatMoney } from "../../domain/money";
 import {
@@ -394,6 +395,25 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
             <CustomerFilter
               clientId={clientId}
               onChange={(id) => changeFilters({ clientId: id })}
+            />
+            <ExportButton
+              spec={{
+                route: "sales/export",
+                name: "sales",
+                // The register's own filters; the export has no paging.
+                query: {
+                  ...listParams({
+                    status,
+                    clientId,
+                    q: search,
+                    sorting: table.sorting,
+                    limit: 1,
+                    offset: 0,
+                  }),
+                  limit: undefined,
+                  offset: undefined,
+                },
+              }}
             />
           </>
         }

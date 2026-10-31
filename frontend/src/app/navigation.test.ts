@@ -54,8 +54,10 @@ test.each(["owner", "admin", "member", "viewer"] as const)(
   "a %s keeps every enabled module, Team & Accounts and Settings",
   (role) => {
     const labels = navigation(21, all, "/org/21", role).map((item) => item.label);
-    expect(labels).toHaveLength(all.length + 2);
+    // Every enabled module, Reports (under Sales), Team & Accounts and Settings.
+    expect(labels).toHaveLength(all.length + 3);
     expect(labels).toContain("Team & Accounts");
+    expect(labels[labels.indexOf("Sales") + 1]).toBe("Reports");
     expect(labels.at(-1)).toBe("Settings");
   },
 );
@@ -66,4 +68,24 @@ test("moduleVisible without a role does not filter by role", () => {
   expect(moduleVisible("payments", all, "cashier")).toBe(false);
   expect(moduleVisible("team", all, "cashier")).toBe(false);
   expect(moduleVisible("sales", all, "cashier")).toBe(true);
+});
+
+test("Reports is offered with the Sales module, and only while Sales is on", () => {
+  const withSales = navigation(21, ["dashboard", "customer_accounts", "sales"], "/org/21", "viewer");
+  expect(withSales.map((item) => item.label)).toContain("Reports");
+  expect(withSales.find((item) => item.label === "Reports")?.href).toBe("/org/21/sales/reports");
+  const without = navigation(21, ["dashboard", "customer_accounts"], "/org/21", "owner");
+  expect(without.map((item) => item.label)).not.toContain("Reports");
+});
+
+test("on a report page only Reports is current; Sales stays current on the register and a sale", () => {
+  const modules = ["dashboard", "customer_accounts", "sales"];
+  const current = (path: string) =>
+    navigation(21, modules, path, "owner")
+      .filter((item) => item.current)
+      .map((item) => item.label);
+  expect(current("/org/21/sales/reports")).toEqual(["Reports"]);
+  expect(current("/org/21/sales/reports/day-close")).toEqual(["Reports"]);
+  expect(current("/org/21/sales")).toEqual(["Sales"]);
+  expect(current("/org/21/sales/12")).toEqual(["Sales"]);
 });

@@ -13,7 +13,6 @@ import {
 } from "../../test/account-fixtures";
 import type { Role } from "../../api/contracts";
 import { localCalendarDate } from "../../domain/dates";
-import { addDays } from "./model";
 import { chooseOption } from "../../test/select";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
@@ -58,7 +57,7 @@ async function openStatement(role: Role = "owner", statement?: JsonBodyType) {
   return route;
 }
 
-test("a cash sale sends its lines, the paid-now amount, the method and a due date from the default credit days", async () => {
+test("a cash sale sends its lines, the paid-now amount and the method, and no due date until one is chosen (the server applies the customer's credit days)", async () => {
   const bodies = capture(
     `${accounts}/4/sales`,
     created({
@@ -87,7 +86,6 @@ test("a cash sale sends its lines, the paid-now amount, the method and a due dat
   const today = localCalendarDate(new Date());
   expect(bodies[0]).toEqual({
     entry_date: today,
-    due_date: addDays(today, 15),
     lines: [{ description: "Rice 5kg", quantity: 2, unit_price_minor: 3500 }],
     paid_now_minor: 7000,
     method: "cash",
