@@ -97,7 +97,7 @@ export function computeLineProgress(
   newCurrentPercent: number,
 ): PaymentApplicationLine {
   const currentPct = Math.max(0, Number(newCurrentPercent) || 0);
-  const overallPct = Math.min(100, Math.max(0, line.previous_progress_percent + currentPct));
+  const overallPct = line.previous_progress_percent + currentPct;
   const currentAmountMinor = Math.round(line.total_amount_minor * (currentPct / 100.0));
   const cumulativeAmountMinor = line.previous_amount_minor + currentAmountMinor;
 

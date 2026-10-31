@@ -390,6 +390,22 @@ export function createAppRoutes(): RouteObject[] {
                       ],
                     },
                     {
+                      path: "payment-applications",
+                      element: <ModuleBoundary module="invoices" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import(
+                                "../features/payment-applications/payment-applications-page"
+                              )
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
                       path: "doc_stamper",
                       element: <ModuleBoundary module="doc_stamper" />,
                       children: [

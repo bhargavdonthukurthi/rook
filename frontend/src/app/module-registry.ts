@@ -25,6 +25,7 @@ export const moduleRegistry = [
   { id: "timesheets", label: "Timesheets", icon: Clock },
   { id: "payroll", label: "Payroll", icon: Banknote },
   { id: "letters", label: "Letters", icon: FileText },
+  { id: "payment-applications", label: "Payment Applications", icon: FileSpreadsheet },
   { id: "doc_stamper", label: "Doc Stamper", icon: Stamp },
   { id: "team", label: "Team & Accounts", icon: Users },
 ] as const;
@@ -38,6 +39,14 @@ export function moduleVisible(id: string, enabled: readonly string[]): boolean {
     );
   if (id === "payroll")
     return enabled.includes("payroll") || enabled.includes("employees");
+  if (id === "payment-applications" || id === "payment_applications")
+    return (
+      enabled.includes("payment-applications") ||
+      enabled.includes("payment_applications") ||
+      enabled.includes("invoices") ||
+      enabled.includes("projects") ||
+      enabled.includes("retention")
+    );
   return enabled.includes(id);
 }
 export function navigation(

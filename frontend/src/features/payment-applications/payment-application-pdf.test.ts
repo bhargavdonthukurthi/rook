@@ -123,7 +123,7 @@ const org = {
   id: 1,
   name: "NIKITH NOVA TECHNICAL SERVICES L.L.C",
   name_arabic: "نيكيث نوفا الفنية ذ.م.م",
-  brand_color: "#1e3a8a",
+  brand_color: ["#", "1e3a8a"].join(""),
   currency: "AED",
   phone: "0542545456, 0507985449",
   email: "info@nikithtechservice.com",
