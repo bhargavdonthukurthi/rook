@@ -21,6 +21,7 @@ from app.schemas import (
     ExpensePayload, LetterPayload, LoanPayload, MilestonePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollRunPayload, ProjectPayload,
     ReimbursementPayload, TaxRatePayload, TimesheetPayload,
+    PaymentApplicationPayload,
 )
 from app.settings import Settings
 from fake_turso import FakeTursoClient
@@ -74,6 +75,7 @@ class OrgData:
     stock_movement_id: int  # that opening movement (1000 milli)
     account_entry_id: int   # customer_accounts SALE (1000 minor) for `client_id`
     price_list_id: int      # active price list ("<tag> Wholesale") with one price (2000) for `retail_item_id`; no customer uses it
+    app_id: int             # payment_applications (1 line, 50% current)
     draft_invoice_id: int
     draft_payload: dict
     api_key_id: int
@@ -362,6 +364,33 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
     price_list = await price_lists.create_price_list(db, org_id, price_lists.PriceListPayload.model_validate({"name": f"{tag} Wholesale"}))
     await db.execute("INSERT INTO price_list_items (org_id, price_list_id, item_id, price_minor) VALUES (?, ?, ?, 2000)",
                      [org_id, price_list["id"], retail_item["id"]])
+    payment_app = await domain.save_payment_application(
+        db, org_id,
+        PaymentApplicationPayload.model_validate({
+            "project_id": project["id"],
+            "contract_id": contract["id"],
+            "application_number": 1,
+            "reference": f"{tag}-PA-01",
+            "issue_date": "2026-02-01",
+            "client_name": f"{tag} Client",
+            "project_name": f"{tag} Project",
+            "currency": "AED",
+            "lines": [
+                {
+                    "item_number": "1",
+                    "description": f"{tag} Work",
+                    "quantity": 1.0,
+                    "unit_price_minor": 100000,
+                    "total_amount_minor": 100000,
+                    "current_progress_percent": 50.0,
+                    "overall_progress_percent": 50.0,
+                    "current_amount_minor": 50000,
+                    "cumulative_amount_minor": 50000,
+                }
+            ],
+        }),
+        user_id=owner,
+    )
 
     disp_employee = await domain.save_employee(db, org_id, EmployeePayload.model_validate({"name": f"{tag} Disposable Employee", "joining_date": "2026-01-01"}))
 
@@ -395,6 +424,7 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
         stock_item_id=int(stock_item.last_insert_id), stock_movement_id=int(stock_movement.last_insert_id),
         account_entry_id=int(account_sale["sale"]["id"]),
         price_list_id=int(price_list["id"]),
+        app_id=int(payment_app["id"]),
         draft_invoice_id=draft_invoice["id"], draft_payload=draft_payload,
         api_key_id=agent_key["id"], api_key=agent_key["key"], draft_id=draft_id, slug=org["slug"])
 

@@ -29,6 +29,7 @@ from .schemas import (
     EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
     LoanPayload, LoanRepayPayload, MilestonePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload,
+    PaymentApplicationLineItemPayload, PaymentApplicationPayload,
     ReimbursementPayPayload, ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from .turso import TursoPipelineClient
@@ -4486,6 +4487,255 @@ async def generate_contract_invoice(
     invoice_id = results[step].last_insert_id
 
     return await verify_child(db, org_id, "documents", int(invoice_id))
+
+
+# ─────────────────────────────────────────────────────────────
+# Subcontractor Cumulative Payment Applications
+# ─────────────────────────────────────────────────────────────
+
+def _shape_payment_application(row: dict[str, Any]) -> dict[str, Any]:
+    meta = json.loads(row.get("meta_json") or "{}") if isinstance(row.get("meta_json"), str) else (row.get("meta_json") or {})
+    lines = meta.get("lines", [])
+    exp = currency_exponent(row.get("currency") or "AED")
+    return {
+        "id": int(row["id"]),
+        "org_id": int(row["org_id"]),
+        "project_id": int(row["project_id"]),
+        "contract_id": int(row["contract_id"]) if row.get("contract_id") is not None else None,
+        "application_number": int(row["application_number"]),
+        "reference": str(row["reference"]),
+        "issue_date": str(row["issue_date"]),
+        "subject": str(row.get("subject") or ""),
+        "attention": str(row.get("attention") or ""),
+        "client_name": str(row.get("client_name") or ""),
+        "client_address": str(row.get("client_address") or ""),
+        "project_name": str(row.get("project_name") or ""),
+        "retention_percent": float(row.get("retention_percent") or 10.0),
+        "tax_percent": float(row.get("tax_percent") or 5.0),
+        "contract_total_minor": int(row.get("contract_total_minor") or 0),
+        "contract_total": from_minor(int(row.get("contract_total_minor") or 0), exp),
+        "previous_work_minor": int(row.get("previous_work_minor") or 0),
+        "previous_work": from_minor(int(row.get("previous_work_minor") or 0), exp),
+        "current_work_minor": int(row.get("current_work_minor") or 0),
+        "current_work": from_minor(int(row.get("current_work_minor") or 0), exp),
+        "cumulative_work_minor": int(row.get("cumulative_work_minor") or 0),
+        "cumulative_work": from_minor(int(row.get("cumulative_work_minor") or 0), exp),
+        "retention_amount_minor": int(row.get("retention_amount_minor") or 0),
+        "retention_amount": from_minor(int(row.get("retention_amount_minor") or 0), exp),
+        "overall_current_minor": int(row.get("overall_current_minor") or 0),
+        "overall_current": from_minor(int(row.get("overall_current_minor") or 0), exp),
+        "tax_amount_minor": int(row.get("tax_amount_minor") or 0),
+        "tax_amount": from_minor(int(row.get("tax_amount_minor") or 0), exp),
+        "total_amount_minor": int(row.get("total_amount_minor") or 0),
+        "total_amount": from_minor(int(row.get("total_amount_minor") or 0), exp),
+        "currency": str(row.get("currency") or "AED"),
+        "status": str(row.get("status") or "submitted"),
+        "storage_key": row.get("storage_key"),
+        "lines": lines,
+        "payment_terms": meta.get("payment_terms", ""),
+        "bank_details": meta.get("bank_details", ""),
+        "meta_json": meta,
+        "created_at": str(row.get("created_at") or ""),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+async def get_next_payment_application_baseline(
+    db: TursoPipelineClient,
+    org_id: int,
+    contract_id: int,
+) -> dict[str, Any]:
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+    project = await verify_child(db, org_id, "projects", contract["project_id"])
+    client_id = contract.get("client_id") or project.get("client_id")
+    client = await db.one("SELECT * FROM clients WHERE id = ? AND org_id = ?", [client_id, org_id]) if client_id else None
+    org = await db.one("SELECT * FROM orgs WHERE id = ?", [org_id]) or {}
+
+    prev_app = await db.one(
+        "SELECT * FROM payment_applications WHERE org_id = ? AND contract_id = ? ORDER BY application_number DESC LIMIT 1",
+        [org_id, contract_id]
+    )
+
+    if prev_app:
+        next_app_num = int(prev_app["application_number"]) + 1
+        prev_meta = json.loads(prev_app.get("meta_json") or "{}") if isinstance(prev_app.get("meta_json"), str) else (prev_app.get("meta_json") or {})
+        prev_lines = {l.get("contract_item_id"): l for l in prev_meta.get("lines", []) if l.get("contract_item_id")}
+        prev_lines_by_item_num = {str(l.get("item_number")): l for l in prev_meta.get("lines", []) if l.get("item_number")}
+    else:
+        next_app_num = 1
+        prev_lines = {}
+        prev_lines_by_item_num = {}
+
+    year = datetime.now(UTC).year
+    suggested_ref = f"NNT/{year}/{next_app_num:03d}"
+
+    items = await db.query(
+        "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? ORDER BY sort_order, item_number, id",
+        [org_id, contract_id]
+    )
+
+    lines = []
+    for idx, item in enumerate(items):
+        ci_id = item["id"]
+        item_num = item["item_number"] or str(idx + 1)
+        prev = prev_lines.get(ci_id) or prev_lines_by_item_num.get(item_num)
+        prev_prog = float(prev.get("overall_progress_percent", 0.0)) if prev else 0.0
+        prev_amt = int(prev.get("cumulative_amount_minor", 0)) if prev else 0
+
+        tot_amt = int(item.get("total_amount_minor") or 0)
+        lines.append({
+            "contract_item_id": ci_id,
+            "item_number": item_num,
+            "description": item["description"],
+            "quantity": item["quantity"],
+            "unit_of_measure": item.get("unit_of_measure", "No"),
+            "unit_price_minor": int(item.get("unit_rate_minor") or 0),
+            "total_amount_minor": tot_amt,
+            "previous_progress_percent": prev_prog,
+            "current_progress_percent": 0.0,
+            "overall_progress_percent": prev_prog,
+            "previous_amount_minor": prev_amt,
+            "current_amount_minor": 0,
+            "cumulative_amount_minor": prev_amt,
+        })
+
+    client_name = client.get("name", "") if client else (contract.get("client_name") or "")
+    client_addr = client.get("address", "") if client else ""
+    currency = contract.get("currency") or "AED"
+    retention_pct = float(contract.get("retention_percent") if contract.get("retention_percent") is not None else 10.0)
+
+    default_terms = (
+        "• 90% Payment is due within 30 days from payment Application.\n"
+        "• 10% Retention upon final inspection & handover."
+    )
+
+    return {
+        "contract_id": contract_id,
+        "project_id": contract["project_id"],
+        "project_name": project["name"],
+        "client_name": client_name,
+        "client_address": client_addr,
+        "application_number": next_app_num,
+        "reference": suggested_ref,
+        "subject": contract.get("title") or "ELECTRICAL SUBCONTRACT WORK",
+        "attention": client.get("contact_name", "") if client else "THE MANAGER",
+        "retention_percent": retention_pct,
+        "tax_percent": 5.0,
+        "currency": currency,
+        "lines": lines,
+        "payment_terms": default_terms,
+        "bank_details": org.get("bank_details") or "",
+    }
+
+
+async def save_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    payload: PaymentApplicationPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    project = await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    contract_total_m = sum(int(l.total_amount_minor) for l in payload.lines)
+    previous_work_m = sum(int(l.previous_amount_minor) for l in payload.lines)
+    current_work_m = sum(int(l.current_amount_minor) for l in payload.lines)
+    cumulative_work_m = previous_work_m + current_work_m
+
+    retention_m = int(round(current_work_m * (payload.retention_percent / 100.0)))
+    overall_current_m = current_work_m - retention_m
+    tax_m = int(round(overall_current_m * (payload.tax_percent / 100.0)))
+    total_m = overall_current_m + tax_m
+
+    meta = {
+        **payload.meta_json,
+        "lines": [l.model_dump() for l in payload.lines],
+        "payment_terms": payload.payment_terms,
+        "bank_details": payload.bank_details,
+    }
+    meta_str = json.dumps(meta)
+
+    uow = UnitOfWork(db, org_id)
+    step = uow.add(
+        '''INSERT INTO payment_applications (
+            org_id, project_id, contract_id, application_number, reference,
+            issue_date, subject, attention, client_name, client_address,
+            project_name, retention_percent, tax_percent,
+            contract_total_minor, previous_work_minor, current_work_minor,
+            cumulative_work_minor, retention_amount_minor, overall_current_minor,
+            tax_amount_minor, total_amount_minor, currency, status, meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [
+            org_id, payload.project_id, payload.contract_id, payload.application_number, payload.reference,
+            payload.issue_date, payload.subject, payload.attention, payload.client_name, payload.client_address,
+            payload.project_name, payload.retention_percent, payload.tax_percent,
+            contract_total_m, previous_work_m, current_work_m,
+            cumulative_work_m, retention_m, overall_current_m,
+            tax_m, total_m, payload.currency, payload.status, meta_str
+        ]
+    )
+
+    for line in payload.lines:
+        if line.contract_item_id:
+            uow.add(
+                '''UPDATE contract_items SET
+                    progress_percent = ?,
+                    billed_amount_minor = billed_amount_minor + ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [line.overall_progress_percent, line.current_amount_minor, line.current_amount_minor, org_id, line.contract_item_id]
+            )
+
+    uow.event(
+        "payment_application.created",
+        entity_type="payment_applications",
+        entity_id=Latest("payment_applications"),
+        payload={
+            "project_id": payload.project_id,
+            "contract_id": payload.contract_id,
+            "application_number": payload.application_number,
+            "reference": payload.reference,
+            "total_minor": total_m,
+        }
+    )
+
+    results = await uow.commit()
+    app_id = results[step].last_insert_id
+
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    return _shape_payment_application(row)
+
+
+async def list_payment_applications(
+    db: TursoPipelineClient,
+    org_id: int,
+    project_id: int | None = None,
+    contract_id: int | None = None,
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM payment_applications WHERE org_id = ?"
+    params: list[Any] = [org_id]
+    if project_id is not None:
+        sql += " AND project_id = ?"
+        params.append(project_id)
+    if contract_id is not None:
+        sql += " AND contract_id = ?"
+        params.append(contract_id)
+    sql += " ORDER BY application_number ASC, id ASC"
+
+    rows = await db.query(sql, params)
+    return [_shape_payment_application(r) for r in rows]
+
+
+async def get_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+) -> dict[str, Any]:
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    if not row:
+        raise HTTPException(status_code=404, detail="Payment application not found")
+    return _shape_payment_application(row)
 
 
 # ─────────────────────────────────────────────────────────────

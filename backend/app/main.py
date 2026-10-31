@@ -27,7 +27,7 @@ from .schemas import (
     ExpensePayload, FirebaseExchangeRequest, GenerateContractInvoicePayload, LetterPayload,
     LoanDisbursePayload, LoanPayload, LoanRepayPayload, LoginRequest, LogoutRequest,
     MemberPayload, MilestonePayload, ModuleUpdatePayload,
-    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollCapabilities, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
+    OrganizationPayload, PaymentApplicationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollCapabilities, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
     ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
     ResetPasswordPayload, StatusPayload, TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
     UpdateMemberRolePayload,
@@ -1374,6 +1374,51 @@ async def generate_contract_invoice(
     db = db_for(request)
     payload.contract_id = contract_id
     return await domain.generate_contract_invoice(db, org_id, user["id"], payload)
+
+
+@app.get("/api/v1/organizations/{org_id}/payment-applications", tags=["payment-applications"])
+async def list_payment_applications(
+    org_id: int,
+    request: Request,
+    project_id: int | None = None,
+    contract_id: int | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> list[dict[str, Any]]:
+    return await domain.list_payment_applications(db_for(request), org_id, project_id=project_id, contract_id=contract_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/payment-applications/{app_id}", tags=["payment-applications"])
+async def get_payment_application(
+    org_id: int,
+    app_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.get_payment_application(db_for(request), org_id, app_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline", tags=["payment-applications"])
+async def get_payment_application_baseline(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.get_next_payment_application_baseline(db_for(request), org_id, contract_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/payment-applications", tags=["payment-applications"])
+async def create_payment_application(
+    org_id: int,
+    payload: PaymentApplicationPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.save_payment_application(db_for(request), org_id, payload, user_id=user["id"])
 
 
 @app.get("/api/v1/organizations/{org_id}/clients", tags=["clients"])
