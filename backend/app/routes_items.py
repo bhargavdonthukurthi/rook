@@ -84,7 +84,7 @@ async def import_items(
     org_id: int, payload: ItemImportPayload, request: Request,
     user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(EDIT),
 ) -> dict[str, Any]:
-    return await retail_items.import_items(db_for(request), org_id, payload)
+    return await retail_items.import_items(db_for(request), org_id, payload, user_id=user["id"])
 
 
 @router.get(BASE + "/{item_id}", tags=["items"])

@@ -99,6 +99,12 @@ class OrganizationPayload(MetaJsonMixin):
     account_sales_prices_include_tax: bool | None = None
     account_sales_tax_rate: float | None = None      # percent; an explicit null clears it (the organization's default tax rate is used)
     account_sales_tax_label: str | None = None
+    # Customer credit limit policy (off | warn | block) and bill number prefixes (docs/retail-api-contract.md, "Credit terms and limits",
+    # "Bill numbers"). Not sent = unchanged; the values are checked in app/credit_terms.py, which answers with a plain-string 422.
+    credit_limit_policy: str | None = None
+    account_sale_prefix: str | None = None
+    account_receipt_prefix: str | None = None
+    account_return_prefix: str | None = None
 
 
 class TaxRatePayload(APIModel):

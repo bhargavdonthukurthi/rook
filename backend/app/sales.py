@@ -276,7 +276,7 @@ async def _item_info(db: TursoPipelineClient, org_id: int, item_ids: list[int]) 
     info: dict[int, dict[str, Any]] = {}
     for chunk in _chunks(sorted(set(item_ids))):
         marks = ", ".join("?" * len(chunk))
-        for row in await db.query(f"SELECT id, name, cost_price_minor FROM items WHERE org_id = ? AND id IN ({marks})", [org_id, *chunk]):
+        for row in await db.query(f"SELECT id, name, category, cost_price_minor FROM items WHERE org_id = ? AND id IN ({marks})", [org_id, *chunk]):
             info[int(row["id"])] = row
     return info
 

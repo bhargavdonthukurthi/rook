@@ -1184,3 +1184,39 @@ async def migrate(db: TursoPipelineClient) -> None:
                 if not _is_duplicate_column(exc):
                     raise
         await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (35)")
+
+    if 36 not in versions:
+        # Daily cash close: one row per (organization, calendar day) with what the till should hold (expected), what was counted and
+        # the variance. While status = 'closed' the day is LOCKED (customer-account entries dated that day cannot be recorded or voided;
+        # day_close.ensure_day_open); 'reopened' keeps the record and lifts the lock. No row exists until an owner/admin closes a day,
+        # so existing organizations behave exactly as before.
+        await db.execute('''CREATE TABLE IF NOT EXISTS day_closes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, close_date TEXT NOT NULL,
+            expected_json TEXT NOT NULL DEFAULT '{}', counted_json TEXT NOT NULL DEFAULT '{}', variance_json TEXT NOT NULL DEFAULT '{}',
+            note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'closed' CHECK(status IN ('closed', 'reopened')),
+            closed_by_user_id INTEGER, closed_at TEXT NOT NULL DEFAULT (datetime('now')),
+            reopened_by_user_id INTEGER, reopened_at TEXT, reopen_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_day_closes_org_date ON day_closes(org_id, close_date)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (36)")
+
+    if 37 not in versions:
+        # Customer credit terms (docs/retail-api-contract.md, "Credit terms and limits") and configurable bill number prefixes ("Bill numbers").
+        # Per-customer terms are NULLABLE columns on `clients`, not keys in `meta_json`, because a client edit replaces meta_json from its
+        # payload. NULL = not set: the due date falls back to the legacy meta_json.credit_days, then the organization's default due days,
+        # and there is no limit. Organization settings default to today's behaviour: policy 'off' and the fixed S- / R- / RT- prefixes.
+        for statement in (
+            "ALTER TABLE clients ADD COLUMN credit_days INTEGER",
+            "ALTER TABLE clients ADD COLUMN credit_limit_minor INTEGER",
+            "ALTER TABLE orgs ADD COLUMN credit_limit_policy TEXT NOT NULL DEFAULT 'off'",
+            "ALTER TABLE orgs ADD COLUMN account_sale_prefix TEXT NOT NULL DEFAULT 'S-'",
+            "ALTER TABLE orgs ADD COLUMN account_receipt_prefix TEXT NOT NULL DEFAULT 'R-'",
+            "ALTER TABLE orgs ADD COLUMN account_return_prefix TEXT NOT NULL DEFAULT 'RT-'",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (37)")

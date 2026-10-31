@@ -248,10 +248,13 @@ _ROUTES: list[R] = [
     R("GET", "/customer-accounts/overview", "viewer", ("customer_accounts", "clients")),
     R("GET", "/customer-accounts/payments", "viewer", ("customer_accounts", "clients")),
     R("POST", "/customer-accounts/walk-in", "member", ("customer_accounts", "clients")),
+    R("POST", "/customer-accounts/import", "member", ("customer_accounts", "clients"), body="customer_import"),
     R("GET", "/customer-accounts/{client_id}/statement", "viewer", ("customer_accounts", "clients")),
     R("POST", "/customer-accounts/{client_id}/sales", "member", ("customer_accounts", "clients"), body="account_sale"),
     R("POST", "/customer-accounts/{client_id}/payments", "member", ("customer_accounts", "clients"), body="account_payment"),
     R("GET", "/customer-accounts/{client_id}/settlement-preview", "viewer", ("customer_accounts", "clients"), query="?amount_minor=500"),
+    R("GET", "/customer-accounts/{client_id}/credit-check", "viewer", ("customer_accounts", "clients"), query="?amount_minor=500"),
+    R("PUT", "/customer-accounts/{client_id}/credit-terms", "admin", ("customer_accounts", "clients"), body="credit_terms"),
     R("POST", "/customer-accounts/{client_id}/returns", "member", ("customer_accounts", "clients"), body="account_return"),
     R("POST", "/customer-accounts/{client_id}/opening-balance", "member", ("customer_accounts", "clients"), body="account_opening"),
     R("POST", "/customer-accounts/{client_id}/adjustments", "admin", ("customer_accounts", "clients"), body="account_adjustment"),
@@ -272,6 +275,24 @@ _ROUTES: list[R] = [
     R("POST", "/goods-ledger/{goods_entry_id}/releases", "member", ("goods_ledger", "clients"), body="goods_release"),
     R("PUT", "/goods-ledger/{goods_entry_id}", "member", ("goods_ledger", "clients"), body="goods_update"),
     R("DELETE", "/goods-ledger/{goods_entry_id}", "admin", ("goods_ledger", "clients")),
+    # ---- reports and daily close (modules sales + customer_accounts; stock valuation also inventory) ----
+    R("GET", "/reports/aging", "viewer", ("sales", "customer_accounts")),
+    R("GET", "/reports/sales-by", "viewer", ("sales", "customer_accounts")),
+    R("GET", "/reports/stock-valuation", "viewer", ("sales", "customer_accounts", "inventory")),
+    R("GET", "/reports/tax-summary", "viewer", ("sales", "customer_accounts")),
+    R("GET", "/reports/daily-close", "viewer", ("sales", "customer_accounts")),
+    R("GET", "/reports/daily-close/history", "viewer", ("sales", "customer_accounts")),
+    R("POST", "/reports/daily-close", "admin", ("sales", "customer_accounts"), body="day_close"),
+    R("POST", "/reports/daily-close/{close_date}/reopen", "admin", ("sales", "customer_accounts"), body="day_reopen"),
+    # ---- CSV data exports (read roles only: the cashier is not in CASHIER_ROUTES, so it is refused; each records data.exported) ----
+    R("GET", "/customer-accounts/export", "viewer", ("customer_accounts", "clients")),
+    R("GET", "/customer-accounts/payments/export", "viewer", ("customer_accounts", "clients")),
+    R("GET", "/customer-accounts/{client_id}/statement/export", "viewer", ("customer_accounts", "clients")),
+    R("GET", "/sales/export", "viewer", ("sales", "customer_accounts")),
+    R("GET", "/items/export", "viewer", ("price_book",)),
+    R("GET", "/stock/export", "viewer", ("inventory", "price_book")),
+    R("GET", "/price-lists/{price_list_id}/export", "viewer", ("price_book",)),
+    R("GET", "/goods-ledger/export", "viewer", ("goods_ledger", "clients")),
 ]
 
 # Event(s) each mutating route must record, atomically with its change (ARCHITECTURE.md §10.2).
@@ -384,6 +405,14 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/goods-ledger/{goods_entry_id}/releases"): ("goods.released",),
     ("PUT", "/goods-ledger/{goods_entry_id}"): ("goods.updated",),
     ("DELETE", "/goods-ledger/{goods_entry_id}"): ("goods.deleted",),
+    ("GET", "/customer-accounts/export"): ("data.exported",),
+    ("GET", "/customer-accounts/payments/export"): ("data.exported",),
+    ("GET", "/customer-accounts/{client_id}/statement/export"): ("data.exported",),
+    ("GET", "/sales/export"): ("data.exported",),
+    ("GET", "/items/export"): ("data.exported",),
+    ("GET", "/stock/export"): ("data.exported",),
+    ("GET", "/price-lists/{price_list_id}/export"): ("data.exported",),
+    ("GET", "/goods-ledger/export"): ("data.exported",),
     ("POST", "/stock-movements"): ("stock.adjusted",),
     ("POST", "/items"): ("item.created",),
     ("POST", "/items/import"): ("items.imported",),
@@ -399,13 +428,17 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("PUT", "/price-lists/{price_list_id}/items"): ("price_list.items_updated",),
     ("PUT", "/customer-accounts/{client_id}/price-list"): ("price_list.customer_assigned",),
     ("POST", "/customer-accounts/walk-in"): ("client.created",),
+    ("POST", "/customer-accounts/import"): ("customers.imported",),
     ("POST", "/customer-accounts/{client_id}/sales"): ("account.sale_recorded",),
+    ("PUT", "/customer-accounts/{client_id}/credit-terms"): ("account.credit_terms_set",),
     ("POST", "/customer-accounts/{client_id}/payments"): ("account.payment_recorded",),
     ("POST", "/customer-accounts/{client_id}/returns"): ("account.return_recorded",),
     ("POST", "/customer-accounts/{client_id}/opening-balance"): ("account.opening_balance_set",),
     ("POST", "/customer-accounts/{client_id}/adjustments"): ("account.adjusted",),
     ("POST", "/customer-accounts/{client_id}/refunds"): ("account.refund_recorded",),
     ("POST", "/customer-accounts/entries/{account_entry_id}/void"): ("account.entry_voided",),
+    ("POST", "/reports/daily-close"): ("day.closed",),
+    ("POST", "/reports/daily-close/{close_date}/reopen"): ("day.reopened",),
 }
 
 # What a cashier (a counter person) may call, besides the routes any role may: everything else answers 403 "role cannot perform this
@@ -418,10 +451,12 @@ CASHIER_ROUTES: set[tuple[str, str]] = {
     ("GET", "/customer-accounts"), ("GET", "/customer-accounts/overview"), ("GET", "/customer-accounts/payments"),
     ("POST", "/customer-accounts/walk-in"), ("GET", "/customer-accounts/{client_id}/statement"),
     ("POST", "/customer-accounts/{client_id}/sales"), ("POST", "/customer-accounts/{client_id}/payments"),
-    ("GET", "/customer-accounts/{client_id}/settlement-preview"), ("POST", "/customer-accounts/{client_id}/returns"),
+    ("GET", "/customer-accounts/{client_id}/settlement-preview"), ("GET", "/customer-accounts/{client_id}/credit-check"),
+    ("POST", "/customer-accounts/{client_id}/returns"),
     ("GET", "/sales"), ("GET", "/sales/summary"), ("GET", "/sales/{entry_id}"),
     ("GET", "/stock-movements"), ("GET", "/stock/summary"),
     ("GET", "/goods-ledger"), ("GET", "/goods-ledger/summary"),
+    ("GET", "/reports/daily-close"),       # ONLY this report, and only for today (the day's totals at the till): the handler refuses any other date
     ("POST", "/goods-ledger/receipts"), ("POST", "/goods-ledger/{goods_entry_id}/releases"),
 }
 ROUTES: list[R] = [
@@ -570,6 +605,7 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
     "item": lambda ids: {"name": "Matrix Item", "sku": "MX-SKU-1", "price_minor": 1500, "category": "Goods"},
     "item_update": lambda ids: {"name": "Matrix Item Renamed", "sku": "MX-SKU-2", "price_minor": 1750},
     "item_import": lambda ids: {"dry_run": False, "rows": [{"name": "Matrix Imported", "sku": "MX-IMP-1", "price_minor": 100}]},
+    "customer_import": lambda ids: {"dry_run": False, "rows": [{"name": "Matrix Imported Customer", "phone": "90000 12345", "opening_balance_minor": 500}]},
     "price_list": lambda ids: {"name": "Matrix Staff", "description": "Matrix list"},
     "price_list_items": lambda ids: {"dry_run": False, "rows": [{"item_id": ids.retail_item_id, "price_minor": 1800}]},
     "price_list_assign": lambda ids: {"price_list_id": ids.price_list_id},
@@ -577,6 +613,7 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
     "goods_receipt": lambda ids: {"client_id": ids.client_id, "description": "Matrix goods", "quantity_milli": 2500, "unit": "kg"},
     "goods_release": lambda ids: {"quantity_milli": 1000, "note": "Matrix release"},
     "goods_update": lambda ids: {"ticket_ref": "MX-T1", "note": "Matrix edit"},
+    "credit_terms": lambda ids: {"credit_days": 30, "credit_limit_minor": 500000},
     "account_sale": lambda ids: {"entry_date": "2026-02-01", "amount_minor": 1200, "paid_now_minor": 200, "method": "cash"},
     "account_payment": lambda ids: {"entry_date": "2026-02-02", "amount_minor": 300, "method": "upi"},
     "account_return": lambda ids: {"entry_date": "2026-02-03", "lines": [{"description": "Matrix return", "quantity": 1, "unit_price_minor": 100}]},
@@ -584,6 +621,8 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
     "account_adjustment": lambda ids: {"entry_date": "2026-02-04", "direction": "CREDIT", "amount_minor": 50, "note": "Matrix adjustment"},
     "account_refund": lambda ids: {"entry_date": "2026-02-05", "amount_minor": 40, "method": "cash", "related_entry_id": ids.account_entry_id},
     "account_void": lambda ids: {"reason": "Matrix void"},
+    "day_close": lambda ids: {"date": "2026-02-01", "counted": {"cash": 1000}, "note": "Matrix close"},
+    "day_reopen": lambda ids: {"reason": "Matrix reopen"},
     "pay_rate_rule": lambda ids: {
         "rule_type": "WORKER_PROJECT",
         "notes": "Project Night Rate",
@@ -602,7 +641,7 @@ FILES = {
         "data": {"metadata": json.dumps({"letter_type": "offer", "issue_date": "2026-01-01"})},
     },
 }
-NON_CHILD_PARAMS = {"org_id", "user_id", "asset_type"}
+NON_CHILD_PARAMS = {"org_id", "user_id", "asset_type", "close_date"}
 
 
 def _url(r: R, path_org, ids) -> str:
@@ -637,7 +676,7 @@ def _url(r: R, path_org, ids) -> str:
         advance_id=adv_id, loan_id=l_id, claim_id=cl_id,
         run_id=p_run_id, payslip_id=ids.payslip_id,
         group_id=ids.group_id, rule_id=ids.rule_id, leave_id=ids.leave_id, goods_entry_id=ids.goods_entry_id,
-        account_entry_id=ids.account_entry_id, entry_id=ids.account_entry_id)
+        account_entry_id=ids.account_entry_id, entry_id=ids.account_entry_id, close_date="2026-02-01")
 
 
 def _kwargs(r: R, ids) -> dict[str, Any]:
@@ -655,6 +694,10 @@ def _child_params(r: R) -> set[str]:
 
 async def _call(world, r: R, *, user_id, path_org, ids=None):
     ids = ids or path_org
+    if r.suffix.endswith("/reopen"):
+        # reopening needs a closed day to exist: give this org one (the matrix wants the happy path)
+        await world.db.execute(
+            "INSERT OR IGNORE INTO day_closes (org_id, close_date, status) VALUES (?, '2026-02-01', 'closed')", [ids.org_id])
     if r.method == "DELETE" and r.suffix == "/clients/{client_id}":
         # a customer with account entries or goods is refused (409); the matrix wants the plain delete, so give this one no history
         for table in ("account_entries", "goods_ledger_entries"):

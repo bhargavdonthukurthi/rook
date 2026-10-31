@@ -16,6 +16,7 @@ from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event
 import math
 from .migrations import CURRENT_MODULE_IDS
 from . import pii
+from . import credit_terms
 from . import sale_tax
 from .org_time import DEFAULT_TIMEZONE, validate_timezone
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
@@ -478,6 +479,7 @@ async def update_organization(db: TursoPipelineClient, user: dict[str, Any], org
     await _require_currency_unchanged_if_retail_data(db, org_id, payload.currency)
     timezone = validate_timezone(payload.timezone) if payload.timezone is not None else None     # omitted = keep the stored zone
     tax_changes = sale_tax.settings_changes(payload)       # optional sales tax settings; only the fields sent, validated (422)
+    credit_changes = await credit_terms.settings_changes(db, org_id, payload)      # credit limit policy and bill number prefixes, same rules
     uow = UnitOfWork(db, org_id)
     uow.add('''UPDATE orgs SET name=?, tagline=?, industry=?, address=?, phone=?, email=?, website=?,
         tax_id=?, registration_number=?, founded_year=?, company_size=?, logo_url=?, stamp_url=?, signature_url=?, bank_details=?, currency=?,
@@ -493,7 +495,12 @@ async def update_organization(db: TursoPipelineClient, user: dict[str, Any], org
          json.dumps(payload.meta_json), timezone, org_id])
     if tax_changes:
         uow.add(*sale_tax.settings_update_sql(tax_changes, org_id))
-    uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id, payload=sale_tax.settings_event_payload(tax_changes))
+    if credit_changes:
+        uow.add(*sale_tax.settings_update_sql(credit_changes, org_id))
+    event_payload = sale_tax.settings_event_payload(tax_changes)
+    if credit_changes:
+        event_payload = {**(event_payload or {}), "retail_settings": dict(credit_changes)}
+    uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id, payload=event_payload)
     await uow.commit()
     return await get_organization(db, user, org_id)
 

@@ -62,14 +62,18 @@ EVENT_TYPES = frozenset({
     "employee.pii_viewed", "org.exported", "org.deletion_requested", "org.deletion_cancelled", "org.purged",
     "backup.completed", "backup.failed",
     # retail: price book, inventory, customer accounts, goods held for customers
-    "item.created", "item.updated", "item.archived", "item.restored", "item.deleted", "items.imported",
+    "item.created", "item.updated", "item.archived", "item.restored", "item.deleted", "items.imported", "customers.imported",
     "stock.adjusted", "stock.deducted", "stock.restored",
     "account.sale_recorded", "account.payment_recorded", "account.return_recorded", "account.refund_recorded",
-    "account.opening_balance_set", "account.adjusted", "account.entry_voided",
+    "account.opening_balance_set", "account.adjusted", "account.entry_voided", "account.credit_terms_set",
     "goods.received", "goods.released", "goods.updated", "goods.deleted",
     # retail: price lists (named lists that override item prices; a customer's default list)
     "price_list.created", "price_list.updated", "price_list.archived", "price_list.restored", "price_list.deleted",
     "price_list.items_updated", "price_list.customer_assigned",
+    # retail: a CSV export of one screen's data (kind, row count, filter keys only)
+    "data.exported",
+    # retail: daily cash close (closing a day locks its account entries; reopening lifts the lock)
+    "day.closed", "day.reopened",
 })
 
 
@@ -115,7 +119,7 @@ class Latest:
 
 
 # Tables with an org_id column whose ``Latest`` id is resolved inside the organization (add a table here when it is org-owned).
-ORG_SCOPED_LATEST = frozenset({"items", "stock_movements", "account_entries", "goods_ledger_entries"})
+ORG_SCOPED_LATEST = frozenset({"items", "stock_movements", "account_entries", "goods_ledger_entries", "clients","day_closes"})
 _INSERT_TABLE = re.compile(r"^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)", re.I)
 _EVENT_SQL = (
     "INSERT INTO events (org_id, event_type, event_version, entity_type, entity_id, payload_json, actor_type, actor_id, "
