@@ -25,6 +25,7 @@ const all = [
   "timesheets",
   "payroll",
   "letters",
+  "payment-applications",
   "doc_stamper",
 ];
 

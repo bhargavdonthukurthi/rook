@@ -30,6 +30,7 @@ const everything = [
   "timesheets",
   "payroll",
   "letters",
+  "payment-applications",
   "doc_stamper",
 ];
 
@@ -120,6 +121,7 @@ test.each([
   "timesheets",
   "payroll",
   "letters",
+  "payment-applications",
   "doc_stamper",
   "team",
   "settings",
