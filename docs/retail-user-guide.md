@@ -28,20 +28,40 @@ Do these once. Tick them off in order.
 
 1. **Create the organization.** Choose **Create organization**, then the business type **Direct Sales & Quick Retail**. Enter the company name, the currency (**Operational currency**) and, if you have one, the **Tax ID / GST / VAT number**.
 2. **Check the currency now.** You cannot change the currency once you have any customer sale, payment, return or price-book item. If it is wrong, fix it before you add anything. The error you would see is "The currency cannot be changed once the organization has customer account entries or price-book items".
-3. **Set the timezone.** "Today" in Rook means today in your organization's timezone. It decides which bills are late, what counts as "today" on the dashboard, and the date a cashier may use. A new organization starts on UTC, so for a shop in India the day would change at 5:30 in the morning, not at midnight.
-   - The web app does not yet have a screen for this. The **Timezone** box in **Settings > Organization Profile** is a separate preference and does not move the shop's day. Ask whoever supports your Rook account to set it (it is a setting called `timezone` on your organization, for example `Asia/Kolkata`; only an owner or admin can change it).
-4. **Sales tax (GST / VAT), only if you charge it.** See section 7. The web app does not yet have a screen for this either. Ask whoever supports your account. Leave it off if you do not charge tax on sales.
+3. **Set the timezone.** "Today" in Rook means today in your organization's timezone. It decides which bills are late, what counts as "today" on the dashboard, and the date a cashier may use. An organization left on UTC changes day at UTC midnight, so for a shop in India the day would change at 5:30 in the morning, not at midnight. The web app starts a new organization on your device's timezone, but organizations made before this was added are on UTC.
+   - When you create the organization, the **Timezone** box starts as your device's timezone: check it before you save. For an organization that already exists, an owner or admin opens **Settings > Organization Profile**, opens **Business details & regional preferences**, chooses the **Timezone** (for example `Asia/Kolkata`) and saves the profile. While the timezone is still UTC and your device is somewhere else, owners and admins see a notice on the retail Dashboard and in Settings, **Your shop timezone is UTC. Set it so daily totals match your day.**, with a **Set timezone** button. **Not now** hides it in that browser.
+4. **Sales tax (GST / VAT), only if you charge it.** See section 7. An owner or admin switches it on in **Settings > Taxes & VAT**, in the **Sales tax** section. Leave it off if you do not charge tax on sales.
 5. **Tax number.** Put your registration number in **Settings > Organization Profile** (**Tax registration number**).
 6. **Default due days.** In **Settings > General Preferences**, **Default due days** is how many days a customer has to pay when you do not pick a date. For a pay-now shop leave it at 0.
-7. **Import your items.** Open **Price book**, choose **Import**, pick your CSV or Excel file and follow **Match your columns**, then **Check file**, then **Import N items**. The first row of the file must be the column headings. Items match by SKU, or by name when a row has no SKU. Tick **Create a SKU for rows that have none** if you want codes like GRO-0001 made for you. Or add items one by one with **Add item**.
+7. **Import your items.** Open **Price book**, choose **Import**, pick your CSV or Excel file and follow **Match your columns**, then **Check file**, then **Import N items**. The first row of the file must be the column headings. Items match by SKU, or by name when a row has no SKU. Tick **Create a SKU for rows that have none** if you want codes like GRO-0001 made for you. Or add items one by one with **Add item**. With the **Inventory** module on, the file can also have an **Opening stock** column (how many you have now): those items start tracking stock with that quantity. Items that already have stock history keep it.
 8. **Turn on stock for the items you count (optional).** Switch on the **Inventory** module. In each item, switch on **Track stock**. In the item form you can enter how many you have now as opening stock. Or open **Inventory** and use **Add stock**.
-9. **Add your customers.** Open **Clients** and add each customer with a name and a phone number. If you will use WhatsApp, save the phone with the country code and a plus sign, for example +91 98xxxxxxxx.
+9. **Add your customers.** Open **Clients** and add each customer with a name and a phone number, or bring them all in at once with **Import customers** (see **Moving your existing customer book** below). If you will use WhatsApp, save the phone with the country code and a plus sign, for example +91 98xxxxxxxx.
 10. **Add previous balances.** For each customer who already owed you money, open their account (**Customer accounts**, then the customer) and choose **More actions > Previous balance**. Enter the **Amount owed**, the **Balance as of** date and, if you want, a **Due date**. You can add only one previous balance per customer. It is cleared first when the customer pays.
-11. **Credit days.** The web app has no box for a customer's own credit days yet. The shop-wide **Default due days** (step 6) is used. On every bill you can pick the **Due date** yourself, or press the quick buttons **Today**, **7 days**, **15 days**, **30 days**.
-12. **Add your team.** Open **Team & Accounts**, **Add member**, and choose the role (section 8). Give counter staff the **Cashier** role.
+11. **Credit days and credit limit (optional; owners and admins).** Open a customer's account, choose **More actions > Edit credit terms**, and enter **Credit days** (how many days this customer has to pay; empty uses the shop-wide **Default due days** from step 6) and a **Credit limit** (the most they may owe at one time; empty means **No limit**, and 0 means no credit at all). See **Credit limits** in section 3. On every bill you can still pick the **Due date** yourself, or press the quick buttons **Today**, **7 days**, **15 days**, **30 days**.
+    - **Bill numbers (optional).** In **Settings > General Preferences > Bill numbers** you can change the text in front of the numbers of sales bills (default `S-`), payment receipts (`R-`) and returns (`RT-`). See **Bill numbers** in section 3.
+12. **Add your team.** Open **Team & Accounts**, **Add member**, and choose the role (section 9). Give counter staff the **Cashier** role.
 13. **Look at the Dashboard.** A new retail shop sees a **Get your shop ready** list that links to the steps above.
 
 If your organization existed before the retail tools came out, owners and admins see a card on the Dashboard called **New: retail tools**. Choose **Choose modules** to open the module list, or **Not now** to hide the card. The retail modules are switched off until you turn them on. Nothing you already have changes.
+
+### Moving your existing customer book
+
+If your credit book (khata) is on paper or in a spreadsheet, you can bring all your customers, and what each one owes you today, into Rook in one go. Owners, admins and members can do this.
+
+1. Prepare a spreadsheet (CSV or Excel) with one row per customer. The first row holds the column headings. Rook understands **Name** (the only required column), **Phone**, **Email**, **Address**, **Previous balance** (what the customer owes you today), **Date of the balance**, **Due date**, **Credit days** (how many days the customer gets to pay) and **Credit limit** (the most the customer may owe you). In the import window choose **Download CSV template** to start from a ready file.
+2. Open **Customer accounts** and choose **Import customers**, then pick your file. Rook matches your columns by their headings. Check them under **Match your columns** and change any that are wrong.
+3. Under **If a customer already exists**, choose **Leave their details as they are** or **Fill in blank details only**. A customer already in Rook is found by phone number first (only the digits count, so 98765 43210 and 98765-43210 are the same), then by name (capital letters and extra spaces do not matter). A phone number that came from a Rook export file is read correctly. The walk-in customer is never touched.
+4. Choose **Check file**. Rook lists every row as **New customer** or **Already a customer** and tells you how many previous balances will be added and what they come to in total. Rows with problems are listed first with the reason. Fix them in your file, or choose **Leave those rows out and import the rest**.
+5. Choose **Import N customers**. A file of more than 500 rows is sent in batches while you wait. If a batch is refused, nothing from that batch is saved and the window says which rows to fix. Fix the file and import it again: customers already added are found again, so nothing is added twice. If the connection drops, the window says a batch "may have been saved" and asks you to check the customer list before importing again.
+
+Good to know:
+
+- A **Previous balance** is exactly the same as one entered by hand (**More actions > Previous balance**): one per customer, and it is cleared first when the customer pays. If a customer already has one, the balance in your file is not added and the preview says so, so importing the same file twice is safe. A customer who is already in Rook but has no previous balance still gets one from your file.
+- Write amounts the way you normally do: 1,234.50 and 12,34,567 are both read exactly. A balance cannot be negative. To record money a customer has paid you in advance, record a payment on their account after the import.
+- Write dates as 2026-03-31. A date such as 31/03/2026 also works when the day and month cannot be mixed up (31/03 can only be the 31st of March, but 03/04 is refused). Leave **Date of the balance** empty to use today. Leave **Due date** empty to use the customer's own credit days or the shop's **Default due days** counted from the balance date.
+- **Credit days** and **Credit limit** are optional whole numbers and amounts. Leave a cell empty to leave that term unset. A limit of 0 means the customer gets no credit. For a customer already in Rook, they are filled in only with **Fill in blank details only**, and only where that customer has no value yet: a term you set before is never changed by an import.
+- The same name or the same phone number twice in one file is a problem for the second row: each customer can appear once.
+- Items can carry an **Opening stock** column in the same way (see step 7 above and the Inventory module).
 
 ## 3. The daily counter routine
 
@@ -60,6 +80,23 @@ If your organization existed before the retail tools came out, owners and admins
 **Stock.** If the item has **Track stock** on and Inventory is on, stock goes down. If you sell more than you have, the screen warns **None on hand; the sale is still allowed.** Stock may go below zero. Fix the count later (section 5).
 
 **Receipt.** After a cash sale or a payment, a message appears with **Print receipt**. You can also open a receipt later from the row menu of any bill on the customer's account (**Receipt (A4)**, and **Receipt** for the smaller A5 size). A credit sale with no money taken has no receipt.
+
+### Credit limits
+
+A credit limit is the most a customer may owe you at one time. An owner or admin sets it on the customer (**More actions > Edit credit terms**); members cannot, because a member who could clear a limit would get around the **Block** setting. The customer's account then shows **Credit days**, **Credit limit** and **Available** (what they can still buy on credit), and an **Over limit** badge when they owe more than the limit. On **Customer accounts** the **Show** filter gains **Over credit limit** once any customer is over.
+
+What a limit does is decided once for the whole shop, by an owner or admin, in **Settings > General Preferences > Customer credit**:
+- **Off** (the default): limits are only shown; they never affect a sale.
+- **Warn**: a sale that takes the customer over their limit is recorded, and the person selling is told (a notice in the sale form, and a message after saving).
+- **Block**: such a sale is refused. The sale form says by how much it goes over and turns **Save sale** off. An **owner or admin** gets a box **Allow this sale anyway** to record it over the limit once (it is noted in the activity log); a member or cashier cannot, and should take part of the money now (**Paid now**) or ask an owner or admin.
+
+Only the part of a sale that is **not paid now** counts, and a balance exactly equal to the limit is allowed. Payments, returns, previous balances and adjustments are never stopped. The walk-in customer has no account and no limit.
+
+### Bill numbers
+
+Sales bills, payment receipts and returns are numbered separately, six digits after a prefix: `S-000123`, `R-000045`, `RT-000007`. An owner or admin can change the three prefixes in **Settings > General Preferences > Bill numbers** (1 to 10 letters, numbers, `-` or `/`; it must end with a letter, `-` or `/`; the three must be different; `RF-`, `OB-` and `AD-` are kept for refunds, previous balances and adjustments). A live example shows how a number will look.
+
+**Changing a prefix starts a new numbering; old numbers do not change.** If your bills were `S-000001` to `S-000040` and you choose `INV-`, the next bill is `INV-000001`; if you later go back to `S-`, it continues at `S-000041`. Numbers are never reused, not even after a void.
 
 ### Take a payment
 
@@ -101,7 +138,28 @@ What happens: the entry stays on the statement, struck through, and stops counti
 
 Rook sends nothing by itself. The message goes to the customer's number only when the saved phone starts with a plus sign and country code. Otherwise WhatsApp asks you who to send it to.
 
+### Close the day (owners and admins)
+
+At the end of the day, count the money and close the day. Open **Reports** (in the menu, under **Sales**) and choose **Day close**.
+
+1. The tiles show the day's **Sales**, **Money in** (taken at the counter and payments received), **Money out** (refunds paid back) and **Money in the till** (cash taken, less cash paid back). The table below shows, for each of **Cash**, **UPI**, **Card** and **Bank transfer**, what Rook **expects**.
+2. Count the cash drawer, and the UPI, card and bank amounts you checked, and type each one in **Counted**. Rook shows the difference as you type: **Short by ...**, **Over by ...** or **Matches**. You can leave a method empty if you did not count it, but count at least one.
+3. Add a **Note** if you want to remember something (for example why the drawer is short), then choose **Close day** and confirm.
+
+Close the day while the till is quiet: if a sale or payment dated that day is recorded while you close, Rook refuses with a message and you close again (the figures are then recalculated). Closing **locks the day**: nobody can record or void a sale, payment or return dated that day until an owner or admin reopens it. The page then shows who closed it, when, what was counted and the difference. If you find a mistake, an owner or admin chooses **Reopen day**, gives a reason, fixes the entry, and closes the day again with a new count. Do not put personal data in the reason: it is kept in the activity log.
+
+- You can close today or an earlier day (not a day that has not happened yet), once. The day follows the date of the entries and your shop's time zone.
+- **Closed days** at the bottom lists every closed day; choose a date to see its figures.
+- A member or a viewer can read the day and the list of closed days but cannot close or reopen it. A cashier sees only today's totals (see the counter card).
+- Rook expects the cash to be: cash taken at sales + cash payments received - cash paid back as refunds. A return that is only credited to the customer's account pays nothing out, so it is not subtracted. A sale or payment you voided is not counted.
+
 ## 4. The weekly and monthly routine
+
+**Reports.** Owners, admins, members and viewers open **Reports** in the menu (it appears when the **Sales** module is on). Every report has an **Export** button for a CSV file, and each is read-only.
+- **Aging:** who owes you, and how late. The five tiles split what customers owe into **Not yet due**, **1-30 days late**, **31-60**, **61-90** and **Over 90 days late**; choose a tile to list only the customers who owe in that bucket. Pick **As of** to see it for another date. A bill is late from the day after its due date (a bill without a due date counts from its bill date). A customer's total is the balance on their statement.
+- **Sales by:** sales for a period by **Item**, **Customer**, **Category**, **Day** or **Paid by**, with a chart, the share of each row and (for owners, admins and members) an estimated margin. A sale entered as a total only, with no items, is listed as "Sales without items"; an item without a category is under "Uncategorised".
+- **Stock value:** what the stock on hand is worth at cost, by item or by category. Items without a cost price are counted as "No cost price" and left out of the value; archived items that still hold stock are listed and marked. Viewers do not see costs or values.
+- **Tax:** tax charged on sales less tax given back on returns, by rate and by month, with your registration number. It is empty when sales tax is off.
 
 **Who owes you (collections).**
 1. Open **Customer accounts**. The top strip shows **Total owed**, **Customers owing** and **Overdue**.
@@ -123,7 +181,14 @@ The Dashboard shows the same figures in **Who owes you**, **Owed by customers** 
 
 The margin is an estimate. It uses each item's cost price as it is today, and only for items that have a cost. Cashiers and viewers do not see cost or margin.
 
-**Export.** There is no export of sales or statements to a spreadsheet yet. Statements and receipts download as PDF. An owner can download everything in the organization as one JSON file from **Settings > Data & Export** (**Export to JSON**). That file includes items, price lists, stock movements, customer account entries and goods held (the text on that screen has not been updated to say so).
+**Export to a spreadsheet.** Customers, a customer's statement, sales, payments received, items, stock, a price list and goods held each have an **Export** button at the top of their screen. It downloads the list you are looking at, with the filters and the search you have chosen, as a CSV file. Open it in Excel (accents and names show correctly). Money has no symbol so you can add it up; the currency is in its own column. Names and notes that start with a sign such as = or + are saved with a leading apostrophe so Excel treats them as text.
+
+- **Who:** owners, admins, members and viewers. A cashier does not see the button. Viewers do not get the cost columns in the item and stock files.
+- **Size:** one file holds up to 100,000 rows. If you ask for more, Rook says "This export has more than 100,000 rows; narrow the filters and try again": pick a shorter date range or a filter.
+- **Payments received:** the button exports customer account payments only (invoice payments are not included). It is hidden when only invoice payments are listed.
+- **Statement:** the file has one line per entry: the bill amount, what was paid or returned, the running balance and which receipts settled which bills. A voided entry stays in the file marked **Void**.
+- **File names:** for example `customers-2026-10-31.csv`, with today's date in your shop's time zone.
+- **Whole organization:** an owner can still download everything as one JSON file from **Settings > Data & Export** (**Export to JSON**). That screen lists what the file contains; the day-close records are in it too. Statements and receipts also download as PDF.
 
 ## 5. Stock and goods held
 
@@ -156,7 +221,11 @@ A price list is a set of prices for a kind of customer, for example Wholesale. I
 
 Tax is off unless you switch it on. While it is off, nothing about sales, statements or receipts changes.
 
-**Status in the web app.** The web app does not yet show tax in the sale form, on screens or in the PDFs. Switching the option on is done through the API by whoever supports your account (owner or admin permission is needed). Check the screens before you rely on it.
+**Where to find it.** An owner or admin opens **Settings > Taxes & VAT** and finds the **Sales tax** section (it shows only while the **Customer accounts** module is on). Tick **Charge tax on customer sales**, tick **Prices already include tax** if the prices you enter already contain it, enter a **Default tax rate (%)** (leave it empty to use the shop's default tax rate from the same page) and a **Tax name** such as GST or VAT, then choose **Save sales tax**. Once it is on:
+- The **Record sale** and return forms show a **Tax %** box on each line (the item's own rate fills in and you can change it). The summary shows the **Subtotal**, the tax for each rate and the total.
+- Receipts and statements print the tax, with your tax name and registration number.
+- **Reports** has a **Tax** tab, and the **Sales** page shows a **Tax collected** tile.
+
 
 When the option is on, these are the rules.
 - You set whether tax is **added on top** of your prices (exclusive) or **already inside** your prices (inclusive), a default rate (a percent such as 7.5), and a label such as GST or VAT.
@@ -169,7 +238,62 @@ When the option is on, these are the rules.
 - Past sales are never changed. Switching the option on, off or changing the rate only affects sales you record afterwards.
 - Your tax number on receipts is the one in your organization profile.
 
-## 8. Who can do what (roles)
+## 8. Document templates
+
+A document template decides how your quotes and invoices look when they are printed or shared as a PDF: colours, which details show, the table style, the totals, the footer and the page. You make a template once and every new quote or invoice can start from it. Customer statements and receipts are not part of this: they use the brand colour and logo from **Settings > Branding & Assets**.
+
+Templates are for **Quotes** and **Invoices** only, and the screens appear while the **Quotes** or **Invoices** module is on.
+
+**Where to find them.**
+- **Settings > Branding & Assets**, then **Document templates**.
+- Or open a quote or invoice and choose **Manage templates** next to the **Document design** box (see the screen for its exact position on the form).
+
+**The gallery.** The page is called **Document templates**. The tabs **Quotes** and **Invoices** switch between the two types. Under the title it shows how many templates you have, for example "2 of 8 templates".
+- **Your templates** are the ones you made. Each card shows its name, what it is based on, a few plain lines about its settings and its accent colour. The one new documents start from carries a **Default** badge.
+- **Starters** are five ready-made designs: **Classic Corporate**, **Subcontracting & BOQ**, **Modern Agency**, **Clean Minimal** and **Official Letterhead**. They are built in and cannot be changed. Choose **View** to look at one.
+
+**Make your own template.** (Owners and admins.)
+1. In **Starters**, choose **Customise** on the design you like. Rook makes a copy named, for example, "Modern Agency (custom)" and opens it.
+2. Or choose **New template**, type a **Name**, pick **Start from** (a starter, or one of your own templates) and choose **Create template**. A template is for quotes or for invoices, and that cannot be changed later.
+3. Change what you need in the editor (below), then choose **Save**.
+
+**The editor.** The page is called **Edit template**. The settings are on the left in collapsible sections, and the preview is on the right. On a narrow screen use **Settings** and **Preview** to switch, or the **Preview** button.
+- **Brand:** **Accent colour**, **Show logo**, **Show Arabic name**, **Show tagline**, **Show address, email and phone**, **Show tax registration number**, **Show company registration number**. A switch whose detail is missing from your organization profile says "Not set for your company yet, so nothing prints."
+- **Header:** **Document title**, **Reference label**, **Bill to label**.
+- **Client details:** **Show client address**, **Show client email**, **Show project**, **Show subject**.
+- **Table:** **Show column headings**, **Header style** (**Solid colour**, **Charcoal**, **Light**, **None**), **Grid** (**Bordered**, **Horizontal lines**, **Minimal**) and **Row spacing** (**Compact**, **Standard**, **Relaxed**).
+- **Totals:** **Subtotal line**, **Tax line**, **Retention line** and **Boxed totals**. Some page layouts always box the totals, and the switch then says so.
+- **Footer:** **Notes heading**, **Terms heading**, **Show bank details** (invoices only), **Signature line** (with **Signatory name** and **Signatory title**) and **Stamp box** (with **Stamp box label**).
+- **Page:** **Paper and margins** (**Organization default**, **Letterhead**, **Standard**, **Classic corporate**, **Construction**, **Creative studio**, **Compact**) and **Section order**: use the up and down arrows to move a section and the eye to hide or show it.
+
+**The preview.** The preview is the real PDF, drawn by the same code that draws your quotes and invoices, so what you see is what is printed. It updates as you change a setting. The client and the lines are sample data and are labelled that way ("Sample item 1", reference SAMPLE-001, and the note "Preview uses sample data. Your company details are real."). Your company name, address, tax number and bank details are your real ones, and only the ones you have filled in print.
+
+**Save, Save as new and the default.**
+- **Save** keeps your changes in this template. The line at the top says **Unsaved changes** or **All changes saved**. **Discard** throws away the changes you have not saved.
+- **Save as new** keeps the template as it was and saves what is on the screen as a new template, then opens it.
+- Tick **Use as default for quotes** (or **invoices**) so new documents of that type start from this template. There is one default per type. In the gallery, **Use as default** does the same, and **Stop using as default** (in the card's menu) goes back to the plain design.
+- In the card's menu you can also **Rename** and **Delete** a template. **Duplicate** makes a copy.
+
+**What happens to documents.** Using a template **copies its design into the document**. After that the document does not look at the template again. If you edit, rename or delete a template later, documents you already made keep the design they had. A new document starts from the template that is the default for its type (or the plain design when there is none).
+
+**Choose a design for one document.** In a quote or invoice, the **Document design** box lists **Your templates** and **Starters**. Pick one to copy it into this document.
+- **Customise this document** opens a large window with the same settings and the same preview. Choose **Apply to this document** to use the changes for this document only. Your saved templates stay as they are.
+- **Reset to template** (it appears after you customised) replaces this document's design with the template again. It asks first, and the changes you made for this document are lost.
+- A viewer sees which design the document uses but cannot change it.
+
+**Who can do this.** Everyone who can open documents can look at the templates. Only owners and admins can create, change, rename, delete or set the default. Others see "You can look at templates here. Only owners and admins can create or change them."
+
+**Limits.**
+- You can keep up to **8 templates** in total (quotes and invoices together). At the limit Rook says "You can keep up to 8 templates. Delete one to add another."
+- A name is up to 60 characters and must be different from your other templates of the same type.
+- All templates are stored with your organization settings, which have a size limit. When you get close, a warning says "Your templates are close to the size limit": delete a template or shorten some text. A save that would go over the limit is refused with "Your templates are too large to save: delete a template or shorten text."
+
+**What you cannot change.**
+- The company name and details block always comes first on the page. You choose which details it shows (in **Brand**), not where it sits or how it is laid out.
+- There is no setting for a footer note.
+- Starters cannot be edited or renamed. Customise one to make your own.
+
+## 9. Who can do what (roles)
 
 You choose a role for each person in **Team & Accounts**. The table is the one in the API contract (`docs/retail-api-contract.md`, "Roles and the cashier"). "Yes" means allowed.
 
@@ -177,13 +301,21 @@ You choose a role for each person in **Team & Accounts**. The table is the one i
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | See customers, accounts, statements, items, price lists, stock levels, sales | Yes | Yes | Yes | Yes | Yes |
 | See cost price, stock value and margin | Yes | Yes | Yes | No (hidden) | No (hidden) |
+| Export a list to CSV (Export button) | Yes | Yes | Yes | No | Yes (without cost columns) |
+| Open Reports (aging, sales by, stock value, tax) | Yes | Yes | Yes | No | Yes (without cost and margin) |
+| See the day's totals (Day close) | Yes | Yes | Yes | Today only | Yes |
+| Close or reopen a day | Yes | Yes | No | No | No |
 | Record a sale (credit or cash), take a payment | Yes | Yes | Yes | Yes (today's date only) | No |
 | Record a return by lines | Yes | Yes | Yes | Yes (today's date only) | No |
 | Record a return by amount alone | Yes | Yes | Only if stock is not tracked | No | No |
 | Refund money (**Refund the customer now**, **Refund**) | Yes | Yes | No | No | No |
 | Adjustments, void an entry | Yes | Yes | No | No | No |
 | Previous balance | Yes | Yes | Yes | No | No |
+| Set a customer's credit days and credit limit | Yes | Yes | No | No | No |
+| Allow a sale over a customer's credit limit (policy Block) | Yes | Yes | No | No | No |
+| Change the credit limit policy and the bill number prefixes | Yes | Yes | No | No | No |
 | Add or edit customers, assign a price list | Yes | Yes | Yes | No | No |
+| Import customers (with previous balances) | Yes | Yes | Yes | No | No |
 | Delete a customer | Yes | Yes | No | No | No |
 | Add or edit items, import items | Yes | Yes | Yes | No | No |
 | Archive, restore or delete an item | Yes | Yes | No | No | No |
@@ -195,11 +327,12 @@ You choose a role for each person in **Team & Accounts**. The table is the one i
 | Edit a goods holding | Yes | Yes | Yes | No | No |
 | Delete a goods holding | Yes | Yes | No | No | No |
 | Change organization settings, timezone, modules, tax option | Yes | Yes | No | No | No |
+| Create, edit or delete document templates (section 8) | Yes | Yes | No | No | No |
 | Add or remove team members | Yes | Yes (cashier, member and viewer only) | No | No | No |
 
 A cashier also cannot use Team & Accounts, Settings, Projects, Invoices, Employees and similar screens. If a screen gives the message "Your organization role cannot perform this action", that role is not allowed to do it.
 
-## 9. Questions and answers
+## 10. Questions and answers
 
 **1. I recorded a payment but a bill is still open. Why?**
 Payments clear the oldest bills first, not a bill you pick. Open the customer's account and look at the **Bill amount**, **Paid or returned** and **Balance owed** columns of their statement. An older bill, or a previous balance, probably took the money first. The payment row on the statement lists exactly which bills it cleared.
@@ -232,7 +365,7 @@ Only one previous balance can be active per customer. Void the wrong one (owner 
 A cashier may only record entries dated today in the organization's timezone, so a till cannot rewrite past days. An owner, admin or member can use another date. If the date looks wrong for everyone, check the organization's timezone (section 2, step 3).
 
 **11. Why does the dashboard say "yesterday" for sales I made after midnight?**
-The shop's day follows the organization timezone, which starts as UTC. Ask for it to be set to your zone.
+The shop's day follows the organization timezone. An organization made before the timezone setting existed is on UTC. An owner or admin sets the right zone in **Settings > Organization Profile** (section 2, step 3).
 
 **12. What does overdue mean?**
 A bill is overdue from the day after its due date while something on it is still unpaid. The customer's overdue figure counts only the unpaid part of overdue bills.
@@ -253,10 +386,10 @@ The retail modules (Price book, Customer accounts, Sales, Inventory, Goods held)
 Not yet. Receipts and statements are PDF files (A4, or A5 for receipts). You can print them on a normal printer or share them.
 
 **18. Can I import customers?**
-Not yet. Items and prices can be imported from a spreadsheet. Customers are added one at a time in **Clients**.
+Yes. Open **Customer accounts** and choose **Import customers**. You can bring your customers and what each one owes you today from a CSV or Excel file (see **Moving your existing customer book** in section 2). Items and prices can be imported from a spreadsheet too.
 
-**19. Where is my aging report or credit limit?**
-Not available yet (see section 10). **Customer accounts** with **Show: Overdue** is the closest thing to an aging view.
+**19. Where is my aging report? Can I set a credit limit?**
+Both are available. Open **Reports** > **Aging** (section 4) to see who owes you by how late it is. Credit limits are in **Credit limits** in section 3.
 
 **20. I switched a module off. Did I lose my data?**
 No. Switching a module off hides it. The data stays. Switching it on brings it back. You cannot switch off a module that another module needs (for example Customer accounts while Sales is on), and you cannot switch on Inventory without Price book.
@@ -264,18 +397,13 @@ No. Switching a module off hides it. The data stays. Switching it on brings it b
 **21. Is my data safe if a cashier makes a mistake?**
 Nothing recorded is ever overwritten. A mistake is fixed by voiding it, and the voided entry stays visible on the statement with its reason.
 
-## 10. Not available yet
+## 11. Not available yet
 
 These are not built. Do not plan around them.
 
 - Thermal (receipt roll) printing. Receipts are PDF (A4 and A5).
-- Importing customers (opening balances too). Add customers and previous balances one by one.
-- Exports of sales, statements or stock to a spreadsheet. Only PDFs, and the owner's full JSON export.
-- Reports such as an aging report (30/60/90 days), profit and loss, or sales by category.
-- Customer credit limits.
-- End-of-day cash close or till reconciliation.
-- Tax on screens and PDFs in the web app, and a screen for the tax option (the backend has it).
-- A screen to set the organization timezone, and a box for a customer's own credit days.
+- Profit and loss, or any report not listed under **Reports** in section 4.
+- Reconciling the card, UPI or bank amounts with the actual bank statement. Day close compares what you count with what Rook expects; it does not read your bank.
 - Choosing which bill a payment clears.
 - Linking a return to the sale it came from.
 - Archiving a customer. A customer with history can only be kept.

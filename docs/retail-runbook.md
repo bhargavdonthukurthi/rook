@@ -6,10 +6,10 @@ Companion to `docs/OPERATIONS.md` and `docs/retail-api-contract.md`. For the eng
 
 | Area | Change |
 | :--- | :--- |
-| Database | Migrations 29 to 35 (section 3). |
+| Database | Migrations 29 to 37 (section 3). |
 | Modules | 15 registered modules. Retail adds `price_book`, `customer_accounts`, `inventory`, `goods_ledger` (migration 29) and `sales` (33). Dependencies: `inventory` needs `price_book`; `customer_accounts` and `goods_ledger` need `clients`; `sales` needs `customer_accounts` (`domain.MODULE_REQUIRES`). |
 | Roles | `cashier` joins `owner`, `admin`, `member`, `viewer` (migration 34). |
-| Organization | `orgs.timezone` (34) and four sales-tax columns (35). |
+| Organization | `orgs.timezone` (34), four sales-tax columns (35), the `day_closes` table (36), and the credit-limit policy, the three bill-number prefixes and the customer credit-term columns (37). |
 | Preset | The `retail` business type switches on `dashboard`, `clients`, `invoices`, `payments`, `team`, `price_book`, `customer_accounts`, `sales`. `inventory` and `goods_ledger` stay off. |
 | Clients | The retail screens exist in the React web app only. The Flutter app has none of them (section 12). |
 
@@ -22,13 +22,13 @@ Do these in order. Stop at the first failure.
 3. **Rehearse on a staging copy of production.** Migration 34 rebuilds `org_members` and has so far been tested only against the sqlite fake. Create a branch of production (`turso db create rook-staging --from-db <production>`, as in `docs/OPERATIONS.md` section 1), point staging at it (`STAGING_BACKEND_ENV`) and deploy `develop`. Migrations run at API start, so the staging API logs are the rehearsal. Watch them until the API reports ready. Then check section 4 on that copy.
 4. **Run the backend tests** (`python -m pytest tests/ -q`, also run by CI before deploy).
 5. **Promote to `main`** only when the staging logs are clean and the staging smoke test (section 6) passes.
-6. **Deploy one API instance at a time.** Migrations 32 to 35 end with a plain `INSERT INTO schema_migrations`, not `INSERT OR IGNORE` (29 to 31 use `OR IGNORE`). If two instances start together on a database that has not been migrated, the second can fail on the primary key after doing the same work. Restart it and it comes up. The compose files run one API.
+6. **Deploy one API instance at a time.** Migrations 29 to 37 all end with `INSERT OR IGNORE INTO schema_migrations`, so two instances that start together on a database that has not been migrated do not fail on the primary key. They would still both run the same steps (migration 34 rebuilds a table), so start one instance, wait until it is ready, and only then start another. The compose files run one API.
 7. **Watch the production API logs** until it is ready, then run the smoke test (section 6).
 8. **Tell owners** the retail tools are off for existing organizations until they turn them on (section 5).
 
 **Rollback.** Migrations only move forward. Every change except migration 34 is additive (new tables, new columns with defaults, an index). An older API build keeps working on the new schema, with two cautions: it does not know the retail routes, and a member with the `cashier` role breaks the Flutter team screen (section 12). To undo a bad deploy the way back is Turso PITR to the marker from step 1, which loses every write after that time, so it is a last resort. Prefer a forward fix.
 
-## 3. Migrations 29 to 35
+## 3. Migrations 29 to 37
 
 All of them are idempotent where it matters (`CREATE ... IF NOT EXISTS`, duplicate-column errors ignored). Source: `backend/app/migrations.py`.
 
@@ -41,6 +41,8 @@ All of them are idempotent where it matters (`CREATE ... IF NOT EXISTS`, duplica
 | 33 | Adds the `sales` module row **enabled = 0** for every existing org. | Low. |
 | 34 | Adds `orgs.timezone TEXT NOT NULL DEFAULT 'UTC'`. **Rebuilds `org_members`** so its `CHECK(role IN (...))` allows `cashier`: it copies the live table definition with the relaxed check into `org_members_v34`, copies the rows, drops `org_members`, renames, and recreates `idx_org_members_user`, all in one `atomic_batch` (a transaction whatever `TURSO_TRANSACTIONAL_BATCHES` says). Does nothing when the table already allows `cashier` or has no role CHECK. Raises, and the API does not start, when the CHECK text is not the expected `IN ('owner','admin','member','viewer')`. | **Highest.** Tested only on the sqlite fake. It copies with `INSERT ... SELECT *`, so the column order of the live table must match (it does, since the new table is built from the live DDL). `UNIQUE(org_id, user_id)` is part of the table definition and is kept. If this step were to fail midway the transaction leaves the original table alone, but real Turso behaviour is not yet verified (section 12). Rehearse it on the staging copy. Check after: member count equals before, section 4. |
 | 35 | Adds `orgs.account_sales_tax_enabled` (0), `account_sales_prices_include_tax` (0), `account_sales_tax_rate` (null), `account_sales_tax_label` ('Tax') and `account_entries.tax_minor` (0). | Low. Defaults mean nothing changes until an owner or admin switches tax on. Existing entries keep `tax_minor = 0` and are never rewritten. |
+| 36 | Creates `day_closes` (one row per organization and calendar day: `expected_json`, `counted_json`, `variance_json`, `note`, `status` `closed` or `reopened`, who closed and reopened it and when) and the unique index `uq_day_closes_org_date` on `(org_id, close_date)`. | Low. A new table, no data change: no day is closed until an owner or admin closes one, so every organization behaves as before. See section 13. |
+| 37 | Adds `clients.credit_days INTEGER` and `clients.credit_limit_minor INTEGER` (both nullable: not set), `orgs.credit_limit_policy` ('off'), `orgs.account_sale_prefix` ('S-'), `account_receipt_prefix` ('R-') and `account_return_prefix` ('RT-'). Each `ALTER` ignores a column that already exists. (Migration 36 belongs to the reports work; the numbers are applied independently, in any order.) | Low. Pure additive columns with defaults that reproduce today's behaviour: policy `off` (no limit is checked) and the same `S-` / `R-` / `RT-` numbers. Existing numbers and due dates never change. Customer terms are columns, not `meta_json`, so a customer edit does not clear them. Check after: `SELECT credit_limit_policy, account_sale_prefix, account_receipt_prefix, account_return_prefix FROM orgs LIMIT 3` shows `off / S- / R- / RT-`, and `SELECT COUNT(*) FROM clients WHERE credit_limit_minor IS NOT NULL` is 0. Support notes: a sale refused with "This sale would take the customer over their credit limit" means the organization policy is `block`; look at the customer's `credit_limit_minor` and balance, and at `account.credit_terms_set` and `credit_limit_override` in the activity log. A changed prefix only affects new numbers. Writing a customer's credit days or limit (`PUT /customer-accounts/{id}/credit-terms`) is owner and admin only: a member, cashier or viewer gets 403 `Your organization role cannot perform this action`. The customer import (members may run it) only fills a term that is still unset, so it can never raise, lower or clear a limit. |
 
 ## 4. Rehearsal and post-migration checks
 
@@ -48,7 +50,7 @@ Run these in the staging copy, then again in production after the deploy. Use th
 
 ```sql
 -- versions applied
-SELECT version FROM schema_migrations WHERE version >= 29 ORDER BY version;           -- expect 29..35
+SELECT version FROM schema_migrations WHERE version >= 29 ORDER BY version;           -- expect 29..37
 -- members survived migration 34 (compare with the number you noted before the deploy)
 SELECT COUNT(*) AS members FROM org_members;
 SELECT sql FROM sqlite_master WHERE name = 'org_members';                              -- CHECK must list 'cashier'
@@ -82,8 +84,9 @@ Then on the API: add a `cashier` member to a test org (`POST /api/v1/organizatio
 | Module on or off | `org_modules` (Settings > Modules & Features, `PUT .../modules`) | Off for existing orgs | The retail routes and screens. |
 | `MODULE_ENFORCEMENT` | env | `log` | Does not affect retail routes (always strict). |
 | `TURSO_TRANSACTIONAL_BATCHES` | env | `false` | See section 12. The customer-account writes always run atomically regardless. |
-| Organization timezone | `orgs.timezone`, `PUT /organizations/{id}` (owner or admin) | `UTC` | Decides "today" for every retail date. The web app has no screen for it yet. Setting it is a manual step per organization (the contract: `PUT` with `timezone`, an IANA name; an omitted `timezone` keeps the stored one). |
-| Sales tax | `PUT /organizations/{id}`: `account_sales_tax_enabled`, `account_sales_prices_include_tax`, `account_sales_tax_rate`, `account_sales_tax_label` | Off | Per-line tax on account sales and returns. The web app has no screen and no tax on its PDFs yet. |
+| Organization timezone | `orgs.timezone`, `PUT /organizations/{id}` (owner or admin) | `UTC` (the web create-organization page sends the browser's timezone) | Decides "today" for every retail date. Web screen: **Settings > Organization Profile** > **Business details & regional preferences** > **Timezone**, and the **Timezone** box when creating an organization. Owners and admins also see a **Set timezone** notice (retail Dashboard and Settings) while the zone is still UTC and the browser's is not. Through the API: `PUT` with `timezone`, an IANA name; an omitted `timezone` keeps the stored one. |
+| Sales tax | `PUT /organizations/{id}`: `account_sales_tax_enabled`, `account_sales_prices_include_tax`, `account_sales_tax_rate`, `account_sales_tax_label` | Off | Per-line tax on account sales and returns. Web screens: **Settings > Taxes & VAT** > **Sales tax** (owners and admins), a **Tax %** per line in the Record sale and return forms, tax on receipts and statements, **Reports > Tax** and the **Tax collected** tile on the Sales page. |
+| Day close and the day lock | `POST /reports/daily-close` (owner or admin) | No day closed | A closed day takes no new sale, payment, return, opening balance, adjustment or refund, and no void, dated that day (409). Reopen it to lift the lock. See section 13. |
 | Inventory stock hooks | `inventory` module on **and** inside the plan (`retail_stock.inventory_enabled`) | Off | Sales, returns and issued invoices move stock for items with `track_stock`. |
 
 ## 7. Post-deploy smoke test
@@ -92,8 +95,8 @@ Use a test organization, never a customer's. Minutes, not hours.
 
 1. `GET /health` returns `{"status":"ok"}`. `GET /ready` returns `{"status":"ready"}` (it runs `SELECT 1` against Turso; 503 means Turso is not configured, and an error response means the query failed).
 2. Sign in on the web app. The organization picker lists your organizations.
-3. Create a test organization as **Direct Sales & Quick Retail**. Confirm `GET /organizations/{id}/modules` lists the retail preset modules, and `GET /organizations/{id}` returns `timezone` (default `UTC`).
-4. Set the test organization's timezone through the API (an IANA name). Confirm a bad name gives 422 `Unknown timezone; use an IANA name such as Asia/Kolkata or America/New_York`.
+3. Create a test organization as **Direct Sales & Quick Retail**. Confirm `GET /organizations/{id}/modules` lists the retail preset modules, and `GET /organizations/{id}` returns `timezone` (the browser's zone when the organization is created on the web page, `UTC` through the API without one).
+4. Set the test organization's timezone (**Settings > Organization Profile**, or the API with an IANA name). Confirm a bad name gives 422 `Unknown timezone; use an IANA name such as Asia/Kolkata or America/New_York`.
 5. Add an item in **Price book** (with a base price) and one customer in **Clients**.
 6. In **Customer accounts** record: a credit sale of 2 bills, a cash sale (**Paid now** = full), and a payment smaller than the open balance. Confirm the payment's preview (**This payment will clear**) lists the oldest bill and that the cash sale stays **Paid**.
 7. **Statement parity.** Compare three views of one customer; they must give the same balance:
@@ -243,16 +246,21 @@ Never edit or delete `stock_movements` rows by hand to "fix" a count. Add an adj
 ## 11. Export, backup and purge
 
 - **Backup.** The nightly logical backup and PITR in `docs/OPERATIONS.md` section 2 copy every table, so the retail tables are covered with no change.
-- **Org export** (`GET /organizations/{id}/export`, owner only) now carries `items`, `stock_movements`, `account_entries`, `goods_ledger_entries`, `price_lists` and `price_list_items`, together with the other organization data. `clients` rows carry `price_list_id`. The text under **Settings > Data & Export** still lists only the older record types.
-- **Purge.** The 30-day purge (`tenant.ORG_TABLES`) deletes the retail tables, including `price_list_items` and `price_lists`, with the organization. A purge leaves one `org.purged` event with row counts.
-- **Idempotency keys.** Retail `POST` routes accept `Idempotency-Key`. A key whose first request never recorded an outcome answers 409 for 5 minutes, then the request runs again. Finished keys replay for 14 days.
+- **Org export** (`GET /organizations/{id}/export`, owner only) now carries `items`, `stock_movements`, `account_entries`, `goods_ledger_entries`, `price_lists`, `price_list_items` and `day_closes`, together with the other organization data. `clients` rows carry `price_list_id`, `credit_days` and `credit_limit_minor`. The text under **Settings > Data & Export** lists the price book (items and price lists), stock movements, customer account entries and goods held, but does not name `day_closes` yet.
+- **Purge.** The 30-day purge (`tenant.ORG_TABLES`) deletes the retail tables, including `price_list_items`, `price_lists` and `day_closes`, with the organization. A purge leaves one `org.purged` event with row counts.
+- **Idempotency keys.** Retail `POST` routes accept `Idempotency-Key`. A key whose first request never recorded an outcome answers 409 for 5 minutes, then the request runs again. Finished keys replay for 14 days. Both web import dialogs (items and customers) send one key per committing batch of 500 rows; if a batch's answer is lost they say it "may have been saved" and ask the user to check the list before importing again.
+- **CSV exports.** Eight list exports (customers, a customer statement, sales, payments received, items, stock, a price list, goods held) plus `?format=csv` on the four reports. Owner, admin, member and viewer only (the cashier gets 403), strict module gating, UTF-8 with a byte-order mark and CRLF; more than 100,000 rows answers 422; each export writes one `data.exported` event (filter names only, never values). A phone that starts with `+` is written as the text literal `="+91 98765 43210"` so Excel keeps the plus sign; the customer import reads it back. Text filters are length-capped (`q` 200, `sku`, `barcode` and `category` 100, `method` 40, dates 10): a longer value is a plain 422. See the contract, "Exports".
 
 ## 12. Known limitations and open risks
 
 **Scalability.**
 - `GET /customer-accounts` (the list) and `GET /customer-accounts/overview` load **all active entries of the organization** on every call and settle every customer in Python (`_settled_accounts`). That is fine up to roughly tens of thousands of entries per organization. Beyond that they need a summary table or incremental balances. Watch the latency in section 8.
 - `GET /sales/summary` reads the sales of the range line by line and refuses more than 20,000 sales or more than 366 days (`Too many sales in this range; choose a shorter date range`, `The date range cannot be longer than 366 days`).
+- The aging report and every CSV export load all the active entries (or all the matching rows) of the organization into memory on each request, then settle or format them in Python: fine to tens of thousands of entries per organization, after that they need a summary table. The exports' "streaming" response only avoids one more copy; it is not a streaming query. Exports refuse more than 100,000 rows.
 - Every Turso statement is an HTTP round trip; the retail screens fire several calls per page.
+- `PUT /organizations/{org_id}` has no version check: a client that re-sends the whole organization can revert a bill prefix or credit-limit policy that another admin changed since the page loaded. Ask admins to reload before saving Settings.
+- Two customer imports with the same rows racing each other WITHOUT an `Idempotency-Key` can both create the customer (the match is a read before the write). The web import dialogs send one key per committing batch, so this only concerns a client that sends none.
+- **Document templates.** The template library is stored in the organization's `meta_json.document_templates` and saved by sending the whole `meta_json` (`PUT /organizations/{id}`): the last save wins, so two admins changing templates (or other organization settings) in different tabs can overwrite each other. Ask them to reload before editing. `meta_json` is capped at 16 KB for the whole organization; the web app allows 8 templates, warns from about 12 KB and refuses a save over about 14 KB ("Your templates are too large to save: delete a template or shorten text."). A client that goes past 16 KB gets a 422 naming the size limit.
 
 **Flutter parity (the retail modules are web only; the Flutter app was not changed).**
 - Applying a preset or toggling in the Flutter modules screen (`lib/screens/settings/modules_section.dart`, `_applyPreset`) replaces the enabled set with the preset's list. A module id the app does not know (the retail ones) is lost, so using it can switch retail modules off.
@@ -262,16 +270,56 @@ Never edit or delete `stock_movements` rows by hand to "fix" a count. Add an adj
 **Verification not done yet.**
 - `TURSO_TRANSACTIONAL_BATCHES` is `false` by default. Customer-account writes (sale, payment, return, opening balance, adjustment, refund, void, walk-in) always run with `atomic=True`, so they are transactional regardless. Item writes, goods writes and most price-list writes use the default mode: with it off, statements run in order and stop at the first failure and the event is written last, so a crash between the two can leave a change without its event, or a half-applied multi-statement change. Invoice-driven stock deduction is in the same group. Turn the flag on only after `python scripts/verify_turso_transactions.py` passes against real Turso (`docs/OPERATIONS.md` sections 8 and 9).
 - Migrations 30 and 34 have not been run against a real Turso database (the sqlite fake and the local libSQL server in `docs/OPERATIONS.md` section 9 are the only checks so far). Do the staging rehearsal in section 2.
-- The Playwright suite runs only `foundation.spec.ts` (`frontend/playwright.config.ts` `testMatch`). `frontend/e2e/retail-server.mjs` exists but no retail spec is in the suite, so no browser test of the retail screens runs in CI. Component and wire-format tests (vitest) do run.
+- The retail browser specs have never been run. They are `frontend/e2e/retail-*.spec.ts` (4 files, 19 tests by `playwright test --list`) against the fixture API `frontend/e2e/retail-server.mjs`, configured in `frontend/playwright.retail.config.ts` and started with `pnpm test:e2e:retail`. `.github/workflows/ci.yml` runs them in the job "Playwright E2E & Browser Gates" (step "Retail screens browser checks", on pull requests, or by hand with `run_browser_e2e`), after the existing `foundation.spec.ts` run. Browsers were blocked on the authoring machine, so the first CI run is the first time they execute: expect selector or timing fixes. Component and wire-format tests (vitest) do run.
 - Retail data on real organizations has not been load-tested.
 
 **Product gaps that support will be asked about** (also in `docs/retail-user-guide.md`, "Not available yet").
-- No web screen for the organization timezone or the sales-tax option; both are API-only. The **Timezone** box in Settings > Organization Profile writes a profile preference (`meta_json`), not `orgs.timezone`, and does not move the retail "today". Until set, every organization's retail day is UTC.
-- No web screen for a customer's own credit days (`clients.meta_json.credit_days` is read when a sale is recorded, with `default_due_days` as the fallback).
-- No tax on screens or PDFs, no thermal printing, no customer import, no exports, no aging report, no credit limit, no day close.
+- The timezone and the sales-tax option have web screens (Settings > Organization Profile, and Settings > Taxes & VAT > Sales tax), but an organization made before migration 34 stays on UTC until an owner or admin sets the zone, so its retail day follows UTC until then.
+- No thermal printing. Customer import (with previous balances and credit terms), opening stock in the item import and the CSV exports are built.
 - A return is not linked to its sale.
 - The walk-in customer's unpaid sales count in owed totals but the walk-in customer is not listed.
 
 **Doc fixes noted while writing this runbook** (code is the reference):
 - The contract's implementation notes for customer accounts say the export "now also carries items, stock_movements, account_entries and goods_ledger_entries"; the code also exports `price_lists` and `price_list_items` (the price-lists section of the contract does say so).
 - The convention line at the top of the contract ("POST/PUT = EDIT_ROLES") is overridden for price lists: create, rename, archive, restore and delete are MANAGE (owner, admin), and the screens match.
+
+## 13. Reports and day close (migration 36)
+
+**What it is.** Four read-only reports (`GET /reports/aging`, `sales-by`, `stock-valuation`, `tax-summary`, each also `?format=csv`) and the daily cash close (`GET`/`POST /reports/daily-close`, `POST /reports/daily-close/{date}/reopen`, `GET /reports/daily-close/history`). All need the `sales` and `customer_accounts` modules (stock value also `inventory`). Contract: `docs/retail-api-contract.md`, "Reports and day close". The reports compute nothing of their own: aging settles each customer with `compute_statement`, sales-by and the tax summary read the same rows as `GET /sales/summary`, stock value uses the arithmetic of `GET /stock/summary`. They read all active entries (aging) or all sales of the range (at most 20,000 and 366 days), so their latency grows like the customer list and the sales summary (section 12).
+
+**Migration 36.** Creates `day_closes` and `uq_day_closes_org_date`. Nothing else changes, and no row exists until someone closes a day. To roll back the feature without a code change, nothing is needed: with no `closed` rows there is no lock.
+
+**The lock.** While a row has `status = 'closed'`, `day_close.ensure_day_open` (called first in `record_sale`, `record_payment`, `record_return`, `set_opening_balance`, `record_account_adjustment`, `record_refund` and `void_account_entry`) answers 409 `This day is closed; ask an owner or admin to reopen it` for an entry dated that day. It compares the first 10 characters of the entry's date with `close_date` (one indexed lookup on `uq_day_closes_org_date`). The cashier (today only) is locked out of a closed today. Stock movements, goods entries and invoices are not covered.
+
+**Closing a busy day.** The close reads the day's figures and then writes the record with a statement that re-checks the day's active entries (count, amounts, ids); a sale, payment or void dated that day that lands in between makes the close answer 409 `A sale or payment for this day was just recorded or voided; review the totals and close the day again` and writes nothing. Close while the till is quiet. The reverse race (a sale that passed the lock check just before the close committed) is not covered: if a closed day's books look different from its recorded figures, reopen the day (owner or admin) and close it again to recompute. The reopen reason is stored in the `day.reopened` event, so tell staff not to put personal data in it.
+
+**Unclassified payments.** `GET /reports/daily-close` returns `totals.unclassified_minor` and `unclassified_count` for PAYMENT / REFUND rows of the day whose `method` is none of cash, upi, card, bank (legacy imports, hand-edited rows). They are not in any method's expected figure. Find them with `SELECT id, entry_type, method, amount_minor FROM account_entries WHERE org_id = <org> AND entry_date >= '<day>' AND entry_date < '<next day>' AND status = 'active' AND entry_type IN ('PAYMENT', 'REFUND') AND LOWER(COALESCE(method, '')) NOT IN ('cash', 'upi', 'card', 'bank');` and fix the method with SQL (and say so in the incident notes) before closing the day.
+
+**Reopening a day in an emergency.**
+1. Preferred: an owner or admin opens **Reports > Day close**, picks the day, chooses **Reopen day** and gives a reason. This records `day.reopened` with the actor.
+2. If nobody who can do that can sign in, reopen with SQL and say so in the incident notes (this writes no event):
+   `UPDATE day_closes SET status = 'reopened', reopened_at = datetime('now'), reopen_reason = 'emergency reopen: <why>', updated_at = datetime('now') WHERE org_id = <org> AND close_date = '<YYYY-MM-DD>' AND status = 'closed';`
+   Then ask an owner to close the day again when the fix is in. Never `DELETE` the row: the history and the audit trail would lose the close. (A `reopened` row is closed again by `POST /reports/daily-close`, which replaces its figures; the unique index allows one row per day.)
+
+**Inspect `day_closes`** (Turso shell; always filter by `org_id`):
+```sql
+-- the latest closes of one organization, with who closed and reopened them
+SELECT d.close_date, d.status, d.counted_json, d.expected_json, d.variance_json, d.note,
+       d.closed_at, cu.display_name AS closed_by, d.reopened_at, ru.display_name AS reopened_by, d.reopen_reason
+FROM day_closes d LEFT JOIN users cu ON cu.id = d.closed_by_user_id LEFT JOIN users ru ON ru.id = d.reopened_by_user_id
+WHERE d.org_id = ? ORDER BY d.close_date DESC LIMIT 30;
+-- which days are locked right now
+SELECT close_date FROM day_closes WHERE org_id = ? AND status = 'closed' ORDER BY close_date DESC;
+-- the audit trail of closes and reopens
+SELECT created_at, event_type, actor_id, payload_json FROM events
+WHERE org_id = ? AND event_type IN ('day.closed', 'day.reopened') ORDER BY id DESC LIMIT 50;
+```
+The figures in `expected_json` are fixed when the day is closed. To compare them with what the books say now, call `GET /reports/daily-close?date=<day>` (the live `methods`) and compare with `close.expected`: they differ only if entries dated that day were changed after the close by a route outside the lock (nothing in the web app does) or by SQL.
+
+**Common questions.**
+- *"A cashier says they cannot record a sale."* Check the lock above; the message is `This day is closed; ask an owner or admin to reopen it`.
+- *"Expected cash looks wrong."* Expected = cash payments received (cash sales and payments on account) minus cash refunds, active entries dated that day, organization currency, by `entry_date` (not by when it was typed in). A voided entry is not counted. A return that was only credited pays nothing out. See `docs/retail-api-contract.md`.
+- *"The day is today's date but the server says it has not happened."* The organization timezone (`orgs.timezone`, default UTC) decides today. See section 6.
+- *"A cashier cannot see who closed the day or the counted amounts."* By design: for the cashier `close` is always `null` and only today is readable.
+- *"Aging for an earlier date does not match today's balance."* `as_of` is a true as-of: only entries dated on or before it are settled, so a customer's total equals the statement's balance due with `to=as_of`. Without `as_of` it is today's figure.
+- *"Aging total differs from the overdue figure on the statement."* The statement flags overdue only for entries with a due date; aging ages an entry without one (an adjustment) from its entry date. Aging total equals the statement's balance due.

@@ -40,6 +40,14 @@ Open **Goods held**. **Take in goods** when a customer leaves something. **Relea
 
 Open the customer's account > **Download or share statement** > **Share** or **Download PDF**.
 
+## Today's totals
+
+Open **Sales** > **Today's totals**. It shows today's sales, the money that came in by cash, UPI, card and bank, anything paid back, and **Money in the till**. It only shows today. You cannot close the day; an owner or admin does that at the end of the day.
+
+## When the day is closed
+
+After the owner or admin closes the day, you cannot record or void anything for that day. If you see "This day is closed; ask an owner or admin to reopen it", stop and tell them.
+
 ## When something is wrong, ask a manager
 
 Do not try to fix it yourself. Tell the owner or admin, and say the customer name and the bill number (for example S-000012).
@@ -49,7 +57,7 @@ Do not try to fix it yourself. Tell the owner or admin, and say the customer nam
 - A customer wants money back.
 - The price on the screen is wrong.
 - The stock count looks wrong.
-- You see "Your organization role cannot perform this action" or "A cashier can only record entries dated today". Stop and ask.
+- You see "Your organization role cannot perform this action", "A cashier can only record entries dated today" or "This day is closed; ask an owner or admin to reopen it". Stop and ask.
 
 ## What you cannot do
 
@@ -59,4 +67,5 @@ Do not try to fix it yourself. Tell the owner or admin, and say the customer nam
 - Add a previous balance or an adjustment.
 - Add or change customers, items, prices, price lists or stock.
 - See cost prices, stock value or margin (they show as hidden).
+- Close or reopen the day, or open any report except today's totals.
 - Open settings, the team list or invoices.
