@@ -33,13 +33,13 @@
 - Modify: `backend/app/schemas.py`
 - Test: `backend/tests/test_schemas.py`
 
-- [ ] **Step 1: Write schemas for Payment Application**
+- [x] **Step 1: Write schemas for Payment Application**
   Add `PaymentApplicationItemPayload` and `PaymentApplicationPayload` to `backend/app/schemas.py`.
-- [ ] **Step 2: Add database migration**
+- [x] **Step 2: Add database migration**
   In `backend/app/migrations.py`, add migration creating `payment_applications` table with indexes on `(org_id, project_id, application_number)` and `(org_id, contract_id)`.
-- [ ] **Step 3: Run migration tests**
+- [x] **Step 3: Run migration tests**
   Execute `pytest backend/tests/test_migrations.py` to verify schema creation.
-- [ ] **Step 4: Commit migration & schemas**
+- [x] **Step 4: Commit migration & schemas**
   `git commit -m "feat(backend): add payment applications table and schemas"`
 
 ---
@@ -51,19 +51,19 @@
 - Modify: `backend/app/main.py`
 - Test: `backend/tests/test_payment_applications.py`
 
-- [ ] **Step 1: Write failing domain tests**
+- [x] **Step 1: Write failing domain tests**
   In `backend/tests/test_payment_applications.py`, test:
   - `get_next_payment_application_baseline`: returns `application_number: 1` and all `previous_progress_percent: 0` for fresh contract.
   - `save_payment_application`: saves App #01 with 50% current progress.
   - `get_next_payment_application_baseline`: now returns `application_number: 2` with `previous_progress_percent: 50.0` and correct previous amounts.
   - Summary totals calculation (Subtotal, 10% Retention, 5% VAT, Total).
-- [ ] **Step 2: Implement domain functions in `domain.py`**
+- [x] **Step 2: Implement domain functions in `domain.py`**
   Implement `get_next_payment_application_baseline`, `save_payment_application`, `get_payment_application`, and `list_payment_applications`.
-- [ ] **Step 3: Add API routes in `main.py`**
+- [x] **Step 3: Add API routes in `main.py`**
   Expose `GET /organizations/{org_id}/payment-applications`, `GET /organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline`, `POST /organizations/{org_id}/payment-applications`.
-- [ ] **Step 4: Run tests and ensure 100% pass**
+- [x] **Step 4: Run tests and ensure 100% pass**
   Run `pytest backend/tests/test_payment_applications.py`.
-- [ ] **Step 5: Commit backend domain logic**
+- [x] **Step 5: Commit backend domain logic**
   `git commit -m "feat(backend): implement payment applications baseline carry-over and CRUD"`
 
 ---
@@ -75,15 +75,15 @@
 - Create: `frontend/src/domain/payment-application.ts`
 - Test: `frontend/src/domain/payment-application.test.ts`
 
-- [ ] **Step 1: Write domain math unit test**
+- [x] **Step 1: Write domain math unit test**
   Test line-item progress calculation, summary deductions ($A, B, C$, 10% retention, 5% VAT), and baseline carry-over transform in `frontend/src/domain/payment-application.test.ts`.
-- [ ] **Step 2: Implement `payment-application.ts` domain utilities**
+- [x] **Step 2: Implement `payment-application.ts` domain utilities**
   Compute current amount, cumulative amount, and summary block safely in minor units.
-- [ ] **Step 3: Implement typed API client in `frontend/src/api/payment-applications.ts`**
+- [x] **Step 3: Implement typed API client in `frontend/src/api/payment-applications.ts`**
   Typed methods: `list`, `get`, `nextBaseline`, `create`.
-- [ ] **Step 4: Run tests**
+- [x] **Step 4: Run tests**
   `pnpm vitest run src/domain/payment-application.test.ts`.
-- [ ] **Step 5: Commit frontend domain & API**
+- [x] **Step 5: Commit frontend domain & API**
   `git commit -m "feat(frontend): add payment applications API client and domain math"`
 
 ---
@@ -94,16 +94,16 @@
 - Create: `frontend/src/features/payment-applications/payment-application-spec.ts`
 - Test: `frontend/src/features/payment-applications/payment-application-pdf.test.ts`
 
-- [ ] **Step 1: Write PDF layout test**
+- [x] **Step 1: Write PDF layout test**
   Verify PDF document spec generates the 11-column table, summary box, terms, and bank details.
-- [ ] **Step 2: Implement `payment-application-spec.ts`**
+- [x] **Step 2: Implement `payment-application-spec.ts`**
   - Letterhead header block (NNT bilingual branding, reference, date, project, subject).
   - 11-column table layout with clean cell borders, right-aligned monetary values, and bold headers.
   - Summary calculation block matching user's image (`A | PREVIOUS`, `B | CURRENT`, `C | CUMMULATIVE`, `SUB TOTAL`, `RETENTION 10%`, `OVERALL`, `VAT 5%`, `TOTAL`).
   - Payment terms (90% within 30 days, 10% retention) and bank transfer details.
-- [ ] **Step 3: Run PDF tests**
+- [x] **Step 3: Run PDF tests**
   `pnpm vitest run src/features/payment-applications/payment-application-pdf.test.ts`.
-- [ ] **Step 4: Commit PDF generator**
+- [x] **Step 4: Commit PDF generator**
   `git commit -m "feat(pdf): add high-fidelity 11-column payment application PDF spec"`
 
 ---
@@ -116,9 +116,9 @@
 - Modify: `frontend/src/app/routes.tsx` (or route configuration)
 - Test: `frontend/src/features/payment-applications/payment-applications.test.tsx`
 
-- [ ] **Step 1: Write UI component tests**
+- [x] **Step 1: Write UI component tests**
   Test rendering of 11-column spreadsheet, changing `Current Work Done %`, live summary calculation update, preview generation, and submitting.
-- [ ] **Step 2: Implement `PaymentApplicationsPage`**
+- [x] **Step 2: Implement `PaymentApplicationsPage`**
   - Contract selector & auto-baseline fetch.
   - 11-column interactive spreadsheet table:
     - Locked: `SN`, `Description`, `Qty`, `Unit Price`, `Total Amount`, `Previous %`, `Previous AED`.
@@ -127,13 +127,13 @@
   - Summary card with live updates.
   - Terms & Bank details display.
   - Save, Preview, and Download PDF buttons.
-- [ ] **Step 3: Implement CSS in `payment-applications.css`**
+- [x] **Step 3: Implement CSS in `payment-applications.css`**
   High-density B2B table styling, subtle 1px dividers, sticky headers, responsive layout.
-- [ ] **Step 4: Run Vitest, ESLint, and TypeScript checks**
+- [x] **Step 4: Run Vitest, ESLint, and TypeScript checks**
   - `pnpm vitest run src/features/payment-applications/payment-applications.test.tsx`
   - `pnpm lint`
   - `pnpm exec tsc --noEmit`
-- [ ] **Step 5: Commit UI and routes**
+- [x] **Step 5: Commit UI and routes**
   `git commit -m "feat(ui): add interactive payment applications spreadsheet and management page"`
 
 ---

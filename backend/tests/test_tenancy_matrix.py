@@ -205,6 +205,11 @@ _ROUTES: list[R] = [
     R("DELETE", "/contracts/{contract_id}/change-orders/{change_order_id}", "admin", ("projects",)),
     R("GET", "/contracts/{contract_id}/unbilled-work", "viewer", ("projects",)),
     R("POST", "/contracts/{contract_id}/generate-invoice", "member", ("projects", "invoices"), body="generate_contract_invoice"),
+    # ---- payment applications ----
+    R("GET", "/payment-applications", "viewer", ("projects",)),
+    R("POST", "/payment-applications", "member", ("projects",), body="payment_application"),
+    R("GET", "/payment-applications/{app_id}", "viewer", ("projects",)),
+    R("GET", "/contracts/{contract_id}/payment-applications/next-baseline", "viewer", ("projects",)),
     # ---- documents (the fixtures use invoices, so the module is `invoices`) ----
     R("GET", "/documents", "viewer", ("invoices",), query="?kind=invoice"),
     R("POST", "/documents", "member", ("invoices",), body="doc_invoice"),
@@ -348,6 +353,7 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/contracts/{contract_id}/change-orders/{change_order_id}/status"): ("change_order.approved",),
     ("DELETE", "/contracts/{contract_id}/change-orders/{change_order_id}"): ("change_order.deleted",),
     ("POST", "/contracts/{contract_id}/generate-invoice"): ("document.created", "invoice.contract_billed"),
+    ("POST", "/payment-applications"): ("payment_application.created",),
     ("POST", "/documents"): ("document.created",),
     ("PUT", "/documents/{document_id}"): ("document.updated",),
     ("PATCH", "/documents/{document_id}/status"): ("document.status_changed",),
@@ -535,6 +541,31 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
     "account_adjustment": lambda ids: {"entry_date": "2026-02-04", "direction": "CREDIT", "amount_minor": 50, "note": "Matrix adjustment"},
     "account_refund": lambda ids: {"entry_date": "2026-02-05", "amount_minor": 40, "method": "cash", "related_entry_id": ids.account_entry_id},
     "account_void": lambda ids: {"reason": "Matrix void"},
+    "payment_application": lambda ids: {
+        "project_id": ids.project_id,
+        "contract_id": ids.contract_id,
+        "application_number": 2,
+        "reference": "PA-NEW-02",
+        "issue_date": "2026-02-15",
+        "client_name": "Matrix Client",
+        "project_name": "Matrix Project",
+        "currency": "AED",
+        "lines": [
+            {
+                "item_number": "1",
+                "description": "Matrix Work",
+                "quantity": 1.0,
+                "unit_price_minor": 100000,
+                "total_amount_minor": 100000,
+                "previous_progress_percent": 50.0,
+                "current_progress_percent": 25.0,
+                "overall_progress_percent": 75.0,
+                "previous_amount_minor": 50000,
+                "current_amount_minor": 25000,
+                "cumulative_amount_minor": 75000,
+            }
+        ],
+    },
     "pay_rate_rule": lambda ids: {
         "rule_type": "WORKER_PROJECT",
         "notes": "Project Night Rate",
@@ -588,7 +619,7 @@ def _url(r: R, path_org, ids) -> str:
         advance_id=adv_id, loan_id=l_id, claim_id=cl_id,
         run_id=p_run_id, payslip_id=ids.payslip_id,
         group_id=ids.group_id, rule_id=ids.rule_id, leave_id=ids.leave_id, goods_entry_id=ids.goods_entry_id,
-        account_entry_id=ids.account_entry_id)
+        account_entry_id=ids.account_entry_id, app_id=ids.app_id)
 
 
 def _kwargs(r: R, ids) -> dict[str, Any]:
