@@ -3,14 +3,16 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useForm } from "react-hook-form";
 import * as controls from "./controls";
+import { RHFSelect } from "./select";
+import { chooseOption } from "../test/select";
 test("shared RHF select and checkbox expose labels and controlled form values", async () => {
-  expect(controls).toHaveProperty("RHFSelect");
+  expect(RHFSelect).toBeTypeOf("function");
   expect(controls).toHaveProperty("RHFCheckbox");
   function Form() {
     const form = useForm({ defaultValues: { choice: "a", flag: false } });
     return (
       <>
-        <controls.RHFSelect
+        <RHFSelect
           control={form.control}
           name="choice"
           label="Choice"
@@ -28,7 +30,7 @@ test("shared RHF select and checkbox expose labels and controlled form values", 
   }
   const user = userEvent.setup();
   render(<Form />);
-  await user.selectOptions(screen.getByLabelText("Choice"), "b");
+  await chooseOption(user, screen.getByLabelText("Choice"), "B");
   await user.click(screen.getByLabelText("Flag"));
   expect(screen.getByText("b:true")).toBeVisible();
 });

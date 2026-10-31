@@ -1727,3 +1727,11 @@ async def get_dashboard(org_id: int, request: Request, user: dict[str, Any] = De
 async def get_invoice_summary(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('invoices',)))) -> dict[str, float]:
     db = db_for(request)
     return await domain.get_invoice_summary(db, org_id)
+
+
+# --- Retail modules: price book, customer accounts, inventory, goods held for customers ---
+# Each lives in its own router module (docs/retail-api-contract.md); handlers keep unique names (operation ids).
+from . import routes_accounts, routes_goods, routes_items, routes_stock  # noqa: E402
+
+for _retail_router in (routes_items.router, routes_accounts.router, routes_stock.router, routes_goods.router):
+    app.include_router(_retail_router)

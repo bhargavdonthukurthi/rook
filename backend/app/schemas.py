@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from .payroll_scope import canonicalize_employee_ids
 
@@ -368,6 +368,8 @@ class LineItemPayload(APIModel):
     quantity: float = 1
     unit_price: float = 0
     type: Literal["standard", "flatFee", "descriptionOnly"] = "standard"
+    # Optional price-book item (retail inventory): an issued invoice deducts stock for tracked items. Stored as "itemId".
+    item_id: int | None = Field(default=None, gt=0, validation_alias=AliasChoices("item_id", "itemId"))
 
 
 class CustomTablePayload(APIModel):
@@ -563,41 +565,6 @@ class GenerateContractInvoicePayload(APIModel):
     item_progress_percentages: dict[str, float] = Field(default_factory=dict)
     notes: str = ""
     apply_retention: bool = True
-
-
-class PaymentApplicationLineItemPayload(APIModel):
-    contract_item_id: int | None = None
-    item_number: str = ""
-    description: str = Field(min_length=1, max_length=500)
-    quantity: float | str = 1.0
-    unit_price_minor: int = Field(default=0, ge=0)
-    total_amount_minor: int = Field(default=0, ge=0)
-    previous_progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
-    current_progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
-    overall_progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
-    previous_amount_minor: int = Field(default=0, ge=0)
-    current_amount_minor: int = Field(default=0, ge=0)
-    cumulative_amount_minor: int = Field(default=0, ge=0)
-
-
-class PaymentApplicationPayload(MetaJsonMixin):
-    project_id: int
-    contract_id: int | None = None
-    application_number: int = Field(default=1, ge=1)
-    reference: str = Field(min_length=1, max_length=100)
-    issue_date: str = Field(min_length=10, max_length=10)
-    subject: str = Field(default="", max_length=255)
-    attention: str = Field(default="", max_length=255)
-    client_name: str = Field(min_length=1, max_length=255)
-    client_address: str = Field(default="")
-    project_name: str = Field(min_length=1, max_length=255)
-    retention_percent: float = Field(default=10.0, ge=0.0, le=100.0)
-    tax_percent: float = Field(default=5.0, ge=0.0, le=100.0)
-    currency: str = "AED"
-    status: Literal["draft", "submitted", "certified", "invoiced"] = "submitted"
-    lines: list[PaymentApplicationLineItemPayload] = Field(default_factory=list)
-    payment_terms: str = ""
-    bank_details: str = ""
 
 
 # --- Employee Financial Management (Phase 4) ---
@@ -932,3 +899,39 @@ class PortfolioProfitabilitySummary(APIModel):
 
 
 
+
+
+class PaymentApplicationLineItemPayload(APIModel):
+    contract_item_id: int | None = None
+    item_number: str = ""
+    description: str = Field(min_length=1, max_length=500)
+    quantity: float | str = 1.0
+    unit_of_measure: str = "NOS"
+    unit_price_minor: int = Field(ge=0)
+    total_amount_minor: int = Field(ge=0)
+    previous_progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    current_progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    overall_progress_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    previous_amount_minor: int = Field(default=0, ge=0)
+    current_amount_minor: int = Field(default=0, ge=0)
+    cumulative_amount_minor: int = Field(default=0, ge=0)
+
+
+class PaymentApplicationPayload(MetaJsonMixin):
+    project_id: int
+    contract_id: int | None = None
+    application_number: int = Field(ge=1)
+    reference: str = Field(min_length=1, max_length=100)
+    issue_date: str
+    subject: str = Field(default="")
+    attention: str = Field(default="")
+    client_name: str = Field(min_length=1, max_length=255)
+    client_address: str = Field(default="")
+    project_name: str = Field(min_length=1, max_length=255)
+    retention_percent: float = Field(default=10.0, ge=0.0, le=100.0)
+    tax_percent: float = Field(default=5.0, ge=0.0, le=100.0)
+    currency: str = Field(default="AED")
+    status: Literal["draft", "submitted", "certified", "invoiced"] = "submitted"
+    lines: list[PaymentApplicationLineItemPayload] = Field(default_factory=list)
+    payment_terms: str = Field(default="")
+    bank_details: str = Field(default="")

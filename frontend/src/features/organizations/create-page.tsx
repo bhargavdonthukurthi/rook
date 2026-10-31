@@ -26,6 +26,7 @@ import {
   presets,
   type OrgForm,
 } from "./presets";
+import { enabledDependents, moduleRequires } from "./module-rules";
 
 const lockedHints: Record<string, string> = {
   dashboard: "Always on. It is the landing page of every workspace.",
@@ -81,6 +82,17 @@ export default function CreateOrganization() {
       currency: presets.subcontractor.currency,
     },
   });
+  // A module another selected module needs stays checked and locked; selecting one checks what it needs.
+  const selection = form.watch("modules");
+  const selectedIds = Object.keys(moduleLabels).filter(
+    (id) => selection[id] || lockedModules.includes(id),
+  );
+  function selectModule(id: string, checked: boolean) {
+    if (!checked) return;
+    for (const need of moduleRequires[id] ?? [])
+      form.setValue(`modules.${need}`, true, { shouldDirty: true });
+  }
+
   async function create(values: OrgForm) {
     setError("");
     try {
@@ -165,19 +177,31 @@ export default function CreateOrganization() {
           </FormSection>
           <FormSection
             title="Modules"
-            description="Dashboard and Team & Accounts are always on. You can change the other modules later without deleting data."
+            description="Dashboard and Team & Accounts are always on. Inventory needs Price book, and Customer accounts and Goods held need Clients. You can change the other modules later without deleting data."
           >
             <div className="field-stack">
-              {Object.entries(moduleLabels).map(([id, label]) => (
-                <RHFCheckbox
-                  key={id}
-                  control={form.control}
-                  name={`modules.${id}`}
-                  label={label}
-                  disabled={lockedModules.includes(id)}
-                  hint={lockedHints[id]}
-                />
-              ))}
+              {Object.entries(moduleLabels).map(([id, label]) => {
+                const requiredBy = enabledDependents(id, selectedIds).map(
+                  (dependent) =>
+                    moduleLabels[dependent as keyof typeof moduleLabels],
+                );
+                return (
+                  <RHFCheckbox
+                    key={id}
+                    control={form.control}
+                    name={`modules.${id}`}
+                    label={label}
+                    disabled={lockedModules.includes(id) || requiredBy.length > 0}
+                    hint={
+                      lockedHints[id] ??
+                      (requiredBy.length > 0
+                        ? `Required by ${requiredBy.join(" and ")}. Clear that module first to turn this one off.`
+                        : undefined)
+                    }
+                    onValueChange={(checked) => selectModule(id, checked)}
+                  />
+                );
+              })}
             </div>
           </FormSection>
           <FormSection title="Company details">

@@ -53,6 +53,32 @@ test("organization switcher is a labelled searchable combobox with role labels a
   expect(onCreate).not.toHaveBeenCalled();
 });
 
+test("organization switcher stays searchable with hundreds of organizations", async () => {
+  const user = userEvent.setup();
+  const onSwitch = vi.fn();
+  const many = Array.from({ length: 300 }, (_, index) => ({
+    id: 100 + index,
+    name: `Company ${String(index + 1).padStart(3, "0")} Trading`,
+    role: "member",
+  }));
+  render(
+    <OrganizationSwitcher
+      organizations={many}
+      currentId={100}
+      onSwitch={onSwitch}
+      onCreate={() => undefined}
+    />,
+  );
+  const input = screen.getByRole("combobox", { name: "Organization" });
+  await user.click(input);
+  // The long list is capped, so typing is how you find a company.
+  expect(screen.getAllByRole("option").length).toBeLessThanOrEqual(201);
+  await user.keyboard("Company 257");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await user.keyboard("{Enter}");
+  expect(onSwitch).toHaveBeenCalledWith(356);
+});
+
 test("choosing the current organization does nothing and New organization calls onCreate", async () => {
   const user = userEvent.setup();
   const onSwitch = vi.fn();

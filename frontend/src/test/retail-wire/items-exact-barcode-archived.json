@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "id": 7,
+      "name": "Old lamp",
+      "sku": null,
+      "barcode": "6001",
+      "unit": "each",
+      "category": "",
+      "price_minor": 900,
+      "cost_price_minor": null,
+      "tax_rate": null,
+      "track_stock": false,
+      "reorder_level_milli": null,
+      "archived_at": "2026-03-01T00:00:00Z",
+      "stock_on_hand_milli": null,
+      "meta_json": {},
+      "created_at": "2026-03-01T00:00:00Z",
+      "updated_at": "2026-03-01T00:00:00Z"
+    }
+  ],
+  "total": 1,
+  "limit": 5,
+  "offset": 0
+}

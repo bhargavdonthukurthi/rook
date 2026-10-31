@@ -1,8 +1,11 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type KeyboardEvent,
 } from "react";
 import {
@@ -38,6 +41,8 @@ export type ComboboxProps = Omit<
   onCreate?: (query: string) => void;
   createLabel?: (query: string) => string;
   emptyText?: string;
+  /** Most options rendered at once; a long list shows the first ones and asks the user to keep typing. */
+  maxResults?: number;
   /** Shows a button that clears the selection. */
   clearable?: boolean;
   clearLabel?: string;
@@ -71,6 +76,7 @@ export function Combobox({
   onCreate,
   createLabel = (query) => `Create "${query}"`,
   emptyText = "No results",
+  maxResults = 200,
   clearable = false,
   clearLabel = "Clear selection",
   invalid,
@@ -91,6 +97,9 @@ export function Combobox({
   // null means "not editing": the input shows the selected label and the list is unfiltered.
   const [query, setQuery] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  // The list is positioned against the viewport, so a scrolling parent (a table grid, a dialog body) never clips it.
+  const [placement, setPlacement] = useState<CSSProperties>();
 
   const selected = options.find((option) => option.value === value);
   const selectedLabel = selected?.label ?? "";
@@ -99,6 +108,7 @@ export function Combobox({
   const buildItems = (text: string | null): Item[] => {
     const filtered = options
       .filter((option) => text === null || matches(option, text))
+      .slice(0, maxResults)
       .map((option): Item => ({ kind: "option", option }));
     const trimmed = text?.trim() ?? "";
     const exact = options.some(
@@ -109,10 +119,46 @@ export function Combobox({
       : filtered;
   };
   const items = buildItems(query);
+  const matchCount = options.filter(
+    (option) => query === null || matches(option, query),
+  ).length;
+  const truncated = matchCount > maxResults;
 
   const optionCount = items.filter((item) => item.kind === "option").length;
   const showEmpty =
     open && optionCount === 0 && !items.some((i) => i.kind === "create");
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const box = wrapperRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const gap = 4;
+      const below = window.innerHeight - box.bottom - gap * 2;
+      const above = box.top - gap * 2;
+      const flip = below < 200 && above > below;
+      // Open towards the left when the list would run off the right edge.
+      const alignRight = box.left + Math.max(box.width, 280) > window.innerWidth - 8;
+      setPlacement({
+        position: "fixed",
+        minWidth: box.width,
+        maxHeight: Math.max(120, Math.min(flip ? above : below, 320)),
+        ...(flip
+          ? { bottom: window.innerHeight - box.top + gap }
+          : { top: box.bottom + gap }),
+        ...(alignRight
+          ? { right: Math.max(8, window.innerWidth - box.right) }
+          : { left: box.left }),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || activeIndex < 0) return;
@@ -156,6 +202,13 @@ export function Combobox({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
+    // Escape closes the open list even when an enclosing dialog already marked the event as handled.
+    if (event.key === "Escape" && open && !disabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
     if (event.defaultPrevented || disabled) return;
     switch (event.key) {
       case "ArrowDown":
@@ -200,6 +253,7 @@ export function Combobox({
 
   return (
     <div
+      ref={wrapperRef}
       className={cn("combobox", className)}
       data-invalid={isInvalid || undefined}
       data-disabled={disabled || undefined}
@@ -265,7 +319,7 @@ export function Combobox({
           : ""}
       </div>
       {open && (
-        <div className="combobox-popup">
+        <div className="combobox-popup" style={placement}>
           {items.length > 0 && (
             <ul
               id={listboxId}
@@ -324,6 +378,12 @@ export function Combobox({
                 );
               })}
             </ul>
+          )}
+          {truncated && (
+            <p className="combobox-empty">
+              Showing the first {maxResults} of {matchCount}. Keep typing to
+              narrow the list.
+            </p>
           )}
           {showEmpty && <p className="combobox-empty">{emptyText}</p>}
         </div>

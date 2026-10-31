@@ -3,6 +3,7 @@ import { screen, within, waitFor, act } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreOrg } from "../../test/core-fixtures";
+import { chooseOption, optionLabels } from "../../test/select";
 const employee = {
   id: 7,
   name: "Ada Worker",
@@ -258,9 +259,10 @@ test("reimbursement submit approve reject pay use actual actions and payment fie
   await user.click(screen.getByRole("tab", { name: "Reimbursements" }));
   await user.click(await screen.findByRole("button", { name: "Pay EXP-3" }));
   const dialog = screen.getByRole("dialog");
-  await user.selectOptions(
+  await chooseOption(
+    user,
     within(dialog).getByLabelText("Payment method"),
-    "PAYROLL",
+    "Included in payroll",
   );
   await user.type(within(dialog).getByLabelText("Notes"), "Payroll 42");
   await user.click(within(dialog).getByRole("button", { name: "Confirm pay" }));
@@ -674,10 +676,8 @@ test("financial details use plain language and claim filters use registry labels
   expect(screen.getByText("Monthly installment")).toBeVisible();
   expect(screen.queryByText(/Server monthly EMI|backend/i)).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Reimbursements" }));
-  expect(
-    // The claim filter is a FilterField: its visible label "Status" is the accessible name.
-    within(await screen.findByLabelText("Status")).getByRole("option", {
-      name: "Draft",
-    }),
-  ).toBeInTheDocument();
+  // The claim filter is a FilterField: its visible label "Status" is the accessible name.
+  expect(await optionLabels(user, await screen.findByLabelText("Status"))).toContain(
+    "Draft",
+  );
 });

@@ -8,6 +8,7 @@ import {
   coreProject,
   coreInvoice,
 } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -122,7 +123,8 @@ test("status filter lives in the URL, shows a chip and the filtered-empty state 
   const { user, router } = await coreSetup("/org/21/clients");
   await screen.findByRole("link", { name: "Short Client" });
   // The filter is a FilterField: its visible label "Status" is the accessible name.
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByRole("combobox", { name: "Status" }),
     "Inactive",
   );

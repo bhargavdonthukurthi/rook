@@ -12,6 +12,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { LayoutDashboard, Users } from "lucide-react";
 import { AppShell } from "./app-shell";
 import { FormField, Select, ThemeProvider } from "../design-system";
+import { chooseOption, shownOption } from "../test/select";
 afterEach(() => vi.restoreAllMocks());
 const items = [
   {
@@ -82,7 +83,7 @@ test("mobile navigation retains current-page semantics, follows destinations and
   expect(trigger).toHaveFocus();
 });
 
-test("compact header preserves labelled native organization and theme controls", async () => {
+test("compact header preserves labelled searchable organization and theme controls", async () => {
   const user = userEvent.setup();
   render(
     <MemoryRouter>
@@ -102,9 +103,9 @@ test("compact header preserves labelled native organization and theme controls",
     </MemoryRouter>,
   );
   const organization = screen.getByRole("combobox", { name: "Organization" });
-  expect(organization).toHaveValue("alpha");
-  await user.selectOptions(organization, "beta");
-  expect(organization).toHaveValue("beta");
+  expect(shownOption(organization)).toBe("Alpha");
+  await chooseOption(user, organization, "Beta");
+  expect(shownOption(organization)).toBe("Beta");
   expect(screen.getByRole("combobox", { name: "Theme" })).toBeVisible();
 });
 

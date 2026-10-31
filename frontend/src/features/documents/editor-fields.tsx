@@ -40,10 +40,13 @@ import {
   Rows,
 } from "lucide-react";
 import {
+  decimalMoney,
   exponentForCurrency,
   formatMoney,
   lineTotalMinor,
+  normalizeCurrency,
 } from "../../domain/money";
+import { ItemPicker, type PickedItem } from "../price-book/item-picker";
 
 type LineItem = DocumentForm["items"][number];
 type LineCell = "description" | "quantity" | "rate";
@@ -87,7 +90,8 @@ export function EditorFields({
   currencyCode?: string;
   includeNotes?: boolean;
 }) {
-  const { modules } = useWorkspace();
+  const { modules, organization } = useWorkspace();
+  const hasPriceBook = modules.includes("price_book");
   const hasClients = modules.includes("clients");
   const hasProjects = modules.includes("projects");
   const clients = useClients(hasClients);
@@ -147,6 +151,29 @@ export function EditorFields({
     focusDescription(items.fields.length);
     items.append({ ...NEW_LINE });
     setAnnouncement(`Item ${items.fields.length + 1} added.`);
+  }
+  /** A picked price-book item fills the description and link; the price only when it is in the document currency. */
+  function pickItem(index: number, picked: PickedItem) {
+    const options = { shouldDirty: true, shouldValidate: true } as const;
+    form.setValue(`items.${index}.description`, picked.name, options);
+    form.setValue(`items.${index}.itemId`, picked.id, { shouldDirty: true });
+    const sameCurrency =
+      normalizeCurrency(organization.currency) ===
+      normalizeCurrency(currencyCode);
+    if (
+      sameCurrency &&
+      form.getValues(`items.${index}.type`) !== "descriptionOnly"
+    )
+      form.setValue(
+        `items.${index}.unitPrice`,
+        decimalMoney(picked.price_minor, exponentForCurrency(currencyCode)),
+        options,
+      );
+    setAnnouncement(
+      sameCurrency
+        ? `Item ${index + 1}: ${picked.name} selected with its price.`
+        : `Item ${index + 1}: ${picked.name} selected. Enter the price yourself because this document is not in the price book currency.`,
+    );
   }
   function duplicateLine(index: number) {
     focusDescription(index + 1);
@@ -410,20 +437,54 @@ export function EditorFields({
 
                         {/* Description */}
                         <td className="py-1 px-1 border border-border/80 align-top">
-                          <Input
-                            {...form.register(`items.${index}.description`)}
-                            disabled={locked}
-                            data-line-cell="description"
-                            data-line-row={index}
-                            aria-label={`Item ${number} description`}
-                            aria-invalid={invalid("description")}
-                            aria-describedby={describedBy("description")}
-                            placeholder="Description of item or service..."
-                            className="document-editor-cell-input"
-                            onKeyDown={(event) =>
-                              onCellKeyDown(event, index, "description")
-                            }
-                          />
+                          {hasPriceBook ? (
+                            <ItemPicker
+                              label={`Item ${number} description`}
+                              value={row?.description ?? ""}
+                              disabled={locked}
+                              onTextChange={(text) => {
+                                form.setValue(
+                                  `items.${index}.description`,
+                                  text,
+                                  { shouldDirty: true, shouldValidate: true },
+                                );
+                                // Typing over a picked line turns it back into free text.
+                                if (form.getValues(`items.${index}.itemId`))
+                                  form.setValue(
+                                    `items.${index}.itemId`,
+                                    undefined,
+                                    { shouldDirty: true },
+                                  );
+                              }}
+                              onPick={(picked) => pickItem(index, picked)}
+                              inputProps={{
+                                "data-line-cell": "description",
+                                "data-line-row": index,
+                                "aria-invalid": invalid("description"),
+                                "aria-describedby": describedBy("description"),
+                                placeholder:
+                                  "Description of item or service...",
+                                className: "document-editor-cell-input",
+                                onKeyDown: (event) =>
+                                  onCellKeyDown(event, index, "description"),
+                              }}
+                            />
+                          ) : (
+                            <Input
+                              {...form.register(`items.${index}.description`)}
+                              disabled={locked}
+                              data-line-cell="description"
+                              data-line-row={index}
+                              aria-label={`Item ${number} description`}
+                              aria-invalid={invalid("description")}
+                              aria-describedby={describedBy("description")}
+                              placeholder="Description of item or service..."
+                              className="document-editor-cell-input"
+                              onKeyDown={(event) =>
+                                onCellKeyDown(event, index, "description")
+                              }
+                            />
+                          )}
                           <CellError
                             id={errorId("description")}
                             message={rowErrors?.description?.message}

@@ -1,0 +1,17 @@
+{
+  "id": 3,
+  "client_id": 3,
+  "client_name": "Ravi",
+  "direction": "IN",
+  "description": "Basmati rice sack",
+  "quantity_milli": 10000,
+  "unit": "kg",
+  "entry_date": "2026-02-01",
+  "ticket_ref": "T-1",
+  "note": "left at the counter",
+  "released_milli": 0,
+  "held_milli": 10000,
+  "status": "held",
+  "releases": [],
+  "created_at": "2026-03-01T00:00:00Z"
+}

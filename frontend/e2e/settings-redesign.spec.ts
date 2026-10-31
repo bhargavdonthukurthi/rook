@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { chooseOption } from "./fixtures/select";
 
 const sections = [
   ["profile", "Organization Profile"],
@@ -46,9 +47,10 @@ test("all settings sections fit, scroll normally and retain their accessible con
     info.project.name.includes("compact");
   for (const [id, title] of sections) {
     if (mobile)
-      await page
-        .getByLabel("Settings section", { exact: true })
-        .selectOption(id);
+      await chooseOption(
+        page.getByLabel("Settings section", { exact: true }),
+        title,
+      );
     else
       await page
         .getByRole("navigation", { name: "Settings sections", exact: true })

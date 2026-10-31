@@ -110,6 +110,8 @@ function PaletteBody({
     <Combobox
       ref={inputRef}
       aria-label="Search workspace"
+      // The palette is the dialog: Escape closes all of it, even with the results list open.
+      data-dialog-escape="close"
       placeholder="Search pages, clients, projects, invoices, quotes, employees"
       options={options}
       value={null}

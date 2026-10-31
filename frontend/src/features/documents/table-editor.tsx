@@ -13,6 +13,7 @@ import {
   MoneyText,
   InlineAlert,
   Dialog,
+  Select,
   cn,
 } from "../../design-system";
 import {
@@ -1041,18 +1042,20 @@ export function DocumentTableEditor({
           </Button>
         </div>
         <div className="document-table-toolbar-group document-table-toolbar-group--view">
-          <label className="document-table-density">
+          {/* A div, not a label: a label would re-open the searchable list when an option inside it is clicked. */}
+          <div className="document-table-density">
             <span>View</span>
-            <select
+            <Select
               aria-label="Table density"
+              className="document-table-select"
               value={density}
               onChange={(e) => setDensity(e.target.value as typeof density)}
             >
               <option value="document">Document</option>
               <option value="compact">Compact</option>
               <option value="comfortable">Comfortable</option>
-            </select>
-          </label>
+            </Select>
+          </div>
           <div
             className="document-table-view-toggle"
             role="group"
@@ -1547,8 +1550,9 @@ export function DocumentTableEditor({
             >
               Column Template
             </label>
-            <select
+            <Select
               id={`${id}-template`}
+              className="document-table-select"
               disabled={disabled}
               defaultValue=""
               onChange={(e) =>
@@ -1576,7 +1580,6 @@ export function DocumentTableEditor({
                   t.columnWidths = null;
                 })
               }
-              className="w-full h-8 px-2.5 rounded-lg border border-border bg-surface text-foreground"
             >
               <option value="">Choose preset template...</option>
               <option value="standard">Standard (Qty × Rate = Amount)</option>
@@ -1584,7 +1587,7 @@ export function DocumentTableEditor({
                 Detailed (Unit, Qty, Rate, Amount)
               </option>
               <option value="simple">Simple (Description & Amount)</option>
-            </select>
+            </Select>
           </div>
 
           {/* Manage Columns Section in Settings Modal */}
@@ -1674,8 +1677,9 @@ export function DocumentTableEditor({
                 >
                   {label}
                 </label>
-                <select
+                <Select
                   id={`${id}-${key}`}
+                  className="document-table-select"
                   disabled={disabled}
                   value={table[key] ?? ""}
                   onChange={(e) =>
@@ -1684,7 +1688,6 @@ export function DocumentTableEditor({
                         e.target.value === "" ? null : Number(e.target.value);
                     })
                   }
-                  className="w-full h-8 px-2 rounded-lg border border-border bg-surface text-foreground"
                 >
                   <option value="">None</option>
                   {table.headers.map((h, i) => (
@@ -1692,7 +1695,7 @@ export function DocumentTableEditor({
                       {h || `Column ${i + 1}`}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             ))}
           </div>
@@ -1792,8 +1795,9 @@ export function DocumentTableEditor({
               >
                 PDF Orientation
               </label>
-              <select
+              <Select
                 id={`${id}-orientation`}
+                className="document-table-select"
                 disabled={disabled}
                 value={table.orientation ?? ""}
                 onChange={(e) =>
@@ -1804,12 +1808,11 @@ export function DocumentTableEditor({
                         : (e.target.value as "portrait" | "landscape");
                   })
                 }
-                className="w-full h-8 px-2 rounded-lg border border-border bg-surface text-foreground"
               >
                 <option value="">Automatic</option>
                 <option value="portrait">Portrait</option>
                 <option value="landscape">Landscape</option>
-              </select>
+              </Select>
             </div>
           </div>
         </div>

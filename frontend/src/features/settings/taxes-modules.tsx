@@ -21,6 +21,10 @@ import {
   Laptop,
   Scale,
   ShoppingBag,
+  Tags,
+  HandCoins,
+  Boxes,
+  PackageOpen,
   Sparkles,
   Plus,
   Trash2,
@@ -45,7 +49,7 @@ import { useResourceAction, useTaxes } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { organizationsApi } from "../../api/organizations";
 import { canManage } from "../../auth/permissions";
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
 import type { TaxRate } from "../../api/resource-schemas";
 import {
   taxFormSchema,
@@ -53,6 +57,13 @@ import {
   type TaxForm,
 } from "./schemas";
 import { moduleLabels, presets } from "../organizations/presets";
+import {
+  autoEnabledNotice,
+  blockedOffNotice,
+  enabledDependents,
+  missingRequirements,
+  withRequirements,
+} from "../organizations/module-rules";
 import { cn } from "../../design-system/utils";
 import { SettingsSection } from "../../layouts";
 
@@ -357,6 +368,25 @@ const MODULE_CONFIG: Record<
     icon: Stamp,
     description: "Official stamp and signature compositing on PDF files.",
   },
+  price_book: {
+    icon: Tags,
+    description: "Items with prices, SKUs, barcodes, categories and CSV import.",
+  },
+  customer_accounts: {
+    icon: HandCoins,
+    description:
+      "Credit sales, payments, returns and customer statements. Needs Clients.",
+  },
+  inventory: {
+    icon: Boxes,
+    description:
+      "Stock on hand, movements and automatic deduction on sales. Needs Price book.",
+  },
+  goods_ledger: {
+    icon: PackageOpen,
+    description:
+      "Goods you hold for customers: received, released, still held. Needs Clients.",
+  },
   team: {
     icon: ShieldCheck,
     description:
@@ -378,7 +408,8 @@ const PRESET_DESCRIPTIONS: Record<string, string> = {
     "Projects, estimates, invoices, payments, and document stamping.",
   agency: "Project delivery, client billing, payments, and employee records.",
   professional: "Client billing, proposals, letters, and document stamping.",
-  retail: "Clients, invoices, and payments for direct sales.",
+  retail:
+    "Clients, invoices, payments, a price book, and customer credit accounts.",
   custom: "All available modules, ready for your own configuration.",
 };
 
@@ -399,14 +430,26 @@ const moduleName = (id: string) =>
 export function ModulesSection() {
   const { store } = useAuth();
   const { context, role, modules } = useWorkspace();
-  const action = useResourceAction();
+  const [ruleNotice, setRuleNotice] = useState<{
+    tone: "info" | "warning";
+    text: string;
+  } | null>(null);
+  // A 422 from the server means the chosen set broke a module dependency the UI rules should have caught.
+  const action = useResourceAction((error) => {
+    if (error instanceof ApiError && error.status === 422)
+      setRuleNotice({
+        tone: "warning",
+        text: "Some of these modules depend on each other: Inventory needs Price book, and Customer accounts and Goods held need Clients. Adjust the selection and try again.",
+      });
+  });
   const [change, setChange] = useState<ModuleChange | null>(null);
   const manage = canManage(role);
   const isOn = (id: string) =>
     modules.includes(id) || CORE_MODULES.includes(id);
 
   async function save(enabled_modules: string[]) {
-    await action.run(
+    setRuleNotice(null);
+    return action.run(
       () =>
         organizationsApi.updateModules(store.api, context, {
           enabled_modules: [...new Set([...enabled_modules, ...CORE_MODULES])],
@@ -438,6 +481,9 @@ export function ModulesSection() {
   return (
     <div className="settings-section-stack">
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+      {ruleNotice && (
+        <InlineAlert tone={ruleNotice.tone}>{ruleNotice.text}</InlineAlert>
+      )}
       {!manage && (
         <InlineAlert tone="info">
           Only organization owners and administrators can change modules.
@@ -511,6 +557,16 @@ export function ModulesSection() {
             const toggle = () => {
               if (!manage || action.pending || isCore) return;
               if (isEnabled) {
+                // Modules other enabled modules depend on stay on until the dependents are turned off.
+                const dependents = enabledDependents(id, modules);
+                if (dependents.length > 0) {
+                  setRuleNotice({
+                    tone: "warning",
+                    text: blockedOffNotice(id, dependents),
+                  });
+                  return;
+                }
+                setRuleNotice(null);
                 setChange({
                   kind: "hide",
                   id,
@@ -519,7 +575,16 @@ export function ModulesSection() {
                 });
                 return;
               }
-              void save([...modules, id]);
+              // Turning a module on also turns on the modules it needs.
+              const added = missingRequirements(id, modules);
+              const next = withRequirements([...modules, id]);
+              void save(next).then((saved) => {
+                if (saved && added.length > 0)
+                  setRuleNotice({
+                    tone: "info",
+                    text: autoEnabledNotice(id, added),
+                  });
+              });
             };
 
             return (

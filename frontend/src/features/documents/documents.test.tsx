@@ -5,6 +5,7 @@ import { base, server } from "../../test/identity-fixtures";
 import { DraftStore } from "../../domain/draft-store";
 import { toDraft, documentRowSchema } from "./model";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, optionLabels } from "../../test/select";
 export const doc = {
   id: 8,
   org_id: 21,
@@ -229,7 +230,7 @@ test("invoice detail payments round to currency minor units; refresh server bala
   expect(screen.getByLabelText(/^Payment amount/)).toHaveValue("6.246");
   await user.clear(screen.getByLabelText(/^Payment amount/));
   await user.type(screen.getByLabelText(/^Payment amount/), "1.2345");
-  await user.selectOptions(screen.getByLabelText("Payment method"), "Cash");
+  await chooseOption(user, screen.getByLabelText("Payment method"), "Cash");
   await user.click(screen.getByRole("button", { name: "Save payment" }));
   await waitFor(() =>
     expect(body).toMatchObject({ amount: 1.235, method: "Cash" }),
@@ -293,12 +294,14 @@ test("issued invoice has locked financial controls and detail status contains cu
   expect(screen.getByLabelText("Item 1 rate")).toBeDisabled();
   expect(screen.getByLabelText("Notes")).toBeEnabled();
   const status = screen.getByLabelText("Document status");
-  await waitFor(() =>
-    expect(
-      within(status)
-        .getAllByRole("option")
-        .map((v) => v.textContent),
-    ).toEqual(["approved", "overdue", "void"]),
+  await waitFor(() => expect(status).toBeEnabled());
+  // The status is a searchable combobox: the allowed transitions are its listbox options.
+  await waitFor(async () =>
+    expect(await optionLabels(user, status)).toEqual([
+      "approved",
+      "overdue",
+      "void",
+    ]),
   );
   await user.type(screen.getByLabelText("Notes"), "draft changes");
   expect(status).toBeDisabled();
@@ -452,7 +455,8 @@ test("quote validity presets preserve entered payment wording and positive reten
     "Agreed quote wording",
   );
   // The validity pills became a "Validity period" preset select (document-editor redesign).
-  await user.selectOptions(
+  await chooseOption(
+    user,
     screen.getByRole("combobox", { name: "Validity period" }),
     "7 days",
   );

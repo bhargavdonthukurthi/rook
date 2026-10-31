@@ -1,0 +1,33 @@
+{
+  "id": 8,
+  "client_id": 3,
+  "entry_type": "PAYMENT",
+  "direction": "CREDIT",
+  "amount_minor": 7000,
+  "currency": "INR",
+  "entry_date": "2026-02-10",
+  "due_date": null,
+  "reference_no": "R-000002",
+  "method": "cash",
+  "note": "part payment",
+  "lines": [],
+  "related_entry_id": null,
+  "status": "active",
+  "void_reason": "",
+  "voided_at": null,
+  "created_at": "2026-03-01T00:00:00Z",
+  "created_by_user_id": 10,
+  "running_balance_minor": 46496,
+  "settled_minor": 0,
+  "remaining_minor": 0,
+  "settlement": null,
+  "overdue": false,
+  "settles": [
+    {
+      "entry_id": 3,
+      "reference_no": "OB-000001",
+      "entry_date": "2026-01-01",
+      "amount_minor": 7000
+    }
+  ]
+}

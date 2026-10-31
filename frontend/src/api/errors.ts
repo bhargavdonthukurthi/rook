@@ -18,7 +18,34 @@ const publicDetails = new Set([
   "This account belongs to other organizations. Ask the user to reset their own password.",
   "No account found for this email. Ask an admin to add you to an organization first.",
   "User account is inactive",
+  // Retail modules (price book, inventory, customer accounts, goods held): fixed, PII-free business-rule messages.
+  "SKU or barcode is already used by another item",
+  "A SKU or barcode in this file was taken by another change; nothing was imported",
+  "This item has stock movements and cannot be deleted; archive it instead",
+  "This item does not track stock; turn on stock tracking for it first",
+  "The stock filter needs the inventory module",
+  "Quantity of a stock-tracked item can have at most 3 decimal places",
+  "This customer already has an opening balance; void it first to enter a new one",
+  "This entry is already void",
+  "paid_now_minor cannot be more than the sale total",
+  "Could not allocate a free reference number; try again",
+  "Description and unit cannot change once goods have been released",
+  "Goods that have releases cannot be deleted; delete the releases first",
+  "Nothing to update",
+  "A line amount is too large",
+  "The total amount is too large",
+  "The amount must be greater than 0",
+  "due_date cannot be before entry_date",
+  "from cannot be after to",
+  "Quantity must be a number",
 ]);
+// Retail messages that carry one value (a SKU, a reference number, a quantity). Anchored patterns, never free text.
+const publicDetailPatterns = [
+  /^(SKU|Barcode) '[^'\n]{1,100}' is already used by another item$/,
+  /^Reference number [A-Za-z0-9-]{1,40} is already in use$/,
+  /^Cannot release \d+: only \d+ is still held$/,
+  /^(from|to|date_from|date_to) must be a date in YYYY-MM-DD format$/,
+];
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: Readonly<Record<string, string>>;
@@ -71,7 +98,9 @@ export class ApiError extends Error {
       }
     return new ApiError(
       status,
-      typeof detail === "string" && publicDetails.has(detail)
+      typeof detail === "string" &&
+        (publicDetails.has(detail) ||
+          publicDetailPatterns.some((pattern) => pattern.test(detail)))
         ? detail
         : undefined,
       fields,

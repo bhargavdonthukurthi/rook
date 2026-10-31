@@ -208,3 +208,43 @@ it("keeps source fallback status/line type defaults for legacy local content", (
   expect(d.items[0]?.type).toBe("standard");
   expect(d.items[0]?.quantity).toBe(1);
 });
+
+it("carries a price-book item id only on lines that were picked from it", () => {
+  const d = documentDraft({
+    orgId: 1,
+    kind: "invoice",
+    issueDate: "2026-03-01",
+    items: [
+      {
+        description: "Rice",
+        quantity: 2,
+        unitPrice: 12.5,
+        type: "standard",
+        itemId: 5,
+      },
+      {
+        description: "Site visit",
+        quantity: 1,
+        unitPrice: 40,
+        type: "standard",
+      },
+    ],
+  });
+  // Free-text lines keep the exact legacy shape, so stored items_json does not change for them.
+  const stored = JSON.parse(itemsJson(d)) as Record<string, unknown>[];
+  expect(stored[0]).toMatchObject({ itemId: 5 });
+  expect(stored[1]).toEqual({
+    description: "Site visit",
+    quantity: 1,
+    unitPrice: 40,
+    type: "standard",
+  });
+  expect("itemId" in d.items[1]!).toBe(false);
+  const wire = draftToJson(d).items as Record<string, unknown>[];
+  expect(wire[0]).toMatchObject({ item_id: 5 });
+  expect(wire[1]).not.toHaveProperty("item_id");
+  expect(draftFromJson(draftToJson(d)).items.map((i) => i.itemId)).toEqual([
+    5,
+    undefined,
+  ]);
+});

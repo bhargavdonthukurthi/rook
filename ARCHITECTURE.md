@@ -179,7 +179,7 @@ Different industries operate on fundamentally different document pipelines. Rook
   ```
   [Direct Invoice / Quick Sale] ──► [Instant Payment (Cash / UPI / Card)] ──► [Thermal Print / WhatsApp PDF]
   ```
-* **Active Modules**: `dashboard`, `clients`, `invoices`, `payments`.
+* **Active Modules**: `dashboard`, `clients`, `invoices`, `payments`, plus the retail modules `price_book` and `customer_accounts` (credit sales and statements). `inventory` (stock) and `goods_ledger` (goods held for customers) are offered but left off by the preset. See §6.1.
 * **Hidden Modules**: `quotes`, `projects`, `employees`, `letters`, `doc_stamper`.
 * **Pre-Configured Defaults**:
   * `default_due_days`: 0
@@ -270,7 +270,7 @@ CREATE INDEX idx_documents_work_order ON documents(json_extract(meta_json, '$.wo
 
 ## 6. Module Lifecycle & Runtime Reactivity
 
-### 6.1 The 10 Registered Modules
+### 6.1 The 14 Registered Modules
 | Module ID | Module Label | Screen Component | Domain Purpose |
 | :--- | :--- | :--- | :--- |
 | `dashboard` | Dashboard | `DashboardScreen` | Cashflow metrics, overdue AR aging, retention release alerts. |
@@ -283,8 +283,16 @@ CREATE INDEX idx_documents_work_order ON documents(json_extract(meta_json, '$.wo
 | `team` | Team & Accounts | `TeamScreen` | **Base module — always enabled, not toggleable.** App user logins, permissions (`owner`, `admin`, `member`, `viewer`). |
 | `letters` | Letters | `LettersScreen` | HR letter generation (Offer, Experience, Relieving, Appraisal). |
 | `doc_stamper` | Doc Stamper | `DocStamperScreen` | Digital company seal and signature placement on uploaded PDFs. |
+| `price_book` | Price book | React only | Items with one selling price, SKU/barcode, unit, category, optional cost and tax rate; CSV/Excel import; item picker for sales and invoice lines. |
+| `customer_accounts` | Customer accounts | React only | Per-customer credit ledger: sales (including cash sales), payments, returns, refunds, opening balances. Payments settle sales **oldest first**, derived at read time; due dates and overdue; statement PDF, share, receipts. Needs `clients`. |
+| `inventory` | Inventory | React only | One-location stock: append-only movements, stock on hand derived by SUM, deduction on sale entries and issued invoices, restore on void. Needs `price_book`. |
+| `goods_ledger` | Goods held | React only | Goods the shop holds for customers: receipts and releases with a derived held balance. Needs `clients`. |
 
-Nine modules are toggleable; `team` is the tenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
+Thirteen modules are toggleable; `team` is the fourteenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
+
+**Module dependencies** (`domain.MODULE_REQUIRES`, enforced wherever a module set is chosen, 422 otherwise): `inventory` requires `price_book`; `customer_accounts` and `goods_ledger` require `clients`. Migration 29 adds the retail modules to existing orgs **switched off**; owners enable them in Settings.
+
+**Retail data and lists.** Quantities in stock and goods are integer thousandths (`*_milli`); money is `*_minor` in the org currency. The retail lists use a paged envelope `{data, total, limit, offset}` (new convention; older lists return bare arrays). Stock movements and customer-account entries are append-only; stock on hand and settlement are derived, never cached. The API contract is `docs/retail-api-contract.md`.
 
 ### 6.2 Module State Management in Flutter
 In `lib/screens/home_shell.dart`, navigation items are dynamically filtered using `Database.getEnabledModules()`:
@@ -495,6 +503,7 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 6. Derived state written in the same change (a payment's effect on the invoice balance and status) is computed before the write and committed in the same batch. Only the authentication routes still write outside a domain function.
 
 **Catalogue (event names are the contract).**
+* Retail: `item.created|updated|archived|restored|deleted`, `items.imported`, `stock.adjusted|deducted|restored`, `account.sale_recorded|payment_recorded|return_recorded|refund_recorded|opening_balance_set|adjusted|entry_voided`, `goods.received|released|updated|deleted`.
 * Organization: `org.created`, `org.settings_changed`, `org.modules_updated`, `org.preset_applied`, `org.member_added`, `org.role_changed`, `org.password_reset`, `org.member_removed`.
 * Records: `client.*`, `project.*`, `milestone.*`, `expense.*`, `employee.*`, `tax_rate.*` with `created`, `updated`, `deleted`; `letter.created`, `letter.deleted`; `attachment.created`, `attachment.deleted`.
 * Documents: `document.created`, `document.updated`, `document.status_changed`, `document.pdf_generated`; `quote.converted_to_invoice`, `quote.converted_to_project`; `invoice.milestone_billed`. (`document.voided` arrives with the lifecycle work, Phase 9.)

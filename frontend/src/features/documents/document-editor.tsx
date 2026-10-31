@@ -76,7 +76,6 @@ import {
   Eye,
   Copy,
   Check,
-  ChevronDown,
   LayoutTemplate,
   Ellipsis,
 } from "lucide-react";
@@ -617,10 +616,6 @@ export function DocumentEditor({
                       </option>
                     ))}
                   </Select>
-                  <ChevronDown
-                    className="document-editor-status-chevron"
-                    aria-hidden="true"
-                  />
                 </div>
                 {statusHint && (
                   <span

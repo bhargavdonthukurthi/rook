@@ -124,6 +124,24 @@ export function collectSearchEntries(
           href: `${base}/employees/${id}`,
         });
       }
+    } else if (
+      resource === "items" &&
+      (part === "list" || part === "picker") &&
+      moduleVisible("price_book", modules)
+    ) {
+      // Price-book pages cache a paged envelope ({ data: [...] }); only the names and SKUs already loaded are searched.
+      for (const row of rows(isRecord(data) ? data.data : undefined)) {
+        const id = rowId(row.id);
+        const name = text(row.name);
+        if (id === null || !name || text(row.archived_at)) continue;
+        add({
+          id: `item:${id}`,
+          group: "Item",
+          label: name,
+          detail: text(row.sku) || text(row.category),
+          href: `${base}/price_book`,
+        });
+      }
     }
   }
   return entries;

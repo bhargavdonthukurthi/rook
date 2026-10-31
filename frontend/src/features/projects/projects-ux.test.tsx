@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreMilestone } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -24,7 +25,7 @@ test("projects list shows the client column, filters by status in the URL and of
     within(row).getByRole("link", { name: "Short Client" }),
   ).toHaveAttribute("href", "/org/21/clients/4");
   expect(screen.getByRole("columnheader", { name: /Client/ })).toBeVisible();
-  await user.selectOptions(screen.getByLabelText("Status"), "Paused");
+  await chooseOption(user, screen.getByLabelText("Status"), "Paused");
   await screen.findByText("No matching results");
   expect(router.state.location.search).toContain("status=Paused");
   expect(

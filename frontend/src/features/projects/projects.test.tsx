@@ -8,6 +8,7 @@ import {
   coreMilestone,
   coreExpense,
 } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -149,7 +150,7 @@ test("member creates project using existing client, source defaults and three-de
   await user.click(await screen.findByRole("button", { name: "New project" }));
   await user.type(screen.getByLabelText(/^Project name/), "New Site");
   await user.type(screen.getByLabelText(/^Short description/), "Scope");
-  await user.selectOptions(screen.getByLabelText(/^Client profile/), "4");
+  await chooseOption(user, screen.getByLabelText(/^Client profile/), "Legal Client");
   await user.type(screen.getByLabelText(/^Contract value/), "2.001");
   await user.click(screen.getByRole("button", { name: "Save project" }));
   await waitFor(() =>

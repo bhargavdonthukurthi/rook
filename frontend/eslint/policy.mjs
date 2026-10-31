@@ -19,6 +19,10 @@ export const STRICT_FEATURE_DIRS = [
   "dashboard",
   "letters",
   "stamper",
+  "price-book",
+  "customer-accounts",
+  "inventory",
+  "goods-ledger",
 ];
 
 const rawElements = new Set(["button", "input", "select", "textarea", "table"]);

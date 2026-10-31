@@ -3,6 +3,7 @@ import { act, screen, within, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, shownOption } from "../../test/select";
 
 const employee = (id: number, name: string) => ({ id, name, status: "Active", worker_type: "employee", joining_date: "2026-01-01" });
 const entry = (id: number, employeeId: number, projectId: number, status: string) => ({
@@ -55,14 +56,14 @@ test("monthly entry review opens that employee's existing weekly editor", async 
   expect(await screen.findByRole("dialog", { name: "Weekly Timesheet" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Weekly entry", hidden: true })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
-  expect(within(screen.getByRole("dialog")).getByLabelText("Worker *")).toHaveValue("7");
+  expect(shownOption(within(screen.getByRole("dialog")).getByLabelText("Worker *"))).toBe("Ada Worker");
 });
 
 test("approval sends only visible submitted entry IDs and reports authoritative updated count", async () => {
   setup();
   const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
   await screen.findByRole("table", { name: "monthly employees" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "5");
+  await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
   await user.click(screen.getByRole("button", { name: "Approve submitted hours" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm approve" }));
@@ -109,7 +110,7 @@ test("late full-month reload cannot clear review uncertainty after filter scope 
     HttpResponse.json({ detail: "Timeout" }, { status: 503 })));
   const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
   await screen.findByRole("table", { name: "monthly employees" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "5");
+  await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
   await user.click(screen.getByRole("button", { name: "Approve submitted hours" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm approve" }));
@@ -127,7 +128,7 @@ test("late full-month reload cannot clear review uncertainty after filter scope 
   }));
   await user.click(screen.getByRole("button", { name: "Reload persisted month" }));
   await waitFor(() => expect(requested).toBe(true));
-  await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "APPROVED");
+  await chooseOption(user, screen.getByRole("combobox", { name: "Status" }), "Approved");
   await act(async () => release());
   await waitFor(() => expect(screen.getByRole("button", { name: "Reload persisted month" })).toBeVisible());
   // The filter change cleared the selection, so the review actions are gone entirely (they used to stay visible but

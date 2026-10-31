@@ -1,0 +1,612 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useQueryClient } from "@tanstack/react-query";
+import { Download } from "lucide-react";
+import {
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  FileUpload,
+  FormField,
+  InlineAlert,
+  MoneyText,
+  Select,
+  type BadgeProps,
+} from "../../design-system";
+import {
+  IMPORT_BATCH_SIZE,
+  itemsApi,
+  type DuplicateRule,
+  type ImportAction,
+} from "../../api/items";
+import { ApiError, isAbort, safeMessage } from "../../api/errors";
+import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
+import { useWorkspace } from "../../app/workspace-context";
+import { formatNumber } from "../../domain/number-format";
+import type { SpreadsheetSheets } from "../../import-engine";
+import {
+  buildImportRows,
+  chunk,
+  importFields,
+  importTemplateCsv,
+  matchColumns,
+  mergeReports,
+  type ColumnMapping,
+  type ImportFieldKey,
+  type MergedReport,
+} from "./import-model";
+
+/** Same ceiling the spreadsheet reader enforces (10 MB); shown in the file field before reading. */
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+type Phase = "idle" | "parsing" | "checking" | "importing" | "done";
+
+type Checked = {
+  merged: MergedReport;
+  /** The rows that were sent to the dry run, in order; `merged` indexes refer to this list. */
+  sent: { rowNumber: number }[];
+};
+
+type Failure = {
+  batch: number;
+  firstRow: number;
+  lastRow: number;
+  message: string;
+  rowErrors: { rowNumber: number; message: string }[];
+};
+
+type Outcome = {
+  created: number;
+  updated: number;
+  skipped: number;
+  batchesDone: number;
+  batchesTotal: number;
+  failure: Failure | null;
+};
+
+type PreviewRow = {
+  rowNumber: number;
+  name: string;
+  price: number | null;
+  action: ImportAction | "pending";
+  issues: string;
+};
+
+const actionBadge: Record<
+  PreviewRow["action"],
+  { label: string; tone: NonNullable<BadgeProps["tone"]> }
+> = {
+  create: { label: "New item", tone: "success" },
+  update: { label: "Update", tone: "info" },
+  skip: { label: "Skip (already exists)", tone: "neutral" },
+  error: { label: "Error", tone: "danger" },
+  pending: { label: "Not checked yet", tone: "neutral" },
+};
+
+function downloadTemplate() {
+  const url = URL.createObjectURL(
+    new Blob([importTemplateCsv], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "price-book-template.csv";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function count(value: number) {
+  return formatNumber(value);
+}
+
+export function ItemImportDialog({ close }: { close: () => void }) {
+  const { store } = useAuth();
+  const { context, organization } = useWorkspace();
+  const cache = useQueryClient();
+  const currency = organization.currency;
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [files, setFiles] = useState<File[]>([]);
+  const [sheets, setSheets] = useState<SpreadsheetSheets | null>(null);
+  const [sheetName, setSheetName] = useState("");
+  const [mapping, setMapping] = useState<ColumnMapping | null>(null);
+  const [onDuplicate, setOnDuplicate] = useState<DuplicateRule>("update");
+  const [skipInvalid, setSkipInvalid] = useState(false);
+  const [checked, setChecked] = useState<Checked | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const owner = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    owner.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  const grid = useMemo(
+    () => (sheets && sheetName ? (sheets[sheetName] ?? []) : []),
+    [sheets, sheetName],
+  );
+  const headers = grid[0] ?? [];
+  const rows = useMemo(
+    () => (mapping ? buildImportRows(grid.slice(1), mapping, currency) : []),
+    [grid, mapping, currency],
+  );
+  const sendable = useMemo(
+    () => rows.filter((row) => row.payload !== null),
+    [rows],
+  );
+  const localErrors = rows.length - sendable.length;
+  const requiredMissing =
+    mapping === null ||
+    importFields.some((field) => field.required && mapping[field.key] === null);
+  const busy =
+    phase === "parsing" || phase === "checking" || phase === "importing";
+
+  const preview = useMemo<PreviewRow[]>(() => {
+    const serverErrors = new Map<number, string[]>();
+    for (const item of checked?.merged.errors ?? []) {
+      const list = serverErrors.get(item.index) ?? [];
+      list.push(item.message);
+      serverErrors.set(item.index, list);
+    }
+    const sentIndex = new Map(
+      (checked?.sent ?? []).map((row, index) => [row.rowNumber, index]),
+    );
+    const list = rows.map((row): PreviewRow => {
+      const index = sentIndex.get(row.rowNumber);
+      const server = index === undefined ? [] : (serverErrors.get(index) ?? []);
+      const issues = [...row.errors.map((e) => e.message), ...server];
+      const action =
+        issues.length > 0
+          ? "error"
+          : index === undefined || !checked
+            ? "pending"
+            : (checked.merged.actions.get(index) ?? "pending");
+      return {
+        rowNumber: row.rowNumber,
+        name: row.name,
+        price: row.payload?.price_minor ?? null,
+        action,
+        issues: issues.join("; "),
+      };
+    });
+    // Problems first so they are on the first page of the preview.
+    return [
+      ...list.filter((row) => row.action === "error"),
+      ...list.filter((row) => row.action !== "error"),
+    ];
+  }, [rows, checked]);
+  const problemRows = preview.filter((row) => row.action === "error").length;
+
+  function resetCheck() {
+    setChecked(null);
+    setOutcome(null);
+    setError("");
+  }
+
+  async function readFile(file: File) {
+    const controller = owner.current;
+    setPhase("parsing");
+    resetCheck();
+    setSheets(null);
+    setMapping(null);
+    try {
+      const { parseSpreadsheetWorker } = await import("../../import-engine");
+      const result = await parseSpreadsheetWorker(
+        file.name,
+        new Uint8Array(await file.arrayBuffer()),
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      const first = Object.keys(result).find(
+        (name) => (result[name]?.length ?? 0) > 0,
+      );
+      if (!first) {
+        setError(
+          "The file has no rows. Add a heading row and your items, then choose it again.",
+        );
+        setPhase("idle");
+        return;
+      }
+      setSheets(result);
+      setSheetName(first);
+      setMapping(matchColumns(result[first]?.[0] ?? []));
+      setPhase("idle");
+    } catch (caught) {
+      if (controller.signal.aborted || isAbort(caught)) return;
+      setError(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "This file could not be read.",
+      );
+      setPhase("idle");
+    }
+  }
+
+  function chooseSheet(name: string) {
+    setSheetName(name);
+    setMapping(matchColumns(sheets?.[name]?.[0] ?? []));
+    resetCheck();
+  }
+
+  function mapField(key: ImportFieldKey, value: string) {
+    setMapping((previous) =>
+      previous
+        ? { ...previous, [key]: value === "" ? null : Number(value) }
+        : previous,
+    );
+    resetCheck();
+  }
+
+  async function checkFile() {
+    const payloads = sendable.map((row) => row.payload!);
+    if (payloads.length === 0) return;
+    setPhase("checking");
+    resetCheck();
+    try {
+      const reports = [];
+      for (const batch of chunk(payloads)) {
+        reports.push(
+          await itemsApi.importBatch(store.api, context, batch, {
+            dryRun: true,
+            onDuplicate,
+          }),
+        );
+        if (!store.isCurrent(context)) return;
+      }
+      setChecked({
+        merged: mergeReports(reports),
+        sent: sendable.map((row) => ({ rowNumber: row.rowNumber })),
+      });
+    } catch (caught) {
+      if (store.isCurrent(context) && !isAbort(caught))
+        setError(safeMessage(caught));
+    } finally {
+      if (store.isCurrent(context)) setPhase("idle");
+    }
+  }
+
+  async function commit() {
+    if (!checked) return;
+    const failedIndexes = new Set(checked.merged.errors.map((e) => e.index));
+    const send = sendable.filter((_, index) => !failedIndexes.has(index));
+    const batches = chunk(send);
+    const total = send.length;
+    const result: Outcome = {
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      batchesDone: 0,
+      batchesTotal: batches.length,
+      failure: null,
+    };
+    setPhase("importing");
+    setProgress(0);
+    setError("");
+    let done = 0;
+    for (const [number, batch] of batches.entries()) {
+      const firstRow = send[number * IMPORT_BATCH_SIZE]!.rowNumber;
+      const lastRow =
+        send[number * IMPORT_BATCH_SIZE + batch.length - 1]!.rowNumber;
+      try {
+        const report = await itemsApi.importBatch(
+          store.api,
+          context,
+          batch.map((row) => row.payload!),
+          { dryRun: false, onDuplicate },
+        );
+        if (!store.isCurrent(context)) return;
+        result.created += report.created;
+        result.updated += report.updated;
+        result.skipped += report.skipped;
+        result.batchesDone += 1;
+        done += batch.length;
+        setProgress(Math.round((done / total) * 100));
+      } catch (caught) {
+        if (!store.isCurrent(context) || isAbort(caught)) return;
+        const failure: Failure = {
+          batch: number + 1,
+          firstRow,
+          lastRow,
+          message: safeMessage(caught),
+          rowErrors: [],
+        };
+        if (caught instanceof ApiError && caught.status === 422) {
+          // A refused batch wrote nothing; a dry run of the same rows says which rows are at fault.
+          try {
+            const dry = await itemsApi.importBatch(
+              store.api,
+              context,
+              batch.map((row) => row.payload!),
+              { dryRun: true, onDuplicate },
+            );
+            failure.rowErrors = dry.errors.map((item) => ({
+              rowNumber: batch[item.index]?.rowNumber ?? firstRow,
+              message: item.message,
+            }));
+          } catch {
+            // The generic message above stands.
+          }
+        }
+        result.failure = failure;
+        break;
+      }
+    }
+    if (!store.isCurrent(context)) return;
+    if (result.batchesDone > 0) {
+      await Promise.all(
+        ["items", "stock"].map((resource) =>
+          cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
+        ),
+      );
+    }
+    setOutcome(result);
+    setProgress(null);
+    setPhase("done");
+  }
+
+  const columns: ColumnDef<PreviewRow>[] = [
+    {
+      id: "row",
+      header: "Row",
+      enableSorting: false,
+      meta: { align: "right" },
+      cell: ({ row }) => row.original.rowNumber,
+    },
+    {
+      id: "name",
+      header: "Name",
+      enableSorting: false,
+      cell: ({ row }) => row.original.name || "—",
+    },
+    {
+      id: "price",
+      header: "Price",
+      enableSorting: false,
+      meta: { align: "right" },
+      cell: ({ row }) =>
+        row.original.price === null ? (
+          "—"
+        ) : (
+          <MoneyText minor={row.original.price} currency={currency} />
+        ),
+    },
+    {
+      id: "action",
+      header: "Result",
+      enableSorting: false,
+      cell: ({ row }) => {
+        const badge = actionBadge[row.original.action];
+        return <Badge tone={badge.tone}>{badge.label}</Badge>;
+      },
+    },
+    {
+      id: "issues",
+      header: "Problem",
+      enableSorting: false,
+      cell: ({ row }) => row.original.issues || "—",
+    },
+  ];
+
+  const toImport = checked
+    ? checked.merged.created + checked.merged.updated
+    : 0;
+  const blocked =
+    problemRows > 0 && !skipInvalid
+      ? "Fix the rows with problems in your file, or choose to leave them out."
+      : "";
+
+  return (
+    <Dialog
+      open
+      size="lg"
+      title="Import items"
+      description="Add or update items from a CSV or Excel file. Prices in the file are in your organization currency."
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+      footer={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={close}>
+            {phase === "done" ? "Close" : "Cancel"}
+          </Button>
+          {phase !== "done" && sheets && !checked && (
+            <Button
+              onClick={() => void checkFile()}
+              pending={phase === "checking"}
+              disabled={busy || requiredMissing || sendable.length === 0}
+            >
+              Check file
+            </Button>
+          )}
+          {phase !== "done" && checked && (
+            <Button
+              onClick={() => void commit()}
+              pending={phase === "importing"}
+              disabled={busy || toImport === 0 || blocked !== ""}
+            >
+              {`Import ${count(toImport)} ${toImport === 1 ? "item" : "items"}`}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="field-stack">
+        {phase !== "done" && (
+          <>
+            <FileUpload
+              label="Spreadsheet file"
+              value={files}
+              onChange={(next) => {
+                setFiles(next);
+                const file = next[0];
+                if (file) void readFile(file);
+                else {
+                  setSheets(null);
+                  setMapping(null);
+                  resetCheck();
+                }
+              }}
+              accept=".csv,.xlsx"
+              maxSizeBytes={MAX_FILE_BYTES}
+              disabled={busy}
+              hint="The first row must hold the column headings."
+              progress={phase === "importing" ? progress : null}
+            />
+            <div>
+              <Button variant="ghost" onClick={downloadTemplate}>
+                <Download aria-hidden="true" />
+                Download CSV template
+              </Button>
+            </div>
+          </>
+        )}
+        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {sheets && mapping && phase !== "done" && (
+          <>
+            {Object.keys(sheets).length > 1 && (
+              <FormField label="Sheet">
+                <Select
+                  value={sheetName}
+                  disabled={busy}
+                  onChange={(event) => chooseSheet(event.target.value)}
+                >
+                  {Object.keys(sheets).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+            )}
+            <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <legend className="field-label">Match your columns</legend>
+              {importFields.map((field) => (
+                <FormField
+                  key={field.key}
+                  label={field.label}
+                  required={field.required}
+                >
+                  <Select
+                    value={
+                      mapping[field.key] === null
+                        ? ""
+                        : String(mapping[field.key])
+                    }
+                    disabled={busy}
+                    onChange={(event) =>
+                      mapField(field.key, event.target.value)
+                    }
+                  >
+                    <option value="">Not in my file</option>
+                    {headers.map((heading, column) => (
+                      <option key={column} value={column}>
+                        {heading.trim() || `Column ${column + 1}`}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              ))}
+            </fieldset>
+            <FormField
+              label="When an item already exists"
+              hint="Items match by SKU, or by name when the row has no SKU."
+            >
+              <Select
+                value={onDuplicate}
+                disabled={busy}
+                onChange={(event) => {
+                  setOnDuplicate(event.target.value as DuplicateRule);
+                  resetCheck();
+                }}
+              >
+                <option value="update">Update the existing item</option>
+                <option value="skip">Skip the row</option>
+              </Select>
+            </FormField>
+            {requiredMissing && (
+              <InlineAlert tone="warning">
+                Match the Name and Price columns to continue.
+              </InlineAlert>
+            )}
+            {!requiredMissing && (
+              <>
+                <p aria-live="polite">
+                  {checked
+                    ? `Checked ${count(rows.length)} rows: ${count(checked.merged.created)} new, ${count(checked.merged.updated)} updated, ${count(checked.merged.skipped)} skipped, ${count(problemRows)} with problems.`
+                    : `${count(rows.length)} rows found, ${count(localErrors)} with problems. Check the file to see what will happen to each row.`}
+                </p>
+                <DataTable
+                  mode="client"
+                  variant="embedded"
+                  label="Import preview"
+                  itemLabel={["row", "rows"]}
+                  data={preview}
+                  columns={columns}
+                  getRowId={(row) => String(row.rowNumber)}
+                  pageSize={10}
+                  mobileCards={false}
+                  emptyTitle="No rows to import"
+                  emptyDescription="The file has no item rows under the headings."
+                />
+                {problemRows > 0 && (
+                  <FormField label="Rows with problems">
+                    <Select
+                      value={skipInvalid ? "leave-out" : "block"}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setSkipInvalid(event.target.value === "leave-out")
+                      }
+                    >
+                      <option value="block">Stop: I will fix my file</option>
+                      <option value="leave-out">
+                        Leave those rows out and import the rest
+                      </option>
+                    </Select>
+                  </FormField>
+                )}
+                {blocked && checked && (
+                  <InlineAlert tone="warning">{blocked}</InlineAlert>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {phase === "importing" && (
+          <p role="status">
+            Importing items ({progress ?? 0}% done). Keep this window open.
+          </p>
+        )}
+        {phase === "done" && outcome && (
+          <section aria-label="Import report" className="field-stack">
+            <InlineAlert tone={outcome.failure ? "error" : "success"}>
+              {outcome.failure
+                ? `The import stopped. ${count(outcome.created)} created, ${count(outcome.updated)} updated and ${count(outcome.skipped)} skipped before the problem.`
+                : `Import finished: ${count(outcome.created)} created, ${count(outcome.updated)} updated, ${count(outcome.skipped)} skipped.`}
+            </InlineAlert>
+            {outcome.failure && (
+              <>
+                <p>
+                  {`Batch ${outcome.failure.batch} of ${outcome.batchesTotal} (rows ${count(outcome.failure.firstRow)} to ${count(outcome.failure.lastRow)}) was not imported and nothing from it was saved. ${outcome.failure.message}`}
+                </p>
+                {outcome.failure.rowErrors.length > 0 && (
+                  <ul aria-label="Rows with problems">
+                    {outcome.failure.rowErrors.map((item, index) => (
+                      <li key={index}>
+                        {`Row ${count(item.rowNumber)}: ${item.message}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p>
+                  {`Batches before it (${count(outcome.batchesDone)}) are saved. Fix the file and import it again; existing items are matched, so nothing is duplicated.`}
+                </p>
+              </>
+            )}
+          </section>
+        )}
+      </div>
+    </Dialog>
+  );
+}

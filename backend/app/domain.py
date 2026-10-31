@@ -17,6 +17,7 @@ import math
 from .migrations import CURRENT_MODULE_IDS
 from . import pii
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
+from .retail_stock import StockReference, stage_sale_deduction, stage_void_restore
 from .payroll_scope import InvalidPayrollScope, decode_employee_ids, eligible_employees, encode_employee_ids, select_eligible_employees
 from .schemas import (
     AdvancePayload, AdvanceRepayPayload,
@@ -90,7 +91,7 @@ BUSINESS_TYPE_PRESETS: dict[str, BusinessTypePreset] = {
         features={"seal_stamping": True},
     ),
     "retail": BusinessTypePreset(
-        modules=("dashboard", "clients", "invoices", "payments", "team"),
+        modules=("dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts"),
         default_due_days=0,
         default_payment_terms="Due upon receipt.",
         retention_percent=0.0,
@@ -110,6 +111,15 @@ def entitled_modules(plan_id: str) -> set[str]:
     return set(PLAN_MODULE_MAP.get(plan_id, ()))
 
 
+# A module that cannot work without another one (retail modules). Checked wherever a module set is chosen:
+# create-organization, update_org_modules and apply_preset all go through resolve_module_selection.
+MODULE_REQUIRES: dict[str, frozenset[str]] = {
+    "inventory": frozenset({"price_book"}),
+    "customer_accounts": frozenset({"clients"}),
+    "goods_ledger": frozenset({"clients"}),
+}
+
+
 def resolve_module_selection(requested: list[str], plan_id: str) -> set[str]:
     unknown = set(requested) - set(CURRENT_MODULE_IDS)
     if unknown:
@@ -117,7 +127,12 @@ def resolve_module_selection(requested: list[str], plan_id: str) -> set[str]:
     disallowed = set(requested) - BASE_MODULE_IDS - entitled_modules(plan_id)
     if disallowed:
         raise HTTPException(status_code=403, detail=f"Your plan does not include module(s): {sorted(disallowed)}")
-    return set(requested) | BASE_MODULE_IDS
+    selected = set(requested) | BASE_MODULE_IDS
+    for module_id, needs in MODULE_REQUIRES.items():
+        missing = needs - selected
+        if module_id in selected and missing:
+            raise HTTPException(status_code=422, detail=f"Module '{module_id}' requires: {sorted(missing)}")
+    return selected
 
 
 def org_feature(org: dict[str, Any], name: str) -> bool:
@@ -468,6 +483,7 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
         "payroll_runs", "payslips",
         "employee_documents", "employee_assignments", "departments",
         "pay_groups", "pay_rate_rules", "employee_leaves",
+        "items", "stock_movements", "account_entries", "goods_ledger_entries",
     }:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:
@@ -1946,8 +1962,44 @@ def document_item_json_minor(payload: DocumentPayload, exponent: int) -> tuple[s
     items: list[dict[str, Any]] = []
     for item in payload.items:
         subtotal += line_total_minor(item.type, item.quantity, item.unit_price, exponent)
-        items.append({"description": item.description, "quantity": item.quantity, "unitPrice": item.unit_price, "type": item.type})
+        entry = {"description": item.description, "quantity": item.quantity, "unitPrice": item.unit_price, "type": item.type}
+        if item.item_id is not None:
+            entry["itemId"] = item.item_id   # only when set, so documents without price-book items keep byte-identical items_json
+        items.append(entry)
     return json.dumps(items), subtotal
+
+
+def _stock_lines_from_payload(payload: DocumentPayload) -> list[dict[str, Any]]:
+    """Price-book lines of a document payload, in the shape the stock hooks take (only 'standard' lines carry a quantity)."""
+    if payload.custom_table is not None:
+        return []
+    return [{"item_id": item.item_id, "quantity": item.quantity} for item in payload.items
+            if item.item_id is not None and item.type == "standard"]
+
+
+def _stock_lines_from_items_json(items_json: str | None) -> list[dict[str, Any]]:
+    try:
+        stored = json.loads(items_json or "[]")
+    except ValueError:
+        return []
+    if not isinstance(stored, list):   # a custom table is stored as an object and never carries item ids
+        return []
+    return [{"item_id": line.get("itemId"), "quantity": line.get("quantity")} for line in stored
+            if isinstance(line, dict) and line.get("itemId") is not None and line.get("type", "standard") == "standard"]
+
+
+def _stock_movement_date(issue_date: Any = None) -> str:
+    """The invoice's issue date when it is a valid date, else today."""
+    text = str(issue_date or "")[:10]
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        return datetime.now(UTC).date().isoformat()
+
+
+def _stock_user_id() -> int | None:
+    actor = current_actor()
+    return actor.user_id if actor.actor_type == "user" else None
 
 
 def document_item_json(payload: DocumentPayload, exponent: int = 2) -> tuple[str, float]:
@@ -2158,6 +2210,7 @@ async def _claim_reference(db: TursoPipelineClient, org_id: int, kind: str, requ
 
 async def _stage_document(
     uow: UnitOfWork, db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None,
+    *, move_stock: bool = True,
 ) -> None:
     mode = payload.meta_json.get("quote_pricing_mode")
     if mode is not None and mode not in ("priced", "rates_only"):
@@ -2265,6 +2318,17 @@ async def _stage_document(
         if previous.get("status") != status:
             uow.event("document.status_changed", entity_type="documents", entity_id=document_id,
                       payload={"from": previous.get("status"), "to": status})
+    # Retail stock: an invoice leaving the pre-issue states (or created already issued) deducts its price-book lines. Staged AFTER
+    # the document INSERT/UPDATE (callers read results[0].last_insert_id) and, for a new document, found by a lookup subselect.
+    prior_status = None if previous is None else str(previous.get("status") or "draft")
+    if (move_stock and payload.kind == "invoice" and status not in PRE_ISSUE_STATUSES and status != "void"
+            and (prior_status is None or prior_status in PRE_ISSUE_STATUSES)):
+        stock_lines = _stock_lines_from_payload(payload)
+        if stock_lines:
+            reference_ref = (StockReference("document", lookup=("documents", "reference", reference), where=(("kind", "invoice"),))
+                             if document_id is None else StockReference("document", id=document_id))
+            await stage_sale_deduction(uow, db, org_id, reference=reference_ref, lines=stock_lines,
+                                       movement_date=_stock_movement_date(payload.issue_date), user_id=user_id)
 
 
 async def save_document(db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None) -> dict[str, Any]:
@@ -2295,6 +2359,16 @@ async def set_document_status(db: TursoPipelineClient, org_id: int, document_id:
         if status == "void":
             uow.event("document.voided", entity_type="documents", entity_id=document_id,
                       payload={"reference": document.get("reference"), "total": document.get("total")})
+    if kind == "invoice" and current != status:
+        # Retail stock: issuing deducts the price-book lines, voiding puts back exactly what was recorded (see retail_stock).
+        if status == "approved" and current in PRE_ISSUE_STATUSES:
+            stock_lines = _stock_lines_from_items_json(document.get("items_json"))
+            if stock_lines:
+                await stage_sale_deduction(uow, db, org_id, reference=StockReference("document", id=document_id), lines=stock_lines,
+                                           movement_date=_stock_movement_date(document.get("issue_date")), user_id=_stock_user_id())
+        elif status == "void":
+            await stage_void_restore(uow, db, org_id, reference=StockReference("document", id=document_id),
+                                     movement_date=datetime.now(UTC).date().isoformat(), user_id=_stock_user_id())
     await uow.commit()
     return await verify_child(db, org_id, "documents", document_id)
 
@@ -2366,7 +2440,7 @@ async def release_retention(db: TursoPipelineClient, org_id: int, user_id: int, 
     if original.get("kind") != "invoice" or float(original.get("retention_amount") or 0) <= 0:
         raise HTTPException(status_code=422, detail="Invoice has no retention to release")
     uow = UnitOfWork(db, org_id)
-    await _stage_document(uow, db, org_id, user_id, payload)
+    await _stage_document(uow, db, org_id, user_id, payload, move_stock=False)   # releasing retention is not a new sale
     uow.add("UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=?", [invoice_id, org_id])
     uow.event("retention.released", entity_type="documents", entity_id=invoice_id,
               payload={"retention_amount": float(original.get("retention_amount") or 0)})

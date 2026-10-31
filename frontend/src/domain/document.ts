@@ -18,6 +18,8 @@ export const lineItemSchema = z.object({
   quantity: z.number().finite().default(1),
   unitPrice: number,
   type: z.enum(["standard", "flatFee", "descriptionOnly"]).catch("standard"),
+  /** Price-book item this line was picked from; absent for free-text lines so stored `items_json` stays unchanged. */
+  itemId: z.number().int().positive().safe().optional(),
 });
 export type LineItem = z.infer<typeof lineItemSchema>;
 export const documentDraftSchema = z
@@ -173,6 +175,7 @@ export function draftToJson(d: DocumentDraft): Record<string, unknown> {
       quantity: i.quantity,
       unit_price: i.unitPrice,
       type: i.type,
+      ...(i.itemId ? { item_id: i.itemId } : {}),
     })),
   };
 }
@@ -186,6 +189,7 @@ export function draftFromJson(value: unknown): DocumentDraft {
       quantity: i.quantity,
       unitPrice: i.unit_price,
       type: i.type,
+      ...(i.item_id ? { itemId: i.item_id } : {}),
     }));
   return documentDraft({
     ...Object.fromEntries(

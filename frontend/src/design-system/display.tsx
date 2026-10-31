@@ -61,6 +61,12 @@ export const statusRegistry: Readonly<
     held: status("Held", "warning", Clock),
     released: status("Released", "success", CircleCheck),
   },
+  // Goods the shop holds for customers (goods_ledger); status is derived from received vs released quantity.
+  goods: {
+    held: status("Held", "warning", Clock),
+    partially_released: status("Partially released", "info", Info),
+    released: status("Released", "success", CircleCheck),
+  },
   project: {
     Active: status("Active", "info", Info),
     Completed: status("Completed", "success", CircleCheck),
@@ -189,6 +195,40 @@ export const statusRegistry: Readonly<
     admin: status("Admin", "info", Shield),
     member: status("Member", "neutral", UserRound),
     viewer: status("Viewer", "neutral", Eye),
+  },
+  // Inventory (features/inventory): on-hand state of a tracked item, and why a stock movement happened.
+  stock: {
+    in_stock: status("In stock", "success", CircleCheck),
+    low: status("Low stock", "warning", TriangleAlert),
+    negative: status("Negative stock", "danger", TriangleAlert),
+  },
+  stock_reason: {
+    opening: status("Opening stock", "neutral", Info),
+    purchase: status("Purchase", "info", ArrowDown),
+    sale: status("Sale", "neutral", ArrowUp),
+    return: status("Return", "info", ArrowDown),
+    adjustment: status("Adjustment", "warning", Clock),
+    void_restore: status("Void restored", "neutral", Info),
+  },
+  // Price book items (features/price-book): archived items leave pickers but keep their history.
+  item: {
+    active: status("Active", "success", CircleCheck),
+    archived: status("Archived", "neutral", CircleHelp),
+  },
+  // Customer account entries (features/customer-accounts): entry type, the settlement of a sale, and overdue.
+  // Keys: lower-cased entry_type, the server's `settlement` value, plus `overdue`.
+  account_entry: {
+    sale: status("Sale", "info", ArrowUp),
+    opening: status("Opening balance", "neutral", Info),
+    refund: status("Refund", "warning", ArrowUp),
+    adjustment: status("Adjustment", "warning", Clock),
+    payment: status("Payment", "success", ArrowDown),
+    return: status("Return", "info", ArrowDown),
+    void: status("Void", "neutral", Minus),
+    open: status("Open", "warning", Clock),
+    partly_settled: status("Partly paid", "warning", Info),
+    settled: status("Paid", "success", CircleCheck),
+    overdue: status("Overdue", "danger", TriangleAlert),
   },
   // Keys come from features/letters/model.ts letterTypes.
   letter_type: {

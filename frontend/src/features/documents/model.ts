@@ -205,6 +205,7 @@ export function toDraft(row: DocumentRow, fallback: string): DocumentDraft {
           quantity: i.quantity,
           unitPrice: i.unit_price ?? i.unitPrice,
           type: i.type,
+          ...((i.itemId ?? i.item_id) ? { itemId: i.itemId ?? i.item_id } : {}),
         }))
       : [],
     project: row.project,
@@ -323,6 +324,8 @@ export function documentPayload(
         quantity: i.quantity,
         unit_price: i.unitPrice,
         type: i.type,
+        // Only lines picked from the price book carry an item id.
+        ...(i.itemId ? { item_id: i.itemId } : {}),
       })),
     custom_table:
       d.isCustomTable && d.customTable ? tablePayload(d.customTable) : null,

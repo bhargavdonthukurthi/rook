@@ -10,6 +10,7 @@ import { WorkspaceContext } from "../../app/workspace-context";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreOrg, coreSetup } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 import { PreparePayrollDialog } from "./prepare-payroll";
 import { usePayrollCapabilities } from "./hooks";
 import { payrollRunSchema, runDefaults, runFormSchema } from "./model";
@@ -207,8 +208,9 @@ test("selected preparation saves a draft with exact IDs and never starts payroll
 });
 test("explicit all-eligible choice sends null scope", async () => {
   const app = await setup("valid");
-  // Scope is a shared labelled select (no shared RadioGroup exists), so the choice is made with selectOptions.
-  await app.user.selectOptions(
+  // Scope is a shared labelled select (no shared RadioGroup exists), so the choice is made from its dropdown.
+  await chooseOption(
+    app.user,
     await screen.findByLabelText("Employee scope"),
     "All eligible employees",
   );

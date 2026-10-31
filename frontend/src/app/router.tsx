@@ -202,6 +202,78 @@ export function createAppRoutes(): RouteObject[] {
                       ],
                     },
                     {
+                      path: "price_book",
+                      element: <ModuleBoundary module="price_book" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/price-book/items-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "customer_accounts",
+                      element: <ModuleBoundary module="customer_accounts" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/customer-accounts/accounts-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":clientId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/customer-accounts/statement-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "inventory",
+                      element: <ModuleBoundary module="inventory" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/inventory/stock-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":itemId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/inventory/item-stock-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      path: "goods_ledger",
+                      element: <ModuleBoundary module="goods_ledger" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/goods-ledger/goods-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
                       path: "projects",
                       element: <ModuleBoundary module="projects" />,
                       children: [

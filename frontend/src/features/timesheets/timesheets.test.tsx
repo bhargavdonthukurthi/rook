@@ -3,6 +3,7 @@ import { screen, within, waitFor, act, fireEvent } from "@testing-library/react"
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { chooseOption, searchAndChoose, shownOption } from "../../test/select";
 // Design-standard migration (phase 5): the view switch is a tablist; week-grid cells are named "<project> <day> hours";
 // row actions use RowActions ("Actions for <worker>"); bulk confirmations are ConfirmDialogs; hours use formatHours.
 const employee = {
@@ -164,8 +165,8 @@ test("employee and project deep links open the existing weekly workflow", async 
   setup();
   await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects"]);
   expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
-  await waitFor(() => expect(screen.getByLabelText("Worker")).toHaveValue("7"));
-  await waitFor(() => expect(screen.getByLabelText("Project")).toHaveValue("5"));
+  await waitFor(() => expect(shownOption(screen.getByLabelText("Worker"))).toBe("Ada Worker"));
+  await waitFor(() => expect(shownOption(screen.getByLabelText("Project"))).toBe("Site"));
 });
 test("weekly editor quick fill honors compensation, clear deletes existing, multi-project save sends ordered explicit zero splits", async () => {
   setup();
@@ -599,13 +600,13 @@ test.each(["close", "worker", "week", "route"] as const)(
       /Reload persisted rows before saving again/,
     );
     if (change === "worker") {
-      await user.selectOptions(within(screen.getByRole("dialog")).getByLabelText("Worker *"), "8");
+      await chooseOption(user, within(screen.getByRole("dialog")).getByLabelText("Worker *"), "Bea Worker");
       await waitFor(() => expect(
         within(screen.getByRole("dialog")).queryByText(
           /2026-10-13.*Saved.*#42/,
         ),
       ).not.toBeInTheDocument());
-      await user.selectOptions(await within(screen.getByRole("dialog")).findByLabelText("Worker *"), "7");
+      await chooseOption(user, await within(screen.getByRole("dialog")).findByLabelText("Worker *"), "Ada Worker");
     } else {
       await user.click(
         within(screen.getByRole("dialog")).getByRole("button", {
@@ -801,4 +802,31 @@ test("the week dialog tells the user when Sunday hours earn special pay for the 
   await user.click(await screen.findByRole("button", { name: /log week timesheet/i }));
   const dialog = screen.getByRole("dialog");
   expect(await within(dialog).findByText(/Sunday hours for this worker are paid at 2×/)).toBeVisible();
+});
+
+test("week dialog worker and project pickers are searchable for long lists", async () => {
+  setup();
+  // A second project reaches the picker through the persisted entries (the projects handler belongs to coreSetup).
+  rows.push({ ...entry, id: 2, project_id: 6, project_name: "Harbour Tower" });
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        employee,
+        ...Array.from({ length: 300 }, (_, index) => ({
+          ...employee,
+          id: 100 + index,
+          name: `Crew Member ${String(index + 1).padStart(4, "0")}`,
+        })),
+      ]),
+    ),
+  );
+  const { user } = await openWeek();
+  await user.click(await screen.findByRole("button", { name: /log week timesheet/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  await searchAndChoose(user, dialog.getByLabelText("Worker *"), "0250", "Crew Member 0250");
+  expect(shownOption(dialog.getByLabelText("Worker *"))).toBe("Crew Member 0250");
+  const siteCell = await dialog.findByLabelText("Project for Site");
+  expect(shownOption(siteCell)).toBe("Site");
+  await searchAndChoose(user, siteCell, "harb", "Harbour Tower");
+  expect(shownOption(siteCell)).toBe("Harbour Tower");
 });

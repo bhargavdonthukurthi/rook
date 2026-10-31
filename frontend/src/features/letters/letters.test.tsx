@@ -7,6 +7,7 @@ import { ApiError } from "../../api/errors";
 import { letterSchema } from "./model";
 import { coreSetup } from "../../test/core-fixtures";
 import { chooseOrganization } from "../../test/org-switcher";
+import { chooseOption } from "../../test/select";
 // The native browser suite verifies real PDF bytes. This collection-recovery
 // test replaces only document/font rendering and the operating-system save boundary.
 vi.mock("../../api/render-branded", () => ({
@@ -30,13 +31,18 @@ test("conditional forms omit hidden dates and require undertaking worker selecti
     "letters",
     "employees",
   ]);
-  await user.selectOptions(
+  await chooseOption(
+    user,
     await screen.findByLabelText("Letter type"),
-    "promotion",
+    "Promotion & Role Change",
   );
   expect(screen.getByLabelText("New role / title")).toBeVisible();
   expect(screen.queryByLabelText("Joining date")).not.toBeInTheDocument();
-  await user.selectOptions(screen.getByLabelText("Letter type"), "undertaking");
+  await chooseOption(
+    user,
+    screen.getByLabelText("Letter type"),
+    "Undertaking Letter",
+  );
   await user.click(
     screen.getByRole("button", { name: "Generate and archive PDF" }),
   );
@@ -389,9 +395,10 @@ test("undertaking letter UI allows customizing designation and worker fields", a
     "employees",
   ]);
 
-  await user.selectOptions(
+  await chooseOption(
+    user,
     await screen.findByLabelText("Letter type"),
-    "undertaking",
+    "Undertaking Letter",
   );
 
   // Worker customization table is visible inline on the page
@@ -466,23 +473,24 @@ test("undertaking letter scales for large workforce: trade filter, view modes, s
     "employees",
   ]);
 
-  await user.selectOptions(
+  await chooseOption(
+    user,
     await screen.findByLabelText("Letter type"),
-    "undertaking",
+    "Undertaking Letter",
   );
 
   // 1. Verify Trade Filter Dropdown
   const roleSelect = await screen.findByLabelText("Filter by role");
   expect(roleSelect).toBeVisible();
-  expect(screen.getByText("All trades / roles (3)")).toBeInTheDocument();
+  expect(roleSelect).toHaveValue("All trades / roles (3)");
 
   // Filter to "Ele Forman"
-  await user.selectOptions(roleSelect, "Ele Forman");
+  await chooseOption(user, roleSelect, /^Ele Forman/);
   expect(screen.getByText("Rajesh Kadasu")).toBeVisible();
   expect(screen.queryByText("Chinna")).not.toBeInTheDocument();
 
   // Switch back to "all"
-  await user.selectOptions(roleSelect, "all");
+  await chooseOption(user, roleSelect, /^All trades/);
   expect(screen.getByText("Chinna")).toBeVisible();
 
   // 2. View Mode Toggle: Selected on Letter (3)

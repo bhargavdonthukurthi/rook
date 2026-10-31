@@ -67,6 +67,11 @@ class OrgData:
     group_id: int
     rule_id: int
     leave_id: int
+    goods_entry_id: int   # goods_ledger holding (IN entry, 10 kg received, nothing released)
+    retail_item_id: int   # price-book item (`item_id` is already the contract item)
+    stock_item_id: int    # stock-tracked price-book item with one opening movement
+    stock_movement_id: int  # that opening movement (1000 milli)
+    account_entry_id: int   # customer_accounts SALE (1000 minor) for `client_id`
     draft_invoice_id: int
     draft_payload: dict
     api_key_id: int
@@ -320,6 +325,36 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
         }),
     )
 
+    from app import retail_items
+    retail_item = await retail_items.create_item(
+        db, org_id,
+        retail_items.ItemPayload.model_validate({
+            "name": f"{tag} Widget", "sku": f"{tag}-SKU-1", "barcode": f"{tag}-BAR-1", "category": "Goods", "price_minor": 2500,
+        }),
+        inventory_enabled=False,
+    )
+
+    from app import goods_ledger
+    goods_entry = await goods_ledger.receive(
+        db, org_id, owner,
+        goods_ledger.GoodsReceiptPayload.model_validate({
+            "client_id": client["id"], "description": f"{tag} Rice sack", "quantity_milli": 10000, "unit": "kg",
+            "entry_date": "2026-01-10", "ticket_ref": f"{tag}-T1",
+        }),
+    )
+
+    stock_item = await db.execute(
+        "INSERT INTO items (org_id, name, sku, price_minor, cost_price_minor, track_stock, reorder_level_milli) VALUES (?, ?, ?, 2500, 1000, 1, 5000)",
+        [org_id, f"{tag} Stocked Widget", f"{tag}-STK-1"])
+    stock_movement = await db.execute(
+        "INSERT INTO stock_movements (org_id, item_id, quantity_milli, reason, movement_date, created_by_user_id) "
+        "VALUES (?, ?, 1000, 'opening', '2026-01-02', ?)", [org_id, stock_item.last_insert_id, owner])
+
+    from app import customer_accounts
+    account_sale = await customer_accounts.record_sale(
+        db, org_id, owner, client["id"],
+        customer_accounts.AccountSalePayload.model_validate({"entry_date": "2026-01-15", "amount_minor": 1000, "note": f"{tag} credit sale"}))
+
     disp_employee = await domain.save_employee(db, org_id, EmployeePayload.model_validate({"name": f"{tag} Disposable Employee", "joining_date": "2026-01-01"}))
 
     return OrgData(
@@ -347,6 +382,10 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
         group_id=int(pay_group["id"]),
         rule_id=int(pay_rule["id"]),
         leave_id=int(leave["id"]),
+        goods_entry_id=int(goods_entry["id"]),
+        retail_item_id=int(retail_item["id"]),
+        stock_item_id=int(stock_item.last_insert_id), stock_movement_id=int(stock_movement.last_insert_id),
+        account_entry_id=int(account_sale["sale"]["id"]),
         draft_invoice_id=draft_invoice["id"], draft_payload=draft_payload,
         api_key_id=agent_key["id"], api_key=agent_key["key"], draft_id=draft_id, slug=org["slug"])
 

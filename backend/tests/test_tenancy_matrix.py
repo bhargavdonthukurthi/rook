@@ -154,6 +154,16 @@ _ROUTES: list[R] = [
     R("GET", "/pay-rate-rules", "viewer", ("employees",)),
     R("POST", "/pay-rate-rules", "member", ("employees",), body="pay_rate_rule"),
     R("DELETE", "/pay-rate-rules/{rule_id}", "admin", ("employees",)),
+    # ---- price book (retail items) ----
+    R("GET", "/items", "viewer", ("price_book",)),
+    R("GET", "/items/categories", "viewer", ("price_book",)),
+    R("POST", "/items", "member", ("price_book",), body="item"),
+    R("POST", "/items/import", "member", ("price_book",), body="item_import"),
+    R("GET", "/items/{item_id}", "viewer", ("price_book",)),
+    R("PUT", "/items/{item_id}", "member", ("price_book",), body="item_update"),
+    R("POST", "/items/{item_id}/archive", "admin", ("price_book",)),
+    R("POST", "/items/{item_id}/restore", "admin", ("price_book",)),
+    R("DELETE", "/items/{item_id}", "admin", ("price_book",)),
     # ---- clients ----
     R("GET", "/clients", "viewer", ("clients",)),
     R("POST", "/clients", "member", ("clients",), body="client"),
@@ -219,6 +229,29 @@ _ROUTES: list[R] = [
     R("GET", "/letters/{letter_id}/pdf", "viewer", ("letters",), not_found_ok=True),
     R("DELETE", "/letters/{letter_id}", "admin", ("letters",)),
     R("GET", "/dashboard", "viewer", ("dashboard",)),
+    # ---- customer accounts ----
+    R("GET", "/customer-accounts", "viewer", ("customer_accounts", "clients")),
+    R("POST", "/customer-accounts/walk-in", "member", ("customer_accounts", "clients")),
+    R("GET", "/customer-accounts/{client_id}/statement", "viewer", ("customer_accounts", "clients")),
+    R("POST", "/customer-accounts/{client_id}/sales", "member", ("customer_accounts", "clients"), body="account_sale"),
+    R("POST", "/customer-accounts/{client_id}/payments", "member", ("customer_accounts", "clients"), body="account_payment"),
+    R("GET", "/customer-accounts/{client_id}/settlement-preview", "viewer", ("customer_accounts", "clients"), query="?amount_minor=500"),
+    R("POST", "/customer-accounts/{client_id}/returns", "member", ("customer_accounts", "clients"), body="account_return"),
+    R("POST", "/customer-accounts/{client_id}/opening-balance", "member", ("customer_accounts", "clients"), body="account_opening"),
+    R("POST", "/customer-accounts/{client_id}/adjustments", "admin", ("customer_accounts", "clients"), body="account_adjustment"),
+    R("POST", "/customer-accounts/{client_id}/refunds", "admin", ("customer_accounts", "clients"), body="account_refund"),
+    R("POST", "/customer-accounts/entries/{account_entry_id}/void", "admin", ("customer_accounts", "clients"), body="account_void"),
+    # ---- inventory: stock movements ----
+    R("GET", "/stock-movements", "viewer", ("inventory", "price_book")),
+    R("POST", "/stock-movements", "member", ("inventory", "price_book"), body="stock_movement"),
+    R("GET", "/stock/summary", "viewer", ("inventory", "price_book")),
+    # ---- goods held for customers ----
+    R("GET", "/goods-ledger", "viewer", ("goods_ledger", "clients")),
+    R("GET", "/goods-ledger/summary", "viewer", ("goods_ledger", "clients")),
+    R("POST", "/goods-ledger/receipts", "member", ("goods_ledger", "clients"), body="goods_receipt"),
+    R("POST", "/goods-ledger/{goods_entry_id}/releases", "member", ("goods_ledger", "clients"), body="goods_release"),
+    R("PUT", "/goods-ledger/{goods_entry_id}", "member", ("goods_ledger", "clients"), body="goods_update"),
+    R("DELETE", "/goods-ledger/{goods_entry_id}", "admin", ("goods_ledger", "clients")),
 ]
 
 # Event(s) each mutating route must record, atomically with its change (ARCHITECTURE.md §10.2).
@@ -327,6 +360,25 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("DELETE", "/payments/{payment_id}"): ("payment.deleted",),
     ("POST", "/letters"): ("letter.created",),
     ("DELETE", "/letters/{letter_id}"): ("letter.deleted",),
+    ("POST", "/goods-ledger/receipts"): ("goods.received",),
+    ("POST", "/goods-ledger/{goods_entry_id}/releases"): ("goods.released",),
+    ("PUT", "/goods-ledger/{goods_entry_id}"): ("goods.updated",),
+    ("DELETE", "/goods-ledger/{goods_entry_id}"): ("goods.deleted",),
+    ("POST", "/stock-movements"): ("stock.adjusted",),
+    ("POST", "/items"): ("item.created",),
+    ("POST", "/items/import"): ("items.imported",),
+    ("PUT", "/items/{item_id}"): ("item.updated",),
+    ("POST", "/items/{item_id}/archive"): ("item.archived",),
+    ("POST", "/items/{item_id}/restore"): ("item.restored",),
+    ("DELETE", "/items/{item_id}"): ("item.deleted",),
+    ("POST", "/customer-accounts/walk-in"): ("client.created",),
+    ("POST", "/customer-accounts/{client_id}/sales"): ("account.sale_recorded",),
+    ("POST", "/customer-accounts/{client_id}/payments"): ("account.payment_recorded",),
+    ("POST", "/customer-accounts/{client_id}/returns"): ("account.return_recorded",),
+    ("POST", "/customer-accounts/{client_id}/opening-balance"): ("account.opening_balance_set",),
+    ("POST", "/customer-accounts/{client_id}/adjustments"): ("account.adjusted",),
+    ("POST", "/customer-accounts/{client_id}/refunds"): ("account.refund_recorded",),
+    ("POST", "/customer-accounts/entries/{account_entry_id}/void"): ("account.entry_voided",),
 }
 ROUTES: list[R] = [dataclasses.replace(r, event=EVENTS.get((r.method, r.suffix), ())) for r in _ROUTES]
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
@@ -469,6 +521,20 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
         "standard_hours_per_week": 40.0,
         "description": "Group notes",
     },
+    "item": lambda ids: {"name": "Matrix Item", "sku": "MX-SKU-1", "price_minor": 1500, "category": "Goods"},
+    "item_update": lambda ids: {"name": "Matrix Item Renamed", "sku": "MX-SKU-2", "price_minor": 1750},
+    "item_import": lambda ids: {"dry_run": False, "rows": [{"name": "Matrix Imported", "sku": "MX-IMP-1", "price_minor": 100}]},
+    "stock_movement": lambda ids: {"item_id": ids.stock_item_id, "quantity_milli": 2500, "reason": "purchase", "note": "Matrix stock"},
+    "goods_receipt": lambda ids: {"client_id": ids.client_id, "description": "Matrix goods", "quantity_milli": 2500, "unit": "kg"},
+    "goods_release": lambda ids: {"quantity_milli": 1000, "note": "Matrix release"},
+    "goods_update": lambda ids: {"ticket_ref": "MX-T1", "note": "Matrix edit"},
+    "account_sale": lambda ids: {"entry_date": "2026-02-01", "amount_minor": 1200, "paid_now_minor": 200, "method": "cash"},
+    "account_payment": lambda ids: {"entry_date": "2026-02-02", "amount_minor": 300, "method": "upi"},
+    "account_return": lambda ids: {"entry_date": "2026-02-03", "lines": [{"description": "Matrix return", "quantity": 1, "unit_price_minor": 100}]},
+    "account_opening": lambda ids: {"entry_date": "2025-12-31", "amount_minor": 900},
+    "account_adjustment": lambda ids: {"entry_date": "2026-02-04", "direction": "CREDIT", "amount_minor": 50, "note": "Matrix adjustment"},
+    "account_refund": lambda ids: {"entry_date": "2026-02-05", "amount_minor": 40, "method": "cash", "related_entry_id": ids.account_entry_id},
+    "account_void": lambda ids: {"reason": "Matrix void"},
     "pay_rate_rule": lambda ids: {
         "rule_type": "WORKER_PROJECT",
         "notes": "Project Night Rate",
@@ -517,10 +583,12 @@ def _url(r: R, path_org, ids) -> str:
         expense_id=ids.expense_id, document_id=ids.draft_invoice_id, quote_id=ids.quote_id, invoice_id=ids.invoice_id,
         payment_id=ids.payment_id, employee_id=emp_id, doc_id=ids.doc_id, comp_id=ids.comp_id, timesheet_id=ids.timesheet_id, attachment_id=ids.attachment_id,
         letter_id=ids.letter_id, tax_rate_id=ids.tax_rate_id, key_id=ids.api_key_id, draft_id=ids.draft_id, slug=ids.slug, user_id=ids.member_id, asset_type="logo",
-        contract_id=ids.contract_id, item_id=ids.item_id, change_order_id=ids.change_order_id,
+        contract_id=ids.contract_id, item_id=ids.retail_item_id if r.suffix.startswith("/items") else ids.item_id,
+        change_order_id=ids.change_order_id,
         advance_id=adv_id, loan_id=l_id, claim_id=cl_id,
         run_id=p_run_id, payslip_id=ids.payslip_id,
-        group_id=ids.group_id, rule_id=ids.rule_id, leave_id=ids.leave_id)
+        group_id=ids.group_id, rule_id=ids.rule_id, leave_id=ids.leave_id, goods_entry_id=ids.goods_entry_id,
+        account_entry_id=ids.account_entry_id)
 
 
 def _kwargs(r: R, ids) -> dict[str, Any]:
@@ -546,9 +614,19 @@ by_label = pytest.mark.parametrize("r", ROUTES, ids=lambda r: r.label)
 
 # ---------------------------------------------------------------- guards
 
+def _flat_routes(routes):
+    """FastAPI wraps `include_router` routers lazily (`_IncludedRouter`); walk into them (the retail routers use no prefix)."""
+    for route in routes:
+        inner = getattr(route, "original_router", None)
+        if inner is not None:
+            yield from _flat_routes(inner.routes)
+        else:
+            yield route
+
+
 def _org_routes():
     found = {}
-    for route in main.app.routes:
+    for route in _flat_routes(main.app.routes):
         path = getattr(route, "path", "")
         if "{org_id}" not in path:
             continue
