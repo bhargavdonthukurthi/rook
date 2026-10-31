@@ -355,7 +355,7 @@ test("closing the day asks first, explains the lock, sends only what was counted
   await user.type(screen.getByRole("textbox", { name: /Note/ }), "Drawer was short");
   await user.click(screen.getByRole("button", { name: "Close day" }));
   const dialog = await screen.findByRole("alertdialog");
-  expect(within(dialog).getByText(/Close 30 Oct 2026\?/)).toBeVisible();
+  expect(within(dialog).getByText(/Close (30 Oct|Oct 30),? 2026\?/)).toBeVisible();
   expect(dialog).toHaveTextContent(/nobody can record or void a sale, payment or return dated this day until an owner or admin reopens it/);
   expect(dialog).toHaveTextContent(/should be .*0\.500 and you counted .*0\.480/);
   expect(requests.closes).toHaveLength(0);
@@ -415,7 +415,9 @@ test("reopening needs a reason, then the day is open again with a warning and th
   const closes = new Map([[REPORTS_TODAY, closedRecord(REPORTS_TODAY)]]);
   const { requests, user } = await setup("/org/21/sales/reports/day-close", { closes });
   await user.click(await screen.findByRole("button", { name: "Reopen day" }));
-  const dialog = await screen.findByRole("dialog", { name: /Reopen 30 Oct 2026/ });
+  const dialog = await screen.findByRole("dialog", {
+    name: /Reopen (30 Oct|Oct 30),? 2026/,
+  });
   await user.click(within(dialog).getByRole("button", { name: "Reopen day" }));
   expect(await within(dialog).findByText("Tell us why the day is being reopened.")).toBeVisible();
   expect(requests.reopens).toHaveLength(0);

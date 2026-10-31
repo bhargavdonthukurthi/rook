@@ -37,6 +37,8 @@ test("adds a price book item: category dropdown, Generate SKU and the unit dropd
   // Unit: a dropdown of standard units with their short names.
   const unit = dialog.getByRole("combobox", { name: "Unit" });
   await unit.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Backspace");
   await unit.pressSequentially("litre");
   await page.getByRole("option", { name: /^Litre \(l\)/ }).click();
   await expect(unit).toHaveValue("Litre (l)");
@@ -86,7 +88,10 @@ test("edits a price in a price list and saves the change", async ({
 
   const price = page.getByLabel("Price in this list for Basmati rice 5 kg");
   await expect(price).toHaveValue(amount("1,170.00"));
-  await price.fill("1150");
+  await price.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Backspace");
+  await price.pressSequentially("1150");
   await expect(page.getByText("Changed", { exact: true })).toBeVisible();
   const bar = page.getByRole("region", { name: "Unsaved price changes" });
   await expect(bar).toContainText("1 change");
@@ -201,7 +206,7 @@ test("every dropdown is searchable: typing narrows the list and a pick applies",
   // Text with no match says so instead of leaving an empty box.
   await show.click();
   await show.pressSequentially("zzz");
-  await expect(page.getByText("No matches")).toBeVisible();
+  await expect(page.locator(".combobox-empty", { hasText: "No matches" })).toBeVisible();
   await page.keyboard.press("Escape");
 
   // The same on Payments received, where the choices are payment methods.

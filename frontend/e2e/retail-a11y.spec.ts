@@ -132,12 +132,13 @@ test("the Record sale dropdowns have no accessibility violations open, empty or 
   await expectAccessible(page, "customer list");
   // Nothing matches: no popup is claimed (aria-expanded false, no aria-controls) and the empty text is shown.
   await customer.fill("zzzz");
-  await expect(page.getByText("No customers match")).toBeVisible();
+  await expect(
+    page.locator(".combobox-empty", { hasText: "No customers match" }),
+  ).toBeVisible();
   await expect(customer).toHaveAttribute("aria-expanded", "false");
   await expect(customer).not.toHaveAttribute("aria-controls", /.+/);
   await expectAccessible(page, "empty customer list");
   // The item picker lists price book items under the description field.
-  await customer.press("Escape");
   const item = dialog.getByRole("combobox", { name: "Item 1 description" });
   await item.fill("Basmati");
   await expect(page.getByRole("option", { name: /Basmati rice 5 kg/ }).first()).toBeVisible();

@@ -109,7 +109,10 @@ test("a payment recorded on a customer's statement is listed under Payments rece
   const errors = watchPageErrors(page);
   await signIn(page, request);
   await navLink(page, "Customer accounts").click();
-  await page.getByRole("link", { name: "Deepak Singh", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Deepak Singh", exact: true })
+    .first()
+    .click();
   await expect(
     page.getByRole("heading", { name: "Deepak Singh", level: 1 }),
   ).toBeVisible();
