@@ -17,6 +17,14 @@
 // register, its summary, the customer statements and the Record sale response then carry the contract's tax fields, and
 // PUT /organizations/21 keeps the four tax settings in memory so Settings > Taxes & VAT can be exercised. Without it
 // the organization has no tax setting at all (an older server), exactly as before.
+//
+// RETAIL_CREDIT_POLICY=off|warn|block switches on customer credit terms and bill number prefixes (docs/retail-api-contract.md,
+// "Credit terms and limits", "Bill numbers"): the organization carries the policy and the three prefixes (kept in memory by
+// PUT /organizations/21), Ravi Kumar (customer 1, owes 412.97) has a 500.00 limit and Mohammed Imran Khan (customer 4, owes
+// 150.00, 30 credit days) a 100.00 limit that he is already over. Customer rows and statements then carry the credit fields,
+// GET .../credit-check and PUT .../credit-terms work, and Record sale answers like the server: `block` refuses a sale over
+// the limit with 409 unless the signed-in role is owner / admin and `override_credit_limit` is sent, `warn` adds
+// `credit_warning`. Without the variable none of this exists (an older server), exactly as before.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
@@ -24,6 +32,10 @@ const { URL, structuredClone } = globalThis;
 
 const PORT = Number(globalThis.process?.env?.RETAIL_SERVER_PORT ?? 4192);
 const TAX = globalThis.process?.env?.RETAIL_TAX === "1";
+const CREDIT_POLICY = ["off", "warn", "block"].includes(globalThis.process?.env?.RETAIL_CREDIT_POLICY ?? "")
+  ? globalThis.process.env.RETAIL_CREDIT_POLICY
+  : "";
+const CREDIT_OVER = "This sale would take the customer over their credit limit";
 const wire = (name) =>
   JSON.parse(
     readFileSync(
@@ -70,6 +82,14 @@ const organization = {
   fiscal_year_start_month: 4,
   brand_color: "12467F",
   meta_json: {},
+  ...(CREDIT_POLICY
+    ? {
+        credit_limit_policy: CREDIT_POLICY,
+        account_sale_prefix: "S-",
+        account_receipt_prefix: "R-",
+        account_return_prefix: "RT-",
+      }
+    : {}),
   ...(TAX
     ? {
         tax_id: "29ABCDE1234F1Z5",
@@ -232,10 +252,11 @@ function accountList(query) {
   let rows = accountRows.filter((row) => !q || row.name.toLowerCase().includes(q));
   if (query.get("only_owing") === "true") rows = rows.filter((row) => row.balance_minor > 0);
   if (query.get("overdue") === "true") rows = rows.filter((row) => row.overdue_minor > 0);
+  if (query.get("over_limit") === "true") rows = rows.filter((row) => creditFields(row.client_id).over_limit === true);
   const limit = Number(query.get("limit") ?? 50);
   const offset = Number(query.get("offset") ?? 0);
   return {
-    data: rows.slice(offset, offset + limit),
+    data: rows.slice(offset, offset + limit).map((row) => ({ ...row, ...creditFields(row.client_id) })),
     total: rows.length,
     limit,
     offset,
@@ -243,8 +264,70 @@ function accountList(query) {
       total_owed_minor: accountRows.reduce((sum, row) => sum + row.balance_minor, 0),
       customers_owing: accountRows.filter((row) => row.balance_minor > 0).length,
       overdue_minor: accountRows.reduce((sum, row) => sum + row.overdue_minor, 0),
+      // Present once some customer has a limit.
+      ...(creditTerms.size > 0
+        ? { customers_over_limit: accountRows.filter((row) => creditFields(row.client_id).over_limit === true).length }
+        : {}),
     },
   };
+}
+// ---- credit terms (RETAIL_CREDIT_POLICY) ---------------------------------------------------------------------------
+const creditTerms = new Map();
+function seedCreditTerms() {
+  creditTerms.clear();
+  if (!CREDIT_POLICY) return;
+  creditTerms.set(1, { credit_days: null, credit_limit_minor: 50000 });
+  creditTerms.set(4, { credit_days: 30, credit_limit_minor: 10000 });
+}
+seedCreditTerms();
+const balanceOf = (clientId) => accountRows.find((row) => row.client_id === clientId)?.balance_minor ?? 0;
+/** The terms object the server returns from PUT credit-terms: always every key. */
+function creditView(clientId) {
+  const terms = creditTerms.get(clientId) ?? { credit_days: null, credit_limit_minor: null };
+  const balance = balanceOf(clientId);
+  const limit = terms.credit_limit_minor;
+  return {
+    client_id: clientId,
+    credit_days: terms.credit_days,
+    credit_limit_minor: limit,
+    credit_used_minor: Math.max(0, balance),
+    credit_available_minor: limit === null ? null : Math.max(0, limit - balance),
+    over_limit: limit !== null && balance > limit,
+  };
+}
+/** The additive keys of a customer row / statement client: nothing for a customer with no terms set. */
+function creditFields(clientId) {
+  const terms = creditTerms.get(clientId);
+  if (!terms || (terms.credit_days === null && terms.credit_limit_minor === null)) return {};
+  const fields = { ...creditView(clientId) };
+  delete fields.client_id;
+  return fields;
+}
+function creditCheck(clientId, amount) {
+  const limit = creditTerms.get(clientId)?.credit_limit_minor ?? null;
+  const balance = balanceOf(clientId);
+  const over = limit === null ? 0 : Math.max(0, balance + amount - limit);
+  return {
+    limit_minor: limit,
+    balance_minor: balance,
+    balance_after_minor: balance + amount,
+    over_by_minor: over,
+    policy: organization.credit_limit_policy,
+    allowed: !(organization.credit_limit_policy === "block" && over > 0),
+  };
+}
+/** Record sale under the policy: { blocked } when refused, { warning } under warn, else null. */
+function creditGate(clientId, data) {
+  if (!CREDIT_POLICY || organization.credit_limit_policy === "off") return null;
+  const lines = Array.isArray(data.lines) ? data.lines.reduce((sum, l) => sum + Math.round(l.quantity * l.unit_price_minor), 0) : 0;
+  const onCredit = (data.amount_minor ?? lines) - (data.paid_now_minor ?? 0);
+  const check = creditCheck(clientId, onCredit);
+  if (check.limit_minor === null || onCredit <= 0 || check.over_by_minor <= 0) return null;
+  if (organization.credit_limit_policy === "warn")
+    return { warning: { limit_minor: check.limit_minor, balance_after_minor: check.balance_after_minor, over_by_minor: check.over_by_minor } };
+  const role = identity.organizations[0].role;
+  if (data.override_credit_limit === true && (role === "owner" || role === "admin")) return null;
+  return { blocked: true };
 }
 function statement(clientId) {
   const base = wire("accounts-statement-all");
@@ -258,6 +341,7 @@ function statement(clientId) {
       name: client?.name ?? "Customer",
       phone: client?.phone ?? "",
       email: client?.email ?? "",
+      ...creditFields(clientId),
     },
     entries,
     summary: {
@@ -941,6 +1025,8 @@ const initialAccountPayments = () => [
 }));
 let accountPayments = initialAccountPayments();
 let nextPaymentId = 500;
+const initialClients = structuredClone(clients);
+const initialAccountRows = structuredClone(accountRows);
 const initialItems = structuredClone(items);
 const initialPriceState = structuredClone({
   priceLists,
@@ -951,6 +1037,15 @@ function resetState() {
   accountPayments = initialAccountPayments();
   nextPaymentId = 500;
   items.splice(0, items.length, ...structuredClone(initialItems));
+  clients.splice(0, clients.length, ...structuredClone(initialClients));
+  accountRows.splice(0, accountRows.length, ...structuredClone(initialAccountRows));
+  customersWithOpening.clear();
+  dayCloses.clear();
+  seedCreditTerms();
+  if (CREDIT_POLICY) {
+    organization.credit_limit_policy = CREDIT_POLICY;
+    Object.assign(organization, { account_sale_prefix: "S-", account_receipt_prefix: "R-", account_return_prefix: "RT-" });
+  }
   const saved = structuredClone(initialPriceState);
   priceLists.splice(0, priceLists.length, ...saved.priceLists);
   listPrices.clear();
@@ -1065,7 +1160,471 @@ function recordMovement(data) {
   );
 }
 
+// ---- imports (docs/retail-api-contract.md, "Customer import" and "Opening stock in item import") ---------------------
+// Both answer like the server: a dry run reports what would happen and writes nothing; a committing request is refused
+// with 422 and the report under `detail` when any row is invalid, otherwise it is applied in memory (reset restores it).
+const customersWithOpening = new Set();
+const digitsOf = (text) => String(text ?? "").replace(/\D/g, "");
+const issue = (index, field, message) => ({ index, field, message });
+function customerImport(data) {
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const update = data.duplicates === "update";
+  const real = clients.filter((c) => !c.meta_json?.walk_in);
+  const errors = [];
+  const warnings = [];
+  const plan = [];
+  const seenName = new Map();
+  const seenPhone = new Map();
+  const claimed = new Map();
+  rows.forEach((row, index) => {
+    const name = String(row.name ?? "").trim();
+    const digits = digitsOf(row.phone);
+    const before = errors.length;
+    if (!name) errors.push(issue(index, "name", "String should have at least 1 character"));
+    if (name && seenName.has(name.toLowerCase()))
+      errors.push(issue(index, "name", `Duplicate name in this file (also row ${seenName.get(name.toLowerCase())})`));
+    if (name) seenName.set(name.toLowerCase(), seenName.get(name.toLowerCase()) ?? index);
+    if (digits && seenPhone.has(digits))
+      errors.push(issue(index, "phone", `Duplicate phone number in this file (also row ${seenPhone.get(digits)})`));
+    if (digits) seenPhone.set(digits, seenPhone.get(digits) ?? index);
+    const match =
+      (digits && real.find((c) => digitsOf(c.phone) === digits)) ||
+      real.find((c) => c.name.toLowerCase() === name.toLowerCase()) ||
+      null;
+    if (match && claimed.has(match.id) && claimed.get(match.id) !== index)
+      errors.push(issue(index, "name", `Matches the same existing customer as row ${claimed.get(match.id)}`));
+    if (match && !claimed.has(match.id)) claimed.set(match.id, index);
+    if (errors.length > before) return plan.push({ action: "error", match });
+    const fills = match && update ? ["phone", "email", "address"].filter((f) => row[f] && !String(match[f] ?? "").trim()) : [];
+    let balance = Number(row.opening_balance_minor ?? 0) > 0;
+    if (balance && match && customersWithOpening.has(match.id)) {
+      balance = false;
+      warnings.push(
+        issue(index, "opening_balance_minor", "This customer already has a previous balance; the balance in this row was not added"),
+      );
+    }
+    // Credit terms (columns of the customer): a new customer gets what the row has; a matched one only with duplicates "update",
+    // and only where its value is not set.
+    const wanted = Object.fromEntries(["credit_days", "credit_limit_minor"].filter((k) => row[k] != null).map((k) => [k, row[k]]));
+    const terms = !match ? wanted : update ? Object.fromEntries(Object.entries(wanted).filter(([k]) => match[k] == null)) : {};
+    plan.push({ action: !match ? "create" : fills.length || Object.keys(terms).length ? "update" : "skip", match, fills, balance, row, terms });
+  });
+  const count = (action) => plan.filter((step) => step.action === action).length;
+  const added = plan.filter((step) => step.balance);
+  const report = {
+    dry_run: data.dry_run !== false,
+    created: count("create"),
+    updated: count("update"),
+    skipped: count("skip"),
+    balances: added.length,
+    ...(rows.some((r) => r.credit_days != null || r.credit_limit_minor != null)
+      ? { terms_set: plan.filter((step) => Object.keys(step.terms ?? {}).length).length }
+      : {}),
+    balance_total_minor: added.reduce((sum, step) => sum + step.row.opening_balance_minor, 0),
+    errors,
+    warnings,
+    results: plan.map((step, index) => ({
+      index,
+      action: step.action,
+      client_id: step.match && step.action !== "create" ? step.match.id : null,
+      balance_added: Boolean(step.balance),
+    })),
+  };
+  if (report.dry_run) return json(report);
+  if (errors.length) return json({ detail: { ...report, dry_run: false } }, 422);
+  plan.forEach((step, index) => {
+    let target = step.match;
+    if (step.action === "create") {
+      target = {
+        ...structuredClone(clients[0]),
+        id: Math.max(...clients.map((c) => c.id)) + 1,
+        name: String(step.row.name).trim(),
+        phone: step.row.phone ?? "",
+        email: step.row.email ?? "",
+        address: step.row.address ?? "",
+        credit_days: null,
+        credit_limit_minor: null,
+        meta_json: {},
+      };
+      clients.splice(clients.length - 1, 0, target);
+      accountRows.push({
+        client_id: target.id,
+        name: target.name,
+        phone: target.phone,
+        balance_minor: 0,
+        overdue_minor: 0,
+        oldest_overdue_days: null,
+        last_payment_date: null,
+        last_entry_date: todayIso,
+      });
+      report.results[index].client_id = target.id;
+    }
+    for (const field of step.fills ?? []) target[field] = step.row[field];
+    for (const [key, value] of Object.entries(step.terms ?? {})) target[key] = value;
+    if (step.balance) {
+      accountRows.find((r) => r.client_id === target.id).balance_minor += step.row.opening_balance_minor;
+      customersWithOpening.add(target.id);
+    }
+  });
+  return json({ ...report, dry_run: false });
+}
+function itemImport(data) {
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const skipDuplicates = data.on_duplicate === "skip";
+  const carries = rows.some((row) => row.opening_stock !== undefined && row.opening_stock !== null);
+  const errors = [];
+  const warnings = [];
+  const plan = rows.map((row, index) => {
+    if (!String(row.name ?? "").trim()) errors.push(issue(index, "name", "String should have at least 1 character"));
+    if (!Number.isInteger(row.price_minor)) errors.push(issue(index, "price_minor", "Field required"));
+    const stock = Number(row.opening_stock ?? 0);
+    if (stock < 0 || Math.round(stock * 1000) / 1000 !== stock)
+      errors.push(issue(index, "opening_stock", "Decimal input should have no more than 3 decimal places"));
+    const match = row.sku
+      ? items.find((item) => (item.sku ?? "").toLowerCase() === String(row.sku).toLowerCase())
+      : items.find((item) => item.name.toLowerCase() === String(row.name).toLowerCase());
+    const action = errors.some((e) => e.index === index) ? "error" : !match ? "create" : skipDuplicates ? "skip" : "update";
+    let records = false;
+    if (action !== "error" && stock > 0) {
+      if (action === "skip")
+        warnings.push(issue(index, "opening_stock", "Opening stock was ignored: this item already exists and was skipped"));
+      else if (row.track_stock === false)
+        warnings.push(issue(index, "opening_stock", "Opening stock was ignored: this row says the item does not track stock"));
+      else if (match && (match.stock_on_hand_milli ?? 0) !== 0)
+        warnings.push(issue(index, "opening_stock", "Opening stock was ignored: this item already has stock movements"));
+      else records = true;
+    }
+    return { action, match, row, stock, records };
+  });
+  const count = (action) => plan.filter((step) => step.action === action).length;
+  const report = {
+    dry_run: data.dry_run !== false,
+    created: count("create"),
+    updated: count("update"),
+    skipped: count("skip"),
+    errors,
+    results: plan.map((step, index) => ({
+      index,
+      action: step.action,
+      item_id: step.match && step.action !== "create" ? step.match.id : null,
+    })),
+    ...(carries ? { opening_stock_set: plan.filter((step) => step.records).length, warnings } : {}),
+  };
+  if (report.dry_run) return json(report);
+  if (errors.length) return json({ detail: { ...report, dry_run: false } }, 422);
+  plan.forEach((step, index) => {
+    if (step.action === "create") {
+      const created = {
+        cost_price_minor: null,
+        tax_rate: null,
+        reorder_level_milli: null,
+        meta_json: {},
+        unit: "each",
+        category: "",
+        ...step.row,
+        id: Math.max(...items.map((i) => i.id)) + 1,
+        sku: step.row.sku ?? null,
+        barcode: step.row.barcode ?? null,
+        track_stock: Boolean(step.row.track_stock ?? step.records),
+        archived_at: null,
+        stock_on_hand_milli: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      delete created.opening_stock;
+      items.push(created);
+      step.match = created;
+      report.results[index].item_id = created.id;
+    } else if (step.action === "update") {
+      const fields = { ...step.row };
+      delete fields.opening_stock;
+      Object.assign(step.match, fields, { sku: step.match.sku });
+    }
+    if (step.match && (step.action === "create" || step.action === "update")) {
+      if (step.records) step.match.track_stock = true;
+      step.match.stock_on_hand_milli = step.match.track_stock
+        ? step.records
+          ? Math.round(step.stock * 1000)
+          : (step.match.stock_on_hand_milli ?? 0)
+        : null;
+    }
+  });
+  return json({ ...report, dry_run: false });
+}
+
 const json = (value, status = 200) => ({ status, value });
+
+// CSV exports (docs/retail-api-contract.md, "Exports"): small fixed files, answered like the real server (UTF-8 with a byte-order
+// mark, CRLF). A cashier is refused, as by the real server.
+const EXPORTS = {
+  "/customer-accounts/export": "Customer,Phone,Email,Price list,Currency,Balance,Overdue,Oldest overdue (days),Last payment,Last activity\r\nRavi Stores,555-0101,,Wholesale,INR,169.90,0.00,,2026-10-12,2026-10-12\r\n",
+  "/customer-accounts/payments/export": "Date,Receipt no,Customer,Method,Currency,Amount,Settles,Note\r\n2026-10-12,R-000031,Ravi Stores,upi,INR,25.00,S-000011 25.00,\r\n",
+  "/sales/export": "Date,Bill no,Customer,Items,Lines,Currency,Amount,Paid,Remaining,Status,Overdue,Due date,Type,Payment method,Note\r\n2026-10-12,S-000011,Ravi Stores,Rice,1,INR,25.00,25.00,0.00,Paid,No,,Cash sale,upi,\r\n",
+  "/items/export": "Item,SKU,Barcode,Category,Unit,Currency,Price,Cost,Tax rate (%),Tracks stock,Stock on hand,Reorder level,Status\r\nRice,RICE-5,,Groceries,kg,INR,125.00,100.00,,Yes,12.5,5,Active\r\n",
+  "/stock/export": "Item,SKU,Category,Unit,Stock on hand,Reorder level,Low stock,Status,Currency,Unit cost,Stock value\r\nRice,RICE-5,Groceries,kg,12.5,5,No,Active,INR,100.00,1250.00\r\n",
+  "/goods-ledger/export": "Received,Customer,Description,Unit,Received qty,Released qty,Held qty,Status,Ticket,Note\r\n2026-10-01,Ravi Stores,Two suitcases,pcs,3,0,3,Held,T-100,\r\n",
+};
+function exportRoute(method, sub) {
+  if (method !== "GET") return undefined;
+  const statement = /^\/customer-accounts\/\d+\/statement\/export$/.test(sub);
+  const priceList = /^\/price-lists\/\d+\/export$/.test(sub);
+  const body = statement
+    ? "Date,Reference,Type,Description,Method,Due date,Currency,Bill amount,Paid / returned,Running balance,Settled,Remaining,Settled by,Status,Overdue,Note\r\n2026-10-01,S-000011,Sale,Rice,,2026-10-15,INR,25.00,,25.00,25.00,0.00,R-000031 25.00,Active,No,\r\n"
+    : priceList
+      ? "Item,SKU,Category,Unit,Currency,Base price,List price,Effective price\r\nRice,RICE-5,Groceries,kg,INR,125.00,110.00,110.00\r\n"
+      : EXPORTS[sub];
+  if (body === undefined) return undefined;
+  if (identity.organizations[0].role === "cashier")
+    return json({ detail: "Your organization role cannot perform this action" }, 403);
+  return { status: 200, csv: body };
+}
+
+// ---- reports and daily close (module sales; docs/retail-api-contract.md, "Reports and day close") -------------------------
+// Aging comes from the customer rows (what is overdue sits in the bucket of the oldest overdue days, the rest is not yet due), the
+// sales-by report groups the sales register, stock value is the tracked items at cost, and the tax summary reads the sales summary.
+// The daily close is stateful: closing a day locks it (a sale or payment dated that day answers 409), reopening lifts the lock,
+// and POST /testing/retail-reset forgets every close. Roles: a cashier gets 403 everywhere except today's daily-close totals.
+const REPORT_METHODS = ["cash", "upi", "card", "bank"];
+const DAY_LOCKED = "This day is closed; ask an owner or admin to reopen it";
+const dayCloses = new Map();
+const roleOf = () => identity.organizations[0].role;
+const bucketOfDays = (days) =>
+  days <= 0 ? "not_due" : days <= 30 ? "days_1_30" : days <= 60 ? "days_31_60" : days <= 90 ? "days_61_90" : "over_90";
+function agingReport(query) {
+  const asOf = query.get("as_of") || todayIso;
+  const q = (query.get("q") ?? "").toLowerCase();
+  const bucket = query.get("bucket");
+  const rows = accountRows
+    .filter((row) => row.balance_minor > 0)
+    .map((row) => {
+      const buckets = { not_due: 0, days_1_30: 0, days_31_60: 0, days_61_90: 0, over_90: 0 };
+      const late = row.oldest_overdue_days ?? 0;
+      buckets[bucketOfDays(late)] += row.overdue_minor;
+      buckets.not_due += row.balance_minor - row.overdue_minor;
+      return {
+        client_id: row.client_id,
+        name: row.name,
+        phone: row.phone ?? "",
+        buckets,
+        total_minor: row.balance_minor,
+        oldest_days_past_due: late > 0 ? late : null,
+      };
+    })
+    .filter((row) => !q || row.name.toLowerCase().includes(q))
+    .filter((row) => !bucket || row.buckets[bucket] > 0)
+    .sort((a, b) => b.total_minor - a.total_minor);
+  const totals = { not_due: 0, days_1_30: 0, days_31_60: 0, days_61_90: 0, over_90: 0, total_minor: 0, customers: rows.length };
+  for (const row of rows) {
+    for (const key of Object.keys(row.buckets)) totals[key] += row.buckets[key];
+    totals.total_minor += row.total_minor;
+  }
+  return { currency: "INR", as_of: asOf, other_currency_count: 0, ...pageOf(rows, query), totals };
+}
+function salesByReport(query) {
+  const group = query.get("group_by") || "item";
+  const from = query.get("date_from") ?? `${todayIso.slice(0, 8)}01`;
+  const to = query.get("date_to") ?? todayIso;
+  const limit = Number(query.get("limit") ?? 50);
+  const live = salesFixture.filter((s) => s.status !== "void" && s.entry_date >= from && s.entry_date <= to);
+  const total = live.reduce((sum, s) => sum + s.amount_minor, 0);
+  const groups = new Map();
+  for (const sale of live) {
+    const first = sale.items_summary.split(", ")[0] || "";
+    const paidBy = sale.is_cash_sale && sale.method ? sale.method : "credit";
+    const [key, label] =
+      group === "customer" ? [String(sale.client_id), sale.client_name]
+      : group === "day" ? [sale.entry_date, sale.entry_date]
+      : group === "method" ? [paidBy, paidBy]
+      : group === "category" ? ["", "Uncategorised"]
+      : [`d:${first.toLowerCase()}`, first || "Sales without items"];
+    const row = groups.get(key) ?? {
+      key, label, count: 0, quantity: group === "item" ? 0 : null, revenue_minor: 0, tax_minor: 0, total_minor: 0,
+      known_cost_revenue_minor: null, cost_minor: null, margin_minor: null, share_percent: 0,
+    };
+    row.count += 1;
+    row.revenue_minor += sale.amount_minor;
+    row.total_minor += sale.amount_minor;
+    if (group === "item") row.quantity += 1;
+    groups.set(key, row);
+  }
+  const rows = [...groups.values()]
+    .map((row) => ({ ...row, share_percent: total > 0 ? Math.round((row.revenue_minor / total) * 1000) / 10 : 0 }))
+    .sort((a, b) => (group === "day" ? a.key.localeCompare(b.key) : b.revenue_minor - a.revenue_minor));
+  return {
+    currency: "INR",
+    group_by: group,
+    date_from: from,
+    date_to: to,
+    other_currency_count: 0,
+    data: group === "day" || group === "method" ? rows : rows.slice(0, limit),
+    total: rows.length,
+    limit,
+    totals: {
+      key: "total", label: "Total", count: live.length, quantity: null, revenue_minor: total, tax_minor: 0, total_minor: total,
+      known_cost_revenue_minor: null, cost_minor: null, margin_minor: null, share_percent: total > 0 ? 100 : 0,
+    },
+  };
+}
+function stockValuationReport(query) {
+  const group = query.get("group_by") || "item";
+  const see = !["viewer", "cashier"].includes(roleOf());
+  const tracked = items.filter((item) => item.track_stock && !item.archived_at);
+  const valueOf = (item) =>
+    (item.stock_on_hand_milli ?? 0) > 0 && item.cost_price_minor !== null
+      ? Math.floor(((item.stock_on_hand_milli ?? 0) * item.cost_price_minor + 500) / 1000)
+      : 0;
+  const rows = tracked.map((item) => ({
+    item_id: item.id,
+    name: item.name,
+    sku: item.sku ?? null,
+    category: item.category ?? "",
+    unit: item.unit ?? "",
+    archived: false,
+    on_hand_milli: item.stock_on_hand_milli ?? 0,
+    unit_cost_minor: see ? item.cost_price_minor : null,
+    value_minor: see ? valueOf(item) : null,
+  }));
+  const totals = {
+    tracked_items: rows.length,
+    stock_value_minor: see ? rows.reduce((sum, row) => sum + (row.value_minor ?? 0), 0) : null,
+    archived_stock_value_minor: see ? 0 : null,
+    archived_items_with_stock: 0,
+    items_without_cost: tracked.filter((item) => (item.stock_on_hand_milli ?? 0) > 0 && item.cost_price_minor === null).length,
+  };
+  if (group === "category") {
+    const by = new Map();
+    for (const row of rows) {
+      const entry = by.get(row.category) ?? {
+        key: row.category, label: row.category || "Uncategorised", item_count: 0, archived_item_count: 0, value_minor: see ? 0 : null,
+      };
+      entry.item_count += 1;
+      if (see) entry.value_minor += row.value_minor ?? 0;
+      by.set(row.category, entry);
+    }
+    const data = [...by.values()].sort((a, b) => (b.value_minor ?? 0) - (a.value_minor ?? 0));
+    return { currency: "INR", group_by: "category", ...pageOf(data, query), totals };
+  }
+  rows.sort((a, b) => (b.value_minor ?? 0) - (a.value_minor ?? 0) || a.name.localeCompare(b.name));
+  return { currency: "INR", group_by: "item", ...pageOf(rows, query), totals };
+}
+function taxSummaryReport(query) {
+  const summary = salesSummary(query);
+  const slot = (taxable, tax) => ({
+    sales_taxable_minor: taxable, sales_tax_minor: tax, returns_taxable_minor: 0, returns_tax_minor: 0, net_taxable_minor: taxable, net_tax_minor: tax,
+  });
+  const rates = TAX ? (summary.by_tax_rate ?? []) : [];
+  const taxable = rates.reduce((sum, r) => sum + r.taxable_minor, 0);
+  const tax = rates.reduce((sum, r) => sum + r.tax_minor, 0);
+  return {
+    currency: "INR",
+    as_of: todayIso,
+    date_from: summary.date_from,
+    date_to: summary.date_to,
+    tax: TAX ? receiptTax() : { enabled: false, label: "Tax", registration_number: "", prices_include_tax: false, default_rate: null },
+    sales_count: TAX ? summary.sales_count : 0,
+    returns_count: 0,
+    totals: slot(taxable, tax),
+    by_rate: rates.map((r) => ({ rate: r.rate, ...slot(r.taxable_minor, r.tax_minor) })),
+    by_month: TAX ? [{ month: summary.date_to.slice(0, 7), ...slot(taxable, tax) }] : [],
+  };
+}
+function dailyCloseFor(date) {
+  const live = salesFixture.filter((s) => s.status !== "void" && s.entry_date === date);
+  const methods = REPORT_METHODS.map((method) => {
+    const paid = live.filter((s) => s.is_cash_sale && s.method === method);
+    const received = paid.reduce((sum, s) => sum + s.amount_minor, 0);
+    return {
+      method, received_minor: received, from_sales_minor: received, from_payments_minor: 0, refunded_minor: 0,
+      payments_count: paid.length, refunds_count: 0, expected_minor: received,
+    };
+  });
+  const total = live.reduce((sum, s) => sum + s.amount_minor, 0);
+  const cashSales = live.filter((s) => s.is_cash_sale).reduce((sum, s) => sum + s.amount_minor, 0);
+  const close = dayCloses.get(date) ?? null;
+  return {
+    date,
+    today: todayIso,
+    is_today: date === todayIso,
+    is_future: date > todayIso,
+    currency: "INR",
+    sales: { count: live.length, total_minor: total, cash_sales_minor: cashSales, credit_sales_minor: total - cashSales },
+    returns: { count: 0, total_minor: 0 },
+    voided: { count: 0, total_minor: 0 },
+    methods,
+    totals: { received_minor: cashSales, refunded_minor: 0, expected_minor: cashSales },
+    expected_cash_minor: methods[0].expected_minor,
+    locked: close?.status === "closed",
+    close,
+  };
+}
+const forbiddenRole = () => json({ detail: "Your organization role cannot perform this action" }, 403);
+const csvOf = (header) => ({ status: 200, csv: `${header}\r\n` });
+function reportsRoute(method, sub, query, data) {
+  const role = roleOf();
+  const get = method === "GET";
+  const csv = query.get("format") === "csv";
+  if (sub === "/reports/daily-close" && get) {
+    const date = query.get("date") || todayIso;
+    if (role === "cashier" && date !== todayIso) return json({ detail: "A cashier can only see today's totals" }, 403);
+    return json(dailyCloseFor(date));
+  }
+  if (role === "cashier") return forbiddenRole();
+  if (sub === "/reports/aging" && get) return csv ? csvOf("Customer,Phone,Total owed") : json(agingReport(query));
+  if (sub === "/reports/sales-by" && get) return csv ? csvOf("Item,Sales") : json(salesByReport(query));
+  if (sub === "/reports/stock-valuation" && get) return csv ? csvOf("Item,On hand") : json(stockValuationReport(query));
+  if (sub === "/reports/tax-summary" && get) return csv ? csvOf("Section,Rate or month") : json(taxSummaryReport(query));
+  if (sub === "/reports/daily-close/history" && get)
+    return json(pageOf([...dayCloses.values()].sort((a, b) => b.close_date.localeCompare(a.close_date)), query));
+  if (sub === "/reports/daily-close" && method === "POST") {
+    if (!["owner", "admin"].includes(role)) return forbiddenRole();
+    const date = data.date;
+    if (dayCloses.get(date)?.status === "closed") return json({ detail: "This day is already closed" }, 409);
+    if (date > todayIso) return json({ detail: "You can only close today or an earlier day" }, 422);
+    const counted = data.counted ?? {};
+    if (Object.keys(counted).length === 0) return json({ detail: "Enter the counted amount for at least one payment method" }, 422);
+    const expected = Object.fromEntries(dailyCloseFor(date).methods.map((m) => [m.method, m.expected_minor]));
+    const variance = Object.fromEntries(Object.entries(counted).map(([m, v]) => [m, v - (expected[m] ?? 0)]));
+    dayCloses.set(date, {
+      id: dayCloses.size + 1,
+      close_date: date,
+      status: "closed",
+      expected,
+      counted,
+      variance,
+      variance_total_minor: Object.values(variance).reduce((sum, v) => sum + v, 0),
+      note: data.note ?? "",
+      closed_by_user_id: identity.user.id,
+      closed_by_name: identity.user.display_name,
+      closed_at: `${date} 18:00:00`,
+      reopened_by_user_id: null,
+      reopened_by_name: "",
+      reopened_at: null,
+      reopen_reason: "",
+    });
+    return json(dailyCloseFor(date));
+  }
+  const reopen = /^\/reports\/daily-close\/(\d{4}-\d{2}-\d{2})\/reopen$/.exec(sub);
+  if (reopen && method === "POST") {
+    if (!["owner", "admin"].includes(role)) return forbiddenRole();
+    const close = dayCloses.get(reopen[1]);
+    if (!close) return json({ detail: "Resource not found" }, 404);
+    if (close.status !== "closed") return json({ detail: "This day is not closed" }, 409);
+    dayCloses.set(reopen[1], {
+      ...close,
+      status: "reopened",
+      reopened_by_user_id: identity.user.id,
+      reopened_by_name: identity.user.display_name,
+      reopened_at: `${reopen[1]} 19:00:00`,
+      reopen_reason: data.reason ?? "",
+    });
+    return json(dailyCloseFor(reopen[1]));
+  }
+  return undefined;
+}
+/** A write dated on a closed day is refused, like the server's day lock. */
+function dayLockGate(entryDate) {
+  return dayCloses.get(String(entryDate ?? "").slice(0, 10))?.status === "closed" ? json({ detail: DAY_LOCKED }, 409) : undefined;
+}
 
 function route(method, path, query, data) {
   if (path.endsWith("/testing/retail-reset")) {
@@ -1082,6 +1641,20 @@ function route(method, path, query, data) {
   if (!org) return json({ detail: "Missing fixture" }, 404);
   const sub = org[1] ?? "";
   const get = method === "GET";
+  if (sub.startsWith("/reports/")) {
+    const found = reportsRoute(method, sub, query, data);
+    if (found) return found;
+  }
+  if (sub === "" && method === "PUT" && data?.meta_json && typeof data.meta_json === "object" && !Array.isArray(data.meta_json)) {
+    // The document template library lives in meta_json (Settings > Branding > Document templates); kept until the server restarts.
+    organization.meta_json = data.meta_json;
+  }
+  if (sub === "" && method === "PUT" && CREDIT_POLICY) {
+    // The credit policy and the three bill number prefixes are kept in memory; a field not sent keeps its value.
+    if (["off", "warn", "block"].includes(data?.credit_limit_policy)) organization.credit_limit_policy = data.credit_limit_policy;
+    for (const key of ["account_sale_prefix", "account_receipt_prefix", "account_return_prefix"])
+      if (typeof data?.[key] === "string" && data[key] !== "") organization[key] = data[key];
+  }
   if (sub === "" && method === "PUT" && TAX) {
     // Only the four sales tax settings are kept (in memory, until the server restarts); a field not sent keeps its value.
     for (const key of [
@@ -1132,10 +1705,13 @@ function route(method, path, query, data) {
       ? json({ client: found, projects: [], documents: [] })
       : json({ detail: "Resource not found" }, 404);
   }
+  const exported = exportRoute(method, sub);
+  if (exported) return exported;
   const priced = priceListRoute(method, sub, query, data);
   if (priced) return priced;
   if (sub === "/items/categories") return json([...new Set(items.map((i) => i.category))].sort());
   if (sub === "/items/suggest-sku" && get) return json({ sku: suggestSku(query.get("category")) });
+  if (sub === "/items/import" && method === "POST") return itemImport(data);
   const written = itemWriteRoute(method, sub, data);
   if (written) return written;
   if (sub === "/items" && get) return json(itemList(query));
@@ -1159,6 +1735,7 @@ function route(method, path, query, data) {
     const found = saleDetail(Number(saleId[1]));
     return found ? json(found) : json({ detail: "Resource not found" }, 404);
   }
+  if (sub === "/customer-accounts/import" && method === "POST") return customerImport(data);
   if (sub === "/customer-accounts" && get) return json(accountList(query));
   if (/^\/customer-accounts\/entries\/\d+\/void$/.test(sub))
     return json(wire("accounts-void"));
@@ -1173,13 +1750,31 @@ function route(method, path, query, data) {
       const amount = Number(query.get("amount_minor") ?? 0);
       return json({ ...wire("accounts-preview"), amount_minor: amount });
     }
+    if (what === "credit-check" && get && CREDIT_POLICY)
+      return json(creditCheck(Number(id), Number(query.get("amount_minor") ?? 0)));
+    if (what === "credit-terms" && method === "PUT" && CREDIT_POLICY) {
+      if (Number(id) === walkIn.id) return json({ detail: "The walk-in customer has no credit terms" }, 422);
+      const now = creditTerms.get(Number(id)) ?? { credit_days: null, credit_limit_minor: null };
+      for (const key of ["credit_days", "credit_limit_minor"]) if (key in data) now[key] = data[key];
+      creditTerms.set(Number(id), now);
+      return json(creditView(Number(id)));
+    }
+    if (method === "POST" && ["sales", "payments", "returns", "opening-balance", "adjustments", "refunds"].includes(what)) {
+      const locked = dayLockGate(data.entry_date);
+      if (locked) return locked;
+    }
     if (what === "sales") {
+      const gate = creditGate(Number(id), data);
+      if (gate?.blocked) return json({ detail: CREDIT_OVER }, 409);
       // A cash sale (paid now) also lists its payment under Payments received.
       if (data.paid_now_minor > 0)
         recordAccountPayment(Number(id), data.paid_now_minor, data.method, data.entry_date, "", 5);
-      if (TAX) return json(taxedSaleResponse(Number(id), data), 201);
+      if (TAX) return json({ ...taxedSaleResponse(Number(id), data), ...(gate?.warning ? { credit_warning: gate.warning } : {}) }, 201);
       return json(
-        data.paid_now_minor > 0 ? wire("accounts-sale-cash") : wire("accounts-sale"),
+        {
+          ...(data.paid_now_minor > 0 ? wire("accounts-sale-cash") : wire("accounts-sale")),
+          ...(gate?.warning ? { credit_warning: gate.warning } : {}),
+        },
         201,
       );
     }
@@ -1237,6 +1832,12 @@ createServer(async (req, res) => {
   res.statusCode = result.status ?? 200;
   if (result.status === 204) {
     res.end();
+    return;
+  }
+  if (result.csv !== undefined) {
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="export.csv"');
+    res.end(`\ufeff${result.csv}`);
     return;
   }
   res.setHeader("Content-Type", "application/json");
