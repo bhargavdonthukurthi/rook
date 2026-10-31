@@ -1704,7 +1704,10 @@ async def get_invoice_summary(org_id: int, request: Request, user: dict[str, Any
 
 # --- Retail modules: price book, customer accounts, inventory, goods held for customers ---
 # Each lives in its own router module (docs/retail-api-contract.md); handlers keep unique names (operation ids).
-from . import routes_accounts, routes_goods, routes_items, routes_stock  # noqa: E402
+from . import routes_accounts, routes_exports, routes_goods, routes_items, routes_stock  # noqa: E402
+
+# Exports first: `/items/export` and `/sales/export` must be matched before `/items/{item_id}` and `/sales/{entry_id}`.
+app.include_router(routes_exports.router)
 
 for _retail_router in (routes_items.router, routes_accounts.router, routes_stock.router, routes_goods.router):
     app.include_router(_retail_router)
@@ -1716,3 +1719,7 @@ app.include_router(routes_price_lists.router)
 from . import routes_sales  # noqa: E402
 
 app.include_router(routes_sales.router)
+
+from . import routes_reports  # noqa: E402
+
+app.include_router(routes_reports.router)

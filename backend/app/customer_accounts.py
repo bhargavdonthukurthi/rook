@@ -29,7 +29,7 @@ from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import Field, field_validator, model_validator
 
-from . import domain, org_time, retail_stock, sale_tax
+from . import credit_terms, day_close, domain, org_time, retail_stock, sale_tax
 from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, event_statement
 from .money import DEFAULT_CURRENCY, normalize_currency
 from .schemas import APIModel
@@ -346,6 +346,8 @@ class AccountSalePayload(_LinesOrTotal):
     reference_no: str | None = Field(default=None, max_length=40)
     paid_now_minor: int | None = Field(default=None, ge=0, le=MAX_MINOR)
     method: Method | None = None
+    # Owner/admin only: allow a sale that takes the customer over their credit limit while the organization's policy is `block`.
+    override_credit_limit: bool = False
 
     @field_validator("due_date")
     @classmethod
@@ -510,6 +512,10 @@ async def _org_settings(db: TursoPipelineClient, org_id: int) -> tuple[str, int]
 
 
 def _credit_days(client: dict[str, Any]) -> int | None:
+    """The customer's credit days: the `clients.credit_days` column (migration 37), else the legacy `meta_json.credit_days`, else None."""
+    stored = client.get("credit_days")
+    if stored is not None and 0 <= int(stored) <= credit_terms.MAX_DAYS:
+        return int(stored)
     try:
         meta = json.loads(client.get("meta_json") or "{}")
         days = int(meta.get("credit_days"))
@@ -588,7 +594,12 @@ async def _next_reference(db: TursoPipelineClient, org_id: int, prefix: str) -> 
     row = await db.one(
         "SELECT MAX(CAST(SUBSTR(reference_no, ?) AS INTEGER)) AS n FROM account_entries "
         "WHERE org_id = ? AND reference_no >= ? AND reference_no < ?", [len(prefix) + 1, org_id, low, high])
-    return f"{prefix}{int((row or {}).get('n') or 0) + 1:06d}"
+    return f"{prefix}{max(0, int((row or {}).get('n') or 0)) + 1:06d}"     # max(0, ..): a prefix like "S" meets "S-000001" and reads it as -1
+
+
+async def _next_numbered(db: TursoPipelineClient, org_id: int, kind: str) -> str:
+    """The next bill / receipt / return number, with the organization's own prefix (migration 37; S- / R- / RT- until changed)."""
+    return await _next_reference(db, org_id, await credit_terms.prefix_for(db, org_id, kind))
 
 
 async def _ensure_reference_free(db: TursoPipelineClient, org_id: int, reference_no: str) -> None:
@@ -674,11 +685,63 @@ async def _views(db: TursoPipelineClient, org_id: int, client_id: int, ids: list
     return [_entry_view(by_id[int(i)]) if i is not None else None for i in ids]
 
 
+# ------------------------------------------------------------------------------------------------------------ credit limit
+
+async def _balance_minor(db: TursoPipelineClient, org_id: int, client_id: int, currency: str) -> int:
+    """What the customer owes now (negative = in credit) in the organization's currency; other currencies are settled apart and never mix."""
+    computed = compute_statement(await _client_entries(db, org_id, client_id), await _org_today(db, org_id))
+    return int((computed["currencies"].get(currency) or {}).get("balance_minor", 0))
+
+
+async def _enforce_credit_limit(db: TursoPipelineClient, org_id: int, client: dict[str, Any], currency: str, credit_amount: int,
+                                override: bool) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The credit-limit policy for a sale. `credit_amount` is the part NOT paid now (a cash sale counts only its unpaid part).
+    Returns (extra event payload, warning for the response). Nothing is read beyond the client row when the customer has no limit, the
+    policy is `off` or nothing is left on credit. `warn`: the sale goes through and the response carries `credit_warning`. `block`: 409,
+    unless an owner/admin (or a trusted internal call) sends `override_credit_limit`; the override is recorded in the event."""
+    limit = credit_terms.stored_terms(client)["credit_limit_minor"]
+    if limit is None or credit_amount <= 0:
+        return {}, None
+    policy = await credit_terms.load_policy(db, org_id)
+    if policy == "off":
+        return {}, None
+    balance = await _balance_minor(db, org_id, int(client["id"]), currency)
+    over = credit_terms.over_by_minor(limit, balance, credit_amount)
+    if over <= 0:
+        return {}, None
+    detail = {"limit_minor": limit, "balance_after_minor": balance + credit_amount, "over_by_minor": over}
+    if policy == "warn":
+        return {}, detail
+    role = current_actor().role         # None = trusted internal call
+    if override and (role is None or role in domain.MANAGE_ROLES):
+        return {"credit_limit_override": detail}, None
+    raise HTTPException(status_code=409, detail=credit_terms.OVER_LIMIT)
+
+
+async def get_credit_check(db: TursoPipelineClient, org_id: int, client_id: int, amount_minor: int) -> dict[str, Any]:
+    """Read only: what taking `amount_minor` more on credit would do to this customer's balance under the organization's policy."""
+    client = await domain.verify_child(db, org_id, "clients", client_id)
+    currency, _ = await _org_settings(db, org_id)
+    return credit_terms.check(credit_terms.stored_terms(client)["credit_limit_minor"], await _balance_minor(db, org_id, client_id, currency),
+                              amount_minor, await credit_terms.load_policy(db, org_id))
+
+
+async def set_credit_terms(db: TursoPipelineClient, org_id: int, client_id: int, payload: credit_terms.CreditTermsPayload) -> dict[str, Any]:
+    client = await domain.verify_child(db, org_id, "clients", client_id)
+    if _is_walk_in(client):
+        raise HTTPException(status_code=422, detail=credit_terms.WALK_IN_NO_TERMS)
+    await credit_terms.set_terms(db, org_id, client, payload)
+    terms = credit_terms.stored_terms(await domain.verify_child(db, org_id, "clients", client_id))      # what is stored now
+    currency, _ = await _org_settings(db, org_id)
+    return {"client_id": client_id, **credit_terms.terms_view(terms, await _balance_minor(db, org_id, client_id, currency))}
+
+
 # ------------------------------------------------------------------------------------------------------ write operations
 
 async def record_sale(db: TursoPipelineClient, org_id: int, user_id: int | None, client_id: int, payload: AccountSalePayload) -> dict[str, Any]:
     client = await domain.verify_child(db, org_id, "clients", client_id)
     await check_counter_date(db, org_id, payload.entry_date)
+    await day_close.ensure_day_open(db, org_id, payload.entry_date)     # a closed day takes no new entries (409)
     currency, default_days = await _org_settings(db, org_id)
     stored, amount = await _build_lines(db, org_id, payload)
     priced = await _price_with_tax(db, org_id, payload, stored, amount)
@@ -690,10 +753,11 @@ async def record_sale(db: TursoPipelineClient, org_id: int, user_id: int | None,
     explicit_ref = (payload.reference_no or "").strip() or None
     if explicit_ref:
         await _ensure_reference_free(db, org_id, explicit_ref)
+    credit_event, credit_warning = await _enforce_credit_limit(db, org_id, client, currency, amount - paid_now, payload.override_credit_limit)
     method = payload.method or "cash"
 
     async def attempt() -> tuple[int, int | None]:
-        sale_ref = explicit_ref or await _next_reference(db, org_id, REFERENCE_PREFIX["SALE"])
+        sale_ref = explicit_ref or await _next_numbered(db, org_id, "SALE")
         uow = UnitOfWork(db, org_id)
         sale_step = _stage_entry(
             uow, org_id, client_id, "SALE", direction="DEBIT", amount_minor=amount, currency=currency, entry_date=payload.entry_date,
@@ -701,14 +765,14 @@ async def record_sale(db: TursoPipelineClient, org_id: int, user_id: int | None,
             tax_minor=priced.tax_minor, tax_meta=priced.meta)
         _event_step(uow, org_id, "account.sale_recorded", LAST_INSERT,
                     _event_payload(client_id, "SALE", amount, sale_ref, currency=currency, paid_now_minor=paid_now, due_date=due_date,
-                                   **_tax_event(priced)))
+                                   **_tax_event(priced), **credit_event))
         if _stock_lines(stored):
             await retail_stock.stage_sale_deduction(
                 uow, db, org_id, reference=retail_stock.StockReference("account_entry", lookup=("account_entries", "reference_no", sale_ref)),
                 lines=_stock_lines(stored), movement_date=payload.entry_date, user_id=user_id)
         pay_step: int | None = None
         if paid_now > 0:
-            pay_ref = await _next_reference(db, org_id, REFERENCE_PREFIX["PAYMENT"])
+            pay_ref = await _next_numbered(db, org_id, "PAYMENT")
             pay_step = _stage_entry(
                 uow, org_id, client_id, "PAYMENT", direction="CREDIT", amount_minor=paid_now, currency=currency,
                 entry_date=payload.entry_date, due_date=None, reference_no=pay_ref, method=method, note="Cash sale", stored_lines=[],
@@ -721,19 +785,20 @@ async def record_sale(db: TursoPipelineClient, org_id: int, user_id: int | None,
 
     sale_id, payment_id = await _with_reference_retry(attempt)
     sale, payment = await _views(db, org_id, client_id, [sale_id, payment_id])
-    return {"sale": sale, "payment": payment}
+    return {"sale": sale, "payment": payment, **({"credit_warning": credit_warning} if credit_warning else {})}
 
 
 async def record_payment(db: TursoPipelineClient, org_id: int, user_id: int | None, client_id: int, payload: AccountPaymentPayload) -> dict[str, Any]:
     await domain.verify_child(db, org_id, "clients", client_id)
     await check_counter_date(db, org_id, payload.entry_date)
+    await day_close.ensure_day_open(db, org_id, payload.entry_date)     # a closed day takes no new entries (409)
     currency, _ = await _org_settings(db, org_id)
     explicit_ref = (payload.reference_no or "").strip() or None
     if explicit_ref:
         await _ensure_reference_free(db, org_id, explicit_ref)
 
     async def attempt() -> int:
-        ref = explicit_ref or await _next_reference(db, org_id, REFERENCE_PREFIX["PAYMENT"])
+        ref = explicit_ref or await _next_numbered(db, org_id, "PAYMENT")
         uow = UnitOfWork(db, org_id)
         step = _stage_entry(
             uow, org_id, client_id, "PAYMENT", direction="CREDIT", amount_minor=payload.amount_minor, currency=currency,
@@ -758,6 +823,7 @@ async def preview_payment_settlement(db: TursoPipelineClient, org_id: int, clien
 async def record_return(db: TursoPipelineClient, org_id: int, user_id: int | None, client_id: int, payload: AccountReturnPayload) -> dict[str, Any]:
     await domain.verify_child(db, org_id, "clients", client_id)
     await check_counter_date(db, org_id, payload.entry_date)
+    await day_close.ensure_day_open(db, org_id, payload.entry_date)     # a closed day takes no new entries (409)
     # A return is an EDIT-role route, but paying money out is not: `refund_now` is the refund route's MANAGE rule, and a return by
     # amount alone (no lines) restocks nothing, so while stock is tracked it is a manager's call too.
     role = current_actor().role       # None = trusted internal call
@@ -775,7 +841,7 @@ async def record_return(db: TursoPipelineClient, org_id: int, user_id: int | Non
     refund_method = payload.refund_method or "cash"
 
     async def attempt() -> tuple[int, int | None]:
-        return_ref = await _next_reference(db, org_id, REFERENCE_PREFIX["RETURN"])
+        return_ref = await _next_numbered(db, org_id, "RETURN")
         uow = UnitOfWork(db, org_id)
         return_step = _stage_entry(
             uow, org_id, client_id, "RETURN", direction="CREDIT", amount_minor=amount, currency=currency, entry_date=payload.entry_date,
@@ -808,6 +874,7 @@ async def record_return(db: TursoPipelineClient, org_id: int, user_id: int | Non
 
 async def set_opening_balance(db: TursoPipelineClient, org_id: int, user_id: int | None, client_id: int, payload: AccountOpeningPayload) -> dict[str, Any]:
     client = await domain.verify_child(db, org_id, "clients", client_id)
+    await day_close.ensure_day_open(db, org_id, payload.entry_date)     # a closed day takes no new entries (409)
     currency, default_days = await _org_settings(db, org_id)
     conflict = HTTPException(status_code=409, detail="This customer already has an opening balance; void it first to enter a new one")
     if await db.one("SELECT 1 AS x FROM account_entries WHERE org_id = ? AND client_id = ? AND entry_type = 'OPENING' AND status = 'active'",
@@ -839,6 +906,7 @@ async def set_opening_balance(db: TursoPipelineClient, org_id: int, user_id: int
 async def record_account_adjustment(db: TursoPipelineClient, org_id: int, user_id: int | None, client_id: int,
                                     payload: AccountAdjustmentPayload) -> dict[str, Any]:
     await domain.verify_child(db, org_id, "clients", client_id)
+    await day_close.ensure_day_open(db, org_id, payload.entry_date)     # a closed day takes no new entries (409)
     currency, _ = await _org_settings(db, org_id)
 
     async def attempt() -> int:
@@ -857,6 +925,7 @@ async def record_account_adjustment(db: TursoPipelineClient, org_id: int, user_i
 
 async def record_refund(db: TursoPipelineClient, org_id: int, user_id: int | None, client_id: int, payload: AccountRefundPayload) -> dict[str, Any]:
     await domain.verify_child(db, org_id, "clients", client_id)
+    await day_close.ensure_day_open(db, org_id, payload.entry_date)     # a closed day takes no new entries (409)
     currency, _ = await _org_settings(db, org_id)
     if payload.related_entry_id is not None:
         related = await domain.verify_child(db, org_id, "account_entries", payload.related_entry_id)
@@ -894,6 +963,7 @@ async def void_account_entry(db: TursoPipelineClient, org_id: int, user_id: int 
     row = await domain.verify_child(db, org_id, "account_entries", entry_id)
     if row.get("status") != "active":
         raise HTTPException(status_code=409, detail="This entry is already void")
+    await day_close.ensure_day_open(db, org_id, row.get("entry_date"))      # voiding an entry of a closed day is refused (409)
     client_id = int(row["client_id"])
     linked: dict[str, Any] | None = None
     if row.get("related_entry_id") and _CASCADE.get(str(row["entry_type"])):
@@ -901,6 +971,7 @@ async def void_account_entry(db: TursoPipelineClient, org_id: int, user_id: int 
         if (candidate and candidate["entry_type"] == _CASCADE[str(row["entry_type"])] and candidate["status"] == "active"
                 and int(candidate.get("related_entry_id") or 0) == entry_id):
             linked = candidate
+            await day_close.ensure_day_open(db, org_id, candidate.get("entry_date"))
     today = await _org_today(db, org_id)
     uow = UnitOfWork(db, org_id)
     if linked:
@@ -1001,6 +1072,7 @@ async def get_customer_statement(db: TursoPipelineClient, org_id: int, client_id
         "balances_by_currency": balances,
     }
     await _add_tax_to_statement(db, org_id, statement, up_to, currency)
+    statement["client"].update(credit_terms.customer_fields(client, int((full["currencies"].get(currency) or {}).get("balance_minor", 0))))
     return statement
 
 
@@ -1023,7 +1095,7 @@ async def _settled_accounts(db: TursoPipelineClient, org_id: int, currency: str,
     customer list and the dashboard overview so their numbers cannot drift apart. `related_entry_id` is selected on purpose: it is
     what lets a cash sale's payment and a return's refund settle their own sale / return exactly like the statement does."""
     clients = await db.query(
-        "SELECT id, name, phone, contact_name, meta_json FROM clients WHERE org_id = ?" +
+        "SELECT id, name, phone, contact_name, meta_json, credit_days, credit_limit_minor FROM clients WHERE org_id = ?" +
         ("" if include_walk_in else " AND COALESCE(json_extract(meta_json, '$.walk_in'), 0) <> 1"), [org_id])
     rows = await db.query(
         "SELECT id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, reference_no, status, related_entry_id "
@@ -1039,7 +1111,8 @@ async def _settled_accounts(db: TursoPipelineClient, org_id: int, currency: str,
             "client_id": int(client["id"]), "name": client["name"], "phone": client.get("phone") or "",
             "balance_minor": totals["balance_minor"], "overdue_minor": totals["overdue_minor"],
             "oldest_overdue_days": totals["oldest_overdue_days"], "last_payment_date": totals["last_payment_date"],
-            "last_entry_date": totals["last_entry_date"], "_walk_in": _is_walk_in(client), "_search": " ".join(
+            "last_entry_date": totals["last_entry_date"], **credit_terms.customer_fields(client, totals["balance_minor"]),
+            "_walk_in": _is_walk_in(client), "_search": " ".join(
                 str(client.get(k) or "") for k in ("name", "phone", "contact_name")).lower(),
         })
     return accounts
@@ -1119,13 +1192,16 @@ async def get_customer_accounts_overview(db: TursoPipelineClient, org_id: int, d
 
 async def list_customer_accounts(
     db: TursoPipelineClient, org_id: int, *, q: str | None = None, only_owing: bool = False, overdue: bool = False,
-    include_walk_in: bool = False, limit: int = 50, offset: int = 0,
+    include_walk_in: bool = False, limit: int = 50, offset: int = 0, over_limit: bool = False,
 ) -> dict[str, Any]:
     currency, _ = await _org_settings(db, org_id)
     # The summary counts every customer (the walk-in customer's unpaid sales too, like the overview); the rows hide the walk-in
     # customer unless `include_walk_in`.
     accounts = await _settled_accounts(db, org_id, currency, await _org_today(db, org_id), True)
     summary = _accounts_summary(accounts)
+    limited = [a for a in accounts if a.get("credit_limit_minor") is not None]
+    if limited:         # only once some customer has a credit limit: otherwise the summary is what it always was
+        summary["customers_over_limit"] = sum(1 for a in limited if a["over_limit"])
     if not include_walk_in:
         accounts = [a for a in accounts if not a["_walk_in"]]
     needle = (q or "").strip().lower()
@@ -1135,6 +1211,8 @@ async def list_customer_accounts(
         accounts = [a for a in accounts if a["balance_minor"] > 0]
     if overdue:
         accounts = [a for a in accounts if a["overdue_minor"] > 0]
+    if over_limit:
+        accounts = [a for a in accounts if a.get("over_limit")]
     accounts.sort(key=lambda a: (-a["balance_minor"], a["name"].lower(), a["client_id"]))
     page = [{k: v for k, v in a.items() if not k.startswith("_")} for a in accounts[offset: offset + limit]]
     return {"data": page, "total": len(accounts), "limit": limit, "offset": offset, "summary": summary}

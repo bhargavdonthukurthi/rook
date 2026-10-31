@@ -5,9 +5,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from . import account_payments
+from . import account_payments, credit_terms
 from . import customer_accounts as accounts
-from . import domain
+from . import customer_import, domain
 from .context import OrgContext, current_user, db_for, org_context
 from .idempotency import IdempotentRoute
 
@@ -26,10 +26,12 @@ def _ctx(roles: set[str]):
 async def list_customer_accounts(
     org_id: int, request: Request, q: str | None = Query(default=None, max_length=200), only_owing: bool = False,
     overdue: bool = False, include_walk_in: bool = False, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
+    over_limit: bool = False,
     user: dict[str, Any] = Depends(current_user), ctx: OrgContext = _ctx(domain.RETAIL_READ_ROLES),
 ) -> dict[str, Any]:
     return await accounts.list_customer_accounts(
-        db_for(request), org_id, q=q, only_owing=only_owing, overdue=overdue, include_walk_in=include_walk_in, limit=limit, offset=offset)
+        db_for(request), org_id, q=q, only_owing=only_owing, overdue=overdue, include_walk_in=include_walk_in, limit=limit, offset=offset,
+        over_limit=over_limit)
 
 
 @router.get(BASE + "/overview", tags=["customer_accounts"])
@@ -56,6 +58,13 @@ async def list_account_payments(
 async def get_walk_in_client(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user),
                              ctx: OrgContext = _ctx(domain.COUNTER_ROLES)) -> dict[str, Any]:
     return await accounts.get_walk_in_client(db_for(request), org_id)
+
+
+# Static path (POST /import cannot be read as a client id: those routes all continue after the id).
+@router.post(BASE + "/import", tags=["customer_accounts"])
+async def import_customers(org_id: int, payload: customer_import.CustomerImportPayload, request: Request,
+                           user: dict[str, Any] = Depends(current_user), ctx: OrgContext = _ctx(domain.EDIT_ROLES)) -> dict[str, Any]:
+    return await customer_import.import_customers(db_for(request), org_id, user["id"], payload)
 
 
 @router.get(BASE + "/{client_id}/statement", tags=["customer_accounts"])
@@ -86,6 +95,22 @@ async def preview_settlement(
     ctx: OrgContext = _ctx(domain.RETAIL_READ_ROLES),
 ) -> dict[str, Any]:
     return await accounts.preview_payment_settlement(db_for(request), org_id, client_id, amount_minor, entry_date)
+
+
+@router.get(BASE + "/{client_id}/credit-check", tags=["customer_accounts"])
+async def get_credit_check(
+    org_id: int, client_id: int, request: Request, amount_minor: int = Query(ge=0, le=accounts.MAX_MINOR),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = _ctx(domain.RETAIL_READ_ROLES),
+) -> dict[str, Any]:
+    return await accounts.get_credit_check(db_for(request), org_id, client_id, amount_minor)
+
+
+# Owner / admin only: the credit limit is what the `block` policy enforces and only an owner/admin may override it on a sale, so a
+# member who could clear or raise a limit could defeat the policy.
+@router.put(BASE + "/{client_id}/credit-terms", tags=["customer_accounts"])
+async def set_credit_terms(org_id: int, client_id: int, payload: credit_terms.CreditTermsPayload, request: Request,
+                           user: dict[str, Any] = Depends(current_user), ctx: OrgContext = _ctx(domain.MANAGE_ROLES)) -> dict[str, Any]:
+    return await accounts.set_credit_terms(db_for(request), org_id, client_id, payload)
 
 
 @router.post(BASE + "/{client_id}/returns", tags=["customer_accounts"])
