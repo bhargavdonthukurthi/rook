@@ -207,7 +207,7 @@ async def test_payment_application_baseline_and_cumulative_lifecycle(world):
     assert app2["total_amount_minor"] == 1002172
 
     # 7. List payment applications
-    apps = await domain.list_payment_applications(db, org_id, project_id=project_id)
+    apps = await domain.list_payment_applications(db, org_id, contract_id=contract_id)
     assert len(apps) == 2
     assert apps[0]["application_number"] == 1
     assert apps[1]["application_number"] == 2
