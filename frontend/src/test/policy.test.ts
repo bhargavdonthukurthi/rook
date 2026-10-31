@@ -53,9 +53,10 @@ const strictCheck = (
 ) => check(code, filename, strict);
 it("lists migrated folders only; unlisted folders keep the pre-ratchet behaviour", () => {
   expect(STRICT_FEATURE_DIRS).toEqual(
-    expect.arrayContaining(["clients", "payroll", "timesheets", "sales"]),
+    expect.arrayContaining(["clients", "payroll", "timesheets", "sales", "reports", "exports"]),
   );
   expect(STRICT_FEATURE_DIRS).not.toContain("documents");
+  expect(STRICT_FEATURE_DIRS).toContain("documents/templates");
   expect(
     check(
       `const view = <div className="rounded-xl shadow-xs z-10 bg-primary"><button/><table/></div>`,
@@ -152,6 +153,34 @@ it("strict folders reject toLocale*String, any toFixed and role=dialog markup", 
   expect(check("date.toLocaleDateString()")).toEqual([]);
   expect(check("value.toFixed(1)")).toEqual([]);
   expect(check(`const v = <div role="dialog" />`)).toEqual([]);
+});
+it("a strict sub-folder of documents is strict while the rest of documents is not", () => {
+  const code = `const view = <div className="rounded-lg"><button /></div>`;
+  const nested = new Linter().verify(
+    code,
+    [
+      {
+        files: ["**/*.tsx"],
+        languageOptions: {
+          ecmaVersion: 2022,
+          sourceType: "module",
+          parserOptions: { ecmaFeatures: { jsx: true } },
+        },
+        plugins: { local: policy },
+        rules: { "local/feature-policy": "error" },
+      },
+    ],
+    { filename: "src/features/documents/templates/page.tsx" },
+  );
+  expect(nested.map((message) => message.messageId)).toEqual(
+    expect.arrayContaining(["rawElement", "shape"]),
+  );
+  expect(check(code)).toEqual([]);
+  expect(
+    check(code, "src/features/documents/templates/page.tsx", {
+      strictFeatureDirs: ["documents/templates"],
+    }),
+  ).toEqual(expect.arrayContaining(["rawElement", "shape"]));
 });
 it("executes the installed jsx-a11y rule under ESLint 10", async () => {
   const a11y = (await import("eslint-plugin-jsx-a11y")).default;

@@ -56,12 +56,19 @@ export type PdfTextShaper = {
     offsetX: number;
   }>;
 };
+/** Optional look of every table block: header fill, row lines and vertical padding. Absent fields keep the plain look. */
+export type PdfTableStyle = {
+  header?: "solid" | "charcoal" | "subtle" | "clean";
+  grid?: "bordered" | "horizontal" | "minimal";
+  density?: "compact" | "standard" | "relaxed";
+};
 export type PdfDocumentSpec = {
   orgId: number;
   title: string;
   reference: string;
   branding: PdfBranding;
   blocks: PdfBlock[];
+  tableStyle?: PdfTableStyle;
   fonts?: PdfFonts;
   shaper?: PdfTextShaper;
   page?: {

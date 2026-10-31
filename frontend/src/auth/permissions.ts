@@ -42,12 +42,22 @@ const ACTION_LEVEL = {
   editCustomers: "edit",
   recordOpeningBalance: "edit",
   assignPriceList: "edit",
+  editCreditTerms: "manage",       // the limit is what the `block` policy enforces, so only the roles that may override it can change it
   editItems: "edit",
   importItems: "edit",
+  importCustomers: "edit",
   editPrices: "edit",
   recordStockMovement: "edit",
   editGoods: "edit",
   seeCost: "cost",
+  export: "read",
+  // Reports (aging, sales by, stock value, tax, day close): owner, admin, member, viewer read them. A cashier has none of them
+  // (the server lets it read ONLY today's day totals, which `viewsFor` in features/reports offers as "Day close").
+  // Closing and reopening a day is owner / admin only.
+  viewReports: "read",
+  closeDay: "manage",
+  // The organization's document template library (Settings and the document editor): owner and admin only.
+  editTemplates: "manage",
   refund: "manage",
   voidEntry: "manage",
   adjustAccount: "manage",
@@ -62,6 +72,8 @@ const LEVEL_ROLES: Record<(typeof ACTION_LEVEL)[Action], readonly Role[]> = {
   counter: ["owner", "admin", "member", "cashier"],
   edit: ["owner", "admin", "member"],
   cost: ["owner", "admin", "member"],
+  // `export`: download a list as CSV. An export copies a whole list out of the app, so the cashier (counter work only) never gets it.
+  read: ["owner", "admin", "member", "viewer"],
   manage: ["owner", "admin"],
 };
 export function can(role: Role, action: Action): boolean {

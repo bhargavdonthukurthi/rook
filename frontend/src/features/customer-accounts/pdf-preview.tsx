@@ -7,6 +7,7 @@ import {
   InlineAlert,
 } from "../../design-system";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { withOrgBranding } from "../../api/org-pdf-branding";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -33,7 +34,7 @@ export type PdfPreviewMeta = Omit<PdfPreview, "url" | "blob">;
  */
 export function usePdfPreview() {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization } = useWorkspace();
   const action = useResourceAction();
   const [preview, setPreview] = useState<PdfPreview | null>(null);
   const abort = useRef(new AbortController());
@@ -58,7 +59,15 @@ export function usePdfPreview() {
   async function render(spec: PdfDocumentSpec, meta: PdfPreviewMeta) {
     const owner = abort.current;
     const current = () => store.isCurrent(context) && !owner.signal.aborted;
-    const blob = await renderDocumentPdf(spec, current, owner.signal);
+    // Statements and receipts carry the organization's brand colour and logo like its invoices do.
+    const branded = await withOrgBranding(
+      spec,
+      organization,
+      context,
+      () => current(),
+      owner.signal,
+    );
+    const blob = await renderDocumentPdf(branded, current, owner.signal);
     if (!current()) return;
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     const url = URL.createObjectURL(blob);

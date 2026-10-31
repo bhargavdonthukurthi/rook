@@ -31,5 +31,6 @@ export * from "./combobox";
 export * from "./popup-placement";
 export * from "./file-upload";
 export * from "./money-input";
+export * from "./color-field";
 export * from "./quantity-input";
 export * from "./select";

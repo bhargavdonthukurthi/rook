@@ -67,27 +67,42 @@ export type IconButtonProps = Omit<ButtonProps, "children" | "aria-label"> & {
   label: string;
   children: ReactNode;
 };
-export function IconButton({ label, children, ...props }: IconButtonProps) {
+/**
+ * The one tooltip of the app: `text` shows on hover and focus of the single child (a button). It describes the control; it is
+ * never the only place something important is said.
+ */
+export function TextTooltip({
+  text,
+  children,
+}: {
+  text: string;
+  children: ReactElement;
+}) {
   return (
     <Tooltip.Provider delayDuration={200}>
       <Tooltip.Root>
-        <Tooltip.Trigger asChild>
-          <Button
-            {...props}
-            className={cn("icon-button", props.className)}
-            aria-label={label}
-          >
-            {children}
-          </Button>
-        </Tooltip.Trigger>
+        <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content className="tooltip" sideOffset={4}>
-            {label}
+            {text}
             <Tooltip.Arrow />
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>
     </Tooltip.Provider>
+  );
+}
+export function IconButton({ label, children, ...props }: IconButtonProps) {
+  return (
+    <TextTooltip text={label}>
+      <Button
+        {...props}
+        className={cn("icon-button", props.className)}
+        aria-label={label}
+      >
+        {children}
+      </Button>
+    </TextTooltip>
   );
 }
 export function Input({ className, ...props }: ComponentProps<"input">) {

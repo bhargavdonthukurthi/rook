@@ -13,7 +13,6 @@ import { currencyExponents } from "../../domain/money";
 import type { DocumentForm } from "./schemas";
 import { DocumentDateFields, InvoiceExtras } from "./invoice-extras";
 import { InvoiceTotalsBox } from "./invoice-totals-box";
-import { LetterheadTemplateCard } from "./letterhead-template-card";
 import {
   Calendar,
   SlidersHorizontal,
@@ -144,25 +143,20 @@ export function InvoiceSummaryPanel({
           />
         </div>
 
-        <details className="document-editor-options mt-4 pt-3 border-t border-border/60">
-          <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
-            PDF appearance & bank details
-          </summary>
-          <div className="document-editor-options-body space-y-4 pt-3">
-            <LetterheadTemplateCard
-              form={form}
-              organization={organization}
-              kind={kind}
-            />
-            {kind === "invoice" && (
+        {kind === "invoice" && (
+          <details className="document-editor-options mt-4 pt-3 border-t border-border/60">
+            <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
+              Bank details
+            </summary>
+            <div className="document-editor-options-body space-y-4 pt-3">
               <RHFBankDetails
                 control={form.control}
                 name="bankDetails"
                 disabled={locked}
               />
-            )}
-          </div>
-        </details>
+            </div>
+          </details>
+        )}
       </section>
     </div>
   );
@@ -351,15 +345,11 @@ export function DocumentFinancials({
 export function DocumentTermsAndNotes({
   form,
   locked,
-  organization,
   kind,
-  showTemplateOptions = true,
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
-  organization: Organization;
   kind: "quote" | "invoice";
-  showTemplateOptions?: boolean;
 }) {
   return (
     <div className="space-y-4">
@@ -407,28 +397,17 @@ export function DocumentTermsAndNotes({
           />
         </div>
 
-        {(showTemplateOptions || kind === "invoice") && (
+        {kind === "invoice" && (
           <details className="document-editor-options mt-3 pt-3 border-t border-border/60">
             <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
-              {showTemplateOptions
-                ? "PDF appearance & bank details"
-                : "Bank details"}
+              Bank details
             </summary>
             <div className="document-editor-options-body space-y-4 pt-3">
-              {showTemplateOptions && (
-                <LetterheadTemplateCard
-                  form={form}
-                  organization={organization}
-                  kind={kind}
-                />
-              )}
-              {kind === "invoice" && (
-                <RHFBankDetails
-                  control={form.control}
-                  name="bankDetails"
-                  disabled={locked}
-                />
-              )}
+              <RHFBankDetails
+                control={form.control}
+                name="bankDetails"
+                disabled={locked}
+              />
             </div>
           </details>
         )}

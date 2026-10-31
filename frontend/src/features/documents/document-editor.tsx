@@ -21,7 +21,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   FormErrorSummary,
-  FormField,
   InlineAlert,
   Select,
   StatusBadge,
@@ -61,7 +60,7 @@ import { createDocumentPdf } from "./pdf";
 import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
 import { EditorFields } from "./editor-fields";
-import { PDF_LAYOUT_OPTIONS } from "./letterhead-template-card";
+import { DocumentDesignRow } from "./templates/document-design-row";
 import { TableImportDialog } from "./table-import-dialog";
 import {
   DocumentMetadata,
@@ -76,11 +75,8 @@ import {
   Eye,
   Copy,
   Check,
-  LayoutTemplate,
   Ellipsis,
 } from "lucide-react";
-import { TemplateBuilderDialog } from "./template-builder-dialog";
-import { TEMPLATE_PRESETS, getTemplateConfig } from "./template-customization";
 
 const FIELD_LABELS: Readonly<Record<string, string>> = {
   reference: "Reference",
@@ -163,7 +159,6 @@ export function DocumentEditor({
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
-  const [showTemplateBuilder, setShowTemplateBuilder] = useState(false);
   const statusHintId = useId();
   const [barInView, setBarInView] = useState(true);
   const commandBarRef = useRef<HTMLDivElement>(null);
@@ -440,65 +435,6 @@ export function DocumentEditor({
       `${base.kind === "invoice" ? "Invoice" : "Quote"} INV-${saved.id}`
     : `New ${base.kind === "invoice" ? "Invoice" : "Quote"}`;
 
-  const currentCustomization = values.templateCustomization as
-    Record<string, unknown> | undefined;
-
-  const activeConfig = useMemo(
-    () =>
-      getTemplateConfig(
-        currentCustomization
-          ? { template_customization: currentCustomization }
-          : null,
-        organization,
-        base.kind,
-      ),
-    [currentCustomization, organization, base.kind],
-  );
-
-  const activePreset = useMemo(() => {
-    const fallbackPreset = TEMPLATE_PRESETS[0]!;
-    if (!currentCustomization) {
-      return (
-        TEMPLATE_PRESETS.find((p) =>
-          base.kind === "quote"
-            ? p.id === "construction_subcontractor"
-            : p.id === "classic_corporate",
-        ) || fallbackPreset
-      );
-    }
-    const matched = TEMPLATE_PRESETS.find(
-      (p) =>
-        p.config.tableHeaderStyle === activeConfig.tableHeaderStyle &&
-        p.config.tableGridStyle === activeConfig.tableGridStyle &&
-        p.config.totalsStyle === activeConfig.totalsStyle,
-    );
-    return matched || fallbackPreset;
-  }, [currentCustomization, activeConfig, base.kind]);
-
-  function applyPresetToForm(presetId: string) {
-    const preset = TEMPLATE_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    const merged = {
-      ...activeConfig,
-      ...preset.config,
-    };
-    form.setValue(
-      "templateCustomization",
-      merged as unknown as Record<string, unknown>,
-      { shouldDirty: true },
-    );
-    if (preset.config.hideTableHeaders !== undefined) {
-      form.setValue("hideTableHeaders", preset.config.hideTableHeaders, {
-        shouldDirty: true,
-      });
-    }
-    if (preset.config.showSubtotal !== undefined) {
-      form.setValue("showSubtotal", preset.config.showSubtotal, {
-        shouldDirty: true,
-      });
-    }
-  }
-
   const viewer = role === "viewer";
   const controlsDisabled = pending || viewer || unfinished;
   const fieldsLocked = locked || controlsDisabled;
@@ -507,7 +443,6 @@ export function DocumentEditor({
     : unfinished
       ? "Finish the failed step before changing the status."
       : "";
-  const currentPdfLayout = values.pdfLayout || "letterhead";
 
   /** Save, finish and issue actions; rendered in the command bar and again in the save strip. */
   const saveActions = (
@@ -920,63 +855,12 @@ export function DocumentEditor({
 
         {/* One full-width document flow; no inspector can reduce table space. */}
         <div className="document-editor-workspace document-editor-linear">
-          <section
-            className="document-editor-template-controls"
-            aria-label="Document template"
-          >
-            <div className="document-editor-template-inline">
-              <FormField label="Template preset">
-                <Select
-                  value={activePreset.id}
-                  disabled={controlsDisabled}
-                  onChange={(e) => applyPresetToForm(e.target.value)}
-                >
-                  {TEMPLATE_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
-              </FormField>
-              <FormField
-                label="PDF layout"
-                error={form.formState.errors.pdfLayout?.message}
-              >
-                <Select
-                  name="pdfLayout"
-                  value={currentPdfLayout}
-                  disabled={controlsDisabled}
-                  onChange={(e) =>
-                    form.setValue("pdfLayout", e.target.value, {
-                      shouldDirty: true,
-                    })
-                  }
-                >
-                  {PDF_LAYOUT_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                  {!PDF_LAYOUT_OPTIONS.some(
-                    (option) => option.value === currentPdfLayout,
-                  ) && (
-                    <option value={currentPdfLayout}>{currentPdfLayout}</option>
-                  )}
-                </Select>
-              </FormField>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={controlsDisabled}
-                onClick={() => setShowTemplateBuilder(true)}
-                aria-label="Customize template"
-              >
-                <LayoutTemplate aria-hidden="true" />
-                <span>Customize</span>
-              </Button>
-            </div>
-          </section>
+          <DocumentDesignRow
+            form={form}
+            kind={base.kind}
+            disabled={controlsDisabled}
+            readOnly={viewer}
+          />
           <fieldset
             disabled={controlsDisabled}
             className="document-editor-linear-fields"
@@ -1015,9 +899,7 @@ export function DocumentEditor({
             <DocumentTermsAndNotes
               form={form}
               locked={fieldsLocked}
-              organization={organization}
               kind={initial.kind}
-              showTemplateOptions={false}
             />
           </fieldset>
           {saved?.storage_key && (
@@ -1175,17 +1057,6 @@ export function DocumentEditor({
           </div>
         )}
       </Dialog>
-
-      {/* Template Customizer Modal */}
-      {showTemplateBuilder && (
-        <TemplateBuilderDialog
-          open={showTemplateBuilder}
-          onOpenChange={setShowTemplateBuilder}
-          form={form}
-          organization={organization}
-          kind={initial.kind}
-        />
-      )}
     </FormPage>
   );
 }

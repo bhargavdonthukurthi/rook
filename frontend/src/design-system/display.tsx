@@ -231,6 +231,7 @@ export const statusRegistry: Readonly<
     partly_settled: status("Partly paid", "warning", Info),
     settled: status("Paid", "success", CircleCheck),
     overdue: status("Overdue", "danger", TriangleAlert),
+    over_limit: status("Over limit", "danger", TriangleAlert),
   },
   // Sales register (features/sales): the server's sale `status` (paid | partly_paid | unpaid | void) plus `overdue`.
   // "unpaid" reads "On credit": the customer was given time to pay.

@@ -26,6 +26,7 @@ import { useClient } from "../../api/clients";
 import { ApiError, safeMessage } from "../../api/errors";
 import { usePriceListAssignments } from "../../api/price-lists";
 import {
+  can,
   canEditRecords,
   canManage,
   canReadBackOffice,
@@ -34,12 +35,15 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { today as todayFor } from "../../domain/dates";
 import { PriceListSelect } from "../price-book/price-list-select";
+import { CreditTermsDialog } from "./credit-terms-dialog";
+import { daysText } from "./credit-model";
 import { EntryTable } from "./entry-table";
 import { AdjustmentDialog, RefundDialog } from "./manager-dialogs";
 import {
   creditDaysFor,
   customerName,
   isVoid,
+  isWalkIn,
   rangeForPreset,
   rangePresets,
 } from "./model";
@@ -55,6 +59,7 @@ import { pdfTaxOf } from "./sales-tax";
 import { balanceMessage } from "./share";
 import { accountStatementPdfSpec } from "./statement-pdf";
 import { VoidDialog } from "./void-dialog";
+import { ExportButton } from "../exports/public";
 import "./statement.css";
 
 const FROM_PARAM = "from";
@@ -64,6 +69,7 @@ type Dialog =
   | {
       kind: "sale" | "payment" | "return" | "opening" | "adjustment" | "refund";
     }
+  | { kind: "credit" }
   | { kind: "void"; entry: AccountEntry };
 
 export default function StatementPage() {
@@ -183,7 +189,12 @@ function Statement({ id }: { id: number }) {
   const creditDays = creditDaysFor(
     listed?.meta_json,
     organization.default_due_days,
+    statement.client.credit_days,
   );
+  // Credit terms (docs/retail-api-contract.md, "Credit terms and limits"): the server sends the limit figures only for a
+  // customer with a limit, so a customer without one keeps the fields they always had.
+  const limit = statement.client.credit_limit_minor ?? null;
+  const overLimit = statement.client.over_limit === true;
   const hasOpening = entries.some(
     (e) => e.entry_type === "OPENING" && !isVoid(e),
   );
@@ -289,8 +300,25 @@ function Statement({ id }: { id: number }) {
     },
     {
       label: "Credit days",
-      value: creditDays === 1 ? "1 day" : `${creditDays} days`,
+      value: daysText(creditDays),
     },
+    ...(limit !== null
+      ? [
+          {
+            label: "Credit limit",
+            value: <MoneyText minor={limit} currency={currency} />,
+          },
+          {
+            label: "Available",
+            value: (
+              <MoneyText
+                minor={statement.client.credit_available_minor ?? 0}
+                currency={currency}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       label: "Total sales",
       value: (
@@ -334,8 +362,15 @@ function Statement({ id }: { id: number }) {
           objectLabel="Customer account"
           title={name}
           status={
-            summary.overdue_minor > 0 ? (
-              <StatusBadge domain="account_entry" value="overdue" />
+            summary.overdue_minor > 0 || overLimit ? (
+              <>
+                {summary.overdue_minor > 0 && (
+                  <StatusBadge domain="account_entry" value="overdue" />
+                )}
+                {overLimit && (
+                  <StatusBadge domain="account_entry" value="over_limit" />
+                )}
+              </>
             ) : undefined
           }
           fields={fields}
@@ -364,6 +399,13 @@ function Statement({ id }: { id: number }) {
                 <FileDown aria-hidden="true" />
                 Download or share statement
               </Button>
+              <ExportButton
+                spec={{
+                  route: `customer-accounts/${id}/statement/export`,
+                  name: `statement-${name}`,
+                  query: { from, to },
+                }}
+              />
             </>
           }
           overflow={
@@ -392,6 +434,15 @@ function Statement({ id }: { id: number }) {
                       Previous balance
                     </DropdownMenuItem>
                   )}
+                  {/* The walk-in customer has no credit terms (the server refuses them with 422). */}
+                  {can(role, "editCreditTerms") &&
+                    !isWalkIn(customer.data?.meta_json) && (
+                      <DropdownMenuItem
+                        onSelect={() => later({ kind: "credit" })}
+                      >
+                        Edit credit terms
+                      </DropdownMenuItem>
+                    )}
                   {manager && (
                     <DropdownMenuItem
                       onSelect={() => later({ kind: "adjustment" })}
@@ -515,6 +566,14 @@ function Statement({ id }: { id: number }) {
         <OpeningDialog
           clientId={id}
           clientName={name}
+          close={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "credit" && (
+        <CreditTermsDialog
+          clientId={id}
+          clientName={name}
+          terms={statement.client}
           close={() => setDialog(null)}
         />
       )}

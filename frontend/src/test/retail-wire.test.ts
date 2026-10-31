@@ -209,7 +209,9 @@ const headers = ["Name", "SKU", "Barcode", "Unit", "Category", "Price", "Cost", 
 const importRows = buildImportRows(
   [
     ["Basmati rice 5 kg", "RICE-5", "8901234567890", "bag", "Groceries", "13.00", "9.80", "5", "yes"],
-    ["Green tea", "TEA-1", "", "box", "Beverages", "4.50", "", "", "no"],
+    // The Track stock cell is blank: an explicit "no" is now sent as track_stock: false (covered in import-model.test.ts), which this
+    // recorded request does not have; re-record the wire fixtures to add it.
+    ["Green tea", "TEA-1", "", "box", "Beverages", "4.50", "", "", ""],
     ["Salt 1 kg", "SALT-1", "", "", "Groceries", "0.80", "0.50", "0", "yes"],
   ],
   matchColumns(headers),

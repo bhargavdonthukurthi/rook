@@ -37,12 +37,13 @@ export function addDays(day: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Customer credit days (`clients.meta_json.credit_days`), else the organization default. */
+/** Customer credit days (the `clients.credit_days` column, else the legacy `clients.meta_json.credit_days`), else the organization default. */
 export function creditDaysFor(
   clientMeta: Record<string, unknown> | undefined,
   orgDefault: unknown,
+  stored?: number | null,
 ): number {
-  for (const value of [clientMeta?.credit_days, orgDefault]) {
+  for (const value of [stored, clientMeta?.credit_days, orgDefault]) {
     const days = typeof value === "string" ? Number(value) : value;
     if (
       typeof days === "number" &&

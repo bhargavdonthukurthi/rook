@@ -6,6 +6,7 @@ import {
 } from "../../api/items";
 import { parseMoneyText } from "../../design-system";
 import { exponentForCurrency } from "../../domain/money";
+import { parseQuantityInput } from "../../domain/quantity";
 import { normalizeUnit } from "./item-options";
 
 /** Pure logic behind the item import dialog: column matching, row parsing, batching and report merging. */
@@ -20,6 +21,7 @@ export const importFieldKeys = [
   "cost",
   "tax",
   "track_stock",
+  "opening_stock",
 ] as const;
 export type ImportFieldKey = (typeof importFieldKeys)[number];
 export type ColumnMapping = Record<ImportFieldKey, number | null>;
@@ -124,7 +126,28 @@ export const importFields: readonly {
       "inventory",
     ],
   },
+  {
+    key: "opening_stock",
+    label: "Opening stock",
+    required: false,
+    synonyms: [
+      "opening stock",
+      "opening quantity",
+      "opening qty",
+      "stock",
+      "stock on hand",
+      "on hand",
+      "quantity",
+      "qty",
+      "current stock",
+    ],
+  },
 ];
+
+/** The Opening stock column belongs to the inventory module: with it off the column is not offered or read. */
+export function withoutOpeningStock(mapping: ColumnMapping): ColumnMapping {
+  return { ...mapping, opening_stock: null };
+}
 
 const normalizeHeader = (value: string) =>
   value
@@ -158,6 +181,8 @@ export type ImportRow = {
   rowNumber: number;
   name: string;
   payload: ItemPayload | null;
+  /** The opening stock in the file, in thousandths of the item's unit; null when the row has none. */
+  openingStockMilli: number | null;
   errors: { field: string; message: string }[];
 };
 
@@ -237,11 +262,29 @@ export function buildImportRows(
     const trackText = cell(row, "track_stock").toLowerCase();
     if (TRUE_VALUES.has(trackText) && trackText !== "")
       payload.track_stock = true;
+    // An explicit "no" is sent, so the server can say that an opening stock on the same row is ignored.
+    else if (FALSE_VALUES.has(trackText) && trackText !== "")
+      payload.track_stock = false;
     else if (!FALSE_VALUES.has(trackText))
       errors.push({
         field: "track_stock",
         message: "Track stock must be yes or no",
       });
+    let openingStockMilli: number | null = null;
+    const stockText = cell(row, "opening_stock");
+    if (stockText) {
+      const stock = parseQuantityInput(stockText);
+      if (!stock.ok || "ambiguous" in stock)
+        errors.push({
+          field: "opening_stock",
+          message: `Opening stock: ${stock.hint}`,
+        });
+      else if (stock.milli !== null) {
+        openingStockMilli = stock.milli;
+        // The exact decimal text (at most 3 decimals); the server reads a decimal string exactly, a float would not be.
+        payload.opening_stock = stock.text;
+      }
+    }
     const sku = cell(row, "sku");
     if (sku) payload.sku = sku;
     const barcode = cell(row, "barcode");
@@ -255,6 +298,7 @@ export function buildImportRows(
       rowNumber: offset + 2,
       name,
       payload: errors.length === 0 ? payload : null,
+      openingStockMilli,
       errors,
     });
   });
@@ -275,10 +319,29 @@ export type MergedReport = {
   created: number;
   updated: number;
   skipped: number;
+  /** Rows whose opening stock will be recorded (always 0 unless some row carries one). */
+  openingStockSet: number;
   /** Indexes are positions in the full list of payloads that were sent, not within a batch. */
   errors: { index: number; field: string; message: string }[];
+  /** Opening stock that is ignored for a row (inventory off, item already has stock, ...); not an error. */
+  warnings: { index: number; field: string; message: string }[];
   actions: Map<number, ImportAction>;
 };
+
+/** The server's reasons for ignoring a row's opening stock, in plain words. Anything else is not shown as it is. */
+const OPENING_STOCK_NOTES: Readonly<Record<string, string>> = {
+  "Opening stock was ignored: the inventory module is off":
+    "Opening stock ignored: stock tracking is off",
+  "Opening stock was ignored: this item already exists and was skipped":
+    "Opening stock ignored: the item already exists and is skipped",
+  "Opening stock was ignored: this row says the item does not track stock":
+    "Opening stock ignored: the row says the item does not track stock",
+  "Opening stock was ignored: this item already has stock movements":
+    "Opening stock ignored: the item already has stock history",
+};
+export function plainOpeningStockNote(message: string): string | null {
+  return OPENING_STOCK_NOTES[message] ?? null;
+}
 
 /** Combine per-batch dry-run reports (batches of `size` payloads, in order) into one report with global indexes. */
 export function mergeReports(
@@ -289,20 +352,32 @@ export function mergeReports(
     created: 0,
     updated: 0,
     skipped: 0,
+    openingStockSet: 0,
     errors: [],
+    warnings: [],
     actions: new Map(),
   };
   reports.forEach((report, batch) => {
     merged.created += report.created;
     merged.updated += report.updated;
     merged.skipped += report.skipped;
+    merged.openingStockSet += report.opening_stock_set ?? 0;
     for (const error of report.errors)
       merged.errors.push({ ...error, index: batch * size + error.index });
+    for (const warning of report.warnings ?? [])
+      merged.warnings.push({ ...warning, index: batch * size + warning.index });
     for (const result of report.results)
       merged.actions.set(batch * size + result.index, result.action);
   });
   return merged;
 }
+
+/** The template when the inventory module is on: the same rows with an Opening stock column at the end. */
+export const importTemplateWithStockCsv = [
+  "Name,SKU,Barcode,Unit,Category,Price,Cost,Tax rate,Track stock,Opening stock",
+  "Basmati rice 5 kg,RICE-5,8901234567890,bag,Groceries,12.50,9.80,5,yes,40",
+  "Carrier bag,BAG-1,,each,Supplies,0.10,,,no,",
+].join("\r\n");
 
 /** A downloadable starting point; headings are the names the importer matches automatically. */
 export const importTemplateCsv = [

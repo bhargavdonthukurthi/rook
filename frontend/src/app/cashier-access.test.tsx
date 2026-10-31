@@ -76,9 +76,10 @@ test("an owner, a member and a viewer keep every page and Settings in the menu",
     await open("/org/21/clients", role);
     await screen.findByRole("heading", { name: "Clients" });
     const labels = navLabels();
-    for (const label of ["Projects", "Invoices", "Team & Accounts", "Settings"])
+    for (const label of ["Projects", "Invoices", "Team & Accounts", "Settings", "Reports"])
       expect(labels, role).toContain(label);
-    expect(labels.length, role).toBe(everything.length + 2);
+    // Every module, Reports (under Sales), Team & Accounts and Settings.
+    expect(labels.length, role).toBe(everything.length + 3);
   }
 });
 

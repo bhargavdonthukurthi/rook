@@ -223,7 +223,7 @@ test("viewers see the statement without any recording or void action", async () 
   ).toBeVisible();
 });
 
-test("Record sale and Record payment are the buttons; members get Return and Previous balance under More actions, never Adjustment or Refund", async () => {
+test("Record sale and Record payment are the buttons; members get Return and Previous balance under More actions, never Edit credit terms, Adjustment or Refund", async () => {
   const { user } = await setup("/org/21/customer_accounts/4", "member");
   await screen.findByRole("heading", { name: "Short Client" });
   expect(screen.getByRole("button", { name: "Record sale" })).toBeVisible();
@@ -246,6 +246,7 @@ test("owners find Return, Previous balance, Adjustment and Refund behind More ac
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
     "Record return",
     "Previous balance",
+    "Edit credit terms",
     "Adjustment",
     "Refund",
   ]);

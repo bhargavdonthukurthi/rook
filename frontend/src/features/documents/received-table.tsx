@@ -16,6 +16,7 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useAccountPayments } from "../../api/account-payments";
 import { safeMessage } from "../../api/errors";
+import { ExportButton } from "../exports/public";
 import { usePayments } from "./hooks";
 import { ALL_METHODS } from "./payments-table";
 import {
@@ -250,15 +251,28 @@ export function ReceivedPayments({
           </Link>
         }
         filters={
-          <FilterField label="Method">
-            <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
-              {[ALL_METHODS, ...receivedMethods].map((m) => (
-                <option key={m} value={m}>
-                  {m === ALL_METHODS ? "All methods" : m}
-                </option>
-              ))}
-            </Select>
-          </FilterField>
+          <>
+            <FilterField label="Method">
+              <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
+                {[ALL_METHODS, ...receivedMethods].map((m) => (
+                  <option key={m} value={m}>
+                    {m === ALL_METHODS ? "All methods" : m}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+            {/* Only the customer-account payments export (invoice payments have no export); not offered for a method they do not have. */}
+            {withAccounts && (
+              <ExportButton
+                label={withInvoices ? "Export customer payments" : "Export"}
+                spec={{
+                  route: "customer-accounts/payments/export",
+                  name: "payments-received",
+                  query: { method: accountCode },
+                }}
+              />
+            )}
+          </>
         }
       />
       {hasMore && (

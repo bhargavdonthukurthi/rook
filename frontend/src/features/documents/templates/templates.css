@@ -1,0 +1,295 @@
+/* Document template gallery and editor (features/documents/templates). Tokens only; see docs/design-standard.md.
+   The editor is a documented specialised region: a settings column beside a live PDF preview (section 4, "Wide editor"). */
+
+/* ---------------------------------------------------------------- gallery */
+.tpl-section {
+  display: grid;
+  gap: var(--space-16);
+}
+.tpl-section > h2 {
+  margin: 0;
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+}
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--space-64) * 5)), 1fr));
+  gap: var(--space-16);
+}
+.tpl-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  min-width: 0;
+}
+.tpl-card p {
+  margin: 0;
+}
+.tpl-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+.tpl-card-name {
+  margin: 0;
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tpl-card-badges {
+  display: inline-flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.tpl-traits {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.tpl-accent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+/* The chip shows the template's own accent colour (user data), passed in as --swatch. */
+.tpl-swatch {
+  flex-shrink: 0;
+  width: var(--space-16);
+  height: var(--space-16);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-badge);
+  background: var(--swatch);
+}
+.tpl-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+
+/* ----------------------------------------------------------------- editor */
+.tpl-name-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-16);
+  flex-wrap: wrap;
+}
+.tpl-name-row .form-field {
+  flex: 1 1 calc(var(--space-64) * 4);
+  max-width: calc(var(--space-64) * 7);
+}
+.tpl-header-badges {
+  display: inline-flex;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+.tpl-editor-grid {
+  display: grid;
+  gap: var(--space-16);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+/* The settings column is about 420px wide beside the preview; below 1100px the preview leaves the page. */
+.tpl-editor-grid[data-wide] {
+  grid-template-columns: minmax(0, calc(var(--space-64) * 6.5)) minmax(0, 1fr);
+}
+.tpl-editor-settings {
+  min-width: 0;
+}
+.tpl-editor-preview {
+  min-width: 0;
+}
+.tpl-editor-grid[data-wide] .tpl-editor-preview {
+  position: sticky;
+  top: calc(var(--header-height) + var(--space-16));
+}
+
+.tpl-preview {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.tpl-preview p {
+  margin: 0;
+}
+.tpl-preview-status {
+  min-height: var(--line-small);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.tpl-preview-frame {
+  width: 100%;
+  height: calc(100vh - var(--header-height) - var(--space-64) * 2);
+  min-height: calc(var(--space-64) * 6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  transition: opacity var(--motion-fast) ease-out;
+}
+/* The last good frame stays while the next one is drawn, a little dimmer. */
+.tpl-preview-frame[data-updating] {
+  opacity: 0.6;
+}
+
+/* Settings panel */
+.tpl-settings {
+  display: grid;
+  gap: var(--space-12);
+}
+.tpl-fieldset {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tpl-check {
+  display: grid;
+  gap: var(--space-2);
+}
+.tpl-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control-md);
+  cursor: pointer;
+  font-weight: 500;
+}
+.tpl-check-label:has(:disabled) {
+  cursor: not-allowed;
+}
+.tpl-check-hint {
+  margin: 0;
+  margin-inline-start: calc(var(--space-16) + var(--space-8));
+}
+/* Shared Input used as a checkbox: undo the text-input sizing. */
+.input.tpl-checkbox {
+  width: var(--space-16);
+  height: var(--space-16);
+  min-height: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--brand);
+}
+.tpl-revealed {
+  display: grid;
+  gap: var(--space-12);
+  margin-inline-start: var(--space-24);
+  padding-inline-start: var(--space-12);
+  border-inline-start: var(--space-2) solid var(--border);
+}
+.tpl-order {
+  display: grid;
+  gap: var(--space-8);
+}
+.tpl-order-title {
+  margin: 0;
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+  font-weight: 600;
+}
+.tpl-order .field-hint {
+  margin: 0;
+}
+.tpl-section-list {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tpl-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.tpl-section-row[data-hidden] {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+.tpl-section-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.tpl-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.tpl-section-fixed {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+
+/* ------------------------------------------- one document's design dialog */
+.tpl-design-dialog {
+  display: grid;
+  gap: var(--space-16);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.tpl-design-dialog[data-wide] {
+  grid-template-columns: minmax(0, calc(var(--space-64) * 6.5)) minmax(0, 1fr);
+}
+.tpl-design-settings,
+.tpl-design-preview {
+  min-width: 0;
+}
+.tpl-design-dialog[data-wide] .tpl-design-preview {
+  position: sticky;
+  top: 0;
+}
+.tpl-design-dialog .tpl-preview-frame {
+  height: calc(100dvh - var(--space-64) * 3);
+}
+
+/* Action bar (the shared sticky form-actions bar): status text first, then the default switch and the buttons. */
+.tpl-status {
+  margin-inline-end: auto;
+  font-weight: 600;
+}
+.tpl-default-toggle {
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (pointer: coarse) {
+  .tpl-card-actions .button,
+  .tpl-pane-switch .button,
+  .tpl-section-row .button {
+    min-height: var(--touch-target);
+  }
+  .tpl-check-label {
+    min-height: var(--touch-target);
+  }
+  .input.tpl-checkbox {
+    width: var(--space-24);
+    height: var(--space-24);
+  }
+  .tpl-check-hint {
+    margin-inline-start: calc(var(--space-24) + var(--space-8));
+  }
+}

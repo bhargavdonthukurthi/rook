@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -7,6 +7,7 @@ import {
   HandCoins,
   Plus,
   ReceiptText,
+  Upload,
   UsersRound,
 } from "lucide-react";
 import {
@@ -21,6 +22,7 @@ import {
   RowActions,
   Select,
   SummaryStrip,
+  StatusBadge,
   SummaryTile,
   readTableState,
   writeTableState,
@@ -31,7 +33,7 @@ import { ListPage } from "../../layouts";
 import { useAccountsList, type AccountRow } from "../../api/accounts";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
-import { canEditRecords, canUseCounter } from "../../auth/permissions";
+import { can, canEditRecords, canUseCounter } from "../../auth/permissions";
 import { ChooseCustomerDialog } from "./choose-customer-dialog";
 import { accountSortIds, sortAccounts } from "./model";
 import { openFromMenu } from "./menu-focus";
@@ -39,14 +41,23 @@ import { PaymentDialog } from "./payment-dialog";
 import { useReceiptOffer } from "./receipt-flow";
 import { SaleDialog } from "./sale-dialog";
 import { useDebounced } from "./use-debounced";
+import { ExportButton } from "../exports/public";
+
+// The import needs the spreadsheet reader: loaded only when the dialog opens.
+const CustomerImportDialog = lazy(() =>
+  import("./customer-import-dialog").then((module) => ({
+    default: module.CustomerImportDialog,
+  })),
+);
 
 /** URL parameter for the balance filter, next to the shared `table.*` state. */
 const SHOW_PARAM = "show";
-const SHOW_VALUES = ["owing", "overdue"] as const;
+const SHOW_VALUES = ["owing", "overdue", "over_limit"] as const;
 type Show = (typeof SHOW_VALUES)[number] | "";
 const showLabels: Record<(typeof SHOW_VALUES)[number], string> = {
   owing: "Owing money",
   overdue: "Overdue",
+  over_limit: "Over credit limit",
 };
 /** How long typing must pause before the search request is sent. */
 const SEARCH_DELAY_MS = 300;
@@ -67,13 +78,15 @@ function Unset() {
 type Dialog =
   | { kind: "sale"; row?: AccountRow }
   | { kind: "choose-payment" }
-  | { kind: "payment"; row: AccountRow };
+  | { kind: "payment"; row: AccountRow }
+  | { kind: "import" };
 
 export default function AccountsPage() {
   const { context, organization, role } = useWorkspace();
   const currency = organization.currency;
   const canEdit = canUseCounter(role);
   const canAddCustomer = canEditRecords(role);
+  const canImport = can(role, "importCustomers");
   const base = `/org/${context.orgId}/customer_accounts`;
   const clientsHref = `/org/${context.orgId}/clients`;
   const [params, setParams] = useSearchParams();
@@ -99,7 +112,8 @@ export default function AccountsPage() {
 
   const table = readTableState(params);
   const raw = params.get(SHOW_PARAM);
-  const show: Show = raw === "owing" || raw === "overdue" ? raw : "";
+  const show: Show =
+    raw === "owing" || raw === "overdue" || raw === "over_limit" ? raw : "";
   const search = useDebounced(table.globalFilter, SEARCH_DELAY_MS);
   const { pageSize, pageIndex } = table.pagination;
   const sort = table.sorting[0];
@@ -111,6 +125,7 @@ export default function AccountsPage() {
     q: search || undefined,
     only_owing: show === "owing" ? true : undefined,
     overdue: show === "overdue" ? true : undefined,
+    over_limit: show === "over_limit" ? true : undefined,
     limit: sorting ? SORT_LOAD : pageSize,
     offset: sorting ? 0 : pageIndex * pageSize,
   });
@@ -186,13 +201,23 @@ export default function AccountsPage() {
         meta: { align: "right" },
         cell: ({ row }) => {
           const balance = row.original.balance_minor;
-          return balance < 0 ? (
-            <span>
-              <MoneyText minor={-balance} currency={currency} />{" "}
-              <span className="text-secondary">credit</span>
+          const owed =
+            balance < 0 ? (
+              <span>
+                <MoneyText minor={-balance} currency={currency} />{" "}
+                <span className="text-secondary">credit</span>
+              </span>
+            ) : (
+              <MoneyText minor={balance} currency={currency} />
+            );
+          // Only a customer with a credit limit that they are over (docs/retail-api-contract.md, "Credit terms and limits").
+          return row.original.over_limit === true ? (
+            <span className="flex flex-wrap items-center justify-end gap-2">
+              {owed}
+              <StatusBadge domain="account_entry" value="over_limit" />
             </span>
           ) : (
-            <MoneyText minor={balance} currency={currency} />
+            owed
           );
         },
       },
@@ -274,6 +299,12 @@ export default function AccountsPage() {
     [base, currency, canEdit],
   );
 
+  const importCustomers = canImport ? (
+    <Button variant="secondary" onClick={() => setDialog({ kind: "import" })}>
+      <Upload aria-hidden="true" />
+      Import customers
+    </Button>
+  ) : undefined;
   const recordSale = canEdit ? (
     <>
       <Button onClick={() => setDialog({ kind: "sale" })}>
@@ -287,6 +318,7 @@ export default function AccountsPage() {
         <Banknote aria-hidden="true" />
         Record payment
       </Button>
+      {importCustomers}
     </>
   ) : undefined;
   // With no customers at all the one thing to do is add one; sales and payments need somebody to record them for.
@@ -345,6 +377,25 @@ export default function AccountsPage() {
           objectLabel="Customer accounts"
           title="All customers"
           primaryAction={recordSale}
+          actions={
+            <ExportButton
+              // The export route has no over-limit filter: the file would list every customer, not the ones on screen.
+              unavailableReason={
+                show === "over_limit"
+                  ? "Clear the over credit limit filter to export"
+                  : undefined
+              }
+              spec={{
+                route: "customer-accounts/export",
+                name: "customers",
+                query: {
+                  q: search,
+                  only_owing: show === "owing",
+                  overdue: show === "overdue",
+                },
+              }}
+            />
+          }
           chips={chips}
           onClearChips={() => changeShow("")}
         />
@@ -378,7 +429,12 @@ export default function AccountsPage() {
               onChange={(event) => changeShow(event.target.value as Show)}
             >
               <option value="">All customers</option>
-              {SHOW_VALUES.map((value) => (
+              {SHOW_VALUES.filter(
+                (value) =>
+                  value !== "over_limit" ||
+                  show === "over_limit" ||
+                  (summary?.customers_over_limit ?? 0) > 0,
+              ).map((value) => (
                 <option key={value} value={value}>
                   {showLabels[value]}
                 </option>
@@ -428,6 +484,11 @@ export default function AccountsPage() {
             receipts.announcePayment(entry, name, dialog.row.phone)
           }
         />
+      )}
+      {dialog?.kind === "import" && (
+        <Suspense fallback={null}>
+          <CustomerImportDialog close={() => setDialog(null)} />
+        </Suspense>
       )}
       {receipts.view}
     </ListPage>

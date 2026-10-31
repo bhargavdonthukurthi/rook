@@ -1,9 +1,10 @@
 import {
   defaultDocumentBrand,
-  documentBrandColor,
   documentBrandStyle,
 } from "../../design-system/document-brand-style";
+import { pdfLayoutLabels } from "../documents/templates/pdf-layouts";
 import { mapFormError } from "../../auth/form-errors";
+import { Link } from "react-router-dom";
 import { useMemo, useRef, useState } from "react";
 import { useForm, Controller, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -21,8 +22,8 @@ import {
 import {
   Badge,
   Button,
+  ColorField,
   FormErrorSummary,
-  IconButton,
   RHFField,
   RHFTextarea,
   RHFBankDetails,
@@ -936,8 +937,7 @@ const ASSET_META = {
 
 export function BrandingSection() {
   const { store } = useAuth();
-  const { context, organization, role } = useWorkspace();
-  const colorInputRef = useRef<HTMLInputElement>(null);
+  const { context, organization, role, modules } = useWorkspace();
 
   const form = useForm<BrandingForm>({
     resolver: zodResolver(brandingSchema),
@@ -959,6 +959,7 @@ export function BrandingSection() {
     },
   });
 
+  const pageLayout = form.watch("default_pdf_template");
   const currentColor =
     form.watch("brand_color") || defaultDocumentBrand.slice(1);
   const normalizedHex = currentColor.startsWith("#")
@@ -1014,102 +1015,34 @@ export function BrandingSection() {
               control={form.control}
               name="default_pdf_template"
               label="Default PDF template"
-              options={[
-                { value: "letterhead", label: "Letterhead (image-based)" },
-                { value: "modern", label: "Modern (clean data-driven)" },
-                {
-                  value: "classic_corporate",
-                  label: "Classic Corporate (formal & boxed)",
-                },
-                {
-                  value: "construction_subcontractor",
-                  label: "Construction & Subcontractor (AEC)",
-                },
-                {
-                  value: "creative_studio",
-                  label: "Creative Studio (agency & consulting)",
-                },
-                {
-                  value: "compact_clean",
-                  label: "Compact Clean (1-page high-density)",
-                },
-              ]}
+              hint={
+                pdfLayoutLabels.find((layout) => layout.id === pageLayout)
+                  ?.description
+              }
+              options={pdfLayoutLabels.map((layout) => ({
+                value: layout.id,
+                label: layout.label,
+              }))}
             />
 
-            {/* Brand Color Picker & Swatches */}
+            {/* The brand colour is stored without "#" (as before); the shared colour field works in #RRGGBB. */}
             <div className="settings-brand-picker">
-              <label htmlFor="document-brand-color" className="field-label">
-                Brand Accent Color
-              </label>
-              <div className="settings-brand-controls">
-                <div className="settings-inline-actions">
-                  {/* The swatch background is the org's own brand colour (user data), so it stays inline. */}
-                  <IconButton
-                    label="Choose color from palette"
-                    variant="secondary"
-                    className="settings-swatch-trigger"
-                    onClick={() => colorInputRef.current?.click()}
-                    style={documentBrandStyle(normalizedHex)}
-                  >
-                    <span aria-hidden="true" />
-                  </IconButton>
-                  <Input
-                    id="document-brand-color"
-                    ref={colorInputRef}
-                    type="color"
-                    value={documentBrandColor(normalizedHex)}
-                    onChange={(e) =>
-                      form.setValue(
-                        "brand_color",
-                        e.target.value.replace(/^#/, ""),
-                        { shouldDirty: true },
-                      )
-                    }
-                    className="settings-sr-only"
+              <Controller
+                control={form.control}
+                name="brand_color"
+                render={({ field, fieldState }) => (
+                  <ColorField
+                    label="Brand accent color"
+                    value={field.value}
+                    swatches={BRAND_PRESETS.map((preset) => `#${preset.hex}`)}
+                    name={field.name}
+                    ref={field.ref}
+                    onBlur={field.onBlur}
+                    error={fieldState.error?.message}
+                    onChange={(hex) => field.onChange(hex.replace(/^#/, ""))}
                   />
-                  <Controller
-                    control={form.control}
-                    name="brand_color"
-                    render={({ field }) => (
-                      <div className="settings-hex-field">
-                        <span aria-hidden="true">#</span>
-                        <Input
-                          {...field}
-                          aria-label="Brand accent hex code"
-                          value={field.value.replace(/^#/, "")}
-                          onChange={(e) =>
-                            field.onChange(e.target.value.replace(/^#/, ""))
-                          }
-                          className="settings-hex-input"
-                          placeholder="0F3284"
-                        />
-                      </div>
-                    )}
-                  />
-                </div>
-
-                {/* Color Presets */}
-                <div className="settings-swatch-list">
-                  {BRAND_PRESETS.map((p) => (
-                    <Button
-                      key={p.hex}
-                      variant="ghost"
-                      title={p.label}
-                      aria-label={p.label}
-                      aria-pressed={
-                        currentColor.toUpperCase() === p.hex.toUpperCase()
-                      }
-                      className="settings-swatch"
-                      onClick={() =>
-                        form.setValue("brand_color", p.hex, {
-                          shouldDirty: true,
-                        })
-                      }
-                      style={documentBrandStyle(p.hex)}
-                    />
-                  ))}
-                </div>
-              </div>
+                )}
+              />
 
               {/* Live Preview Sample */}
               <div className="settings-brand-sample">
@@ -1127,6 +1060,22 @@ export function BrandingSection() {
             </div>
           </div>
         </SettingsSection>
+
+        {(modules.includes("quotes") || modules.includes("invoices")) && (
+          <SettingsSection
+            title="Document templates"
+            description="Choose how your quotes and invoices look, and which design new documents start from."
+          >
+            <div>
+              <Link
+                to={`/org/${context.orgId}/documents/templates`}
+                className={buttonVariants({ variant: "secondary" })}
+              >
+                Document templates
+              </Link>
+            </div>
+          </SettingsSection>
+        )}
 
         <SettingsSection
           title="Official Document Assets"
