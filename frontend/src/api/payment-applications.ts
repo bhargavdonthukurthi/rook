@@ -162,4 +162,49 @@ export const paymentApplicationsApi = {
       schema: paymentApplicationSchema,
       refresh: false,
     }),
+
+  convertToInvoice: (
+    api: ApiClient,
+    c: RequestContext,
+    appId: number,
+    payload: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> => {
+    if (typeof (api as any).post === "function") {
+      return (api as any).post(`${basePath(c)}/${appId}/convert-to-invoice`, payload, { signal });
+    }
+    return api.request(`${basePath(c)}/${appId}/convert-to-invoice`, {
+      context: c,
+      method: "POST",
+      body: payload,
+      signal,
+    }) as Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }>;
+  },
+
+  convert: (
+    api: ApiClient,
+    c: RequestContext,
+    appId: number,
+    payload: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> =>
+    paymentApplicationsApi.convertToInvoice(api, c, appId, payload, signal),
+
+  updateStatus: (
+    api: ApiClient,
+    c: RequestContext,
+    appId: number,
+    status: string,
+    signal?: AbortSignal,
+  ): Promise<PaymentApplicationRecord> => {
+    if (typeof (api as any).post === "function") {
+      return (api as any).post(`${basePath(c)}/${appId}/status`, { status }, { signal });
+    }
+    return api.request(`${basePath(c)}/${appId}/status`, {
+      context: c,
+      method: "POST",
+      body: { status },
+      signal,
+    }) as Promise<PaymentApplicationRecord>;
+  },
 };

@@ -3,6 +3,22 @@ import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
+import { ApiClient, type RequestContext } from "../../api/client";
+import { paymentApplicationsApi } from "../../api/payment-applications";
+
+const mockContext: RequestContext = Object.freeze({
+  sessionKey: "s",
+  generation: 1,
+  userId: 7,
+  orgId: 21,
+});
+
+const mockApi = new ApiClient("http://api.test", {
+  token: () => "token",
+  current: () => true,
+  refresh: async () => "token",
+  unauthorized: () => undefined,
+});
 
 vi.mock("../../api/render-branded", () => ({
   renderBrandedPdf: async () => new Blob(["pdf"], { type: "application/pdf" }),
@@ -93,4 +109,54 @@ test("modifying line progress updates calculations dynamically and flags over-cl
   expect(
     await screen.findByText(/One or more lines exceed 100% total progress/),
   ).toBeVisible();
+});
+
+test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoice payload", async () => {
+  let requestedUrl = "";
+  let sentBody: any = null;
+  server.use(
+    http.post("*/organizations/:org/payment-applications/:appId/convert-to-invoice", async ({ request }) => {
+      requestedUrl = request.url;
+      sentBody = await request.json();
+      return HttpResponse.json({
+        invoice: { id: 42, reference: "INV-2026-001", kind: "invoice", total: 37800 },
+        payment_application: { id: 1, status: "invoiced" }
+      });
+    })
+  );
+
+  const res = await paymentApplicationsApi.convertToInvoice(mockApi, mockContext, 1, {
+    kind: "invoice",
+    reference: "INV-2026-001",
+    total: 37800
+  } as any);
+
+  expect(res.invoice.id).toBe(42);
+  expect(res.payment_application.status).toBe("invoiced");
+  expect(requestedUrl).toContain("/organizations/21/payment-applications/1/convert-to-invoice");
+  expect(sentBody).toEqual({
+    kind: "invoice",
+    reference: "INV-2026-001",
+    total: 37800,
+  });
+});
+
+test("paymentApplicationsApi.updateStatus calls status endpoint with status payload", async () => {
+  let requestedUrl = "";
+  let sentBody: any = null;
+  server.use(
+    http.post("*/organizations/:org/payment-applications/:appId/status", async ({ request }) => {
+      requestedUrl = request.url;
+      sentBody = await request.json();
+      return HttpResponse.json({
+        id: 1,
+        status: "certified",
+      });
+    })
+  );
+
+  const res = await paymentApplicationsApi.updateStatus(mockApi, mockContext, 1, "certified");
+  expect(res.status).toBe("certified");
+  expect(sentBody).toEqual({ status: "certified" });
+  expect(requestedUrl).toContain("/organizations/21/payment-applications/1/status");
 });
