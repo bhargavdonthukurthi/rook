@@ -50,7 +50,7 @@ EVENT_TYPES = frozenset({
     "letter.created", "letter.deleted",
     # documents & money
     "document.created", "document.updated", "document.status_changed", "document.pdf_generated",
-    "payment_application.created", "payment_application.updated", "payment_application.deleted",
+    "payment_application.created", "payment_application.updated", "payment_application.deleted", "payment_application.invoiced",
     "quote.converted_to_invoice", "quote.converted_to_project", "invoice.milestone_billed", "invoice.contract_billed",
     "payment.recorded", "payment.deleted", "retention.released", "document.voided",
     # authentication

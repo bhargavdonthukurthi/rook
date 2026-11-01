@@ -26,7 +26,7 @@ from .payroll_scope import InvalidPayrollScope, decode_employee_ids, eligible_em
 from .schemas import (
     AdvancePayload, AdvanceRepayPayload,
     ChangeOrderPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
-    ContractItemPayload, ContractPayload, CustomTablePayload, DocumentPayload, LineItemPayload,
+    ContractItemPayload, ContractPayload, CustomTablePayload, DocumentPayload,
     EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
     LoanPayload, LoanRepayPayload, MilestonePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload,
@@ -34,14 +34,6 @@ from .schemas import (
     ReimbursementPayPayload, ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from .turso import TursoPipelineClient
-
-LineItemPayload.model_config["extra"] = "ignore"
-LineItemPayload.model_rebuild(force=True)
-DocumentPayload.model_config["extra"] = "ignore"
-DocumentPayload.model_rebuild(force=True)
-
-events.EVENT_TYPES = events.EVENT_TYPES | {"payment_application.invoiced"}
-
 
 
 READ_ROLES = {"owner", "admin", "member", "viewer"}
@@ -4861,7 +4853,7 @@ async def convert_payment_application_to_invoice(
     uow = UnitOfWork(db, org_id)
     await _stage_document(uow, db, org_id, user_id, payload)
     uow.add(
-        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=?",
+        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
         [app_id, org_id]
     )
 

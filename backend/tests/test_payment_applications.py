@@ -316,12 +316,12 @@ async def test_convert_payment_application_to_invoice(client, org_headers, db, s
     # 2. Convert to Tax Invoice
     inv_payload = {
         "kind": "invoice",
-        "client_name": "Test Client LLC",
+        "recipient": "Test Client LLC",
         "project_id": sample_project["id"],
         "reference": "INV-2026-999",
         "issue_date": "2026-11-02",
         "due_date": "2026-12-02",
-        "subject": "Progress Claim #01 Invoice",
+        "notes": "Progress Claim #01 Invoice",
         "currency": "AED",
         "retention_percent": 10.0,
         "tax_percent": 5.0,
@@ -330,7 +330,6 @@ async def test_convert_payment_application_to_invoice(client, org_headers, db, s
                 "description": "Progress Claim #01 - Cable tray installation",
                 "quantity": 1,
                 "unit_price": 5000.0,
-                "total": 5000.0
             }
         ]
     }
@@ -344,3 +343,64 @@ async def test_convert_payment_application_to_invoice(client, org_headers, db, s
     # 3. Double-invoicing must fail
     dup_res = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/convert-to-invoice", json=inv_payload, headers=org_headers)
     assert dup_res.status_code in (409, 422)
+
+
+@pytest.mark.asyncio
+async def test_convert_payment_application_to_invoice_validation(client, org_headers, db, sample_project, sample_contract):
+    base_payload = {
+        "project_id": sample_project["id"],
+        "contract_id": sample_contract["id"],
+        "application_number": 10,
+        "reference": "NNT/2026/010",
+        "issue_date": "2026-11-01",
+        "subject": "Draft Claim",
+        "client_name": "Test Client LLC",
+        "project_name": "Skyline Tower",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "status": "draft",
+        "lines": [
+            {
+                "item_number": "1",
+                "description": "Draft item",
+                "quantity": 1,
+                "unit_of_measure": "M",
+                "unit_price_minor": 100000,
+                "total_amount_minor": 100000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 50.0,
+                "overall_progress_percent": 50.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 50000,
+                "cumulative_amount_minor": 50000,
+            }
+        ]
+    }
+    # 1. Draft payment application cannot be converted -> 422
+    res = await client.post("/api/v1/organizations/1/payment-applications", json=base_payload, headers=org_headers)
+    assert res.status_code == 200
+    draft_app_id = res.json()["id"]
+
+    inv_payload = {
+        "kind": "invoice",
+        "recipient": "Test Client LLC",
+        "project_id": sample_project["id"],
+        "reference": "INV-2026-NEG-1",
+        "issue_date": "2026-11-02",
+        "notes": "Invoice notes",
+        "currency": "AED",
+        "items": [{"description": "Item 1", "quantity": 1, "unit_price": 500.0}],
+    }
+    conv_res = await client.post(f"/api/v1/organizations/1/payment-applications/{draft_app_id}/convert-to-invoice", json=inv_payload, headers=org_headers)
+    assert conv_res.status_code == 422
+
+    # 2. Passing kind="quote" must fail with 422
+    submitted_payload = {**base_payload, "application_number": 11, "reference": "NNT/2026/011", "status": "submitted"}
+    res2 = await client.post("/api/v1/organizations/1/payment-applications", json=submitted_payload, headers=org_headers)
+    assert res2.status_code == 200
+    sub_app_id = res2.json()["id"]
+
+    quote_payload = {**inv_payload, "kind": "quote", "reference": "Q-2026-NEG-1"}
+    quote_res = await client.post(f"/api/v1/organizations/1/payment-applications/{sub_app_id}/convert-to-invoice", json=quote_payload, headers=org_headers)
+    assert quote_res.status_code == 422
