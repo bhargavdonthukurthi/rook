@@ -6,12 +6,16 @@ thousandths (`*_milli`). Every query is scoped by `org_id`; every write goes thr
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+import re
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
-from .events import Latest, UnitOfWork
+from . import retail_stock
+from .events import LAST_INSERT, Latest, UnitOfWork
+from .org_time import today_for_org
 from .schemas import APIModel, MetaJsonMixin
 from .turso import TursoPipelineClient
 
@@ -56,14 +60,26 @@ class ItemPayload(MetaJsonMixin):
         return value
 
 
+class ItemImportRow(ItemPayload):
+    """An import row is an item plus an optional opening stock: a decimal quantity in the item's unit (up to 3 decimals)."""
+    opening_stock: Decimal | None = Field(default=None, ge=0, lt=Decimal(10**9), decimal_places=3)
+
+
+_RAW_ROWS = TypeAdapter(Annotated[list[dict[str, Any]], Field(min_length=1, max_length=IMPORT_MAX_ROWS)])
+
+
 class ItemImportPayload(APIModel):
-    # Rows stay raw objects so that one bad row becomes a per-row error in the report instead of failing the whole request.
-    rows: list[dict[str, Any]] = Field(
-        min_length=1, max_length=IMPORT_MAX_ROWS,
-        json_schema_extra={"items": {"$ref": "#/components/schemas/ItemPayload"}},
-    )
+    # Declared as `list[ItemImportRow]` so OpenAPI documents `rows` as an array of the named ItemImportRow object (a single object schema
+    # with a named ref, no allOf), but the rows are KEPT RAW: the validator below runs the list / object / length checks on plain objects and
+    # never the row model, so a bad row stays a per-row error in the report instead of failing the whole request with a 422.
+    rows: list[ItemImportRow] = Field(min_length=1, max_length=IMPORT_MAX_ROWS)
     dry_run: bool = True
     on_duplicate: Literal["update", "skip"] = "update"
+
+    @field_validator("rows", mode="wrap")
+    @classmethod
+    def _keep_rows_raw(cls, value: Any, handler: Any) -> Any:
+        return _RAW_ROWS.validate_python(value)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -197,6 +213,37 @@ async def list_item_categories(db: TursoPipelineClient, org_id: int) -> list[str
     return [str(r["category"]) for r in rows]
 
 
+SKU_DEFAULT_PREFIX = "ITM"
+SKU_PREFIX_LETTERS = 3
+SKU_DIGITS = 4
+
+
+def sku_prefix(category: str | None) -> str:
+    """First up to three ASCII letters of the category, uppercased; "ITM" when the category has none."""
+    letters = "".join(ch for ch in (category or "") if ch.isascii() and ch.isalpha())[:SKU_PREFIX_LETTERS].upper()
+    return letters or SKU_DEFAULT_PREFIX
+
+
+async def suggest_item_sku(db: TursoPipelineClient, org_id: int, *, category: str | None = None, name: str | None = None) -> str:
+    """Next free `PREFIX-0001` style SKU for this org. Read-only: nothing is reserved, so a concurrent writer can still take it
+    (the item write answers 409 and the caller asks again). Archived items keep their SKUs, so they count. `name` is accepted for
+    forward compatibility and does not influence the suggestion yet."""
+    prefix = sku_prefix(category)
+    # The prefix is letters only, so it holds no LIKE wildcard; LIKE is ASCII case-insensitive like the unique index.
+    rows = await db.query("SELECT sku FROM items WHERE org_id = ? AND sku LIKE ?", [org_id, prefix + "-%"])
+    pattern = re.compile(rf"^{prefix}-(\d{{1,12}})$", re.IGNORECASE)
+    highest = 0
+    for row in rows:
+        found = pattern.match(str(row["sku"]))
+        if found:
+            highest = max(highest, int(found.group(1)))
+    while True:
+        highest += 1
+        candidate = f"{prefix}-{highest:0{SKU_DIGITS}d}"
+        if not await db.one("SELECT id FROM items WHERE org_id = ? AND sku = ? COLLATE NOCASE", [org_id, candidate]):
+            return candidate
+
+
 async def get_item(db: TursoPipelineClient, org_id: int, item_id: int, *, inventory_enabled: bool) -> dict[str, Any]:
     return await _fetch(db, org_id, item_id, inventory_enabled)
 
@@ -253,18 +300,44 @@ async def restore_item(db: TursoPipelineClient, org_id: int, item_id: int, *, in
     return await _fetch(db, org_id, item_id, inventory_enabled)
 
 
+def _item_reference_patterns(item_id: int) -> list[str]:
+    """LIKE patterns that find `"itemId": <id>` inside items_json and nothing longer (id 5 never matches 50): the number is always
+    followed by `,` or `}`. Both spacings json.dumps can produce are covered."""
+    return [f'%"itemId"{space}{item_id}{end}%' for space in (": ", ":") for end in (",", "}")]
+
+
+DELETE_HAS_MOVEMENTS = "This item has stock movements and cannot be deleted; archive it instead"
+DELETE_IS_REFERENCED = "This item is used on sales or invoices and cannot be deleted; archive it instead"
+
+
 async def delete_item(db: TursoPipelineClient, org_id: int, item_id: int) -> None:
     await _fetch(db, org_id, item_id, False)
+    patterns = _item_reference_patterns(item_id)
+    like = " OR ".join("items_json LIKE ?" for _ in patterns)
+    if await db.one("SELECT 1 AS x FROM stock_movements WHERE org_id = ? AND item_id = ? LIMIT 1", [org_id, item_id]):
+        raise HTTPException(status_code=409, detail=DELETE_HAS_MOVEMENTS)
+    if (await db.one(f"SELECT 1 AS x FROM account_entries WHERE org_id = ? AND ({like}) LIMIT 1", [org_id, *patterns])
+            or await db.one(f"SELECT 1 AS x FROM documents WHERE org_id = ? AND ({like}) LIMIT 1", [org_id, *patterns])):
+        raise HTTPException(status_code=409, detail=DELETE_IS_REFERENCED)
     uow = UnitOfWork(db, org_id)
-    # Guarded in SQL so a movement recorded between the check and the delete still blocks it; the event is written only if a row went.
+    # The item's prices in price lists go with it, under the same guards so a refused delete leaves them alone.
+    uow.add(
+        "DELETE FROM price_list_items WHERE org_id = ? AND item_id = ? "
+        "AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?) "
+        f"AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND ({like})) "
+        f"AND NOT EXISTS (SELECT 1 FROM documents WHERE org_id = ? AND ({like}))",
+        [org_id, item_id, org_id, item_id, org_id, *patterns, org_id, *patterns])
+    # Guarded in SQL so a movement or sale recorded between the checks and the delete still blocks it; the event is written only if a row went.
     uow.add(
         "DELETE FROM items WHERE id = ? AND org_id = ? "
-        "AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?)",
-        [item_id, org_id, org_id, item_id])
+        "AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?) "
+        f"AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND ({like})) "
+        f"AND NOT EXISTS (SELECT 1 FROM documents WHERE org_id = ? AND ({like}))",
+        [item_id, org_id, org_id, item_id, org_id, *patterns, org_id, *patterns])
     uow.event("item.deleted", entity_type="items", entity_id=item_id, only_if_last_step_changed=True)
     results = await uow.commit()
-    if results[0].affected_rows == 0:
-        raise HTTPException(status_code=409, detail="This item has stock movements and cannot be deleted; archive it instead")
+    if results[1].affected_rows == 0:
+        raise HTTPException(status_code=409, detail=DELETE_HAS_MOVEMENTS)
 
 
 # ----------------------------------------------------------------------------- import
@@ -287,14 +360,44 @@ def _row_errors(index: int, exc: ValidationError) -> list[dict[str, Any]]:
     return out
 
 
-async def import_items(db: TursoPipelineClient, org_id: int, payload: ItemImportPayload) -> dict[str, Any]:
+OPENING_STOCK_NOTE = "Opening stock (import)"
+OPENING_STOCK_IGNORED = {
+    "inventory_off": "Opening stock was ignored: the inventory module is off",
+    "skipped": "Opening stock was ignored: this item already exists and was skipped",
+    "untracked": "Opening stock was ignored: this row says the item does not track stock",
+    "has_movements": "Opening stock was ignored: this item already has stock movements",
+}
+
+
+async def _items_with_movements(db: TursoPipelineClient, org_id: int, item_ids: list[int]) -> set[int]:
+    found: set[int] = set()
+    for start in range(0, len(item_ids), 200):
+        chunk = item_ids[start:start + 200]
+        rows = await db.query(
+            f"SELECT DISTINCT item_id FROM stock_movements WHERE org_id = ? AND item_id IN ({', '.join('?' for _ in chunk)})",
+            [org_id, *chunk])
+        found |= {int(r["item_id"]) for r in rows}
+    return found
+
+
+_OPENING_MOVEMENT_SQL = (
+    "INSERT INTO stock_movements (org_id, item_id, quantity_milli, reason, reference_type, reference_id, unit_cost_minor, note, "
+    "movement_date, created_by_user_id) SELECT ?, ?, ?, 'opening', NULL, NULL, "
+    # the row's cost, else the item's own (an update row without a cost column leaves the item's cost, and the opening value must follow it)
+    "COALESCE(?, (SELECT cost_price_minor FROM items WHERE org_id = ? AND id = ?)), ?, ?, ? "
+    "WHERE NOT EXISTS (SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ?)"     # one opening per item: a re-import never doubles it
+)
+
+
+async def import_items(db: TursoPipelineClient, org_id: int, payload: ItemImportPayload, *, user_id: int | None = None) -> dict[str, Any]:
     """Validate (always) and, unless `dry_run`, write a batch of items in one atomic unit of work. With any row error and
-    `dry_run` false nothing is written and a 422 carries the report."""
+    `dry_run` false nothing is written and a 422 carries the report. A row with `opening_stock` also records an `opening` stock
+    movement when the inventory module is on and the item has no movements yet (otherwise the quantity is ignored with a warning)."""
     errors: list[dict[str, Any]] = []
-    parsed: list[ItemPayload | None] = []
+    parsed: list[ItemImportRow | None] = []
     for index, raw in enumerate(payload.rows):
         try:
-            parsed.append(ItemPayload.model_validate(raw))
+            parsed.append(ItemImportRow.model_validate(raw))
         except ValidationError as exc:
             parsed.append(None)
             errors += _row_errors(index, exc)
@@ -353,11 +456,44 @@ async def import_items(db: TursoPipelineClient, org_id: int, payload: ItemImport
     for action, _ in plan:
         if action in counts:
             counts[action] += 1
+
+    # Opening stock: decided per row, only when some row carries one (otherwise nothing below runs and the report is unchanged).
+    opening_rows = {i for i, item in enumerate(parsed) if item is not None and item.opening_stock is not None and plan[i][0] != "error"}
+    warnings: list[dict[str, Any]] = []
+    opening: dict[int, int] = {}                                        # row index -> quantity in milli to record
+    if opening_rows:
+        inventory_on = await retail_stock.inventory_enabled(db, org_id)
+        has_movements = await _items_with_movements(
+            db, org_id, sorted({int(plan[i][1]["id"]) for i in opening_rows if plan[i][1] is not None and plan[i][0] == "update"}))
+        for index in sorted(opening_rows):
+            item = parsed[index]
+            assert item is not None and item.opening_stock is not None
+            milli = int(item.opening_stock * 1000)
+            action, match = plan[index]
+            if milli == 0:
+                continue
+            reason = None
+            if not inventory_on:
+                reason = "inventory_off"
+            elif action == "skip":
+                reason = "skipped"
+            elif "track_stock" in item.model_fields_set and not item.track_stock:
+                reason = "untracked"
+            elif action == "update" and match is not None and int(match["id"]) in has_movements:
+                reason = "has_movements"
+            if reason:
+                warnings.append({"index": index, "field": "opening_stock", "message": OPENING_STOCK_IGNORED[reason]})
+                continue
+            opening[index] = milli
+            if "track_stock" not in item.model_fields_set:
+                parsed[index] = item.model_copy(update={"track_stock": True})       # opening stock makes the item stock-tracked
     results: list[dict[str, Any]] = [
         {"index": i, "action": action, "item_id": int(match["id"]) if match is not None and action in ("update", "skip") else None}
         for i, (action, match) in enumerate(plan)]
     report = {"dry_run": payload.dry_run, "created": counts["create"], "updated": counts["update"], "skipped": counts["skip"],
               "errors": errors, "results": results}
+    if opening_rows:
+        report = {**report, "opening_stock_set": len(opening), "warnings": warnings}
     if payload.dry_run:
         return report
     if errors:
@@ -365,18 +501,27 @@ async def import_items(db: TursoPipelineClient, org_id: int, payload: ItemImport
 
     uow = UnitOfWork(db, org_id)
     create_steps: dict[int, int] = {}
+    movement_date = await today_for_org(db, org_id) if opening else ""
     for index, (action, match) in enumerate(plan):
         item = parsed[index]
         assert item is not None
+        item_ref: Any = None
         if action == "create":
             create_steps[index] = uow.add(_INSERT_SQL, [org_id, *_values(item)])
+            item_ref = LAST_INSERT                                          # the movement follows its item's insert directly
         elif action == "update":
             assert match is not None
             sql, args = _import_update(item, int(match["id"]), org_id)
             uow.add(sql, args)
-    uow.event("items.imported", entity_type="items",
-              payload={"created": counts["create"], "updated": counts["update"], "skipped": counts["skip"],
-                       "rows": len(plan), "on_duplicate": payload.on_duplicate})
+            item_ref = int(match["id"])
+        if index in opening:
+            uow.add(_OPENING_MOVEMENT_SQL, [org_id, item_ref, opening[index], item.cost_price_minor, org_id, item_ref, OPENING_STOCK_NOTE,
+                                            movement_date, user_id, org_id, item_ref])
+    event_payload = {"created": counts["create"], "updated": counts["update"], "skipped": counts["skip"],
+                     "rows": len(plan), "on_duplicate": payload.on_duplicate}
+    if opening_rows:
+        event_payload["opening_stock_set"] = len(opening)
+    uow.event("items.imported", entity_type="items", payload=event_payload)
     try:
         committed = await uow.commit(atomic=True)
     except Exception as exc:

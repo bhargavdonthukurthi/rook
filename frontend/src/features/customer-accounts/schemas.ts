@@ -11,7 +11,24 @@ import {
 } from "../../api/accounts";
 import { ApiError } from "../../api/errors";
 import { dateOnly } from "../../domain/dates";
-import { emptyLine, linePayloads, linesTotal, type DraftLine } from "./model";
+import {
+  effectiveRateMilli,
+  MAX_RATE_MILLI,
+  rateOfMilli,
+} from "../../domain/sales-tax";
+import {
+  emptyLine,
+  entryTotals,
+  lineAmountMinor,
+  linePayloads,
+  linesTotal,
+  type DraftLine,
+  type TaxContext,
+} from "./model";
+
+/** The server's limit for money fields (10^13 minor units) and the largest quantity a line takes (10^12 thousandths). */
+export const MAX_MONEY_MINOR = 10 ** 13;
+export const MAX_QUANTITY_MILLI = 10 ** 12;
 
 const validDate = (value: string) => {
   try {
@@ -25,8 +42,24 @@ const dateField = z.string().refine(validDate, "Enter a valid date.");
 const optionalDate = z
   .string()
   .refine((value) => value === "" || validDate(value), "Enter a valid date.");
-const methodField = z.enum(paymentMethods, { error: "Choose a payment method." });
-const minorField = z.number({ error: "Enter an amount." }).int().safe();
+const methodField = z.enum(paymentMethods, {
+  error: "Choose a payment method.",
+});
+const minorField = z
+  .number({ error: "Enter an amount." })
+  .int()
+  .safe()
+  .max(MAX_MONEY_MINOR, "That amount is too large.");
+
+/** The server's wording for a tax rate outside 0 to 100; a rate here is in thousandths of a percent. */
+export const TAX_RATE_MESSAGE = "The tax rate must be between 0 and 100";
+const taxRateField = z
+  .number()
+  .int()
+  .min(0, TAX_RATE_MESSAGE)
+  .max(MAX_RATE_MILLI, TAX_RATE_MESSAGE)
+  .nullable()
+  .optional();
 
 export const lineSchema = z.object({
   description: z.string(),
@@ -34,6 +67,10 @@ export const lineSchema = z.object({
   unit_price_minor: z.number().int().nullable(),
   item_id: z.number().int().nullable(),
   picked_name: z.string(),
+  unit: z.string().optional(),
+  on_hand_milli: z.number().int().nullable().optional(),
+  tax_rate_milli: taxRateField,
+  item_tax_rate_milli: z.number().int().nullable().optional(),
 });
 
 /** Itemised lines or a single total; checked together so each message lands on the right field. */
@@ -52,6 +89,12 @@ function checkLines(
         path: ["amount_minor"],
         message: "Enter an amount greater than zero.",
       });
+    else if (value.amount_minor > MAX_MONEY_MINOR)
+      ctx.addIssue({
+        code: "custom",
+        path: ["amount_minor"],
+        message: "That amount is too large.",
+      });
     return;
   }
   if (value.lines.length === 0)
@@ -67,34 +110,90 @@ function checkLines(
         path: ["lines", index, "description"],
         message: "Enter a description.",
       });
-    if (line.quantity_milli === null || line.quantity_milli <= 0)
+    // A blank quantity means one; only a typed zero (or a huge number) is a problem.
+    let quantityOk = true;
+    if (line.quantity_milli !== null && line.quantity_milli <= 0) {
+      quantityOk = false;
       ctx.addIssue({
         code: "custom",
         path: ["lines", index, "quantity_milli"],
-        message: "Enter a quantity.",
+        message: "Enter a quantity greater than zero.",
       });
-    if (line.unit_price_minor === null || line.unit_price_minor < 0)
+    } else if (
+      line.quantity_milli !== null &&
+      line.quantity_milli > MAX_QUANTITY_MILLI
+    ) {
+      quantityOk = false;
+      ctx.addIssue({
+        code: "custom",
+        path: ["lines", index, "quantity_milli"],
+        message: "That quantity is too large.",
+      });
+    }
+    let priceOk = true;
+    if (line.unit_price_minor === null || line.unit_price_minor < 0) {
+      priceOk = false;
       ctx.addIssue({
         code: "custom",
         path: ["lines", index, "unit_price_minor"],
         message: "Enter a price.",
       });
+    } else if (line.unit_price_minor > MAX_MONEY_MINOR) {
+      priceOk = false;
+      ctx.addIssue({
+        code: "custom",
+        path: ["lines", index, "unit_price_minor"],
+        message: "That price is too large.",
+      });
+    }
+    if (quantityOk && priceOk) {
+      const amount = lineAmountMinor(
+        line.quantity_milli,
+        line.unit_price_minor,
+      );
+      if (amount === null || amount > MAX_MONEY_MINOR)
+        ctx.addIssue({
+          code: "custom",
+          path: ["lines", index, "unit_price_minor"],
+          message: "This line comes to too much. Check the quantity and price.",
+        });
+    }
   });
+  if (value.lines.length > 0 && linesTotal(value.lines) === null)
+    ctx.addIssue({
+      code: "custom",
+      path: ["lines"],
+      message: "The total is too large. Check the amounts.",
+    });
 }
 
-/** Sale total as the server will see it: the sum of line amounts, or the plain total. */
-export function entryTotal(value: {
-  mode: "lines" | "total";
-  lines: DraftLine[];
-  amount_minor: number | null;
-}): number {
-  return value.mode === "lines" ? linesTotal(value.lines) : (value.amount_minor ?? 0);
+/**
+ * Sale total as the server will see it: the sum of line amounts, or the plain total. `null` when the amounts are too
+ * large to add up; screens then say "Check the amounts" instead of showing a figure.
+ */
+export function entryTotal(
+  value: {
+    mode: "lines" | "total";
+    lines: DraftLine[];
+    amount_minor: number | null;
+    tax_rate_milli?: number | null;
+  },
+  tax?: TaxContext | null,
+): number | null {
+  // While the organization charges tax the total is what is owed: the tax is part of it when prices exclude it.
+  if (tax) return entryTotals(value, tax)?.total_minor ?? null;
+  return value.mode === "lines"
+    ? linesTotal(value.lines)
+    : (value.amount_minor ?? 0);
 }
 
 const text = z.string();
 
-/** `needsClient`: the list-page sale picks its customer; the statement page fixes it. */
-export function saleFormSchema(needsClient: boolean) {
+/**
+ * `needsClient`: the list-page sale picks its customer; the statement page fixes it. `tax`: the organization charges
+ * sales tax, so "Paid now" is checked against the total with the tax in it, as the server does.
+ */
+export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
   return z
     .object({
       client_id: text,
@@ -105,6 +204,8 @@ export function saleFormSchema(needsClient: boolean) {
       mode: z.enum(["lines", "total"]),
       lines: z.array(lineSchema),
       amount_minor: z.number().int().safe().nullable(),
+      /** A single-total sale's tax rate in thousandths of a percent; blank = the organization default. */
+      tax_rate_milli: taxRateField,
       paid_now_minor: z.number().int().safe().nullable(),
       method: z.string(),
     })
@@ -116,7 +217,11 @@ export function saleFormSchema(needsClient: boolean) {
           message: "Choose a customer.",
         });
       checkLines(value, ctx);
-      if (value.due_date && validDate(value.entry_date) && value.due_date < value.entry_date)
+      if (
+        value.due_date &&
+        validDate(value.entry_date) &&
+        value.due_date < value.entry_date
+      )
         ctx.addIssue({
           code: "custom",
           path: ["due_date"],
@@ -129,6 +234,12 @@ export function saleFormSchema(needsClient: boolean) {
           path: ["paid_now_minor"],
           message: "Enter zero or more.",
         });
+      if (paid > MAX_MONEY_MINOR)
+        ctx.addIssue({
+          code: "custom",
+          path: ["paid_now_minor"],
+          message: "That amount is too large.",
+        });
       if (paid > 0) {
         if (!(paymentMethods as readonly string[]).includes(value.method))
           ctx.addIssue({
@@ -136,7 +247,8 @@ export function saleFormSchema(needsClient: boolean) {
             path: ["method"],
             message: "Choose a payment method.",
           });
-        if (paid > entryTotal(value))
+        const total = entryTotal(value, tax);
+        if (total !== null && paid > total)
           ctx.addIssue({
             code: "custom",
             path: ["paid_now_minor"],
@@ -162,13 +274,25 @@ export function saleDefaults(today: string, dueDate: string): SaleForm {
   };
 }
 
-export function salePayload(value: SaleForm): SalePayload {
+/** `options.tax`: the organization charges sales tax, so the rate of each line (or of the total) is sent; otherwise none is. */
+export function salePayload(
+  value: SaleForm,
+  options: { tax?: TaxContext | null } = {},
+): SalePayload {
+  const tax = options.tax ?? null;
   const payload: SalePayload = { entry_date: value.entry_date };
   if (value.due_date) payload.due_date = value.due_date;
   if (value.note.trim()) payload.note = value.note.trim();
-  if (value.reference_no.trim()) payload.reference_no = value.reference_no.trim();
-  if (value.mode === "lines") payload.lines = linePayloads(value.lines);
-  else payload.amount_minor = value.amount_minor ?? 0;
+  if (value.reference_no.trim())
+    payload.reference_no = value.reference_no.trim();
+  if (value.mode === "lines") payload.lines = linePayloads(value.lines, tax);
+  else {
+    payload.amount_minor = value.amount_minor ?? 0;
+    if (tax)
+      payload.tax_rate = rateOfMilli(
+        effectiveRateMilli(value.tax_rate_milli, null, tax.defaultRateMilli),
+      );
+  }
   if ((value.paid_now_minor ?? 0) > 0) {
     payload.paid_now_minor = value.paid_now_minor ?? 0;
     payload.method = value.method as SalePayload["method"];
@@ -227,14 +351,20 @@ export function returnDefaults(today: string): ReturnForm {
     refund_method: "cash",
   };
 }
-export function returnPayload(value: ReturnForm): ReturnPayload {
+/** `options.tax`: as for `salePayload`. A return by amount only never carries a rate: the server cannot split it. */
+export function returnPayload(
+  value: ReturnForm,
+  options: { tax?: TaxContext | null } = {},
+): ReturnPayload {
   const payload: ReturnPayload = { entry_date: value.entry_date };
   if (value.note.trim()) payload.note = value.note.trim();
-  if (value.mode === "lines") payload.lines = linePayloads(value.lines);
+  if (value.mode === "lines")
+    payload.lines = linePayloads(value.lines, options.tax ?? null);
   else payload.amount_minor = value.amount_minor ?? 0;
   if (value.refund_now) {
     payload.refund_now = true;
-    payload.refund_method = value.refund_method as ReturnPayload["refund_method"];
+    payload.refund_method =
+      value.refund_method as ReturnPayload["refund_method"];
   }
   return payload;
 }
@@ -247,7 +377,11 @@ export const openingFormSchema = z
     note: text,
   })
   .superRefine((value, ctx) => {
-    if (value.due_date && validDate(value.entry_date) && value.due_date < value.entry_date)
+    if (
+      value.due_date &&
+      validDate(value.entry_date) &&
+      value.due_date < value.entry_date
+    )
       ctx.addIssue({
         code: "custom",
         path: ["due_date"],
@@ -286,13 +420,25 @@ export function adjustmentPayload(value: AdjustmentForm): AdjustmentPayload {
   };
 }
 
-export const refundFormSchema = z.object({
+const refundBase = z.object({
   entry_date: dateField,
   amount_minor: minorField.positive("Enter an amount greater than zero."),
   method: methodField,
   note: text,
 });
-export type RefundForm = z.infer<typeof refundFormSchema>;
+/** A refund can be capped at the credit the customer has; `null` leaves it uncapped. */
+export function refundFormSchemaFor(
+  cap: { maxMinor: number; message: string } | null,
+) {
+  return cap
+    ? refundBase.refine((value) => value.amount_minor <= cap.maxMinor, {
+        path: ["amount_minor"],
+        message: cap.message,
+      })
+    : refundBase;
+}
+export const refundFormSchema = refundFormSchemaFor(null);
+export type RefundForm = z.infer<typeof refundBase>;
 export function refundPayload(value: RefundForm): RefundPayload {
   const payload: RefundPayload = {
     entry_date: value.entry_date,
@@ -313,7 +459,10 @@ export function mapAccountErrors<T extends FieldValues>(
 ): void {
   if (!(error instanceof ApiError)) return;
   for (const [field, message] of Object.entries(error.fieldErrors)) {
-    const name = field.replace(/^lines\.(\d+)\.quantity$/, "lines.$1.quantity_milli");
+    const name = field
+      .replace(/^lines\.(\d+)\.quantity$/, "lines.$1.quantity_milli")
+      .replace(/^lines\.(\d+)\.tax_rate$/, "lines.$1.tax_rate_milli")
+      .replace(/^tax_rate$/, "tax_rate_milli");
     setError(name as Path<T>, { type: "server", message });
   }
 }

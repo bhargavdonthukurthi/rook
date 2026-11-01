@@ -4,8 +4,13 @@ import type {
   LinePayload,
   PaymentMethod,
 } from "../../api/accounts";
-import { sumMinor } from "../../domain/money";
 import { formatQuantity, fromMilli, toMilli } from "../../domain/quantity";
+import {
+  effectiveRateMilli,
+  previewTax,
+  rateOfMilli,
+  type TaxBreakdownRow,
+} from "../../domain/sales-tax";
 
 /** Pure account logic shared by the screens, dialogs and PDF builders. No React, no I/O. */
 
@@ -32,12 +37,13 @@ export function addDays(day: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Customer credit days (`clients.meta_json.credit_days`), else the organization default. */
+/** Customer credit days (the `clients.credit_days` column, else the legacy `clients.meta_json.credit_days`), else the organization default. */
 export function creditDaysFor(
   clientMeta: Record<string, unknown> | undefined,
   orgDefault: unknown,
+  stored?: number | null,
 ): number {
-  for (const value of [clientMeta?.credit_days, orgDefault]) {
+  for (const value of [stored, clientMeta?.credit_days, orgDefault]) {
     const days = typeof value === "string" ? Number(value) : value;
     if (
       typeof days === "number" &&
@@ -54,17 +60,31 @@ export function isWalkIn(meta: Record<string, unknown> | undefined): boolean {
   return meta?.walk_in === true;
 }
 
-/** A sale line amount from a quantity in thousandths and a unit price in minor units, rounded half up. */
+/** A blank quantity means one: the counter flow types an item and a price and moves on. */
+export const DEFAULT_QUANTITY_MILLI = 1000;
+
+/**
+ * A sale line amount from a quantity in thousandths and a unit price in minor units, rounded half up. A blank quantity
+ * is 1 and a blank price is 0. `null` when the amount is not a safe integer (a typo such as 9e13 x 1000): the caller
+ * says "Check the amounts" instead of the render throwing.
+ */
 export function lineAmountMinor(
   quantityMilli: number | null,
   unitPriceMinor: number | null,
-): number {
-  if (quantityMilli === null || unitPriceMinor === null) return 0;
-  const product = BigInt(quantityMilli) * BigInt(unitPriceMinor);
+): number | null {
+  if (unitPriceMinor === null) return 0;
+  const quantity = quantityMilli ?? DEFAULT_QUANTITY_MILLI;
+  if (!Number.isSafeInteger(quantity) || !Number.isSafeInteger(unitPriceMinor))
+    return null;
+  const product = BigInt(quantity) * BigInt(unitPriceMinor);
   const negative = product < 0n;
   const absolute = negative ? -product : product;
   const rounded = (absolute + 500n) / 1000n;
-  return Number(negative ? -rounded : rounded);
+  const amount = negative ? -rounded : rounded;
+  return amount <= BigInt(Number.MAX_SAFE_INTEGER) &&
+    amount >= -BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number(amount)
+    : null;
 }
 
 export type DraftLine = {
@@ -74,6 +94,14 @@ export type DraftLine = {
   item_id: number | null;
   /** Name last filled by the item picker; the item link is dropped when the description is edited away from it. */
   picked_name: string;
+  /** Unit of the picked item ("kg", "pcs"); shown next to the quantity. Not sent to the server. */
+  unit?: string;
+  /** Stock on hand of the picked item when it is tracked and inventory is on. Not sent to the server. */
+  on_hand_milli?: number | null;
+  /** Tax rate typed on the line, in thousandths of a percent (0 is zero-rated); null or absent = the default below. */
+  tax_rate_milli?: number | null;
+  /** The picked item's own tax rate in thousandths of a percent: the line's rate while the field is blank. Not sent. */
+  item_tax_rate_milli?: number | null;
 };
 export const emptyLine = (): DraftLine => ({
   description: "",
@@ -82,23 +110,154 @@ export const emptyLine = (): DraftLine => ({
   item_id: null,
   picked_name: "",
 });
-export function linesTotal(lines: readonly DraftLine[]): number {
-  return sumMinor(
-    lines.map((line) =>
-      lineAmountMinor(line.quantity_milli, line.unit_price_minor),
-    ),
-  );
+/** A line with something typed in it: the counter flow adds the next row only after a complete one. */
+export function lineIsComplete(line: DraftLine): boolean {
+  return line.description.trim() !== "" && line.unit_price_minor !== null;
 }
-export function linePayloads(lines: readonly DraftLine[]): LinePayload[] {
+/** The sum of the line amounts, or `null` when a line or the sum is too large to be a safe integer. */
+export function linesTotal(lines: readonly DraftLine[]): number | null {
+  let total = 0n;
+  for (const line of lines) {
+    const amount = lineAmountMinor(line.quantity_milli, line.unit_price_minor);
+    if (amount === null) return null;
+    total += BigInt(amount);
+  }
+  return total <= BigInt(Number.MAX_SAFE_INTEGER) &&
+    total >= -BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number(total)
+    : null;
+}
+/**
+ * `tax`: the organization charges sales tax, so each line carries the rate it was previewed at (typed, else the item's,
+ * else the organization default), and what the person saw is what is charged. Without it no rate is sent.
+ */
+export function linePayloads(
+  lines: readonly DraftLine[],
+  tax: TaxContext | null = null,
+): LinePayload[] {
   return lines.map((line) => {
     const payload: LinePayload = {
       description: line.description.trim(),
-      quantity: fromMilli(line.quantity_milli ?? 0),
+      quantity: fromMilli(line.quantity_milli ?? DEFAULT_QUANTITY_MILLI),
       unit_price_minor: line.unit_price_minor ?? 0,
     };
     if (line.item_id !== null) payload.item_id = line.item_id;
+    if (tax) payload.tax_rate = rateOfMilli(lineRateMilli(line, tax));
     return payload;
   });
+}
+
+/**
+ * Sales tax as a dialog sees it while the organization charges it (null when it does not: nothing here changes then).
+ * `defaultRateMilli` is the organization's default rate in thousandths of a percent, null when it has none.
+ */
+export type TaxContext = {
+  label: string;
+  /** Entered prices already contain the tax. */
+  inclusive: boolean;
+  defaultRateMilli: number | null;
+};
+
+/** What an entry (or a sale row) says about the tax it carries; absent for an entry recorded while tax was off. */
+export type EntryTaxView = {
+  taxMinor: number;
+  subtotalMinor: number;
+  /** The mode the entry was recorded in. */
+  inclusive: boolean;
+  breakdown: readonly TaxBreakdownRow[];
+};
+
+type TaxFields = Pick<
+  AccountEntry,
+  | "amount_minor"
+  | "tax_minor"
+  | "subtotal_minor"
+  | "prices_include_tax"
+  | "tax_breakdown"
+>;
+
+/** `null` unless the entry was recorded with tax (it has a breakdown, or tax in it). */
+export function entryTaxView(entry: TaxFields): EntryTaxView | null {
+  const breakdown = entry.tax_breakdown ?? [];
+  const taxMinor = entry.tax_minor ?? 0;
+  if (breakdown.length === 0 && taxMinor <= 0) return null;
+  return {
+    taxMinor,
+    subtotalMinor: entry.subtotal_minor ?? entry.amount_minor - taxMinor,
+    inclusive: entry.prices_include_tax === true,
+    breakdown,
+  };
+}
+
+/** What an entry comes to as the server will see it. Without tax `subtotal_minor` and `total_minor` are the plain sum. */
+export type EntryTotals = {
+  subtotal_minor: number;
+  tax_minor: number;
+  total_minor: number;
+  breakdown: TaxBreakdownRow[];
+  /** The rate of each line, in order (lines only; a plain total has the one entry). */
+  rates_milli: number[];
+};
+
+/** The rate a line is taxed at: its own, else its item's, else the organization default, else none. */
+export function lineRateMilli(line: DraftLine, tax: TaxContext): number {
+  return effectiveRateMilli(
+    line.tax_rate_milli,
+    line.item_tax_rate_milli,
+    tax.defaultRateMilli,
+  );
+}
+
+/**
+ * Subtotal, tax and total of a sale or return form, with the server's rules (docs/retail-api-contract.md, "Sales tax").
+ * `null` when an amount is too large to add up. Without `tax` this is the plain sum, as before.
+ */
+export function entryTotals(
+  value: {
+    mode: "lines" | "total";
+    lines: readonly DraftLine[];
+    amount_minor: number | null;
+    tax_rate_milli?: number | null;
+  },
+  tax?: TaxContext | null,
+): EntryTotals | null {
+  const amounts: number[] = [];
+  if (value.mode === "lines") {
+    for (const line of value.lines) {
+      const amount = lineAmountMinor(line.quantity_milli, line.unit_price_minor);
+      if (amount === null) return null;
+      amounts.push(amount);
+    }
+  } else amounts.push(value.amount_minor ?? 0);
+  const rates = tax
+    ? value.mode === "lines"
+      ? value.lines.map((line) => lineRateMilli(line, tax))
+      : [
+          effectiveRateMilli(
+            value.tax_rate_milli,
+            null,
+            tax.defaultRateMilli,
+          ),
+        ]
+    : amounts.map(() => 0);
+  try {
+    const preview = previewTax(
+      amounts.map((amount_minor, index) => ({
+        amount_minor,
+        rate_milli: rates[index] ?? 0,
+      })),
+      tax?.inclusive ?? false,
+    );
+    return {
+      subtotal_minor: preview.subtotal_minor,
+      tax_minor: preview.tax_minor,
+      total_minor: preview.total_minor,
+      breakdown: tax ? preview.breakdown : [],
+      rates_milli: rates,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const isVoid = (entry: AccountEntry) => entry.status === "void";
@@ -126,9 +285,9 @@ export function entryTitle(entry: AccountEntry): string {
 }
 
 /**
- * What a payment or return settled, from the server's `settles` list: "Settled S-000012 and S-000013, part of
- * S-000014". A debit counts as partly settled by this entry when the amount it took is below the debit's full amount
- * (the debit is looked up in the loaded entries; one outside the loaded range counts as fully settled).
+ * What a payment or return cleared, from the server's `settles` list: "Paid S-000012 and S-000013, part of S-000014".
+ * A debit counts as partly paid by this entry when the amount it took is below the debit's full amount (the debit is
+ * looked up in the loaded entries; one outside the loaded range counts as fully paid).
  */
 export function settlesText(
   entry: AccountEntry,
@@ -149,10 +308,10 @@ export function settlesText(
       ? (refs[0] ?? "")
       : `${refs.slice(0, -1).join(", ")} and ${refs[refs.length - 1]}`;
   const pieces: string[] = [];
-  if (whole.length) pieces.push(`Settled ${join(whole)}`);
+  if (whole.length) pieces.push(`Paid ${join(whole)}`);
   if (part.length)
     pieces.push(
-      whole.length ? `part of ${join(part)}` : `Part-settled ${join(part)}`,
+      whole.length ? `part of ${join(part)}` : `Partly paid ${join(part)}`,
     );
   return pieces.join(", ");
 }
@@ -199,4 +358,84 @@ export function customerName(client: {
 export function quantityLabel(quantity: number): string {
   const milli = toMilli(quantity);
   return milli === null ? String(quantity) : formatQuantity(milli);
+}
+
+export type RangePreset =
+  "this_month" | "last_month" | "last_90_days" | "all_time";
+export const rangePresets: readonly { id: RangePreset; label: string }[] = [
+  { id: "this_month", label: "This month" },
+  { id: "last_month", label: "Last month" },
+  { id: "last_90_days", label: "Last 90 days" },
+  { id: "all_time", label: "All time" },
+];
+/**
+ * The statement's From and To for a preset, as `YYYY-MM-DD` ("" is open). Only a past month is closed at its end: a range
+ * that runs to today or later is left open on the right, so the statement's totals stay the customer's current balance.
+ */
+export function rangeForPreset(
+  preset: RangePreset,
+  todayDate: string,
+): { from: string; to: string } {
+  const monthStart = `${todayDate.slice(0, 7)}-01`;
+  switch (preset) {
+    case "this_month":
+      return { from: monthStart, to: "" };
+    case "last_month": {
+      const lastDay = addDays(monthStart, -1);
+      return { from: `${lastDay.slice(0, 7)}-01`, to: lastDay };
+    }
+    case "last_90_days":
+      return { from: addDays(todayDate, -90), to: "" };
+    default:
+      return { from: "", to: "" };
+  }
+}
+
+/** The customer list's sortable columns, by column id. */
+export const accountSortIds = [
+  "name",
+  "balance",
+  "overdue",
+  "last_payment",
+] as const;
+export type AccountSortId = (typeof accountSortIds)[number];
+
+/**
+ * Sorts customer rows for the list. The server orders by balance only, so a sort by another column (or ascending) is done
+ * here, on the rows that were loaded. Ties fall back to the name, then the id, so the order is stable; a customer with no
+ * payment yet sorts last whichever way the dates are ordered.
+ */
+export function sortAccounts<
+  T extends {
+    client_id: number;
+    name: string;
+    balance_minor: number;
+    overdue_minor: number;
+    last_payment_date: string | null;
+  },
+>(rows: readonly T[], sort: { id: string; desc: boolean }): T[] {
+  const direction = sort.desc ? -1 : 1;
+  const byName = (a: T, b: T) =>
+    a.name.localeCompare(b.name) || a.client_id - b.client_id;
+  const compare = (a: T, b: T): number => {
+    switch (sort.id) {
+      case "name":
+        return direction * a.name.localeCompare(b.name);
+      case "balance":
+        return direction * (a.balance_minor - b.balance_minor);
+      case "overdue":
+        return direction * (a.overdue_minor - b.overdue_minor);
+      case "last_payment": {
+        if (a.last_payment_date === b.last_payment_date) return 0;
+        if (a.last_payment_date === null) return 1;
+        if (b.last_payment_date === null) return -1;
+        return (
+          direction * a.last_payment_date.localeCompare(b.last_payment_date)
+        );
+      }
+      default:
+        return 0;
+    }
+  };
+  return [...rows].sort((a, b) => compare(a, b) || byName(a, b));
 }

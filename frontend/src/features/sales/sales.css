@@ -1,0 +1,316 @@
+/* Sales register: tokens only, flat cards, no horizontal page scroll at 375px. */
+
+/* ---- Range control ---- */
+.sales-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-16);
+  min-width: 0;
+}
+.sales-range-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+  min-width: 0;
+}
+.sales-range-error {
+  margin: 0;
+  color: var(--danger-fg);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+
+/* ---- KPI strip: 4 tiles (3 without margin); 2 x 2 on phones ---- */
+.sales-kpis {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.sales-kpis[data-tiles="3"] .summary-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Margin and tax both shown: five tiles in one row on wide screens. */
+.sales-kpis[data-tiles="5"] .summary-strip {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.sales-kpis .summary-tile-value {
+  overflow-wrap: anywhere;
+}
+.sales-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+/* Paid vs on credit: a thin bar under the figure; the same facts are in its text alternative. */
+.sales-share {
+  display: block;
+  height: var(--space-8);
+  margin-top: var(--space-4);
+  overflow: hidden;
+  border-radius: var(--radius-badge);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+}
+.sales-share-paid {
+  display: block;
+  height: 100%;
+  background: var(--success-fg);
+}
+/* The shared strip drops to two columns below 1024px; three tiles stay in one row down to phones. */
+@media (min-width: 600px) and (max-width: 1023px) {
+  .sales-kpis[data-tiles="5"] .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* The odd tile takes the whole last row. */
+  .sales-kpis[data-tiles="5"] .summary-tile:nth-child(5) {
+    grid-column: 1 / -1;
+    border-left: 0;
+  }
+  .sales-kpis[data-tiles="3"] .summary-tile:nth-child(3) {
+    border-left: 1px solid var(--border);
+  }
+  .sales-kpis[data-tiles="3"] .summary-tile:nth-child(n + 3) {
+    border-top: 0;
+  }
+}
+@media (max-width: 599px) {
+  .sales-kpis .summary-strip,
+  .sales-kpis[data-tiles="3"] .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sales-kpis .summary-tile {
+    padding: var(--space-12);
+  }
+  .sales-kpis .summary-tile-icon {
+    display: none;
+  }
+  .sales-kpis .summary-tile-value {
+    font-size: var(--font-metric);
+    line-height: var(--line-metric);
+  }
+  .sales-kpis .summary-tile + .summary-tile {
+    border-left: 0;
+    border-top: 0;
+  }
+  .sales-kpis .summary-tile:nth-child(2n) {
+    border-left: 1px solid var(--border);
+  }
+  .sales-kpis .summary-tile:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+  /* With an odd number of tiles the last one takes the whole last row. */
+  .sales-kpis[data-tiles="5"] .summary-tile:nth-child(5),
+  .sales-kpis[data-tiles="3"] .summary-tile:nth-child(3) {
+    grid-column: 1 / -1;
+    border-left: 0;
+  }
+}
+
+/* ---- Insights ---- */
+.sales-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-16);
+  min-width: 0;
+  max-width: 100%;
+}
+.sales-main-grid > * {
+  min-width: 0;
+}
+/* Top items, top customers, money by method: as many as fit, never wider than the page. */
+.sales-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, calc(var(--space-64) * 5)), 1fr)
+  );
+  gap: var(--space-16);
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.sales-cards-grid > * {
+  min-width: 0;
+}
+/* A long customer or item name is cut with an ellipsis (the full name is in the title) so the figures stay in view. */
+.sales-cards-grid .data-table td:first-child {
+  max-width: calc(var(--space-64) * 3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sales-panel-toggle {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-8) var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---- Chart ---- */
+.sales-chart-slot {
+  min-height: calc(var(--space-64) * 3);
+  min-width: 0;
+}
+.sales-chart {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  min-width: 0;
+}
+.sales-chart-legend {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.sales-chart-plot {
+  display: block;
+  width: 100%;
+  height: calc(var(--space-64) * 2.5);
+  overflow: visible;
+}
+.sales-chart-bar {
+  fill: var(--brand);
+}
+.sales-chart-axis {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.sales-chart-hit {
+  fill: transparent;
+}
+.sales-chart-hit:hover {
+  fill: var(--brand-subtle);
+  opacity: 0.5;
+}
+.sales-chart-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.sales-chart-empty {
+  padding: var(--space-16) 0;
+}
+
+/* ---- Register table ---- */
+.sales-table {
+  min-width: 0;
+}
+.sales-table tbody tr:has(a[data-sale-link]) {
+  cursor: pointer;
+}
+/* Long customer names and item lists are cut with an ellipsis (the full text is in the title) so the register keeps a
+   workable width; the actions never wrap. */
+.sales-table .data-table td:nth-child(3),
+.sales-table .data-table td:nth-child(4) {
+  max-width: calc(var(--space-64) * 2.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sales-table .row-actions,
+.sales-table .row-actions .button {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.sales-void-amount {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+.sales-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+.sales-balance-note {
+  display: none;
+}
+.sales-filter-status {
+  max-width: 100%;
+}
+
+/* Sale detail */
+.sales-paid-by-ref {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* ---- Phones: each sale is a compact card: bill no + date, customer + amount, status + actions ---- */
+@media (max-width: 599px) {
+  .sales-table .data-table-cards tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "ref date"
+      "customer total"
+      "status actions";
+    gap: var(--space-2) var(--space-12);
+    padding: var(--space-8) var(--space-12);
+  }
+  .sales-table .data-table.data-table-cards td {
+    display: block;
+    min-height: 0;
+    padding: var(--space-2) 0;
+  }
+  .sales-table .data-table.data-table-cards td[data-label]::before {
+    content: none;
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(3) {
+    max-width: none;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(1) {
+    grid-area: date;
+    justify-self: end;
+    color: var(--text-secondary);
+    font-size: var(--font-small);
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(2) {
+    grid-area: ref;
+    font-weight: 600;
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(3) {
+    grid-area: customer;
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(5) {
+    grid-area: total;
+    justify-self: end;
+    font-weight: 600;
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(8) {
+    grid-area: status;
+  }
+  .sales-table .data-table.data-table-cards td:nth-child(10) {
+    grid-area: actions;
+    justify-self: end;
+  }
+  /* The bill number and the card itself open the sale, so the View button gives way to the menu. */
+  .sales-table .row-actions > a.button {
+    display: none;
+  }
+  /* Items, paid, balance and method are on the sale's page; the balance stays visible next to the status. */
+  .sales-table .data-table.data-table-cards td:nth-child(4),
+  .sales-table .data-table.data-table-cards td:nth-child(6),
+  .sales-table .data-table.data-table-cards td:nth-child(7),
+  .sales-table .data-table.data-table-cards td:nth-child(9) {
+    display: none;
+  }
+  .sales-balance-note {
+    display: inline;
+    color: var(--text-secondary);
+    font-size: var(--font-small);
+  }
+}
+
+.sales-panel-note {
+  padding: var(--space-8) var(--space-12);
+}

@@ -23,6 +23,11 @@ export const STRICT_FEATURE_DIRS = [
   "customer-accounts",
   "inventory",
   "goods-ledger",
+  "sales",
+  "reports",
+  "exports",
+  // A sub-folder of the (not yet strict) documents feature: the template gallery and editor.
+  "documents/templates",
 ];
 
 const rawElements = new Set(["button", "input", "select", "textarea", "table"]);

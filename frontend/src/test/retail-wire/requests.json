@@ -782,5 +782,259 @@
     "query": {},
     "body": null,
     "expect": 409
+  },
+  "items-suggest-sku": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items/suggest-sku",
+    "query": {
+      "category": "Groceries",
+      "name": "Basmati rice 5 kg"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-overview": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/overview",
+    "query": {
+      "days": "30"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-payments": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/payments",
+    "query": {
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-payments-filtered": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/payments",
+    "query": {
+      "method": "upi",
+      "q": "rav",
+      "date_from": "2026-02-01",
+      "date_to": "2026-02-28",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-create": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/price-lists",
+    "query": {},
+    "body": {
+      "name": "Wholesale",
+      "description": "Trade customers"
+    },
+    "expect": 200
+  },
+  "price-lists-update": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009",
+    "query": {},
+    "body": {
+      "name": "Wholesale trade",
+      "description": "Trade customers"
+    },
+    "expect": 200
+  },
+  "price-lists-get": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists/910009",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-items-dry-run": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "item_id": 910003,
+          "price_minor": 11000
+        }
+      ],
+      "dry_run": true
+    },
+    "expect": 200
+  },
+  "price-lists-items-422": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "item_id": 910003,
+          "price_minor": 11000
+        },
+        {
+          "sku": "NO-SUCH-SKU",
+          "price_minor": 100
+        }
+      ],
+      "dry_run": false
+    },
+    "expect": 422
+  },
+  "price-lists-items-commit": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "item_id": 910003,
+          "price_minor": 11000
+        }
+      ],
+      "dry_run": false
+    },
+    "expect": 200
+  },
+  "price-lists-items": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {
+      "only_overridden": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "items-list-priced": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {
+      "q": "rice",
+      "price_list_id": "910009",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-assign": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/price-list",
+    "query": {},
+    "body": {
+      "price_list_id": 910009
+    },
+    "expect": 200
+  },
+  "price-lists-assignments": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists/assignments",
+    "query": {
+      "price_list_id": "910009",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-delete-409": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/price-lists/910009",
+    "query": {},
+    "body": null,
+    "expect": 409
+  },
+  "price-lists-archive": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/price-lists/910009/archive",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-restore": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/price-lists/910009/restore",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists",
+    "query": {
+      "include_archived": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-unassign": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/price-list",
+    "query": {},
+    "body": {
+      "price_list_id": null
+    },
+    "expect": 200
+  },
+  "price-lists-delete": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/price-lists/910010",
+    "query": {},
+    "body": null,
+    "expect": 204
+  },
+  "sales-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales",
+    "query": {
+      "status": "unpaid",
+      "sort": "amount_desc",
+      "include_void": "false",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "sales-list-all": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales",
+    "query": {
+      "q": "ravi",
+      "date_from": "2026-02-01",
+      "date_to": "2026-02-28",
+      "include_void": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "sales-summary": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales/summary",
+    "query": {
+      "date_from": "2026-02-01",
+      "date_to": "2026-02-28"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "sales-detail": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales/910011",
+    "query": {},
+    "body": null,
+    "expect": 200
   }
 }

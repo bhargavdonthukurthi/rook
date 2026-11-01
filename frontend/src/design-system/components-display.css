@@ -169,6 +169,28 @@
 .summary-tile + .summary-tile {
   border-left: 1px solid var(--border);
 }
+/* A tile that is also a filter toggle: one transparent button covers it; hover and pressed tint the tile itself. */
+.summary-tile:has(.summary-tile-filter) {
+  position: relative;
+}
+.summary-tile-filter {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.summary-tile:has(.summary-tile-filter:hover) {
+  background: var(--surface-subtle);
+}
+.summary-tile:has(.summary-tile-filter[aria-pressed="true"]) {
+  background: var(--brand-subtle);
+}
+.summary-tile-filter:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: calc(var(--space-2) * -1);
+}
 .summary-tile-icon {
   display: inline-flex;
   flex: none;

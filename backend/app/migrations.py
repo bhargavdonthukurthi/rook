@@ -12,9 +12,11 @@ CURRENT_MODULE_IDS = [
     "payments", "employees", "team", "letters", "doc_stamper",
     # Retail modules (migration 29)
     "price_book", "customer_accounts", "inventory", "goods_ledger",
+    # Sales register and analytics (migration 33)
+    "sales",
 ]
 
-RETAIL_MODULE_IDS = ("price_book", "customer_accounts", "inventory", "goods_ledger")
+RETAIL_MODULE_IDS = ("price_book", "customer_accounts", "inventory", "goods_ledger", "sales")
 
 # The modules that existed when migration 6 backfilled org_modules. Migration 6 must not switch on modules that
 # were added later: migration 29 gives existing orgs the retail modules switched OFF.
@@ -282,6 +284,73 @@ async def _backfill_employee_master_data(db: TursoPipelineClient) -> None:
         dept_name = (emp.get("department") or "").strip()
         if dept_name:
             await db.execute("INSERT OR IGNORE INTO departments (org_id, name) VALUES (?, ?)", [org_id, dept_name])
+
+
+# Frozen copy of customer_accounts.REFERENCE_PREFIX as of migration 30 (a migration must not change when application code does).
+_ACCOUNT_REFERENCE_PREFIX = {"SALE": "S-", "PAYMENT": "R-", "RETURN": "RT-", "REFUND": "RF-", "OPENING": "OB-", "ADJUSTMENT": "AD-"}
+
+
+async def _renumber_duplicate_account_references(db: TursoPipelineClient) -> None:
+    """Give every account entry that repeats an org's reference number a fresh one, so the unique index can be built.
+
+    Deterministic: within a duplicated number the entry with the lowest id keeps it; the others, in id order, take the next free
+    `<prefix><6 digits>` number of their organization (the prefix follows the entry type, e.g. S-000013), counting up from the
+    highest number the prefix has in that organization. Safe to run again: with no duplicates it does nothing."""
+    try:
+        duplicated = await db.query(
+            "SELECT org_id, reference_no FROM account_entries WHERE reference_no <> '' GROUP BY org_id, reference_no HAVING COUNT(*) > 1 "
+            "ORDER BY org_id, reference_no")
+    except Exception as exc:        # a database without the table has nothing to fix
+        if "no such table" in str(exc).lower():
+            return
+        raise
+    next_number: dict[tuple[int, str], int] = {}
+    for group in duplicated:
+        org_id, reference_no = int(group["org_id"]), group["reference_no"]
+        rows = await db.query(
+            "SELECT id, entry_type FROM account_entries WHERE org_id = ? AND reference_no = ? ORDER BY id", [org_id, reference_no])
+        for row in rows[1:]:
+            prefix = _ACCOUNT_REFERENCE_PREFIX.get(str(row["entry_type"]), "X-")
+            key = (org_id, prefix)
+            if key not in next_number:
+                top = await db.one(
+                    "SELECT MAX(CAST(SUBSTR(reference_no, ?) AS INTEGER)) AS n FROM account_entries WHERE org_id = ? "
+                    "AND reference_no >= ? AND reference_no < ?",
+                    [len(prefix) + 1, org_id, prefix, prefix[:-1] + chr(ord(prefix[-1]) + 1)])
+                next_number[key] = int((top or {}).get("n") or 0)
+            while True:
+                next_number[key] += 1
+                candidate = f"{prefix}{next_number[key]:06d}"
+                if not await db.one("SELECT 1 AS x FROM account_entries WHERE org_id = ? AND reference_no = ?", [org_id, candidate]):
+                    break
+            await db.execute("UPDATE account_entries SET reference_no = ? WHERE org_id = ? AND id = ?", [candidate, org_id, int(row["id"])])
+
+
+async def _allow_cashier_role(db: TursoPipelineClient) -> None:
+    """org_members.role was created with CHECK(role IN ('owner','admin','member','viewer')); SQLite cannot alter a CHECK, so the
+    table is rebuilt with the same definition plus 'cashier' (copy, drop, rename in ONE transaction: a failure leaves the
+    original table untouched). A table whose CHECK already allows 'cashier' (or that has no role CHECK) is left alone, so
+    re-running is safe. The DDL is derived from the live table so any extra columns a deployment has are kept."""
+    import re
+    table = await db.one("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'org_members'")
+    ddl = str((table or {}).get("sql") or "")
+    if not ddl or "cashier" in ddl or "check" not in ddl.lower():
+        return
+    relaxed, changed = re.subn(
+        r"IN\s*\(\s*'owner'\s*,\s*'admin'\s*,\s*'member'\s*,\s*'viewer'\s*\)", "IN ('owner','admin','member','viewer','cashier')", ddl,
+        count=1, flags=re.IGNORECASE)
+    if not changed:
+        raise RuntimeError("org_members has a CHECK constraint this migration does not recognise; the cashier role cannot be enabled")
+    rebuilt = re.sub(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`\[]?org_members[\"`\]]?", "CREATE TABLE org_members_v34",
+                     relaxed, count=1, flags=re.IGNORECASE)
+    await db.atomic_batch([
+        ("DROP TABLE IF EXISTS org_members_v34", []),
+        (rebuilt, []),
+        ("INSERT INTO org_members_v34 SELECT * FROM org_members", []),
+        ("DROP TABLE org_members", []),
+        ("ALTER TABLE org_members_v34 RENAME TO org_members", []),
+        ("CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id)", []),
+    ])
 
 
 async def migrate(db: TursoPipelineClient) -> None:
@@ -1027,14 +1096,16 @@ async def migrate(db: TursoPipelineClient) -> None:
                 for row in existing_orgs
                 for module_id in RETAIL_MODULE_IDS
             ])
-        await db.execute("INSERT INTO schema_migrations (version) VALUES (29)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (29)")      # OR IGNORE: two instances may race here
 
     if 30 not in versions:
         # Customer accounts: one bill/receipt number per organization (race-safe numbering; blank numbers are not constrained).
+        # A database that already holds duplicate numbers (nothing enforced them before) is renumbered first, or the index would fail.
+        await _renumber_duplicate_account_references(db)
         await db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_account_entries_ref ON account_entries(org_id, reference_no) WHERE reference_no <> ''"
         )
-        await db.execute("INSERT INTO schema_migrations (version) VALUES (30)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (30)")
 
     if 31 not in versions:
         # Migration 31: Subcontractor cumulative payment applications
@@ -1073,4 +1144,123 @@ async def migrate(db: TursoPipelineClient) -> None:
         )''')
         await db.execute("CREATE INDEX IF NOT EXISTS idx_payment_applications_org_proj ON payment_applications(org_id, project_id, application_number)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_payment_applications_org_contract ON payment_applications(org_id, contract_id)")
-        await db.execute("INSERT INTO schema_migrations (version) VALUES (31)")
+
+        # Org-wide customer-account reads (payments list, dashboard overview) filter on type, status and a date range.
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_type_date ON account_entries(org_id, entry_type, status, entry_date)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (31)")
+
+    if 32 not in versions:
+        # Price lists (retail `price_book` module): named lists that override item prices. Items keep their base price_minor (the implicit
+        # default list); an item without a row in a list falls back to it. A customer's default list is an additive nullable column
+        # (clients.meta_json is replaced wholesale by PUT /clients, so a key there would be wiped by any client edit).
+        await db.execute('''CREATE TABLE IF NOT EXISTS price_lists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+            archived_at TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_price_lists_org_name ON price_lists(org_id, name COLLATE NOCASE) WHERE archived_at IS NULL")
+
+        await db.execute('''CREATE TABLE IF NOT EXISTS price_list_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, price_list_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+            price_minor INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_price_list_items_list_item ON price_list_items(org_id, price_list_id, item_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_price_list_items_item ON price_list_items(org_id, item_id)")
+
+        try:
+            await db.execute("ALTER TABLE clients ADD COLUMN price_list_id INTEGER")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_clients_price_list ON clients(org_id, price_list_id)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (32)")
+
+    if 33 not in versions:
+        # Sales module (register + analytics over SALE entries): existing orgs get it switched OFF; owners turn it on in Settings > Modules.
+        existing_orgs = await db.query("SELECT id FROM orgs")
+        if existing_orgs:
+            await db.batch([
+                (
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, ?, 0)",
+                    [int(row["id"]), "sales"],
+                )
+                for row in existing_orgs
+            ])
+        # No index here: the sales list and summary read one entry type over a date range, which migration 31's
+        # (org_id, entry_type, status, entry_date) index already covers.
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (33)")
+
+    if 34 not in versions:
+        # Per-organization timezone (the retail "today"; existing organizations stay UTC, so nothing changes until an owner sets it)
+        # and the `cashier` role (org_members' role CHECK is rebuilt to allow it).
+        try:
+            await db.execute("ALTER TABLE orgs ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await _allow_cashier_role(db)
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (34)")
+
+    if 35 not in versions:
+        # Optional sales tax (GST / VAT) on customer-account sales: four organization settings (all off / empty by default, so an org that
+        # never enables it behaves exactly as before) and the tax part of each entry's amount. `account_sales_tax_rate` NULL = use the
+        # organization's default tax rate (tax_rates.is_default). Existing entries keep tax_minor 0 and are never rewritten.
+        for statement in (
+            "ALTER TABLE orgs ADD COLUMN account_sales_tax_enabled INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE orgs ADD COLUMN account_sales_prices_include_tax INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE orgs ADD COLUMN account_sales_tax_rate REAL",
+            "ALTER TABLE orgs ADD COLUMN account_sales_tax_label TEXT NOT NULL DEFAULT 'Tax'",
+            "ALTER TABLE account_entries ADD COLUMN tax_minor INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (35)")
+
+    if 36 not in versions:
+        # Daily cash close: one row per (organization, calendar day) with what the till should hold (expected), what was counted and
+        # the variance. While status = 'closed' the day is LOCKED (customer-account entries dated that day cannot be recorded or voided;
+        # day_close.ensure_day_open); 'reopened' keeps the record and lifts the lock. No row exists until an owner/admin closes a day,
+        # so existing organizations behave exactly as before.
+        await db.execute('''CREATE TABLE IF NOT EXISTS day_closes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, close_date TEXT NOT NULL,
+            expected_json TEXT NOT NULL DEFAULT '{}', counted_json TEXT NOT NULL DEFAULT '{}', variance_json TEXT NOT NULL DEFAULT '{}',
+            note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'closed' CHECK(status IN ('closed', 'reopened')),
+            closed_by_user_id INTEGER, closed_at TEXT NOT NULL DEFAULT (datetime('now')),
+            reopened_by_user_id INTEGER, reopened_at TEXT, reopen_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )''')
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_day_closes_org_date ON day_closes(org_id, close_date)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (36)")
+
+    if 37 not in versions:
+        # Customer credit terms (docs/retail-api-contract.md, "Credit terms and limits") and configurable bill number prefixes ("Bill numbers").
+        # Per-customer terms are NULLABLE columns on `clients`, not keys in `meta_json`, because a client edit replaces meta_json from its
+        # payload. NULL = not set: the due date falls back to the legacy meta_json.credit_days, then the organization's default due days,
+        # and there is no limit. Organization settings default to today's behaviour: policy 'off' and the fixed S- / R- / RT- prefixes.
+        for statement in (
+            "ALTER TABLE clients ADD COLUMN credit_days INTEGER",
+            "ALTER TABLE clients ADD COLUMN credit_limit_minor INTEGER",
+            "ALTER TABLE orgs ADD COLUMN credit_limit_policy TEXT NOT NULL DEFAULT 'off'",
+            "ALTER TABLE orgs ADD COLUMN account_sale_prefix TEXT NOT NULL DEFAULT 'S-'",
+            "ALTER TABLE orgs ADD COLUMN account_receipt_prefix TEXT NOT NULL DEFAULT 'R-'",
+            "ALTER TABLE orgs ADD COLUMN account_return_prefix TEXT NOT NULL DEFAULT 'RT-'",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (37)")
+
+    if 38 not in versions:
+        # Migration 38: Ensure org-wide customer-account index exists for environments where migration 31 was applied before retail modules
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_type_date ON account_entries(org_id, entry_type, status, entry_date)"
+        )
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (38)")

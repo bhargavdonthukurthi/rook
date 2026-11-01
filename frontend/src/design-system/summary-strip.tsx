@@ -26,6 +26,9 @@ export function SummaryTile({
   pending = false,
   value,
   scope,
+  onSelect,
+  pressed,
+  selectLabel,
 }: {
   label: string;
   icon: LucideIcon;
@@ -33,9 +36,23 @@ export function SummaryTile({
   pending?: boolean;
   value: ReactNode;
   scope: string;
+  /** Makes the tile a filter toggle: the whole tile is one button that reports `pressed` with `aria-pressed`. */
+  onSelect?: () => void;
+  pressed?: boolean;
+  /** Accessible name of that button, for example "Show only low stock items". */
+  selectLabel?: string;
 }) {
   return (
     <section className="summary-tile" aria-label={label}>
+      {onSelect && (
+        <button
+          type="button"
+          className="summary-tile-filter"
+          aria-pressed={pressed ?? false}
+          aria-label={selectLabel ?? `Show only ${label.toLowerCase()}`}
+          onClick={onSelect}
+        />
+      )}
       <span className={`summary-tile-icon tone-${tone}`}>
         <Icon aria-hidden="true" />
       </span>

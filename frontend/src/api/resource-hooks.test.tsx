@@ -163,3 +163,78 @@ test("stale failures are also silent", async () => {
   expect(screen.queryByText(/Boom for the old org/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+function RefreshHarness({ waitForRefresh }: { waitForRefresh?: boolean }) {
+  const resource = useResourceAction(undefined, { waitForRefresh });
+  return (
+    <>
+      <button
+        onClick={() =>
+          void resource.run(async () => undefined, ["accounts"], "Saved.")
+        }
+      >
+        Save
+      </button>
+      <output aria-label="pending">{String(resource.pending)}</output>
+    </>
+  );
+}
+
+test("by default the action waits for the refetch, so a slow list refresh holds back the success", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  vi.spyOn(client, "invalidateQueries").mockReturnValue(new Promise(() => {}));
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <RefreshHarness />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByLabelText("pending")).toHaveTextContent("true");
+  expect(document.querySelector(".toast")).toBeNull();
+});
+
+test("waitForRefresh: false reports success as soon as the write is done and refreshes in the background", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  const refresh = vi
+    .spyOn(client, "invalidateQueries")
+    .mockReturnValue(new Promise(() => {}));
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <RefreshHarness waitForRefresh={false} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByText("Saved.", { selector: "strong" }),
+  ).toBeVisible();
+  expect(screen.getByLabelText("pending")).toHaveTextContent("false");
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+test("waitForRefresh: false does not turn a failed background refresh into an unhandled rejection", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  vi.spyOn(client, "invalidateQueries").mockRejectedValue(new Error("offline"));
+  const unhandled = vi.fn();
+  window.addEventListener("unhandledrejection", unhandled);
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <RefreshHarness waitForRefresh={false} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByText("Saved.", { selector: "strong" }),
+  ).toBeVisible();
+  window.removeEventListener("unhandledrejection", unhandled);
+  expect(unhandled).not.toHaveBeenCalled();
+});

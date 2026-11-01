@@ -1,6 +1,6 @@
 import { useCallback, type ComponentProps, type ReactNode } from "react";
 import * as RadixTabs from "@radix-ui/react-tabs";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Badge } from "./badge";
 import { cn } from "./utils";
 
@@ -46,6 +46,51 @@ export function TabsTrigger({
     </RadixTabs.Trigger>
   );
 }
+
+/**
+ * Tab-looking navigation between routes. Use it instead of Tabs when each view is its own page: Radix tabs promise a
+ * tabpanel for every trigger, which a route change never renders. It is a `nav` of links; the current one carries
+ * `aria-current="page"`, and Tab (not the arrow keys) moves between them.
+ */
+export function TabLinks({
+  label,
+  className,
+  ...props
+}: Omit<ComponentProps<"nav">, "aria-label"> & {
+  /** Accessible name for the navigation landmark, for example "Price book views". */
+  label: string;
+}) {
+  return (
+    <nav
+      {...props}
+      aria-label={label}
+      className={cn("tabs-list", className)}
+    />
+  );
+}
+export function TabLink({
+  to,
+  current,
+  className,
+  children,
+}: {
+  to: string;
+  /** True for the link of the page being shown. */
+  current: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      to={to}
+      aria-current={current ? "page" : undefined}
+      className={cn("tabs-trigger", className)}
+    >
+      {children}
+    </Link>
+  );
+}
+
 export function TabsContent({
   className,
   ...props

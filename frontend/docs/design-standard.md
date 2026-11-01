@@ -210,7 +210,11 @@ New `local/feature-policy` checks for `src/features/**` (exemptions in §7): ban
 
 ## 7. Documented specialised regions (exemptions)
 
-Raw elements allowed only inside: `DocumentTableEditor` and `table-view` (merged-cell grids), the week-entry grid (until a shared `EditableGrid` exists), the stamper canvas, and the template-builder **preview** surface. `template-builder-dialog.tsx` itself is **not** exempt: Phase 6 migrates its chrome to `Dialog`/`Tabs`/`Button`/tokens and keeps only the preview canvas as an exemption.
+Raw elements allowed only inside: `DocumentTableEditor` and `table-view` (merged-cell grids), the week-entry grid (until a shared `EditableGrid` exists) and the stamper canvas. The old template builder dialog (an HTML imitation of the PDF with its own preview canvas exemption) was removed; see the document template editor below.
+
+The **document template editor** (`src/features/documents/templates/`, `/org/:id/documents/templates/:templateId`) is a documented specialised region of the Form template: a wide two-column page (settings column of about 420px, sticky live preview) with the shared sticky `form-actions` bar. The preview is the real PDF drawn by `createDocumentPdf` over a labelled sample document in an `<iframe>`, never an HTML imitation. Below 1100px the preview opens in a `Dialog`; below 840px the page switches between Settings and Preview. The folder is on the strict lint list (`documents/templates`) and uses no raw elements or colours.
+
+A single document's design is one compact **Document design** row in the document editor (`templates/document-design-row.tsx`): a searchable select of the organization's templates for the document's kind and the starters, **Customise this document** (a large dialog with the same settings panel and the same PDF preview over a local draft, Apply / Cancel with a dirty prompt), **Reset to template** and a link to the library. Choosing a template COPIES its full design into the document (`meta_json.template_customization`, the `pdf_layout`, and the document-level `show_subtotal` / `hide_table_headers` the PDF reads) and remembers the source in `meta_json.template_ref` for display only: later template edits never change an existing document. The page layout is chosen only inside the panel's Page section.
 
 ## 8. Test and QA plan
 

@@ -1,14 +1,6 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import {
-  Banknote,
-  ChevronDown,
-  FileDown,
-  HandCoins,
-  PackageOpen,
-  Plus,
-  Undo2,
-} from "lucide-react";
+import { Banknote, ChevronDown, FileDown, HandCoins, Plus } from "lucide-react";
 import {
   Breadcrumbs,
   Button,
@@ -30,39 +22,54 @@ import {
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
 import { useStatement, type AccountEntry } from "../../api/accounts";
+import { useClient } from "../../api/clients";
 import { ApiError, safeMessage } from "../../api/errors";
-import { useClients } from "../../api/resource-hooks";
-import { canManage } from "../../auth/permissions";
+import { usePriceListAssignments } from "../../api/price-lists";
+import {
+  can,
+  canEditRecords,
+  canManage,
+  canReadBackOffice,
+  canUseCounter,
+} from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
-import { localCalendarDate } from "../../domain/dates";
-import { formatMoney } from "../../domain/money";
+import { today as todayFor } from "../../domain/dates";
+import { PriceListSelect } from "../price-book/price-list-select";
+import { CreditTermsDialog } from "./credit-terms-dialog";
+import { daysText } from "./credit-model";
 import { EntryTable } from "./entry-table";
 import { AdjustmentDialog, RefundDialog } from "./manager-dialogs";
 import {
   creditDaysFor,
   customerName,
   isVoid,
-  methodLabel,
+  isWalkIn,
+  rangeForPreset,
+  rangePresets,
 } from "./model";
+import { openFromMenu } from "./menu-focus";
 import { OpeningDialog } from "./opening-dialog";
 import { PaymentDialog } from "./payment-dialog";
 import { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";
-import {
-  cashSaleReceiptPdfSpec,
-  paymentReceiptPdfSpec,
-  type ReceiptSize,
-} from "./receipt-pdf";
+import { receiptFor, useReceiptOffer } from "./receipt-flow";
+import type { ReceiptSize } from "./receipt-pdf";
 import { ReturnDialog } from "./return-dialog";
 import { SaleDialog } from "./sale-dialog";
+import { pdfTaxOf } from "./sales-tax";
 import { balanceMessage } from "./share";
 import { accountStatementPdfSpec } from "./statement-pdf";
 import { VoidDialog } from "./void-dialog";
+import { ExportButton } from "../exports/public";
+import "./statement.css";
 
 const FROM_PARAM = "from";
 const TO_PARAM = "to";
 
 type Dialog =
-  | { kind: "sale" | "payment" | "return" | "opening" | "adjustment" | "refund" }
+  | {
+      kind: "sale" | "payment" | "return" | "opening" | "adjustment" | "refund";
+    }
+  | { kind: "credit" }
   | { kind: "void"; entry: AccountEntry };
 
 export default function StatementPage() {
@@ -82,20 +89,31 @@ export default function StatementPage() {
   );
 }
 
+/** Digits and a leading plus only: what a `tel:` link can dial. */
+function dialable(phone: string): string {
+  return phone.replace(/[^\d+]/g, "");
+}
+
 /** One customer identity owns the dialogs, the render cancellation and the preview URL. */
 function Statement({ id }: { id: number }) {
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
   const currency = organization.currency;
-  const canEdit = role !== "viewer";
+  const canEdit = canUseCounter(role);
+  const editRecords = canEditRecords(role);
   const manager = canManage(role);
   const base = `/org/${context.orgId}/customer_accounts`;
   const [params, setParams] = useSearchParams();
   const from = params.get(FROM_PARAM) ?? "";
   const to = params.get(TO_PARAM) ?? "";
   const query = useStatement(id, { from, to });
-  const clients = useClients();
+  // The customer overview is a back-office read: a cashier's statement carries the name and phone it needs.
+  const customer = useClient(id, canReadBackOffice(role));
+  const hasPriceBook = modules.includes("price_book");
+  const assignment = usePriceListAssignments({ client_id: id }, hasPriceBook);
   const pdf = usePdfPreview();
+  const receipts = useReceiptOffer();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const today = todayFor(organization);
 
   function setRange(key: string, value: string) {
     const updated = new URLSearchParams(params);
@@ -107,6 +125,18 @@ function Statement({ id }: { id: number }) {
     const updated = new URLSearchParams(params);
     updated.delete(FROM_PARAM);
     updated.delete(TO_PARAM);
+    setParams(updated, { replace: true });
+  }
+  function applyPreset(id: (typeof rangePresets)[number]["id"]) {
+    const range = rangeForPreset(id, today);
+    const updated = new URLSearchParams(params);
+    for (const [key, value] of [
+      [FROM_PARAM, range.from],
+      [TO_PARAM, range.to],
+    ] as const) {
+      if (value) updated.set(key, value);
+      else updated.delete(key);
+    }
     setParams(updated, { replace: true });
   }
 
@@ -123,7 +153,8 @@ function Statement({ id }: { id: number }) {
       </DetailPage>
     );
   if (query.isError || !query.data) {
-    const missing = query.error instanceof ApiError && query.error.status === 404;
+    const missing =
+      query.error instanceof ApiError && query.error.status === 404;
     return (
       <DetailPage
         title="Statement unavailable"
@@ -152,25 +183,38 @@ function Statement({ id }: { id: number }) {
 
   const statement = query.data;
   const { summary, entries } = statement;
-  const listed = clients.data?.find((c) => c.id === id);
+  const listed = customer.data;
   const name = listed ? customerName(listed) : statement.client.name;
   const phone = statement.client.phone || listed?.phone || "";
   const creditDays = creditDaysFor(
     listed?.meta_json,
-    (organization as Record<string, unknown>).default_due_days,
+    organization.default_due_days,
+    statement.client.credit_days,
   );
+  // Credit terms (docs/retail-api-contract.md, "Credit terms and limits"): the server sends the limit figures only for a
+  // customer with a limit, so a customer without one keeps the fields they always had.
+  const limit = statement.client.credit_limit_minor ?? null;
+  const overLimit = statement.client.over_limit === true;
   const hasOpening = entries.some(
     (e) => e.entry_type === "OPENING" && !isVoid(e),
   );
   const owes = summary.balance_due_minor > 0;
+  // What the customer owes now (negative: credit). The summary is as of the range's end, so with a past end date it is
+  // not the current balance and the dialogs do not quote it.
+  const balanceNow =
+    to === ""
+      ? summary.balance_due_minor - summary.credit_balance_minor
+      : undefined;
   const pdfOrg = {
     id: organization.id,
     name: organization.name,
     currency,
     email: organization.email,
     phone: organization.phone,
+    tax: pdfTaxOf(organization),
   };
-  const today = localCalendarDate(new Date());
+  const tel = dialable(phone);
+  const priceListId = assignment.data?.data[0]?.price_list_id ?? null;
 
   async function viewStatement() {
     await pdf.show(
@@ -196,35 +240,37 @@ function Statement({ id }: { id: number }) {
   }
 
   async function printReceipt(entry: AccountEntry, size: ReceiptSize) {
-    const customer = { name, phone };
-    const linked =
-      entry.entry_type === "SALE"
-        ? entries.find((e) => e.id === entry.related_entry_id)
-        : undefined;
-    const spec =
-      entry.entry_type === "SALE" && linked
-        ? cashSaleReceiptPdfSpec(pdfOrg, customer, entry, linked, currency, size)
-        : paymentReceiptPdfSpec(pdfOrg, customer, entry, entries, currency, size);
-    const paid = entry.entry_type === "SALE" && linked ? linked : entry;
-    await pdf.show(spec, {
-      title: entry.entry_type === "SALE" ? "Cash sale receipt" : "Payment receipt",
-      description: `${entry.reference_no} for ${name}.`,
-      filename: `receipt-${entry.reference_no || entry.id}.pdf`,
-      shareText: `Receipt ${entry.reference_no} from ${organization.name}: ${formatMoney(paid.amount_minor, currency)} received on ${paid.entry_date}${paid.method ? ` (${methodLabel(paid.method)})` : ""}. Thank you, ${name}.`,
-      phone,
+    const { spec, meta } = receiptFor({
+      org: pdfOrg,
+      organizationName: organization.name,
+      currency,
+      customer: { name, phone },
+      entry,
+      linkedPayment:
+        entry.entry_type === "SALE"
+          ? entries.find((e) => e.id === entry.related_entry_id)
+          : undefined,
+      entries,
+      size,
     });
+    await pdf.show(spec, meta);
   }
 
   const fields: HighlightField[] = [
     owes || summary.credit_balance_minor <= 0
       ? {
           label: "Balance due",
-          value: <MoneyText minor={summary.balance_due_minor} currency={currency} />,
+          value: (
+            <MoneyText minor={summary.balance_due_minor} currency={currency} />
+          ),
         }
       : {
           label: "Credit on account",
           value: (
-            <MoneyText minor={summary.credit_balance_minor} currency={currency} />
+            <MoneyText
+              minor={summary.credit_balance_minor}
+              currency={currency}
+            />
           ),
         },
     {
@@ -254,11 +300,30 @@ function Statement({ id }: { id: number }) {
     },
     {
       label: "Credit days",
-      value: creditDays === 1 ? "1 day" : `${creditDays} days`,
+      value: daysText(creditDays),
     },
+    ...(limit !== null
+      ? [
+          {
+            label: "Credit limit",
+            value: <MoneyText minor={limit} currency={currency} />,
+          },
+          {
+            label: "Available",
+            value: (
+              <MoneyText
+                minor={statement.client.credit_available_minor ?? 0}
+                currency={currency}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       label: "Total sales",
-      value: <MoneyText minor={summary.total_sales_minor} currency={currency} />,
+      value: (
+        <MoneyText minor={summary.total_sales_minor} currency={currency} />
+      ),
     },
     {
       label: "Total received",
@@ -266,10 +331,27 @@ function Statement({ id }: { id: number }) {
         <MoneyText minor={summary.total_received_minor} currency={currency} />
       ),
     },
-    { label: "Phone", value: phone },
+    // Only a statement that carries tax says so; the others keep their seven fields.
+    ...((summary.total_tax_minor ?? 0) > 0
+      ? [
+          {
+            label: "Tax charged",
+            value: (
+              <MoneyText
+                minor={summary.total_tax_minor ?? 0}
+                currency={currency}
+              />
+            ),
+          },
+        ]
+      : []),
+    {
+      label: "Phone",
+      value: tel ? <a href={`tel:${tel}`}>{phone}</a> : phone,
+    },
   ];
-  // The menu closes before a dialog opens: opening in the same tick leaves pointer-events: none on the body (Radix).
-  const later = (next: Dialog) => window.setTimeout(() => setDialog(next), 0);
+  // Opens once the menu has closed, and gives focus back to "More actions" when the dialog closes.
+  const later = (next: Dialog) => openFromMenu(() => setDialog(next));
 
   return (
     <RecordPage
@@ -280,8 +362,15 @@ function Statement({ id }: { id: number }) {
           objectLabel="Customer account"
           title={name}
           status={
-            summary.overdue_minor > 0 ? (
-              <StatusBadge domain="account_entry" value="overdue" />
+            summary.overdue_minor > 0 || overLimit ? (
+              <>
+                {summary.overdue_minor > 0 && (
+                  <StatusBadge domain="account_entry" value="overdue" />
+                )}
+                {overLimit && (
+                  <StatusBadge domain="account_entry" value="over_limit" />
+                )}
+              </>
             ) : undefined
           }
           fields={fields}
@@ -302,24 +391,6 @@ function Statement({ id }: { id: number }) {
                   Record payment
                 </Button>
               )}
-              {canEdit && (
-                <Button
-                  variant="secondary"
-                  onClick={() => setDialog({ kind: "return" })}
-                >
-                  <Undo2 aria-hidden="true" />
-                  Record return
-                </Button>
-              )}
-              {canEdit && !hasOpening && (
-                <Button
-                  variant="secondary"
-                  onClick={() => setDialog({ kind: "opening" })}
-                >
-                  <PackageOpen aria-hidden="true" />
-                  Opening balance
-                </Button>
-              )}
               <Button
                 variant="secondary"
                 pending={pdf.pending}
@@ -328,10 +399,17 @@ function Statement({ id }: { id: number }) {
                 <FileDown aria-hidden="true" />
                 Download or share statement
               </Button>
+              <ExportButton
+                spec={{
+                  route: `customer-accounts/${id}/statement/export`,
+                  name: `statement-${name}`,
+                  query: { from, to },
+                }}
+              />
             </>
           }
           overflow={
-            manager ? (
+            canEdit ? (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button variant="secondary">
@@ -340,14 +418,45 @@ function Statement({ id }: { id: number }) {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    onSelect={() => later({ kind: "adjustment" })}
-                  >
-                    Adjustment
+                  <DropdownMenuItem onSelect={() => later({ kind: "return" })}>
+                    Record return
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => later({ kind: "refund" })}>
-                    Refund
-                  </DropdownMenuItem>
+                  {editRecords && (
+                    <DropdownMenuItem
+                      disabled={hasOpening}
+                      description={
+                        hasOpening
+                          ? "Already recorded for this customer"
+                          : undefined
+                      }
+                      onSelect={() => later({ kind: "opening" })}
+                    >
+                      Previous balance
+                    </DropdownMenuItem>
+                  )}
+                  {/* The walk-in customer has no credit terms (the server refuses them with 422). */}
+                  {can(role, "editCreditTerms") &&
+                    !isWalkIn(customer.data?.meta_json) && (
+                      <DropdownMenuItem
+                        onSelect={() => later({ kind: "credit" })}
+                      >
+                        Edit credit terms
+                      </DropdownMenuItem>
+                    )}
+                  {manager && (
+                    <DropdownMenuItem
+                      onSelect={() => later({ kind: "adjustment" })}
+                    >
+                      Adjustment
+                    </DropdownMenuItem>
+                  )}
+                  {manager && (
+                    <DropdownMenuItem
+                      onSelect={() => later({ kind: "refund" })}
+                    >
+                      Refund
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : undefined
@@ -356,6 +465,12 @@ function Statement({ id }: { id: number }) {
       }
     >
       {pdf.error && <InlineAlert tone="error">{pdf.error}</InlineAlert>}
+      {hasPriceBook && assignment.isSuccess && (
+        <p className="statement-price-list">
+          <span className="text-secondary">Price list</span>{" "}
+          <PriceListSelect clientId={id} value={priceListId} />
+        </p>
+      )}
       {statement.from && (
         <p className="text-secondary">
           Balance brought forward from before {statement.from}:{" "}
@@ -368,6 +483,7 @@ function Statement({ id }: { id: number }) {
       <EntryTable
         entries={entries}
         currency={currency}
+        taxLabel={statement.tax?.label || pdfOrg.tax.label}
         canManage={manager}
         onVoid={(entry) => setDialog({ kind: "void", entry })}
         onReceipt={(entry, size) => void printReceipt(entry, size)}
@@ -385,6 +501,26 @@ function Statement({ id }: { id: number }) {
                 onValueChange={(value) => setRange(TO_PARAM, value)}
               />
             </FilterField>
+            <div
+              className="statement-presets"
+              role="group"
+              aria-label="Date range presets"
+            >
+              {rangePresets.map((preset) => {
+                const range = rangeForPreset(preset.id, today);
+                return (
+                  <Button
+                    key={preset.id}
+                    variant="secondary"
+                    size="xs"
+                    aria-pressed={range.from === from && range.to === to}
+                    onClick={() => applyPreset(preset.id)}
+                  >
+                    {preset.label}
+                  </Button>
+                );
+              })}
+            </div>
           </>
         }
         isFiltered={from !== "" || to !== ""}
@@ -403,13 +539,20 @@ function Statement({ id }: { id: number }) {
           clientId={id}
           clientName={name}
           close={() => setDialog(null)}
+          quiet
+          onRecorded={(result) => receipts.announceSale(result, name, phone)}
         />
       )}
       {dialog?.kind === "payment" && (
         <PaymentDialog
           clientId={id}
           clientName={name}
+          balanceMinor={balanceNow}
           close={() => setDialog(null)}
+          quiet
+          onRecorded={(entry) =>
+            receipts.announcePayment(entry, name, phone, entries)
+          }
         />
       )}
       {dialog?.kind === "return" && (
@@ -426,6 +569,14 @@ function Statement({ id }: { id: number }) {
           close={() => setDialog(null)}
         />
       )}
+      {dialog?.kind === "credit" && (
+        <CreditTermsDialog
+          clientId={id}
+          clientName={name}
+          terms={statement.client}
+          close={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === "adjustment" && (
         <AdjustmentDialog
           clientId={id}
@@ -437,15 +588,24 @@ function Statement({ id }: { id: number }) {
         <RefundDialog
           clientId={id}
           clientName={name}
+          creditMinor={
+            balanceNow === undefined ? undefined : Math.max(0, -balanceNow)
+          }
           close={() => setDialog(null)}
         />
       )}
       {dialog?.kind === "void" && (
-        <VoidDialog entry={dialog.entry} close={() => setDialog(null)} />
+        <VoidDialog
+          entry={dialog.entry}
+          customerName={name}
+          balanceMinor={balanceNow}
+          close={() => setDialog(null)}
+        />
       )}
       {pdf.preview && (
         <PdfPreviewDialog preview={pdf.preview} onClose={pdf.close} />
       )}
+      {receipts.view}
     </RecordPage>
   );
 }

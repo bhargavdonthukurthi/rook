@@ -23,20 +23,40 @@ for (const kind of ["invoices", "quotes"]) {
       await expect(
         page.locator(".document-editor-top > .document-editor-metadata"),
       ).toBeVisible();
+      // One "Document design" row replaces the old preset select, PDF layout select and Customize button.
       await expect(
-        page.getByRole("combobox", { name: "Template preset", exact: true }),
+        page.getByRole("combobox", { name: "Document design", exact: true }),
       ).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "Customize template", exact: true }),
+        page.getByRole("button", {
+          name: "Customise this document",
+          exact: true,
+        }),
       ).toHaveCount(1);
-      await chooseOption(
-        page.getByRole("combobox", { name: "PDF layout", exact: true }),
-        "Compact Clean",
-      );
-      // The combobox shows the chosen option's label, not its value.
       await expect(
         page.getByRole("combobox", { name: "PDF layout", exact: true }),
-      ).toHaveValue("Compact Clean (1-page high-density)");
+      ).toHaveCount(0);
+      // The page layout is chosen in the Page section of the customise dialog.
+      await page
+        .getByRole("button", { name: "Customise this document", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Customise this document",
+        exact: true,
+      });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Page", exact: true }).click();
+      await chooseOption(
+        dialog.getByRole("combobox", { name: "Paper and margins", exact: true }),
+        "Compact",
+      );
+      await dialog
+        .getByRole("button", { name: "Apply to this document", exact: true })
+        .click();
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByRole("combobox", { name: "Document design", exact: true }),
+      ).toHaveValue("Custom for this document");
 
       if (mode === "new" || kind === "invoices") {
         // The saved-client picker is a combobox: it shows the selected client's name, not the id.

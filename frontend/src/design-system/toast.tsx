@@ -25,6 +25,8 @@ export type ToastInput = {
   description?: string;
   /** Milliseconds before auto-dismiss. Errors persist unless a finite value is given; 0 or Infinity persists. */
   duration?: number;
+  /** One follow-up action, such as "Undo". Choosing it runs `onSelect` and dismisses the toast. */
+  action?: { label: string; onSelect: () => void };
 };
 type ToastItemData = ToastInput & { id: string };
 export type ToastApi = {
@@ -157,6 +159,18 @@ function ToastItem({
         <strong className="toast-title">{toast.title}</strong>
         {toast.description && (
           <p className="toast-description">{toast.description}</p>
+        )}
+        {toast.action && (
+          <button
+            type="button"
+            className="toast-action"
+            onClick={() => {
+              toast.action?.onSelect();
+              onDismiss(toast.id);
+            }}
+          >
+            {toast.action.label}
+          </button>
         )}
       </div>
       <button

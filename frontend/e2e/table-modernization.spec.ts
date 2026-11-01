@@ -281,17 +281,14 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
   await expect(table.getByLabel("Row 2 Amount", { exact: true })).toHaveValue(
     "300",
   );
-  // The "PDF appearance & bank details" disclosure is gone: payment terms and the template
-  // controls ("Template preset", "PDF layout", "Customize template") are always visible.
+  // The "PDF appearance & bank details" disclosure is gone: payment terms and the one "Document design" row
+  // (template choice, "Customise this document", "Manage templates") are always visible.
   await expect(page.getByLabel("Payment terms", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("combobox", { name: "Template preset", exact: true }),
+    page.getByRole("combobox", { name: "Document design", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("combobox", { name: "PDF layout", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Customize template", exact: true }),
+    page.getByRole("button", { name: "Customise this document", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Preview PDF", exact: true }).click();
   await expect(

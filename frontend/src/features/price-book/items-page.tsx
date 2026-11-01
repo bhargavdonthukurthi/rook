@@ -1,12 +1,15 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   Archive,
   ArchiveRestore,
+  Boxes,
+  ListOrdered,
   Pencil,
   Plus,
   Tags,
+  TriangleAlert,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -21,7 +24,10 @@ import {
   RowActions,
   Select,
   StatusBadge,
+  SummaryStrip,
+  SummaryTile,
   readTableState,
+  useOptionalToast,
   writeTableState,
   type FilterChip,
   type RowActionItem,
@@ -34,14 +40,19 @@ import {
   useItems,
   type Item,
 } from "../../api/items";
+import { usePriceLists } from "../../api/price-lists";
 import { useResourceAction } from "../../api/resource-hooks";
+import { useStockSummary } from "../../api/stock";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import { canEditRecords, canManage, canSeeCost } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatNumber } from "../../domain/number-format";
 import { formatQuantity } from "../../domain/quantity";
+import { stockStatus } from "../../domain/stock";
 import { ItemDialog } from "./item-dialog";
+import { PriceBookTabs } from "./price-book-tabs";
 import { useDebounced } from "./use-debounced";
+import { ExportButton } from "../exports/public";
 
 const ItemImportDialog = lazy(() =>
   import("./item-import-dialog").then((module) => ({
@@ -67,17 +78,23 @@ export default function ItemsPage() {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
   const currency = organization.currency;
-  const canEdit = role !== "viewer";
+  const canEdit = canEditRecords(role);
   const manager = canManage(role);
+  const seeCost = canSeeCost(role);
   const showStock = modules.includes("inventory");
+  const toast = useOptionalToast();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Item | "new" | null>(null);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
   const failure = useRef("");
   const action = useResourceAction((error) => {
+    // A 409 on delete names its reason (stock history, or used on sales or invoices); the generic conflict text gets the
+    // stock-history wording.
     failure.current =
-      error instanceof ApiError && error.status === 409
+      error instanceof ApiError &&
+      error.status === 409 &&
+      error.message === new ApiError(409).message
         ? "This item has stock history and cannot be deleted. Archive it instead."
         : safeMessage(error);
   });
@@ -101,6 +118,17 @@ export default function ItemsPage() {
     return values;
   }, [categories.data, category]);
   const rows = useMemo(() => query.data?.data ?? [], [query.data]);
+  // The summary strip counts the whole price book, whatever the table is filtered to.
+  const totals = useItems({ limit: 1, offset: 0 });
+  const stockSummary = useStockSummary(showStock);
+  const priceLists = usePriceLists({ limit: 1 });
+  // Units seen on any page so far: the unit list offered in the item form must not shrink when paging.
+  const [seenUnits, setSeenUnits] = useState<string[]>([]);
+  const newUnits = rows
+    .map((item) => item.unit)
+    .filter((unit) => !seenUnits.includes(unit));
+  if (newUnits.length > 0) setSeenUnits([...seenUnits, ...new Set(newUnits)]);
+  const base = `/org/${context.orgId}`;
 
   // "Clear filters" resets the search and our own filters in one click; both write the URL from this render's
   // params, so the newest filter values are kept here and re-applied to every table-state write.
@@ -147,6 +175,30 @@ export default function ItemsPage() {
       : []),
   ];
 
+  /** Archive, then offer Undo on the toast (the item is restored through the normal restore route). */
+  async function archiveItem(item: Item) {
+    const archivedNow = await action.run(
+      () => itemsApi.archive(store.api, context, item.id),
+      ["items", "stock"],
+      "",
+    );
+    if (archivedNow)
+      toast?.notify({
+        tone: "success",
+        title: `${item.name} archived.`,
+        duration: 8000,
+        action: {
+          label: "Undo",
+          onSelect: () =>
+            void action.run(
+              () => itemsApi.restore(store.api, context, item.id),
+              ["items", "stock"],
+              "Item restored.",
+            ),
+        },
+      });
+  }
+
   // Not memoized: the row actions close over `action.run`, whose identity follows the pending state.
   const columns = ((): ColumnDef<Item>[] => {
     const list: ColumnDef<Item>[] = [
@@ -159,7 +211,16 @@ export default function ItemsPage() {
           const codes = [item.sku, item.barcode].filter(Boolean).join(" · ");
           return (
             <div>
-              <span className="font-medium">{item.name}</span>
+              {showStock && item.track_stock ? (
+                <Link
+                  className="font-medium"
+                  to={`${base}/inventory/${item.id}`}
+                >
+                  {item.name}
+                </Link>
+              ) : (
+                <span className="font-medium">{item.name}</span>
+              )}
               {codes && <span className="text-secondary block">{codes}</span>}
             </div>
           );
@@ -187,7 +248,7 @@ export default function ItemsPage() {
         ),
       },
     ];
-    if (manager)
+    if (seeCost)
       list.push({
         id: "cost",
         header: "Cost",
@@ -203,44 +264,57 @@ export default function ItemsPage() {
             />
           ),
       });
+    list.push({
+      id: "tax",
+      header: "Tax rate",
+      enableSorting: false,
+      meta: { align: "right" },
+      cell: ({ row }) =>
+        row.original.tax_rate === null ? (
+          <Unset />
+        ) : (
+          `${formatNumber(row.original.tax_rate, { maximumFractionDigits: 4 })}%`
+        ),
+    });
+    // One stock column. With Inventory it shows the quantity (and a badge when low); without it, only whether the item
+    // is tracked.
     list.push(
-      {
-        id: "tax",
-        header: "Tax rate",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.tax_rate === null ? (
-            <Unset />
-          ) : (
-            `${formatNumber(row.original.tax_rate, { maximumFractionDigits: 4 })}%`
-          ),
-      },
-      {
-        id: "stock",
-        header: "Stock",
-        enableSorting: false,
-        cell: ({ row }) =>
-          row.original.track_stock ? (
-            <Badge tone="info">Tracked</Badge>
-          ) : (
-            <Unset />
-          ),
-      },
+      showStock
+        ? {
+            id: "on_hand",
+            header: "On hand",
+            enableSorting: false,
+            meta: { align: "right" },
+            cell: ({ row }) => {
+              const item = row.original;
+              if (!item.track_stock || item.stock_on_hand_milli === null)
+                return <span className="text-muted">Not tracked</span>;
+              const level = stockStatus(
+                item.stock_on_hand_milli,
+                item.reorder_level_milli,
+              );
+              return (
+                <span className="inline-flex flex-wrap items-center justify-end gap-2">
+                  {formatQuantity(item.stock_on_hand_milli, item.unit)}
+                  {level !== "in_stock" && (
+                    <StatusBadge domain="stock" value={level} />
+                  )}
+                </span>
+              );
+            },
+          }
+        : {
+            id: "stock",
+            header: "Stock",
+            enableSorting: false,
+            cell: ({ row }) =>
+              row.original.track_stock ? (
+                <Badge tone="info">Tracked</Badge>
+              ) : (
+                <span className="text-muted">Not tracked</span>
+              ),
+          },
     );
-    if (showStock)
-      list.push({
-        id: "on_hand",
-        header: "On hand",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.stock_on_hand_milli === null ? (
-            <Unset />
-          ) : (
-            formatQuantity(row.original.stock_on_hand_milli, row.original.unit)
-          ),
-      });
     if (archived)
       list.push({
         id: "status",
@@ -262,6 +336,12 @@ export default function ItemsPage() {
       cell: ({ row }) => {
         const item = row.original;
         const items: RowActionItem[] = [];
+        if (showStock && item.track_stock)
+          items.push({
+            label: "View stock",
+            icon: <Boxes />,
+            href: `${base}/inventory/${item.id}`,
+          });
         if (manager)
           items.push(
             item.archived_at
@@ -278,12 +358,7 @@ export default function ItemsPage() {
               : {
                   label: "Archive",
                   icon: <Archive />,
-                  onSelect: () =>
-                    void action.run(
-                      () => itemsApi.archive(store.api, context, item.id),
-                      ["items", "stock"],
-                      "Item archived.",
-                    ),
+                  onSelect: () => void archiveItem(item),
                 },
             {
               label: "Delete",
@@ -332,13 +407,69 @@ export default function ItemsPage() {
     <ListPage
       title="Price book"
       description="Items, prices and categories you sell."
+      metrics={
+        <>
+          <PriceBookTabs active="items" />
+          <SummaryStrip label="Price book summary">
+            <SummaryTile
+              label="Items"
+              icon={Tags}
+              tone="info"
+              pending={totals.isPending}
+              value={totals.data ? formatNumber(totals.data.total) : "Unavailable"}
+              scope="Active items"
+            />
+            {showStock && (
+              <SummaryTile
+                label="Low stock"
+                icon={TriangleAlert}
+                tone={
+                  stockSummary.data && stockSummary.data.low_stock_count > 0
+                    ? "warning"
+                    : "neutral"
+                }
+                pending={stockSummary.isPending}
+                value={
+                  stockSummary.data
+                    ? formatNumber(stockSummary.data.low_stock_count)
+                    : "Unavailable"
+                }
+                scope="At or below the reorder level"
+              />
+            )}
+            <SummaryTile
+              label="Price lists"
+              icon={ListOrdered}
+              tone="neutral"
+              pending={priceLists.isPending}
+              value={
+                priceLists.data
+                  ? formatNumber(priceLists.data.total)
+                  : "Unavailable"
+              }
+              scope="Active lists with their own prices"
+            />
+          </SummaryStrip>
+        </>
+      }
       filters={
         <ListHeader
           icon={<Tags />}
           objectLabel="Price book"
           title={archived ? "Archived items" : "All items"}
           primaryAction={addItem}
-          actions={importItems}
+          actions={
+            <>
+              {importItems}
+              <ExportButton
+                spec={{
+                  route: "items/export",
+                  name: "items",
+                  query: { q: search, category, archived },
+                }}
+              />
+            </>
+          }
           chips={chips}
           onClearChips={() => changeFilters({ category: "", archived: false })}
         />
@@ -417,6 +548,7 @@ export default function ItemsPage() {
       {editing && (
         <ItemDialog
           current={editing === "new" ? undefined : editing}
+          knownUnits={seenUnits}
           close={() => setEditing(null)}
         />
       )}

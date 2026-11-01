@@ -1,5 +1,11 @@
 import { z } from "zod";
-export const roleSchema = z.enum(["owner", "admin", "member", "viewer"]);
+export const roleSchema = z.enum([
+  "owner",
+  "admin",
+  "member",
+  "cashier",
+  "viewer",
+]);
 export type Role = z.infer<typeof roleSchema>;
 export const idSchema = z
   .number()
@@ -47,9 +53,24 @@ export const orgSchema = z
     name: z.string(),
     slug: z.string(),
     currency: z.string(),
+    /** IANA zone name (docs/retail-api-contract.md, Timezone). An older server omits it, which reads as UTC. */
+    timezone: z.string().optional(),
     brand_color: z.string().optional(),
     business_type: z.string(),
     plan_id: z.string(),
+    // Optional sales tax on customer-account sales (docs/retail-api-contract.md, "Sales tax"): additive, so an older
+    // response without them parses and reads as "tax off".
+    account_sales_tax_enabled: z.boolean().nullish(),
+    account_sales_prices_include_tax: z.boolean().nullish(),
+    account_sales_tax_rate: z.number().finite().nullish(),
+    account_sales_tax_label: z.string().nullish(),
+    account_sales_default_tax_rate: z.number().finite().nullish(),
+    // Customer credit policy and bill number prefixes (docs/retail-api-contract.md, "Credit terms and limits", "Bill numbers"):
+    // additive, so an older response without them parses and reads as policy "off" and the S- / R- / RT- prefixes.
+    credit_limit_policy: z.string().nullish(),
+    account_sale_prefix: z.string().nullish(),
+    account_receipt_prefix: z.string().nullish(),
+    account_return_prefix: z.string().nullish(),
     meta_json: z
       .union([z.record(z.string(), z.unknown()), z.string()])
       .transform((v) => {

@@ -26,7 +26,7 @@ async def list_goods_entries(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user: dict[str, Any] = Depends(current_user),
-    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=_MODULES, strict_modules=True)),
+    ctx: OrgContext = Depends(org_context(roles=domain.RETAIL_READ_ROLES, modules=_MODULES, strict_modules=True)),
 ) -> dict[str, Any]:
     return await goods_ledger.list_holdings(
         db_for(request), org_id, client_id=client_id, status=status, q=q, limit=limit, offset=offset)
@@ -36,7 +36,7 @@ async def list_goods_entries(
 async def goods_summary(
     org_id: int, request: Request,
     user: dict[str, Any] = Depends(current_user),
-    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=_MODULES, strict_modules=True)),
+    ctx: OrgContext = Depends(org_context(roles=domain.RETAIL_READ_ROLES, modules=_MODULES, strict_modules=True)),
 ) -> dict[str, Any]:
     return await goods_ledger.summary(db_for(request), org_id)
 
@@ -45,7 +45,7 @@ async def goods_summary(
 async def receive_goods(
     org_id: int, payload: GoodsReceiptPayload, request: Request,
     user: dict[str, Any] = Depends(current_user),
-    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=_MODULES, strict_modules=True)),
+    ctx: OrgContext = Depends(org_context(roles=domain.COUNTER_ROLES, modules=_MODULES, strict_modules=True)),
 ) -> dict[str, Any]:
     return await goods_ledger.receive(db_for(request), org_id, int(user["id"]), payload)
 
@@ -54,7 +54,7 @@ async def receive_goods(
 async def release_goods(
     org_id: int, goods_entry_id: int, payload: GoodsReleasePayload, request: Request,
     user: dict[str, Any] = Depends(current_user),
-    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=_MODULES, strict_modules=True)),
+    ctx: OrgContext = Depends(org_context(roles=domain.COUNTER_ROLES, modules=_MODULES, strict_modules=True)),
 ) -> dict[str, Any]:
     return await goods_ledger.release(db_for(request), org_id, int(user["id"]), goods_entry_id, payload)
 

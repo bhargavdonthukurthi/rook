@@ -20,6 +20,7 @@ import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { readBrandingAsset } from "../../api/branding-assets";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { orgBrandHex } from "../../api/org-pdf-branding";
 export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
   d: DocumentDraft,
@@ -47,10 +48,10 @@ export function documentPdfSpec(
     org as unknown as Organization,
     d.kind,
   );
+  // The document's own flag is the authoritative copy of the template's setting (the studio and every preset write
+  // both), so un-ticking "Hide table headers" on the document is not overridden by a stale template value.
   const docHideHeaders = Boolean(
-    d.hideTableHeaders ||
-    d.metaJson.hide_table_headers ||
-    tmpl.hideTableHeaders,
+    d.hideTableHeaders || d.metaJson.hide_table_headers,
   );
   const resolveCustomTable = (
     t: import("../../domain/custom-table").CustomTable,
@@ -135,7 +136,6 @@ export function documentPdfSpec(
 
   if (
     !ratesOnly &&
-    tmpl.showSubtotal &&
     d.showSubtotal &&
     (!d.isCustomTable || (tables.at(-1)?.showSubtotal && showTotal))
   )
@@ -179,16 +179,16 @@ export function documentPdfSpec(
       },
       {
         type: "text",
-        text: tmpl.signatoryName || "Authorized Signatory",
+        text: tmpl.signatoryName,
         bold: true,
       },
-      { type: "text", text: tmpl.signatoryTitle || "" },
+      { type: "text", text: tmpl.signatoryTitle },
     );
   }
   if (tmpl.showStampBox) {
     signatureBlocks.push({
       type: "text",
-      text: `\n[ ${tmpl.stampBoxLabel || "Company Stamp / Seal"} ]`,
+      text: `\n[ ${tmpl.stampBoxLabel} ]`,
       align: "right",
     });
   }
@@ -206,9 +206,8 @@ export function documentPdfSpec(
     recipient: [
       {
         type: "text",
-        text: tmpl.recipientPrefix
-          ? `${tmpl.recipientPrefix}\n${d.clientName}`
-          : d.clientName,
+        // Same line as the studio preview ("To, Client").
+        text: `${tmpl.recipientPrefix} ${d.clientName}`,
         bold: true,
       },
       ...[
@@ -248,7 +247,7 @@ export function documentPdfSpec(
       ? [
           {
             type: "text" as const,
-            text: tmpl.notesTitle || "Notes",
+            text: tmpl.notesTitle,
             bold: true,
           },
           { type: "text" as const, text: d.notes },
@@ -259,7 +258,7 @@ export function documentPdfSpec(
         ? [
             {
               type: "text" as const,
-              text: tmpl.termsTitle || "Payment Terms",
+              text: tmpl.termsTitle,
               bold: true,
             },
             { type: "text" as const, text: d.paymentTerms },
@@ -308,19 +307,10 @@ export function documentPdfSpec(
 
   const pageMargins = documentPageMargins(layout);
 
-  const title =
-    tmpl.documentTitle?.trim() ||
-    (d.kind === "invoice" ? "INVOICE" : "QUOTATION");
-  const reference = tmpl.referencePrefix?.trim()
-    ? `${tmpl.referencePrefix.trim()} ${d.reference}`
-    : d.reference;
-  const rawColor =
-    tmpl.accentColor ||
-    (typeof org.brand_color === "string" ? org.brand_color : undefined);
-  const brandColor =
-    typeof rawColor === "string" && rawColor.trim()
-      ? `#${rawColor.trim().replace(/^#/, "")}`
-      : undefined;
+  // Blank titles and prefixes already fell back to the defaults in getTemplateConfig, as the preview does.
+  const title = tmpl.documentTitle.trim();
+  const reference = `${tmpl.referencePrefix.trim()} ${d.reference}`;
+  const brandColor = orgBrandHex({ brand_color: tmpl.accentColor });
   const brandDetails = [
     tmpl.showArabicName ? org.name_arabic : null,
     tmpl.showContactInfo ? org.address : null,
@@ -348,6 +338,11 @@ export function documentPdfSpec(
       details: brandDetails,
     },
     blocks,
+    tableStyle: {
+      header: tmpl.tableHeaderStyle,
+      grid: tmpl.tableGridStyle,
+      density: tmpl.tableDensity,
+    },
     page: {
       ...pageMargins,
       orientation: d.customTable?.orientation ?? "portrait",
@@ -384,7 +379,10 @@ export async function createDocumentPdf(
     d.pdfLayout === "letterhead"
       ? await asset(orgSnapshot.letterhead_url)
       : null;
-  const logo = letterhead ? null : await asset(orgSnapshot.logo_url);
+  // The template's "Show Company Logo" switch applies to the logo only; a letterhead replaces the whole header.
+  const showLogo = getTemplateConfig(d.metaJson, orgSnapshot, d.kind).showLogo;
+  const logo =
+    letterhead || !showLogo ? null : await asset(orgSnapshot.logo_url);
 
   if (letterhead) {
     spec.branding.letterhead =

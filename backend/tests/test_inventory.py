@@ -57,11 +57,19 @@ async def test_movement_date_defaults_to_today(world):
     assert body["movement_date"] == today
 
 
-@pytest.mark.parametrize("reason", ["opening", "purchase", "adjustment", "return"])
-async def test_every_manual_reason_is_accepted_with_either_sign(world, reason):
+@pytest.mark.parametrize("reason", ["opening", "purchase", "return"])
+async def test_stock_adding_reasons_take_a_positive_quantity_only(world, reason):
     item = await _item(world.db, world.a.org_id, f"Item {reason}")
     assert (await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=2000, reason=reason)).status_code == 200
-    assert (await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=-500, reason=reason)).status_code == 200
+    negative = await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=-500, reason=reason)
+    assert negative.status_code == 422 and "adjustment" in negative.text
+    assert await _on_hand(world.db, world.a.org_id, item) == 2000
+
+
+async def test_an_adjustment_may_add_or_remove_stock(world):
+    item = await _item(world.db, world.a.org_id, "Item adjustment")
+    assert (await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=2000, reason="adjustment")).status_code == 200
+    assert (await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=-500, reason="adjustment")).status_code == 200
     assert await _on_hand(world.db, world.a.org_id, item) == 1500
 
 
@@ -227,14 +235,18 @@ async def test_summary_numbers(world):
     untracked = await _item(world.db, org_id, "Untracked", track=0, cost=999)
     archived = await _item(world.db, org_id, "Archived", cost=999, archived=True)
     for item, quantity in ((low, 3000), (exact, 2000), (plenty, 10500), (negative, -2000), (no_cost, 1000)):
-        assert (await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=quantity, reason="opening")).status_code == 200
+        reason = "opening" if quantity > 0 else "adjustment"
+        assert (await _post(world, world.a, world.a.owner_id, item_id=item, quantity_milli=quantity, reason=reason)).status_code == 200
     await db.execute("INSERT INTO stock_movements (org_id, item_id, quantity_milli, reason, movement_date) VALUES (?, ?, 5000, 'opening', '2026-01-01')",
                      [org_id, archived])
     body = (await world.request("GET", _url(world.a, "/stock/summary"), world.a.owner_id)).json()
-    assert body == {"tracked_items": 5, "low_stock_count": 3, "negative_count": 1, "stock_value_minor": 750 + 200 + 20990}
+    # The archived item's 5.000 x 999 = 4995 is stock the shop still holds: it is in the value, shown separately too; the counts stay active-only.
+    assert body == {"tracked_items": 5, "low_stock_count": 3, "negative_count": 1, "stock_value_minor": 750 + 200 + 20990 + 4995,
+                    "archived_stock_value_minor": 4995, "archived_items_with_stock": 1}
     assert untracked  # excluded from every figure
 
 
 async def test_summary_of_an_empty_shop_is_all_zero(world):
     body = (await world.request("GET", _url(world.a, "/stock/summary"), world.a.owner_id)).json()
-    assert body == {"tracked_items": 0, "low_stock_count": 0, "negative_count": 0, "stock_value_minor": 0}
+    assert body == {"tracked_items": 0, "low_stock_count": 0, "negative_count": 0, "stock_value_minor": 0,
+                    "archived_stock_value_minor": 0, "archived_items_with_stock": 0}

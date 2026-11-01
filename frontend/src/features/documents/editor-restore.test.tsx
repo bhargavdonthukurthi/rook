@@ -49,11 +49,8 @@ for (const kind of ["quote", "invoice"] as const) {
     const { user } = await coreSetup(
       `/org/21/${kind === "quote" ? "quotes" : "invoices"}/8/edit`,
     );
-    const layout = await screen.findByRole("combobox", {
-      name: "PDF layout",
-    });
-    const preset = screen.getByRole("combobox", {
-      name: "Template preset",
+    const design = await screen.findByRole("combobox", {
+      name: "Document design",
     });
     expect(document.querySelector(".document-paper-header")).toBeNull();
     expect(document.querySelector(".document-paper-sheet")).toBeNull();
@@ -63,20 +60,28 @@ for (const kind of ["quote", "invoice"] as const) {
       ),
     ).not.toBeNull();
     expect(screen.queryByText("Fullscreen Studio")).toBeNull();
+    // One design row replaces the three old controls: no standalone layout or preset select, one customise button.
+    expect(screen.queryByRole("combobox", { name: "PDF layout" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Template preset" })).toBeNull();
     expect(
-      screen.getAllByRole("button", {
-        name: "Customize template",
-        }),
+      screen.getAllByRole("button", { name: "Customise this document" }),
     ).toHaveLength(1);
-    await chooseOption(user, layout, /^Compact Clean/);
-    await chooseOption(user, preset, "Clean Minimalist");
+    // No design saved yet: the select says so instead of claiming a starter whose look the PDF does not have.
+    expect(design).toHaveValue("Default design");
+    await chooseOption(user, design, "Clean Minimal");
+    expect(design).toHaveValue("Clean Minimal");
     await user.click(
       screen.getByRole("button", { name: "Save draft" }),
     );
-    await waitFor(() => expect(payload?.pdf_layout).toBe("compact_clean"));
+    await waitFor(() => expect(payload).toBeDefined());
     expect(payload?.meta_json).toMatchObject({
       keep: true,
-      template_customization: { tableGridStyle: "minimal" },
+      template_customization: {
+        presetId: "clean_minimal",
+        tableGridStyle: "minimal",
+        // Quote and invoice each keep their own heading; a preset never leaks the other kind's.
+        documentTitle: kind === "quote" ? "QUOTATION" : "TAX INVOICE",
+      },
     });
   });
 }

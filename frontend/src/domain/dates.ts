@@ -37,3 +37,59 @@ export function localCalendarDate(clock: Date, timeZone?: string): DateOnly {
     parts.find((p) => p.type === type)!.value;
   return dateOnly(`${part("year")}-${part("month")}-${part("day")}`);
 }
+
+/**
+ * The calendar date "today" for defaults in forms (sale date, payment date, statement date). The one place that
+ * decides it, so a per-organization timezone can be switched on later: an organization that carries a valid IANA
+ * `timezone` gets that zone's date, everyone else the browser's local date.
+ */
+export function today(
+  organization?: { readonly [key: string]: unknown } | null,
+  clock: Date = new Date(),
+): DateOnly {
+  const raw = organization?.timezone;
+  const zone = typeof raw === "string" ? raw.trim() : "";
+  if (zone) {
+    try {
+      return localCalendarDate(clock, zone);
+    } catch {
+      // An unknown zone name falls back to the browser's date.
+    }
+  }
+  return localCalendarDate(clock);
+}
+
+export type CalendarDateStyle = "day" | "month-day" | "month";
+const calendarFormats: Record<CalendarDateStyle, Intl.DateTimeFormatOptions> = {
+  day: { year: "numeric", month: "short", day: "numeric" },
+  "month-day": { month: "short", day: "numeric" },
+  month: { month: "long", year: "numeric" },
+};
+const calendarFormatters = new Map<CalendarDateStyle, Intl.DateTimeFormat>();
+
+/**
+ * A calendar day as text for a string (a dialog title, a chart label) where `DateText` cannot be used: "15 Mar 2026" (`day`),
+ * "15 Mar" (`month-day`) or "March 2026" (`month`, from `YYYY-MM` or a day). Read in UTC, so a calendar day never shifts with
+ * the time zone; text that is not a date is returned as it is.
+ */
+export function formatCalendarDate(
+  value: string,
+  style: CalendarDateStyle = "day",
+): string {
+  const day = /^\d{4}-\d{2}$/.test(value) ? `${value}-01` : value;
+  let parsed: DateOnly;
+  try {
+    parsed = dateOnly(day);
+  } catch {
+    return value;
+  }
+  let formatter = calendarFormatters.get(style);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, {
+      ...calendarFormats[style],
+      timeZone: "UTC",
+    });
+    calendarFormatters.set(style, formatter);
+  }
+  return formatter.format(new Date(`${parsed}T00:00:00Z`));
+}

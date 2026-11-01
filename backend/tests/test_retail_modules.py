@@ -1,4 +1,4 @@
-"""Retail module registration: ids, presets, dependencies (price_book, customer_accounts, inventory, goods_ledger)."""
+"""Retail module registration: ids, presets, dependencies (price_book, customer_accounts, inventory, goods_ledger, sales)."""
 from __future__ import annotations
 
 import pytest
@@ -17,14 +17,14 @@ async def _org(db, **payload):
 
 
 def test_retail_modules_are_registered_and_entitled():
-    assert set(RETAIL_MODULE_IDS) == {"price_book", "customer_accounts", "inventory", "goods_ledger"}
+    assert set(RETAIL_MODULE_IDS) == {"price_book", "customer_accounts", "inventory", "goods_ledger", "sales"}
     assert set(RETAIL_MODULE_IDS) <= set(CURRENT_MODULE_IDS)
     assert set(RETAIL_MODULE_IDS) <= domain.entitled_modules("trial")
 
 
-def test_retail_preset_offers_price_book_and_customer_accounts_but_not_stock_or_goods():
+def test_retail_preset_offers_price_book_customer_accounts_and_sales_but_not_stock_or_goods():
     modules = set(domain.BUSINESS_TYPE_PRESETS["retail"].modules)
-    assert {"price_book", "customer_accounts", "clients", "payments", "invoices"} <= modules
+    assert {"price_book", "customer_accounts", "sales", "clients", "payments", "invoices"} <= modules
     assert not modules & {"inventory", "goods_ledger"}
 
 
@@ -34,6 +34,7 @@ def test_retail_preset_offers_price_book_and_customer_accounts_but_not_stock_or_
         (["dashboard", "inventory"], "price_book"),
         (["dashboard", "customer_accounts"], "clients"),
         (["dashboard", "goods_ledger"], "clients"),
+        (["dashboard", "clients", "sales"], "customer_accounts"),
     ],
 )
 def test_a_module_cannot_be_chosen_without_what_it_needs(selected, missing):
@@ -48,10 +49,10 @@ def test_dependencies_satisfied_are_accepted():
     assert {"price_book", "inventory", "customer_accounts"} <= chosen
 
 
-async def test_retail_org_gets_the_two_default_retail_modules_enabled_and_the_rest_off(db):
+async def test_retail_org_gets_the_default_retail_modules_enabled_and_the_rest_off(db):
     org = await _org(db, business_type="retail")
     enabled = set(await domain.list_org_modules(db, org["id"]))
-    assert {"price_book", "customer_accounts"} <= enabled
+    assert {"price_book", "customer_accounts", "sales"} <= enabled
     assert not enabled & {"inventory", "goods_ledger"}
 
 

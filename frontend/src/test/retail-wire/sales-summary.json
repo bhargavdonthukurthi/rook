@@ -1,0 +1,233 @@
+{
+  "currency": "INR",
+  "as_of": "2026-03-01",
+  "date_from": "2026-02-01",
+  "date_to": "2026-02-28",
+  "sales_count": 2,
+  "sales_total_minor": 35996,
+  "average_sale_minor": 17998,
+  "paid_minor": 2500,
+  "credit_minor": 33496,
+  "cash_sales_total_minor": 17998,
+  "credit_sales_total_minor": 17998,
+  "voided_count": 1,
+  "other_currency_count": 0,
+  "by_day": [
+    {
+      "date": "2026-02-01",
+      "count": 2,
+      "total_minor": 35996
+    },
+    {
+      "date": "2026-02-02",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-03",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-04",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-05",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-06",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-07",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-08",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-09",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-10",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-11",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-12",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-13",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-14",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-15",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-16",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-17",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-18",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-19",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-20",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-21",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-22",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-23",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-24",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-25",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-26",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-27",
+      "count": 0,
+      "total_minor": 0
+    },
+    {
+      "date": "2026-02-28",
+      "count": 0,
+      "total_minor": 0
+    }
+  ],
+  "by_method": [
+    {
+      "method": "upi",
+      "count": 1,
+      "total_minor": 2500
+    }
+  ],
+  "top_items": {
+    "by_revenue": [
+      {
+        "item_id": null,
+        "name": "Delivery",
+        "quantity": 2.0,
+        "revenue_minor": 24000
+      },
+      {
+        "item_id": null,
+        "name": "Loose tea",
+        "quantity": 66.666,
+        "revenue_minor": 10000
+      },
+      {
+        "item_id": 5,
+        "name": "Basmati rice 5 kg",
+        "quantity": 5.0,
+        "revenue_minor": 1996
+      }
+    ],
+    "by_quantity": [
+      {
+        "item_id": null,
+        "name": "Loose tea",
+        "quantity": 66.666,
+        "revenue_minor": 10000
+      },
+      {
+        "item_id": 5,
+        "name": "Basmati rice 5 kg",
+        "quantity": 5.0,
+        "revenue_minor": 1996
+      },
+      {
+        "item_id": null,
+        "name": "Delivery",
+        "quantity": 2.0,
+        "revenue_minor": 24000
+      }
+    ]
+  },
+  "top_customers": [
+    {
+      "client_id": 3,
+      "name": "Ravi",
+      "sales_count": 2,
+      "sales_total_minor": 35996
+    }
+  ],
+  "margin": {
+    "known_cost_revenue_minor": 1996,
+    "known_cost_cogs_minor": 4900,
+    "margin_minor": -2904,
+    "coverage_percent": 5.5
+  },
+  "tax_total_minor": 0,
+  "by_tax_rate": [],
+  "today": {
+    "date": "2026-03-01",
+    "sales_count": 0,
+    "sales_total_minor": 0
+  },
+  "month_to_date": {
+    "date_from": "2026-03-01",
+    "date_to": "2026-03-01",
+    "sales_count": 0,
+    "sales_total_minor": 0
+  }
+}

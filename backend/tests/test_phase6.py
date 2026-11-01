@@ -84,9 +84,9 @@ async def test_apply_preset_dry_run_reports_the_diff_and_writes_nothing(db):
     assert preview["dry_run"] is True
     assert preview["business_type"] == "retail"
     assert set(preview["modules_disabled"]) == modules_before - set(domain.BUSINESS_TYPE_PRESETS["retail"].modules)
-    # The retail preset also brings the price book and customer accounts, which a subcontractor org does not have on.
+    # The retail preset also brings the price book, customer accounts and sales, which a subcontractor org does not have on.
     assert set(preview["modules_enabled"]) == set(domain.BUSINESS_TYPE_PRESETS["retail"].modules) - modules_before
-    assert set(preview["modules_enabled"]) == {"price_book", "customer_accounts"}
+    assert set(preview["modules_enabled"]) == {"price_book", "customer_accounts", "sales"}
     assert preview["defaults_changed"]["default_due_days"] == {"from": 30, "to": 0}
     assert preview["defaults_changed"]["business_type"] == {"from": "subcontractor", "to": "retail"}
     assert preview["defaults_changed"]["default_retention_percent"] == {"from": 5.0, "to": 0.0}

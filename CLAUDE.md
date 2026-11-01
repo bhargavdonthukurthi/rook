@@ -60,7 +60,7 @@ Define the default module sets and terms based on `payload.business_type`:
   * `default_due_days`: 14
   * `default_payment_terms`: `"Payment due within 14 days of invoice date."`
 * **`retail`**:
-  * Modules: `["dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts"]` (`inventory` and `goods_ledger` are optional add-ons; `inventory` needs `price_book`, `customer_accounts` and `goods_ledger` need `clients`)
+  * Modules: `["dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts", "sales"]` (`inventory` and `goods_ledger` are optional add-ons; `inventory` needs `price_book`, `customer_accounts` and `goods_ledger` need `clients`, `sales` needs `customer_accounts`)
   * `default_due_days`: 0
   * `default_payment_terms`: `"Due upon receipt."`
 * **`custom`**:
@@ -87,6 +87,13 @@ In `domain.update_org_modules`:
 * Mark modules in `CURRENT_MODULE_IDS` not in the list as `enabled = 0`.
 * Record event `org.modules_updated` in the `events` table.
 * Return list of currently enabled module IDs.
+
+### E. Later migrations and the retail modules
+Migrations continue past 9 (the list is in `backend/app/migrations.py`; the current one is **37**). Treat sections A to D as the Phase 1 plan; `ARCHITECTURE.md` is the reference for the current state.
+* There are **15 registered modules** (`CURRENT_MODULE_IDS`). Retail adds `price_book`, `customer_accounts`, `inventory`, `goods_ledger` (migration 29) and `sales` (33). Existing orgs get them switched off; dependencies are in `domain.MODULE_REQUIRES`.
+* Migrations 30 to 37: unique reference numbers and indexes (30, 31), price lists (32), org `timezone` and the `cashier` role, which rebuilds `org_members` (34), optional sales tax (35), `day_closes` for the daily cash close (36), customer credit terms, the credit-limit policy and bill-number prefixes (37).
+* The `cashier` role is in none of `READ_ROLES`, `EDIT_ROLES`, `MANAGE_ROLES`; retail routes opt in through `ORG_ROLES`, `RETAIL_READ_ROLES` and `COUNTER_ROLES` (`ARCHITECTURE.md` §10.1).
+* Retail lists return the paged envelope `{data, total, limit, offset}`; money is `*_minor`, stock and goods quantities are `*_milli`. Contract: `docs/retail-api-contract.md`. Runbook: `docs/retail-runbook.md`.
 
 ---
 

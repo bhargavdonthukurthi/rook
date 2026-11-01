@@ -53,7 +53,7 @@ To maximize development velocity and specialized intelligence:
 1. **The Base is Immutable**: Multi-tenancy, authentication, organization branding, role-based access control, the module registry, and the event stream form the permanent foundation.
 2. **Operational Capabilities are Pluggable**: Invoicing, Quotes, Projects, HR, and Doc Stamper are independent modules that can be activated or deactivated per organization.
 3. **HR is an Optional Module, Not The Base**:
-   * *Team & Accounts* (who has an app login: Owner, Admin, Member, Viewer) belongs to the Base Engine. It is registered as the `team` module but is **non-toggleable**: always enabled and never hidden by a preset (§6.1), because an owner must always be able to invite and manage logins.
+   * *Team & Accounts* (who has an app login: Owner, Admin, Member, Viewer, Cashier) belongs to the Base Engine. It is registered as the `team` module but is **non-toggleable**: always enabled and never hidden by a preset (§6.1), because an owner must always be able to invite and manage logins.
    * *HR & People* (Employee roster, salaries, passport/ID tracking, and HR letter templates) is an optional module that solo contractors or small shops can disable to eliminate UI clutter.
 4. **Safe Soft-Toggles (Zero Data Loss)**: Disabling a module hides it completely from the UI navigation, but preserves all database records intact. Re-enabling the module instantly restores the data.
 5. **Infinite Extensibility (The Stripe/Shopify Model)**: Every primary table uses a **Hybrid Relational + JSON Metadata** model (`meta_json`). Core financial math is strictly typed and indexed; custom industry fields and AI-extracted data live freely in JSON.
@@ -179,7 +179,8 @@ Different industries operate on fundamentally different document pipelines. Rook
   ```
   [Direct Invoice / Quick Sale] ──► [Instant Payment (Cash / UPI / Card)] ──► [Thermal Print / WhatsApp PDF]
   ```
-* **Active Modules**: `dashboard`, `clients`, `invoices`, `payments`, plus the retail modules `price_book` and `customer_accounts` (credit sales and statements). `inventory` (stock) and `goods_ledger` (goods held for customers) are offered but left off by the preset. See §6.1.
+  (Today's web app produces A4/A5 PDF receipts and statements that can be shared; thermal printing is not built. Retail user docs: `docs/retail-user-guide.md`, `docs/retail-cashier-quick-card.md`; operations: `docs/retail-runbook.md`.)
+* **Active Modules**: `dashboard`, `clients`, `invoices`, `payments`, plus the retail modules `price_book`, `customer_accounts` (credit sales and statements) and `sales` (the sales register and KPIs). `inventory` (stock) and `goods_ledger` (goods held for customers) are offered but left off by the preset. See §6.1.
 * **Hidden Modules**: `quotes`, `projects`, `employees`, `letters`, `doc_stamper`.
 * **Pre-Configured Defaults**:
   * `default_due_days`: 0
@@ -188,7 +189,7 @@ Different industries operate on fundamentally different document pipelines. Rook
 ---
 
 ### Archetype 5: Custom Setup
-* All 10 modules enabled by default with open toggle controls for multi-discipline firms.
+* All 15 modules enabled by default with open toggle controls for multi-discipline firms.
 * **Pre-Configured Defaults**: `default_due_days`: 15, `default_payment_terms`: empty, `retention_percent`: 0.0, no feature flags.
 
 ---
@@ -230,6 +231,7 @@ To ensure the backend holds true for **$N$ future modules** without breaking or 
 * **New Column**: `business_type TEXT NOT NULL DEFAULT 'custom'` (`subcontractor`, `agency`, `professional`, `retail`, `custom`). Defaults to `custom`, not a bare `'general'` that no archetype defines — every org, including ones that existed before this column did, must land on a real, defined archetype. See §8 Phase 1 for the required backfill.
 * **New Column**: `plan_id TEXT NOT NULL DEFAULT 'trial'` (forward-compatible entitlement hook — see §6.3. No billing provider is wired up yet; this column exists so adding one later is a policy change, not a schema migration.) **Server-assigned only**: it is never accepted from client payloads (`extra="forbid"`), otherwise an org admin could upgrade their own entitlement through the ordinary org-update endpoint.
 * **New Column**: `meta_json TEXT NOT NULL DEFAULT '{}'` (stores onboarding state, custom branding properties, module preferences; capped and audited — see §5.3).
+* **Retail columns**: `timezone TEXT NOT NULL DEFAULT 'UTC'` (migration 34, §10.1 rule 8) and the sales-tax settings `account_sales_tax_enabled`, `account_sales_prices_include_tax`, `account_sales_tax_rate`, `account_sales_tax_label` (migration 35, §6.1), the `day_closes` table (migration 36) and, in migration 37, `clients.credit_days`, `clients.credit_limit_minor`, `orgs.credit_limit_policy` and the bill-number prefixes `account_sale_prefix`, `account_receipt_prefix`, `account_return_prefix`.
 
 #### 2. `org_modules` (Entitlements Registry)
 * **Strict Columns**: `id`, `org_id`, `module_id`, `enabled` (1/0), `created_at`.
@@ -270,7 +272,7 @@ CREATE INDEX idx_documents_work_order ON documents(json_extract(meta_json, '$.wo
 
 ## 6. Module Lifecycle & Runtime Reactivity
 
-### 6.1 The 14 Registered Modules
+### 6.1 The 15 Registered Modules
 | Module ID | Module Label | Screen Component | Domain Purpose |
 | :--- | :--- | :--- | :--- |
 | `dashboard` | Dashboard | `DashboardScreen` | Cashflow metrics, overdue AR aging, retention release alerts. |
@@ -280,19 +282,26 @@ CREATE INDEX idx_documents_work_order ON documents(json_extract(meta_json, '$.wo
 | `invoices` | Invoices | `InvoiceListScreen` | Progress invoices, retention withholding, tax calculations, PDF generator. |
 | `payments` | Payments | `PaymentsScreen` | Settlement logging, invoice allocation, balance due calculation. |
 | `employees` | Employees | `EmployeesScreen` | Staff roster, salaries, nationality, passport expiry tracking. |
-| `team` | Team & Accounts | `TeamScreen` | **Base module — always enabled, not toggleable.** App user logins, permissions (`owner`, `admin`, `member`, `viewer`). |
+| `team` | Team & Accounts | `TeamScreen` | **Base module — always enabled, not toggleable.** App user logins, permissions (`owner`, `admin`, `member`, `viewer`, `cashier`). |
 | `letters` | Letters | `LettersScreen` | HR letter generation (Offer, Experience, Relieving, Appraisal). |
 | `doc_stamper` | Doc Stamper | `DocStamperScreen` | Digital company seal and signature placement on uploaded PDFs. |
-| `price_book` | Price book | React only | Items with one selling price, SKU/barcode, unit, category, optional cost and tax rate; CSV/Excel import; item picker for sales and invoice lines. |
+| `price_book` | Price book | React only | Items with one base selling price, SKU/barcode, unit, category, optional cost and tax rate; CSV/Excel import; item picker for sales and invoice lines; named price lists (Wholesale, Staff, ...) that override the base price per item and can be assigned to a customer. |
 | `customer_accounts` | Customer accounts | React only | Per-customer credit ledger: sales (including cash sales), payments, returns, refunds, opening balances. Payments settle sales **oldest first**, derived at read time; due dates and overdue; statement PDF, share, receipts. Needs `clients`. |
 | `inventory` | Inventory | React only | One-location stock: append-only movements, stock on hand derived by SUM, deduction on sale entries and issued invoices, restore on void. Needs `price_book`. |
 | `goods_ledger` | Goods held | React only | Goods the shop holds for customers: receipts and releases with a derived held balance. Needs `clients`. |
+| `sales` | Sales | React only | One register of every sale across customers (cash sales included) with KPIs: totals, paid vs on credit, by day, by payment method, top items and customers, estimated margin. Read only: sales are still recorded in Customer accounts. Needs `customer_accounts`. |
 
-Thirteen modules are toggleable; `team` is the fourteenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
+Fourteen modules are toggleable; `team` is the fifteenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
 
-**Module dependencies** (`domain.MODULE_REQUIRES`, enforced wherever a module set is chosen, 422 otherwise): `inventory` requires `price_book`; `customer_accounts` and `goods_ledger` require `clients`. Migration 29 adds the retail modules to existing orgs **switched off**; owners enable them in Settings.
+**Module dependencies** (`domain.MODULE_REQUIRES`, enforced wherever a module set is chosen, 422 otherwise): `inventory` requires `price_book`; `customer_accounts` and `goods_ledger` require `clients`; `sales` requires `customer_accounts`. Migration 29 adds the retail modules to existing orgs **switched off**, and migration 33 does the same for `sales`; owners enable them in Settings.
 
-**Retail data and lists.** Quantities in stock and goods are integer thousandths (`*_milli`); money is `*_minor` in the org currency. The retail lists use a paged envelope `{data, total, limit, offset}` (new convention; older lists return bare arrays). Stock movements and customer-account entries are append-only; stock on hand and settlement are derived, never cached. The API contract is `docs/retail-api-contract.md`.
+**Retail data and lists.** Quantities in stock and goods are integer thousandths (`*_milli`); money is `*_minor` in the org currency. The retail lists use a paged envelope `{data, total, limit, offset}` (new convention; older lists return bare arrays). Stock movements and customer-account entries are append-only; stock on hand and settlement are derived, never cached. The API contract is `docs/retail-api-contract.md`; the operator runbook is `docs/retail-runbook.md`.
+
+**Price lists** (migration 32). `price_lists` (name unique per organization among non-archived lists, case-insensitive) and `price_list_items` (one override price per list and item) hold fixed prices in the organization currency; an item with no row in a list falls back to its base `items.price_minor`, so there is no percentage engine. A customer's default list is the nullable column `clients.price_list_id` (not `clients.meta_json`, which `PUT /clients` replaces wholesale). The backend never reprices a sale: the client resolves prices (`price_list_id` / `client_id` on `GET /items`) and sends the unit prices. A list a customer uses cannot be deleted (archive it instead).
+
+**Retail rules worth knowing.** The organization currency cannot change once the organization has any account entry or item (409). Customer-account reference numbers (`S-`, `R-`, `RT-`, `RF-`, `OB-`, `AD-`) are unique per organization (migration 30). The organization export and the purge cover the retail tables, price lists included.
+
+**Optional sales tax (retail).** An organization may switch on GST/VAT for customer-account sales (`orgs.account_sales_tax_enabled`, `account_sales_prices_include_tax`, `account_sales_tax_rate`, `account_sales_tax_label`; migration 35; changed through `PUT /organizations/{id}`). It reuses the existing representation: rates are percents as floats (`tax_rates.percent`, `items.tax_rate`), the default is the sales override else the `tax_rates` default row, the registration number is `orgs.tax_id`, and percentages use `money.percent_of`'s integer arithmetic. Tax is worked out per line (half up, exclusive or inclusive) in `app/sale_tax.py`; an entry's `amount_minor` is the total owed including tax (exclusive), so settlement is unchanged, and `account_entries.tax_minor` holds the tax part. Off by default and then byte-identical to before (no new keys, nothing written). Web screens: Settings > Taxes & VAT > Sales tax edits the settings (owners and admins), the Record sale and return dialogs have a Tax % per line, receipt and statement PDFs print the tax, and Reports > Tax and the Sales page "Tax collected" tile read it. Rules and fields: `docs/retail-api-contract.md`, "Sales tax".
 
 ### 6.2 Module State Management in Flutter
 In `lib/screens/home_shell.dart`, navigation items are dynamically filtered using `Database.getEnabledModules()`:
@@ -488,8 +497,10 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 2. Queries stay tenant-scoped (`WHERE org_id = ?`, `verify_child`); the context adds a check, it does not replace one.
 3. All database access for an org goes through `ctx.db`, so a future per-tenant database router (§10.7) is a change in one place.
 4. **Module enforcement rollout.** `MODULE_ENFORCEMENT` is `log` by default: a request to a disabled or non-entitled module is logged (`module.access_denied_shadow`) but allowed, because some clients still call modules an org has switched off. Set it to `enforce` once the logs are clean. The employees routes are always enforced. `GET .../clients/{id}/overview` already returns only what the org's enabled modules cover.
-5. **Member management rules.** Roles rank viewer < member < admin < owner. A non-owner can manage only members ranked strictly below them and can grant only roles ranked strictly below their own; only an owner can create, promote, demote, remove or reset an owner; an organization always keeps at least one owner. A password can be reset only for an account that belongs to this organization and no other (user accounts are global, so otherwise adding someone's email as a member would hand over their account).
+5. **Member management rules.** Roles rank viewer < cashier < member < admin < owner. A non-owner can manage only members ranked strictly below them and can grant only roles ranked strictly below their own; only an owner can create, promote, demote, remove or reset an owner; an organization always keeps at least one owner. A password can be reset only for an account that belongs to this organization and no other (user accounts are global, so otherwise adding someone's email as a member would hand over their account).
 6. An organization whose `status` is not `active` is invisible to the API (404), even to its members.
+7. **The cashier role** (migration 34). A counter person: it is deliberately in none of `READ_ROLES`, `EDIT_ROLES`, `MANAGE_ROLES`, so every route stays closed to it unless it opts in through the retail sets in `domain.py` (`ORG_ROLES` for the organization and module reads, `RETAIL_READ_ROLES` for retail reads, `COUNTER_ROLES` for what the counter does: sales, payments, returns by lines, goods in and out). A cashier may only record entries dated today in the organization's timezone, never refunds, amount-only returns, stock movements, item or price edits, opening balances, adjustments or voids. `domain.can_see_cost(role)` is the single rule for cost, margin and stock value: hidden (null, key kept) from the cashier and the viewer. `org_members.role` carries a CHECK constraint; migration 34 rebuilds the table to allow `cashier`. The full route table is in `docs/retail-api-contract.md` ("Roles and the cashier").
+8. **Organization timezone** (migration 34). `orgs.timezone` (IANA name, default `UTC`) decides what "today" means for every retail date (overdue, today's / this month's figures, default entry and movement dates). All retail code reads the clock through `app/org_time.py` (`org_today`, `today_for_org`); invoice and payroll dates are not affected. The web app sets it on the create-organization page (the browser's zone is the default) and in Settings > Organization Profile (Business details & regional preferences > Timezone); owners and admins see a "Set timezone" notice while it is still UTC and the browser's zone is not.
 
 ### 10.2 Domain-Owned Events & Outbox (Status: implemented in Phase 8)
 **Problem.** Events were recorded by route handlers on a minority of mutating routes, in a separate call from the change, so they could be missing or disagree with the data.
@@ -503,7 +514,7 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 6. Derived state written in the same change (a payment's effect on the invoice balance and status) is computed before the write and committed in the same batch. Only the authentication routes still write outside a domain function.
 
 **Catalogue (event names are the contract).**
-* Retail: `item.created|updated|archived|restored|deleted`, `items.imported`, `stock.adjusted|deducted|restored`, `account.sale_recorded|payment_recorded|return_recorded|refund_recorded|opening_balance_set|adjusted|entry_voided`, `goods.received|released|updated|deleted`.
+* Retail: `item.created|updated|archived|restored|deleted`, `items.imported` (its payload also carries `opening_stock_set` when rows had opening stock), `customers.imported` (counts only; also `terms_set` when credit terms were imported), `stock.adjusted|deducted|restored`, `account.sale_recorded|payment_recorded|return_recorded|refund_recorded|opening_balance_set|adjusted|entry_voided|credit_terms_set`, `goods.received|released|updated|deleted`, `price_list.created|updated|archived|restored|deleted|items_updated|customer_assigned`, `data.exported` (a CSV export of one screen: kind, row count and filter names only; written although the export only reads), `day.closed|reopened` (the daily cash close and its reopening; the reopen reason is kept in the payload, so it must not hold personal data).
 * Organization: `org.created`, `org.settings_changed`, `org.modules_updated`, `org.preset_applied`, `org.member_added`, `org.role_changed`, `org.password_reset`, `org.member_removed`.
 * Records: `client.*`, `project.*`, `milestone.*`, `expense.*`, `employee.*`, `tax_rate.*` with `created`, `updated`, `deleted`; `letter.created`, `letter.deleted`; `attachment.created`, `attachment.deleted`.
 * Documents: `document.created`, `document.updated`, `document.status_changed`, `document.pdf_generated`; `quote.converted_to_invoice`, `quote.converted_to_project`; `invoice.milestone_billed`. (`document.voided` arrives with the lifecycle work, Phase 9.)
@@ -596,6 +607,21 @@ curl -H "Authorization: Bearer rk_live_..." -H "Idempotency-Key: 9f2c-invoice-17
 ### 10.7 Deferred: Database Per Tenant
 Turso supports many databases, which would give stronger isolation, trivial export and offboarding, and no noisy neighbours. The costs are running each migration across every database, cross-tenant admin queries and connection routing. Revisit at roughly 100 organizations or the first compliance requirement; §10.1's `ctx.db` is the seam that keeps that change local.
 
+### 10.8 Document templates (Status: implemented in the React web app; the document-editor integration was still being finished when this was written)
+**Library.** Per organization, in `orgs.meta_json.document_templates = { v: 1, defaultByKind: { quote?, invoice? }, items: [{ id, name, kind: "quote" | "invoice", basePreset, overrides, pdfLayout?, updatedAt }] }`. There is no new table, column or route: the web app reads it from the organization it already holds and saves it with the ordinary `PUT /organizations/{id}`, sending the whole `meta_json` with every other key kept (owners and admins only: the `editTemplates` permission is `manage`; the server stays authoritative and records the usual `org.settings_changed`). Code: `frontend/src/features/documents/templates/template-model.ts` and `frontend/src/api/document-templates.ts`.
+
+**Diff storage.** `basePreset` is one of five built-in starters (`classic_corporate`, `construction_subcontractor`, `modern_agency`, `clean_minimal`, `letterhead`) and `overrides` holds only the settings that differ from it, so a template stays small. `pdfLayout`, when present, is the page layout the template implies. A name is unique per kind (case-insensitive) and at most 60 characters.
+
+**Size.** The 16 KB `meta_json` cap of §5.3 covers the whole organization value, not the library alone. The model allows 8 templates (`MAX_TEMPLATES`), warns from 12 KB, refuses a save past a 14 KB budget (`META_BUDGET_BYTES`) and ignores more than 32 items on read. A 413 or 422 on the save is shown as "too large" whatever its real cause. There is no version check: the last save wins, as for the rest of the organization settings.
+
+**Documents get a copy, not a link.** Choosing a template (or starting a new document from the default one) copies the resolved design into the document: `documents.meta_json.template_customization` (the full resolved config), the document's `pdf_layout`, the document-level `hide_table_headers` and `show_subtotal`, and `meta_json.template_ref` (the library template's id, for display only). Editing, renaming or deleting a template therefore changes no existing document. "Customise this document" edits only that copy, and "Reset to template" copies the source in again.
+
+**The preview is the PDF.** The editor draws `documentPdfSpec(org, previewDraft(org, kind, value))` with `createDocumentPdf` into an iframe: the same spec builder a real document uses, over a sample document whose client and lines are labelled sample data. The organization's own details are real and a blank one prints nothing; nothing about the organization is invented. There is no HTML imitation of the page.
+
+**Not templated.** Customer statements, receipts and the client invoice statement do not use templates. Their PDF builders do not know the brand, so `withOrgBranding` (`frontend/src/api/org-pdf-branding.ts`) adds the organization's brand colour and logo to the spec before it is rendered, and leaves a spec that already carries a colour, a logo or a letterhead alone.
+
+**Known gaps.** The company header block is fixed (the template only chooses which details print). `footerNote` is defined in the template config type, but as of this writing no PDF code reads it and the editor has no field for it.
+
 ---
 
 ## 11. Non-Functional Requirements
@@ -626,7 +652,7 @@ This table is updated at every release. "Implemented" means covered by tests in 
 | Request context layer (§10.1) | Implemented | `org_context` dependency on all 66 org-scoped routes; a test fails if a new route lacks it |
 | Member management rules | Implemented | Role hierarchy, last-owner protection, no cross-org password reset (fixed account-takeover path) |
 | Module registry & `PUT .../modules` | Implemented | `team` is a force-enabled base module (Phase 6) |
-| Server-side module enforcement | Implemented, shadow mode | All module routes check visibility and entitlement; `MODULE_ENFORCEMENT=log` by default, employees strict |
+| Server-side module enforcement | Implemented, shadow mode | All module routes check visibility and entitlement; `MODULE_ENFORCEMENT=log` by default, employees and the retail routes (`strict_modules=True`) strict |
 | Plan entitlement | Enforced in the request context | Every plan is still `trial` (all modules) |
 | Business presets & `apply-preset` | Implemented | `dry_run` preview and preset feature flags in place (Phase 6) |
 | `meta_json` extensibility envelope | Implemented | 12 tables with size cap; milestones, expenses, attachments added in Migration 11 |
@@ -649,3 +675,4 @@ This table is updated at every release. "Implemented" means covered by tests in 
 | API docs gating | Implemented | Docs, redoc and OpenAPI schema off unless development/test (or `ENABLE_API_DOCS`); nginx also returns 404 for them |
 | Secret rotation, restore drill, alerts | Runbook only | `docs/OPERATIONS.md`; Axiom monitors and the drill are operator tasks |
 | Offline sync | Proposal | `docs/offline-sync-spike.md`; the server side it needs (14-day idempotency keys) is in place. Not built |
+| Retail modules (`price_book` incl. price lists, `customer_accounts`, `inventory`, `goods_ledger`, `sales`) | Implemented in the React web app (migrations 29 to 37); not in Flutter | Cashier role and per-organization timezone (migration 34; web screens: the create-organization page and Settings > Organization Profile), optional sales tax (migration 35; web screens: Settings > Taxes & VAT > Sales tax, a Tax % per line, tax on receipt and statement PDFs, Reports > Tax), reports and the daily close with its day lock (migration 36), customer credit terms, the credit-limit policy and bill-number prefixes (migration 37), customer import and CSV exports. Tests: sqlite fake and wire fixtures (`frontend/src/test/retail-wire/`). **Not yet verified:** migrations 30 and 34 against real Turso; the retail Playwright specs (`frontend/e2e/retail-*.spec.ts`, `frontend/playwright.retail.config.ts`, 19 tests) are wired into CI (`.github/workflows/ci.yml`, run on pull requests) but have never been run, because browsers were blocked on the authoring machine; load behaviour (the customer list, overview, aging report and exports read every active entry of an organization per call). Runbook: `docs/retail-runbook.md`; users: `docs/retail-user-guide.md` |

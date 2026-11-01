@@ -6,10 +6,14 @@ import {
   Boxes,
   History,
   PackageMinus,
+  PackagePlus,
+  Plus,
   SlidersHorizontal,
   TriangleAlert,
 } from "lucide-react";
 import {
+  Button,
+  ButtonGroup,
   buttonVariants,
   DataTable,
   FilterField,
@@ -29,14 +33,18 @@ import { useItemCategories, useItems } from "../../api/items";
 import { useStockSummary, type StockItem } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditRecords, canSeeCost } from "../../auth/permissions";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus, stockValueMinor } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
 import { useUrlFilters } from "./url-filters";
+import { ExportButton } from "../exports/public";
 
-const FILTER_KEYS = ["stock", "category"] as const;
+const FILTER_KEYS = ["stock", "category", "view"] as const;
 const STOCK_FILTERS = ["low", "negative"] as const;
 type StockFilter = (typeof STOCK_FILTERS)[number];
+/** `view=untracked` lists the price-book items whose stock is not tracked yet, so shops can start tracking them. */
+const UNTRACKED_VIEW = "untracked";
 const stockFilterLabels: Record<StockFilter, string> = {
   low: "Low stock",
   negative: "Negative stock",
@@ -55,33 +63,39 @@ export default function StockPage() {
   const { context, role, organization } = useWorkspace();
   const filters = useUrlFilters(FILTER_KEYS);
   const { params, values } = filters;
-  const [adjusting, setAdjusting] = useState<StockItem | null>(null);
+  // `item: null` is the header "Add stock" (the person picks the item inside the dialog).
+  const [dialog, setDialog] = useState<{ item: StockItem | null } | null>(null);
   const base = `/org/${context.orgId}`;
-  const canEdit = role !== "viewer";
-  const stock: StockFilter | "" = (STOCK_FILTERS as readonly string[]).includes(
-    values.stock,
-  )
-    ? (values.stock as StockFilter)
-    : "";
+  const canEdit = canEditRecords(role);
+  // A cashier and a viewer get no cost, so no stock value either (the server sends null).
+  const seeCost = canSeeCost(role);
+  const untrackedView = values.view === UNTRACKED_VIEW;
+  const stock: StockFilter | "" =
+    !untrackedView && (STOCK_FILTERS as readonly string[]).includes(values.stock)
+      ? (values.stock as StockFilter)
+      : "";
   const category = values.category;
   const tableState = readTableState(params);
   const { pageIndex, pageSize } = tableState.pagination;
   const query = useItems({
     q: tableState.globalFilter.trim() || undefined,
     category: category || undefined,
-    trackStock: true,
+    trackStock: !untrackedView,
     stock: stock || undefined,
     limit: pageSize,
     offset: pageIndex * pageSize,
   });
   const summary = useStockSummary();
+  // Only the count is needed here; the untracked view runs its own paged query above.
+  const untracked = useItems({ trackStock: false, limit: 1, offset: 0 });
+  const untrackedCount = untracked.data?.total;
   const categories = useItemCategories();
   const rows = useMemo(() => query.data?.data ?? [], [query.data]);
   const isFiltered = stock !== "" || category !== "";
   const searching = tableState.globalFilter.trim() !== "";
 
-  const columns = useMemo<ColumnDef<StockItem>[]>(
-    () => [
+  const columns = useMemo<ColumnDef<StockItem>[]>(() => {
+    const all: ColumnDef<StockItem>[] = [
       {
         id: "name",
         header: "Item",
@@ -174,6 +188,17 @@ export default function StockPage() {
         cell: ({ row }) => {
           const item = row.original;
           const href = `${base}/inventory/${item.id}`;
+          if (!item.track_stock)
+            return canEdit ? (
+              <RowActions
+                subject={item.name}
+                primary={{
+                  label: "Track stock",
+                  icon: <PackagePlus />,
+                  onSelect: () => setDialog({ item }),
+                }}
+              />
+            ) : null;
           const history: RowActionItem = {
             label: "View movements",
             icon: <History />,
@@ -187,7 +212,7 @@ export default function StockPage() {
                   ? {
                       label: "Adjust stock",
                       icon: <SlidersHorizontal />,
-                      onSelect: () => setAdjusting(item),
+                      onSelect: () => setDialog({ item }),
                     }
                   : {
                       label: "View movements",
@@ -200,11 +225,30 @@ export default function StockPage() {
           );
         },
       },
-    ],
-    [base, canEdit, organization.currency],
-  );
+    ];
+    // Items without tracking have no on-hand, reorder level, status or value yet.
+    const shown = seeCost ? all : all.filter((column) => column.id !== "value");
+    return untrackedView
+      ? shown.filter((column) =>
+          ["name", "sku", "unit", "actions"].includes(column.id ?? ""),
+        )
+      : shown;
+  }, [base, canEdit, seeCost, organization.currency, untrackedView]);
 
+  /** A summary tile toggles its stock level; picking one also leaves the "not tracked yet" view (it has no levels). */
+  function toggleStock(level: StockFilter) {
+    filters.change({ stock: stock === level ? "" : level, view: "" });
+  }
   const chips: FilterChip[] = [
+    ...(untrackedView
+      ? [
+          {
+            id: "view",
+            label: "Not tracked yet",
+            onRemove: () => filters.change({ view: "" }),
+          },
+        ]
+      : []),
     ...(stock
       ? [
           {
@@ -231,6 +275,8 @@ export default function StockPage() {
   }, [categories.data, category]);
 
   const summaryData = summary.data;
+  // Hidden when the server withholds it (null for a cashier or viewer), never shown as zero.
+  const showValue = seeCost && summaryData?.stock_value_minor !== null;
   const priceBook = (
     <Link
       to={`${base}/price_book`}
@@ -243,7 +289,30 @@ export default function StockPage() {
   return (
     <ListPage
       title="Inventory"
-      description="Stock on hand for the items you track, with reorder alerts and a movement history per item."
+      description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canEdit ? "" : " You can view stock but not change it."}`}
+      actions={
+        <>
+          {!untrackedView && (
+            <ExportButton
+              spec={{
+                route: "stock/export",
+                name: "stock",
+                query: {
+                  q: tableState.globalFilter.trim(),
+                  category,
+                  stock,
+                },
+              }}
+            />
+          )}
+          {canEdit ? (
+            <Button onClick={() => setDialog({ item: null })}>
+              <Plus aria-hidden="true" />
+              Add stock
+            </Button>
+          ) : undefined}
+        </>
+      }
       metrics={
         <SummaryStrip label="Stock summary">
           <SummaryTile
@@ -265,6 +334,9 @@ export default function StockPage() {
             pending={summary.isPending}
             value={summaryData ? summaryData.low_stock_count : "Unavailable"}
             scope="At or below the reorder level"
+            pressed={stock === "low"}
+            onSelect={() => toggleStock("low")}
+            selectLabel="Show only low stock items"
           />
           <SummaryTile
             label="Negative stock"
@@ -277,31 +349,57 @@ export default function StockPage() {
             pending={summary.isPending}
             value={summaryData ? summaryData.negative_count : "Unavailable"}
             scope="Sold or removed more than recorded"
+            pressed={stock === "negative"}
+            onSelect={() => toggleStock("negative")}
+            selectLabel="Show only negative stock items"
           />
-          <SummaryTile
-            label="Stock value"
-            icon={Banknote}
-            tone="success"
-            pending={summary.isPending}
-            value={
-              summaryData ? (
-                <MoneyText
-                  minor={summaryData.stock_value_minor}
-                  currency={organization.currency}
-                />
-              ) : (
-                "Unavailable"
-              )
-            }
-            scope="On hand at cost price"
-          />
+          {showValue && (
+            <SummaryTile
+              label="Stock value"
+              icon={Banknote}
+              tone="success"
+              pending={summary.isPending}
+              value={
+                summaryData?.stock_value_minor != null ? (
+                  <MoneyText
+                    minor={summaryData.stock_value_minor}
+                    currency={organization.currency}
+                  />
+                ) : (
+                  "Unavailable"
+                )
+              }
+              scope="On hand at cost price"
+            />
+          )}
         </SummaryStrip>
       }
       filters={
         <ListHeader
           icon={<Boxes />}
           objectLabel="Inventory"
-          title="Tracked items"
+          title={untrackedView ? "Items not tracked yet" : "Tracked items"}
+          actions={
+            untrackedCount === undefined ||
+            (untrackedCount === 0 && !untrackedView) ? undefined : (
+              <ButtonGroup label="Items to show">
+                <Button
+                  variant="secondary"
+                  aria-pressed={!untrackedView}
+                  onClick={() => filters.change({ view: "" })}
+                >
+                  Tracked items
+                </Button>
+                <Button
+                  variant="secondary"
+                  aria-pressed={untrackedView}
+                  onClick={() => filters.change({ view: UNTRACKED_VIEW })}
+                >
+                  Not tracked yet ({untrackedCount})
+                </Button>
+              </ButtonGroup>
+            )
+          }
           chips={chips}
           onClearChips={filters.clear}
         />
@@ -319,21 +417,23 @@ export default function StockPage() {
         onStateChange={filters.writeState}
         filters={
           <>
-            <FilterField label="Stock level">
-              <Select
-                value={stock}
-                onChange={(event) =>
-                  filters.change({ stock: event.target.value })
-                }
-              >
-                <option value="">All levels</option>
-                {STOCK_FILTERS.map((value) => (
-                  <option key={value} value={value}>
-                    {stockFilterLabels[value]}
-                  </option>
-                ))}
-              </Select>
-            </FilterField>
+            {!untrackedView && (
+              <FilterField label="Stock level">
+                <Select
+                  value={stock}
+                  onChange={(event) =>
+                    filters.change({ stock: event.target.value })
+                  }
+                >
+                  <option value="">All levels</option>
+                  {STOCK_FILTERS.map((value) => (
+                    <option key={value} value={value}>
+                      {stockFilterLabels[value]}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+            )}
             {categoryOptions.length > 0 && (
               <FilterField label="Category">
                 <Select
@@ -356,15 +456,34 @@ export default function StockPage() {
         isFiltered={isFiltered || searching}
         onResetFilters={filters.clear}
         resultCount
-        emptyTitle="No stock-tracked items yet"
-        emptyDescription="Turn on Track stock for an item in the price book and it will appear here. Then record its opening stock to start counting."
-        emptyAction={priceBook}
+        emptyTitle={
+          untrackedView
+            ? "Every item is already tracked"
+            : "No stock-tracked items yet"
+        }
+        emptyDescription={
+          untrackedView
+            ? "All the items in your price book have their stock tracked."
+            : canEdit
+              ? "Add stock for an item in your price book and it starts being tracked."
+              : "Items appear here once someone on your team starts tracking their stock."
+        }
+        emptyAction={
+          canEdit && !untrackedView ? (
+            <Button onClick={() => setDialog({ item: null })}>
+              <Plus aria-hidden="true" />
+              Add stock
+            </Button>
+          ) : (
+            priceBook
+          )
+        }
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
       />
-      {adjusting && (
-        <AdjustStockDialog item={adjusting} close={() => setAdjusting(null)} />
+      {dialog && (
+        <AdjustStockDialog item={dialog.item} close={() => setDialog(null)} />
       )}
     </ListPage>
   );

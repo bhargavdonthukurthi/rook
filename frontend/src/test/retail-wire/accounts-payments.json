@@ -1,0 +1,47 @@
+{
+  "data": [
+    {
+      "id": 8,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "amount_minor": 7000,
+      "currency": "INR",
+      "entry_date": "2026-02-10",
+      "method": "cash",
+      "reference_no": "R-000002",
+      "note": "part payment",
+      "related_entry_id": null,
+      "settles": [
+        {
+          "entry_id": 3,
+          "reference_no": "OB-000001",
+          "entry_date": "2026-01-01",
+          "amount_minor": 7000
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "amount_minor": 2500,
+      "currency": "INR",
+      "entry_date": "2026-02-01",
+      "method": "upi",
+      "reference_no": "R-000001",
+      "note": "Cash sale",
+      "related_entry_id": 5,
+      "settles": [
+        {
+          "entry_id": 5,
+          "reference_no": "S-CASH-1",
+          "entry_date": "2026-02-01",
+          "amount_minor": 2500
+        }
+      ]
+    }
+  ],
+  "total": 2,
+  "limit": 50,
+  "offset": 0
+}

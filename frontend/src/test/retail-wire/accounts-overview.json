@@ -1,0 +1,266 @@
+{
+  "currency": "INR",
+  "as_of": "2026-03-01",
+  "totals": {
+    "owed_minor": 41297,
+    "overdue_minor": 22799,
+    "customers_owing": 1,
+    "sales_today_minor": 0,
+    "sales_month_minor": 0,
+    "sales_count_month": 0,
+    "received_today_minor": 0,
+    "received_month_minor": 0,
+    "payments_count_month": 0
+  },
+  "trend": [
+    {
+      "date": "2026-01-31",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-01",
+      "sales_minor": 35996,
+      "received_minor": 2500
+    },
+    {
+      "date": "2026-02-02",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-03",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-04",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-05",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-06",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-07",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-08",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-09",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-10",
+      "sales_minor": 0,
+      "received_minor": 7000
+    },
+    {
+      "date": "2026-02-11",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-12",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-13",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-14",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-15",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-16",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-17",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-18",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-19",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-20",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-21",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-22",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-23",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-24",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-25",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-26",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-27",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-02-28",
+      "sales_minor": 0,
+      "received_minor": 0
+    },
+    {
+      "date": "2026-03-01",
+      "sales_minor": 0,
+      "received_minor": 0
+    }
+  ],
+  "top_debtors": [
+    {
+      "client_id": 3,
+      "name": "Ravi",
+      "balance_minor": 41297,
+      "overdue_minor": 22799,
+      "oldest_overdue_days": 29
+    }
+  ],
+  "recent": [
+    {
+      "id": 13,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "REFUND",
+      "direction": "DEBIT",
+      "amount_minor": 500,
+      "entry_date": "2026-02-21",
+      "reference_no": "RF-000002",
+      "status": "active"
+    },
+    {
+      "id": 11,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "REFUND",
+      "direction": "DEBIT",
+      "amount_minor": 399,
+      "entry_date": "2026-02-20",
+      "reference_no": "RF-000001",
+      "status": "active"
+    },
+    {
+      "id": 10,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "RETURN",
+      "direction": "CREDIT",
+      "amount_minor": 399,
+      "entry_date": "2026-02-20",
+      "reference_no": "RT-000002",
+      "status": "active"
+    },
+    {
+      "id": 9,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "RETURN",
+      "direction": "CREDIT",
+      "amount_minor": 399,
+      "entry_date": "2026-02-20",
+      "reference_no": "RT-000001",
+      "status": "active"
+    },
+    {
+      "id": 12,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "ADJUSTMENT",
+      "direction": "CREDIT",
+      "amount_minor": 300,
+      "entry_date": "2026-02-15",
+      "reference_no": "AD-000001",
+      "status": "active"
+    },
+    {
+      "id": 8,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "PAYMENT",
+      "direction": "CREDIT",
+      "amount_minor": 7000,
+      "entry_date": "2026-02-10",
+      "reference_no": "R-000002",
+      "status": "active"
+    },
+    {
+      "id": 7,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "SALE",
+      "direction": "DEBIT",
+      "amount_minor": 5000,
+      "entry_date": "2026-02-01",
+      "reference_no": "S-000002",
+      "status": "void"
+    },
+    {
+      "id": 6,
+      "client_id": 3,
+      "client_name": "Ravi",
+      "entry_type": "PAYMENT",
+      "direction": "CREDIT",
+      "amount_minor": 2500,
+      "entry_date": "2026-02-01",
+      "reference_no": "R-000001",
+      "status": "active"
+    }
+  ]
+}

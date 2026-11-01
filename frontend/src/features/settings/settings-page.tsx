@@ -21,7 +21,7 @@ import {
   buttonVariants,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
-import { canManage } from "../../auth/permissions";
+import { canEditRecords, canManage } from "../../auth/permissions";
 import type { Role } from "../../api/contracts";
 import {
   ProfileSection,
@@ -29,6 +29,7 @@ import {
   BrandingSection,
 } from "./organization-sections";
 import { TaxesSection, ModulesSection } from "./taxes-modules";
+import { RetailPreferenceSections } from "./retail-settings-sections";
 import { ApiKeysSection } from "./api-keys";
 import { NotificationsSection, SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
@@ -104,7 +105,7 @@ const navigationGroups: readonly NavGroup[] = [
         label: "Notifications",
         subtitle: "Automated drafts & client communication queue",
         icon: Bell,
-        allowed: (role) => role !== "viewer",
+        allowed: canEditRecords,
       },
     ],
   },
@@ -283,7 +284,10 @@ export default function SettingsPage() {
             ) : section === "profile" ? (
               <ProfileSection />
             ) : section === "general" ? (
-              <PreferencesSection />
+              <div className="settings-section-stack">
+                <PreferencesSection />
+                <RetailPreferenceSections />
+              </div>
             ) : section === "branding" ? (
               <BrandingSection />
             ) : section === "taxes" ? (

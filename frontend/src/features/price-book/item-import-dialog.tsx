@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
@@ -11,6 +12,7 @@ import {
   FormField,
   InlineAlert,
   MoneyText,
+  RHFCheckbox,
   Select,
   type BadgeProps,
 } from "../../design-system";
@@ -19,24 +21,32 @@ import {
   itemsApi,
   type DuplicateRule,
   type ImportAction,
+  type ItemPayload,
 } from "../../api/items";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
+import { saveBlob } from "../../api/exports";
+import { useBatchKeys } from "../../api/idempotency";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatNumber } from "../../domain/number-format";
+import { formatQuantity } from "../../domain/quantity";
 import type { SpreadsheetSheets } from "../../import-engine";
 import {
   buildImportRows,
   chunk,
   importFields,
   importTemplateCsv,
+  importTemplateWithStockCsv,
   matchColumns,
   mergeReports,
+  plainOpeningStockNote,
+  withoutOpeningStock,
   type ColumnMapping,
   type ImportFieldKey,
   type MergedReport,
 } from "./import-model";
+import { planSkus, skuPrefix } from "./sku-model";
 
 /** Same ceiling the spreadsheet reader enforces (10 MB); shown in the file field before reading. */
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -47,9 +57,13 @@ type Checked = {
   merged: MergedReport;
   /** The rows that were sent to the dry run, in order; `merged` indexes refer to this list. */
   sent: { rowNumber: number }[];
+  /** SKUs created for rows that had none, by spreadsheet row number. Empty unless the option was on. */
+  generated: ReadonlyMap<number, string>;
 };
 
 type Failure = {
+  /** The server refused the batch (a 4xx answer), so nothing from it was saved. Otherwise the answer was lost and the batch may have been saved. */
+  refused: boolean;
   batch: number;
   firstRow: number;
   lastRow: number;
@@ -61,6 +75,7 @@ type Outcome = {
   created: number;
   updated: number;
   skipped: number;
+  openingStockSet: number;
   batchesDone: number;
   batchesTotal: number;
   failure: Failure | null;
@@ -69,7 +84,11 @@ type Outcome = {
 type PreviewRow = {
   rowNumber: number;
   name: string;
+  sku: string;
+  skuGenerated: boolean;
   price: number | null;
+  /** Thousandths of the item's unit; null when the row has none. */
+  openingStock: number | null;
   action: ImportAction | "pending";
   issues: string;
 };
@@ -85,15 +104,27 @@ const actionBadge: Record<
   pending: { label: "Not checked yet", tone: "neutral" },
 };
 
-function downloadTemplate() {
-  const url = URL.createObjectURL(
-    new Blob([importTemplateCsv], { type: "text/csv;charset=utf-8" }),
+function downloadTemplate(withStock: boolean) {
+  saveBlob(
+    new Blob([withStock ? importTemplateWithStockCsv : importTemplateCsv], {
+      type: "text/csv;charset=utf-8",
+    }),
+    "price-book-template.csv",
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "price-book-template.csv";
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function plural(value: number, one: string, many: string) {
+  return `${formatNumber(value)} ${value === 1 ? one : many}`;
+}
+
+/** A definite refusal: the server answered 4xx (422, 409, 403...), so the batch was not saved. A timeout (408) or a lost answer is not. */
+function wasRefused(caught: unknown) {
+  return (
+    caught instanceof ApiError &&
+    caught.status >= 400 &&
+    caught.status < 500 &&
+    caught.status !== 408
+  );
 }
 
 function count(value: number) {
@@ -102,9 +133,11 @@ function count(value: number) {
 
 export function ItemImportDialog({ close }: { close: () => void }) {
   const { store } = useAuth();
-  const { context, organization } = useWorkspace();
+  const { context, organization, modules } = useWorkspace();
   const cache = useQueryClient();
   const currency = organization.currency;
+  // The Opening stock column needs the inventory module; without it the column is not offered and never read.
+  const showStock = modules.includes("inventory");
   const [phase, setPhase] = useState<Phase>("idle");
   const [files, setFiles] = useState<File[]>([]);
   const [sheets, setSheets] = useState<SpreadsheetSheets | null>(null);
@@ -112,10 +145,13 @@ export function ItemImportDialog({ close }: { close: () => void }) {
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);
   const [onDuplicate, setOnDuplicate] = useState<DuplicateRule>("update");
   const [skipInvalid, setSkipInvalid] = useState(false);
+  const [createSkus, setCreateSkus] = useState(false);
+  const skuForm = useForm({ defaultValues: { createSkus: false } });
   const [checked, setChecked] = useState<Checked | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const batchKeys = useBatchKeys();
   const owner = useRef(new AbortController());
   useEffect(() => {
     const controller = new AbortController();
@@ -129,8 +165,15 @@ export function ItemImportDialog({ close }: { close: () => void }) {
   );
   const headers = grid[0] ?? [];
   const rows = useMemo(
-    () => (mapping ? buildImportRows(grid.slice(1), mapping, currency) : []),
-    [grid, mapping, currency],
+    () =>
+      mapping
+        ? buildImportRows(
+            grid.slice(1),
+            showStock ? mapping : withoutOpeningStock(mapping),
+            currency,
+          )
+        : [],
+    [grid, mapping, currency, showStock],
   );
   const sendable = useMemo(
     () => rows.filter((row) => row.payload !== null),
@@ -150,12 +193,19 @@ export function ItemImportDialog({ close }: { close: () => void }) {
       list.push(item.message);
       serverErrors.set(item.index, list);
     }
+    const stockNotes = new Map<number, string[]>();
+    for (const item of checked?.merged.warnings ?? []) {
+      const note = plainOpeningStockNote(item.message);
+      if (!note) continue;
+      stockNotes.set(item.index, [...(stockNotes.get(item.index) ?? []), note]);
+    }
     const sentIndex = new Map(
       (checked?.sent ?? []).map((row, index) => [row.rowNumber, index]),
     );
     const list = rows.map((row): PreviewRow => {
       const index = sentIndex.get(row.rowNumber);
       const server = index === undefined ? [] : (serverErrors.get(index) ?? []);
+      const notes = index === undefined ? [] : (stockNotes.get(index) ?? []);
       const issues = [...row.errors.map((e) => e.message), ...server];
       const action =
         issues.length > 0
@@ -163,12 +213,16 @@ export function ItemImportDialog({ close }: { close: () => void }) {
           : index === undefined || !checked
             ? "pending"
             : (checked.merged.actions.get(index) ?? "pending");
+      const generated = checked?.generated.get(row.rowNumber);
       return {
         rowNumber: row.rowNumber,
         name: row.name,
+        sku: generated ?? row.payload?.sku ?? "",
+        skuGenerated: generated !== undefined,
         price: row.payload?.price_minor ?? null,
+        openingStock: row.openingStockMilli,
         action,
-        issues: issues.join("; "),
+        issues: [...issues, ...notes].join("; "),
       };
     });
     // Problems first so they are on the first page of the preview.
@@ -180,6 +234,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
   const problemRows = preview.filter((row) => row.action === "error").length;
 
   function resetCheck() {
+    batchKeys.reset();
     setChecked(null);
     setOutcome(null);
     setError("");
@@ -239,25 +294,73 @@ export function ItemImportDialog({ close }: { close: () => void }) {
     resetCheck();
   }
 
+  /** The payload as it is sent: with the generated SKU when this row got one. */
+  function payloadFor(
+    row: { rowNumber: number; payload: ItemPayload | null },
+    generated: ReadonlyMap<number, string>,
+  ): ItemPayload {
+    const sku = generated.get(row.rowNumber);
+    return sku === undefined ? row.payload! : { ...row.payload!, sku };
+  }
+
   async function checkFile() {
-    const payloads = sendable.map((row) => row.payload!);
-    if (payloads.length === 0) return;
+    if (sendable.length === 0) return;
     setPhase("checking");
     resetCheck();
     try {
-      const reports = [];
-      for (const batch of chunk(payloads)) {
-        reports.push(
-          await itemsApi.importBatch(store.api, context, batch, {
-            dryRun: true,
-            onDuplicate,
-          }),
+      const dryRun = async (payloads: ItemPayload[]) => {
+        const reports = [];
+        for (const batch of chunk(payloads)) {
+          reports.push(
+            await itemsApi.importBatch(store.api, context, batch, {
+              dryRun: true,
+              onDuplicate,
+            }),
+          );
+          if (!store.isCurrent(context)) return null;
+        }
+        return mergeReports(reports);
+      };
+      let merged = await dryRun(sendable.map((row) => row.payload!));
+      if (!merged) return;
+      const generated = new Map<number, string>();
+      if (createSkus) {
+        // Only rows that would become new items get a SKU: a row without one that matches an existing item by name must
+        // keep matching it (a SKU would turn it into a second item).
+        const actions = merged.actions;
+        const needing = sendable.filter(
+          (row, index) => !row.payload!.sku && actions.get(index) === "create",
         );
-        if (!store.isCurrent(context)) return;
+        if (needing.length > 0) {
+          // One suggestion per prefix; the rest of that prefix's rows count up from it inside this file.
+          const suggestions = new Map<string, string>();
+          for (const row of needing) {
+            const prefix = skuPrefix(row.payload!.category);
+            if (suggestions.has(prefix)) continue;
+            const { sku } = await itemsApi.suggestSku(store.api, context, {
+              category: row.payload!.category,
+            });
+            if (!store.isCurrent(context)) return;
+            suggestions.set(prefix, sku);
+          }
+          const skus = planSkus(
+            needing.map((row) => row.payload!.category),
+            suggestions,
+          );
+          needing.forEach((row, index) =>
+            generated.set(row.rowNumber, skus[index]!),
+          );
+          // Check again with the new SKUs so the preview and the report describe exactly what will be sent.
+          merged = await dryRun(
+            sendable.map((row) => payloadFor(row, generated)),
+          );
+          if (!merged) return;
+        }
       }
       setChecked({
-        merged: mergeReports(reports),
+        merged,
         sent: sendable.map((row) => ({ rowNumber: row.rowNumber })),
+        generated,
       });
     } catch (caught) {
       if (store.isCurrent(context) && !isAbort(caught))
@@ -277,6 +380,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
       created: 0,
       updated: 0,
       skipped: 0,
+      openingStockSet: 0,
       batchesDone: 0,
       batchesTotal: batches.length,
       failure: null,
@@ -293,19 +397,26 @@ export function ItemImportDialog({ close }: { close: () => void }) {
         const report = await itemsApi.importBatch(
           store.api,
           context,
-          batch.map((row) => row.payload!),
-          { dryRun: false, onDuplicate },
+          batch.map((row) => payloadFor(row, checked.generated)),
+          {
+            dryRun: false,
+            onDuplicate,
+            idempotencyKey: batchKeys.keyFor(number),
+          },
         );
         if (!store.isCurrent(context)) return;
+        batchKeys.done(number);
         result.created += report.created;
         result.updated += report.updated;
         result.skipped += report.skipped;
+        result.openingStockSet += report.opening_stock_set ?? 0;
         result.batchesDone += 1;
         done += batch.length;
         setProgress(Math.round((done / total) * 100));
       } catch (caught) {
         if (!store.isCurrent(context) || isAbort(caught)) return;
         const failure: Failure = {
+          refused: wasRefused(caught),
           batch: number + 1,
           firstRow,
           lastRow,
@@ -318,7 +429,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
             const dry = await itemsApi.importBatch(
               store.api,
               context,
-              batch.map((row) => row.payload!),
+              batch.map((row) => payloadFor(row, checked.generated)),
               { dryRun: true, onDuplicate },
             );
             failure.rowErrors = dry.errors.map((item) => ({
@@ -334,9 +445,10 @@ export function ItemImportDialog({ close }: { close: () => void }) {
       }
     }
     if (!store.isCurrent(context)) return;
-    if (result.batchesDone > 0) {
+    // A batch whose answer was lost may have been saved, so the lists are read again then too.
+    if (result.batchesDone > 0 || (result.failure && !result.failure.refused)) {
       await Promise.all(
-        ["items", "stock"].map((resource) =>
+        ["items", "stock", "stock-movements", "stock-summary", "reports"].map((resource) =>
           cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
         ),
       );
@@ -346,6 +458,20 @@ export function ItemImportDialog({ close }: { close: () => void }) {
     setPhase("done");
   }
 
+  const stockColumn: ColumnDef<PreviewRow>[] = showStock
+    ? [
+        {
+          id: "opening_stock",
+          header: "Opening stock",
+          enableSorting: false,
+          meta: { align: "right" },
+          cell: ({ row }) =>
+            row.original.openingStock === null
+              ? "—"
+              : formatQuantity(row.original.openingStock),
+        },
+      ]
+    : [];
   const columns: ColumnDef<PreviewRow>[] = [
     {
       id: "row",
@@ -361,6 +487,17 @@ export function ItemImportDialog({ close }: { close: () => void }) {
       cell: ({ row }) => row.original.name || "—",
     },
     {
+      id: "sku",
+      header: "SKU",
+      enableSorting: false,
+      cell: ({ row }) =>
+        row.original.sku
+          ? row.original.skuGenerated
+            ? `${row.original.sku} (generated)`
+            : row.original.sku
+          : "—",
+    },
+    {
       id: "price",
       header: "Price",
       enableSorting: false,
@@ -372,6 +509,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
           <MoneyText minor={row.original.price} currency={currency} />
         ),
     },
+    ...stockColumn,
     {
       id: "action",
       header: "Result",
@@ -455,7 +593,10 @@ export function ItemImportDialog({ close }: { close: () => void }) {
               progress={phase === "importing" ? progress : null}
             />
             <div>
-              <Button variant="ghost" onClick={downloadTemplate}>
+              <Button
+                variant="ghost"
+                onClick={() => downloadTemplate(showStock)}
+              >
                 <Download aria-hidden="true" />
                 Download CSV template
               </Button>
@@ -482,32 +623,34 @@ export function ItemImportDialog({ close }: { close: () => void }) {
             )}
             <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <legend className="field-label">Match your columns</legend>
-              {importFields.map((field) => (
-                <FormField
-                  key={field.key}
-                  label={field.label}
-                  required={field.required}
-                >
-                  <Select
-                    value={
-                      mapping[field.key] === null
-                        ? ""
-                        : String(mapping[field.key])
-                    }
-                    disabled={busy}
-                    onChange={(event) =>
-                      mapField(field.key, event.target.value)
-                    }
+              {importFields
+                .filter((field) => showStock || field.key !== "opening_stock")
+                .map((field) => (
+                  <FormField
+                    key={field.key}
+                    label={field.label}
+                    required={field.required}
                   >
-                    <option value="">Not in my file</option>
-                    {headers.map((heading, column) => (
-                      <option key={column} value={column}>
-                        {heading.trim() || `Column ${column + 1}`}
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
-              ))}
+                    <Select
+                      value={
+                        mapping[field.key] === null
+                          ? ""
+                          : String(mapping[field.key])
+                      }
+                      disabled={busy}
+                      onChange={(event) =>
+                        mapField(field.key, event.target.value)
+                      }
+                    >
+                      <option value="">Not in my file</option>
+                      {headers.map((heading, column) => (
+                        <option key={column} value={column}>
+                          {heading.trim() || `Column ${column + 1}`}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                ))}
             </fieldset>
             <FormField
               label="When an item already exists"
@@ -525,6 +668,17 @@ export function ItemImportDialog({ close }: { close: () => void }) {
                 <option value="skip">Skip the row</option>
               </Select>
             </FormField>
+            <RHFCheckbox
+              control={skuForm.control}
+              name="createSkus"
+              label="Create a SKU for rows that have none"
+              hint="New items get a code such as GRO-0001, based on their category (ITM-0001 without one). Items that already exist are not changed."
+              disabled={busy}
+              onValueChange={(next) => {
+                setCreateSkus(next);
+                resetCheck();
+              }}
+            />
             {requiredMissing && (
               <InlineAlert tone="warning">
                 Match the Name and Price columns to continue.
@@ -534,7 +688,7 @@ export function ItemImportDialog({ close }: { close: () => void }) {
               <>
                 <p aria-live="polite">
                   {checked
-                    ? `Checked ${count(rows.length)} rows: ${count(checked.merged.created)} new, ${count(checked.merged.updated)} updated, ${count(checked.merged.skipped)} skipped, ${count(problemRows)} with problems.`
+                    ? `Checked ${count(rows.length)} rows: ${count(checked.merged.created)} new, ${count(checked.merged.updated)} updated, ${count(checked.merged.skipped)} already there, ${count(problemRows)} with problems.${checked.merged.openingStockSet > 0 ? ` Opening stock will be recorded for ${count(checked.merged.openingStockSet)} ${checked.merged.openingStockSet === 1 ? "item" : "items"}.` : ""}`
                     : `${count(rows.length)} rows found, ${count(localErrors)} with problems. Check the file to see what will happen to each row.`}
                 </p>
                 <DataTable
@@ -582,13 +736,15 @@ export function ItemImportDialog({ close }: { close: () => void }) {
           <section aria-label="Import report" className="field-stack">
             <InlineAlert tone={outcome.failure ? "error" : "success"}>
               {outcome.failure
-                ? `The import stopped. ${count(outcome.created)} created, ${count(outcome.updated)} updated and ${count(outcome.skipped)} skipped before the problem.`
-                : `Import finished: ${count(outcome.created)} created, ${count(outcome.updated)} updated, ${count(outcome.skipped)} skipped.`}
+                ? `The import stopped. So far ${plural(outcome.created, "item", "items")} added, ${count(outcome.updated)} updated and ${count(outcome.skipped)} already there.`
+                : `Import finished: ${plural(outcome.created, "item", "items")} added, ${count(outcome.updated)} updated, ${count(outcome.skipped)} already there.${outcome.openingStockSet > 0 ? ` Opening stock recorded for ${count(outcome.openingStockSet)} ${outcome.openingStockSet === 1 ? "item" : "items"}.` : ""}`}
             </InlineAlert>
             {outcome.failure && (
               <>
                 <p>
-                  {`Batch ${outcome.failure.batch} of ${outcome.batchesTotal} (rows ${count(outcome.failure.firstRow)} to ${count(outcome.failure.lastRow)}) was not imported and nothing from it was saved. ${outcome.failure.message}`}
+                  {outcome.failure.refused
+                    ? `Batch ${outcome.failure.batch} of ${outcome.batchesTotal} (rows ${count(outcome.failure.firstRow)} to ${count(outcome.failure.lastRow)}) was not imported and nothing from it was saved. ${outcome.failure.message}`
+                    : `Batch ${outcome.failure.batch} of ${outcome.batchesTotal} (rows ${count(outcome.failure.firstRow)} to ${count(outcome.failure.lastRow)}) may have been saved. Check the item list before importing again. ${outcome.failure.message}`}
                 </p>
                 {outcome.failure.rowErrors.length > 0 && (
                   <ul aria-label="Rows with problems">

@@ -358,8 +358,31 @@
   gap: var(--space-16);
   text-align: left;
 }
-.settings-module-row:last-child {
+.settings-module-group + .settings-module-group {
+  margin-top: var(--space-24);
+}
+.settings-module-group-title {
+  margin: 0;
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-weight: 600;
+}
+.settings-module-item {
+  display: grid;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+.settings-module-item > .settings-module-row {
   border-bottom: 0;
+}
+.settings-module-notice {
+  padding: 0 0 var(--space-12) calc(var(--space-32) + var(--space-12));
+}
+.settings-module-needs {
+  white-space: nowrap;
 }
 .settings-module-row:hover:not(:disabled) {
   background: var(--surface-subtle);
@@ -841,63 +864,12 @@ label.settings-item-row {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* Branding colour picker. The swatch fills come from the org's own brand colour (inline, user data). */
+/* Branding colour field (shared ColorField) and the live sample. The sample colours come from the org's own brand colour (inline, user data). */
 .settings-brand-picker {
   display: grid;
   gap: var(--space-12);
   padding-top: var(--space-12);
   border-top: 1px solid var(--border);
-}
-.settings-brand-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-12);
-}
-.settings-hex-field {
-  position: relative;
-  width: 7rem;
-}
-.settings-hex-field > span {
-  position: absolute;
-  top: 50%;
-  left: var(--space-12);
-  transform: translateY(-50%);
-  color: var(--text-muted);
-  font-family: var(--font-mono, ui-monospace, monospace);
-}
-.input.settings-hex-input {
-  padding-left: var(--space-24);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  text-transform: uppercase;
-}
-.button.settings-swatch-trigger {
-  border-color: var(--control-border);
-}
-.settings-swatch-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-}
-.button.settings-swatch {
-  width: var(--space-24);
-  min-height: var(--space-24);
-  height: var(--space-24);
-  padding: 0;
-  border: 1px solid var(--control-border);
-  border-radius: 50%;
-}
-.button.settings-swatch[aria-pressed="true"] {
-  outline: 2px solid var(--text-primary);
-  outline-offset: var(--space-2);
-}
-@media (pointer: coarse) {
-  .settings-content .button.settings-swatch {
-    width: var(--touch-target);
-    height: var(--touch-target);
-    border-radius: 50%;
-  }
 }
 .settings-brand-sample {
   display: flex;

@@ -1,5 +1,5 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -47,7 +47,7 @@ import {
 import { cn } from "../../design-system/utils";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import { canManage, canReadBackOffice } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { dashboardApi, type Dashboard } from "../../api/dashboard";
 import { documentsApi } from "../../api/documents";
@@ -71,6 +71,12 @@ import {
   PERIODS,
   type Period,
 } from "./model";
+import RetailDashboard, {
+  CounterHome,
+  RetailSections,
+} from "./retail-dashboard";
+import { dashboardMode } from "./retail-model";
+import { NewModulesNotice } from "./new-modules-notice";
 import "./dashboard.css";
 
 // Chart code stays out of the main bundle (AGENTS.md rule 16).
@@ -89,7 +95,25 @@ const timeOfDay = new Intl.DateTimeFormat(undefined, {
 });
 type Project = Dashboard["projects_profitability"][number];
 
-export default function CommandCenter() {
+/**
+ * Retail shops get the retail dashboard; any other business type that has customer accounts on gets the same retail
+ * sections above its command center; everything else is unchanged.
+ */
+export default function Dashboard() {
+  const { organization, modules, role } = useWorkspace();
+  const mode = dashboardMode(organization.business_type, modules);
+  if (mode === "retail") return <RetailDashboard />;
+  // The command center reads `/dashboard` and the documents, which a cashier cannot.
+  if (!canReadBackOffice(role))
+    return <CounterHome retail={mode === "mixed"} />;
+  return (
+    <CommandCenter
+      retail={mode === "mixed" ? <RetailSections mode="mixed" /> : undefined}
+    />
+  );
+}
+
+function CommandCenter({ retail }: { retail?: ReactNode }) {
   const { context, organization, modules, role } = useWorkspace();
   const { store } = useAuth();
   const [period, setPeriod] = useTabParam(PERIODS, DEFAULT_PERIOD, "period");
@@ -230,6 +254,7 @@ export default function CommandCenter() {
               <SkeletonStat key={label} label={`Loading ${label}`} />
             ))}
         >
+          {retail}
           <SkeletonCard lines={4} label="Loading business summary" />
         </DashboardPage>
       </div>
@@ -239,6 +264,7 @@ export default function CommandCenter() {
     return (
       <div className="dashboard-view">
         <DashboardPage title="Command Center" actions={actions}>
+          {retail}
           <ErrorState
             description={safeMessage(query.error)}
             onRetry={refresh}
@@ -495,6 +521,9 @@ export default function CommandCenter() {
         actions={actions}
         metrics={kpis}
       >
+        {retail}
+        {/* After `retail` so that element keeps its position (and its state) across loading, error and ready. */}
+        <NewModulesNotice />
         {matured.length > 0 && (
           <section aria-label="Matured retention">
             <InlineAlert

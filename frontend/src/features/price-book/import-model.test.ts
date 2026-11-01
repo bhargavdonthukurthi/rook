@@ -2,8 +2,12 @@ import { describe, expect, test } from "vitest";
 import {
   buildImportRows,
   chunk,
+  importTemplateCsv,
+  importTemplateWithStockCsv,
   matchColumns,
   mergeReports,
+  plainOpeningStockNote,
+  withoutOpeningStock,
   type ColumnMapping,
 } from "./import-model";
 import type { ImportReport } from "../../api/items";
@@ -18,6 +22,7 @@ const full = (overrides: Partial<ColumnMapping> = {}): ColumnMapping => ({
   cost: null,
   tax: null,
   track_stock: null,
+  opening_stock: null,
   ...overrides,
 });
 
@@ -45,7 +50,27 @@ describe("matchColumns", () => {
       cost: 6,
       tax: 7,
       track_stock: 8,
+      opening_stock: null,
     });
+  });
+
+  test("matches the opening stock column by its common headings", () => {
+    for (const heading of [
+      "Opening stock",
+      "Opening Qty",
+      "Stock on hand",
+      "Qty",
+      "Stock",
+    ])
+      expect(matchColumns(["Name", "Price", heading]).opening_stock).toBe(2);
+    // A tracking flag is not a quantity.
+    const mapping = matchColumns([
+      "Name",
+      "Price",
+      "Track stock",
+      "Opening stock",
+    ]);
+    expect([mapping.track_stock, mapping.opening_stock]).toEqual([2, 3]);
   });
 
   test("leaves unknown headings unmatched and uses a column once", () => {
@@ -145,8 +170,139 @@ describe("buildImportRows", () => {
       tax_rate: 5,
       track_stock: true,
     });
-    expect(rows[1]?.payload).toEqual({ name: "Bag", price_minor: 10 });
+    // An explicit "no" is sent as false; a blank cell sends nothing.
+    expect(rows[1]?.payload).toEqual({
+      name: "Bag",
+      price_minor: 10,
+      track_stock: false,
+    });
     expect(rows[2]?.errors.map((e) => e.field)).toEqual(["tax", "track_stock"]);
+  });
+});
+
+describe("opening stock", () => {
+  const withStock = full({ opening_stock: 2 });
+
+  test("is read as an exact decimal quantity: commas, up to three decimals", () => {
+    const rows = buildImportRows(
+      [
+        ["Rice", "1", "40"],
+        ["Dal", "1", "7.250"],
+        ["Oil", "1", "1,200.5"],
+        ["Salt", "1", "0"],
+        ["Plain", "1", ""],
+      ],
+      withStock,
+      "USD",
+    );
+    expect(rows.map((r) => r.openingStockMilli)).toEqual([
+      40000,
+      7250,
+      1200500,
+      0,
+      null,
+    ]);
+    // Sent as the exact decimal text, never as a float.
+    expect(rows.map((r) => r.payload?.opening_stock)).toEqual([
+      "40",
+      "7.250",
+      "1200.5",
+      "0",
+      undefined,
+    ]);
+    expect(rows.every((r) => r.errors.length === 0)).toBe(true);
+  });
+
+  test("a row that says 'no' to Track stock sends track_stock: false next to its opening stock, so the server can warn", () => {
+    const rows = buildImportRows(
+      [
+        ["Nails", "1", "40", "no"],
+        ["Bolts", "1", "5", ""],
+        ["Screws", "1", "5", "yes"],
+      ],
+      full({ opening_stock: 2, track_stock: 3 }),
+      "USD",
+    );
+    expect(rows.map((r) => r.payload?.track_stock)).toEqual([
+      false,
+      undefined,
+      true,
+    ]);
+    expect(rows[0]?.payload?.opening_stock).toBe("40");
+  });
+
+  test("a bad quantity is a row problem in plain words", () => {
+    const rows = buildImportRows(
+      [
+        ["A", "1", "1.2345"],
+        ["B", "1", "abc"],
+        ["C", "1", "-3"],
+        ["D", "1", "1,500"],
+      ],
+      withStock,
+      "USD",
+    );
+    for (const row of rows) {
+      expect(row.payload).toBeNull();
+      expect(row.errors).toHaveLength(1);
+      expect(row.errors[0]?.field).toBe("opening_stock");
+      expect(row.errors[0]?.message).toMatch(/^Opening stock: /);
+    }
+  });
+
+  test("is ignored when the mapping leaves it out, which is what the dialog does without the inventory module", () => {
+    const [row] = buildImportRows(
+      [["Rice", "1", "40"]],
+      withoutOpeningStock(withStock),
+      "USD",
+    );
+    expect(row?.payload).toEqual({ name: "Rice", price_minor: 100 });
+    expect(row?.openingStockMilli).toBeNull();
+  });
+
+  test("the server's reasons for ignoring it have plain words; anything else is not shown", () => {
+    expect(
+      plainOpeningStockNote(
+        "Opening stock was ignored: this item already has stock movements",
+      ),
+    ).toBe("Opening stock ignored: the item already has stock history");
+    expect(plainOpeningStockNote("Something unexpected")).toBeNull();
+  });
+
+  test("the template with stock keeps the plain template's columns and adds Opening stock, which the importer matches", () => {
+    const plain = importTemplateCsv.split("\r\n")[0]!;
+    const stock = importTemplateWithStockCsv.split("\r\n")[0]!;
+    expect(stock).toBe(`${plain},Opening stock`);
+    expect(matchColumns(stock.split(",")).opening_stock).toBe(9);
+  });
+
+  test("mergeReports sums the opening stock counts and keeps warnings with global indexes", () => {
+    const report = (
+      set: number | undefined,
+      warnings: ImportReport["warnings"],
+    ): ImportReport => ({
+      dry_run: true,
+      created: 1,
+      updated: 0,
+      skipped: 0,
+      errors: [],
+      results: [{ index: 0, action: "create", item_id: null }],
+      opening_stock_set: set,
+      warnings,
+    });
+    const merged = mergeReports([
+      report(2, []),
+      report(1, [
+        {
+          index: 4,
+          field: "opening_stock",
+          message: "Opening stock was ignored: the inventory module is off",
+        },
+      ]),
+      report(undefined, undefined),
+    ]);
+    expect(merged.openingStockSet).toBe(3);
+    expect(merged.warnings.map((w) => w.index)).toEqual([504]);
   });
 });
 

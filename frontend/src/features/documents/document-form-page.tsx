@@ -10,6 +10,10 @@ import { useTaxes } from "../../api/resource-hooks";
 import { useDocument } from "./hooks";
 import { newDocument, toDraft, duplicateDocument } from "./model";
 import { DocumentEditor } from "./document-editor";
+import {
+  TEMPLATE_REF_KEY,
+  resolveInitialTemplate,
+} from "./templates/template-model";
 import { safeMessage } from "../../api/errors";
 export default function DocumentFormPage() {
   const { documentId } = useParams();
@@ -53,7 +57,19 @@ export default function DocumentFormPage() {
   if (duplicate) initial = duplicateDocument(initial);
   else if (!query.data) {
     initial.taxPercent = taxes.data?.find((t) => t.is_default)?.percent ?? 0;
-    if (typeof organization.default_pdf_template === "string")
+    // An organization with a default template starts the document from it (copied, not linked). Without one the
+    // document starts exactly as before: no stored design, the organization's default page layout.
+    const start = resolveInitialTemplate(organization, kind);
+    if (start.source === "library") {
+      initial.metaJson = {
+        ...initial.metaJson,
+        template_customization: start.config,
+        ...(start.templateRef ? { [TEMPLATE_REF_KEY]: start.templateRef } : {}),
+      };
+      initial.hideTableHeaders = start.config.hideTableHeaders;
+      initial.showSubtotal = start.config.showSubtotal;
+      if (start.pdfLayout) initial.pdfLayout = start.pdfLayout;
+    } else if (typeof organization.default_pdf_template === "string")
       initial.pdfLayout = organization.default_pdf_template;
   }
   return (

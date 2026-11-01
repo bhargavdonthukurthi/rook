@@ -286,6 +286,7 @@ describe("statusRegistry tone standard (design-standard 3.1)", () => {
   it("covers team roles and all ten letter types (nine generator types plus offer) with human labels", () => {
     expect(Object.keys(statusRegistry.team_role ?? {}).sort()).toEqual([
       "admin",
+      "cashier",
       "member",
       "owner",
       "viewer",

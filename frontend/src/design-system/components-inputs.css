@@ -51,13 +51,19 @@
   width: max-content;
   max-width: min(calc(var(--space-64) * 6), calc(100vw - var(--space-16)));
   max-height: calc(var(--row-height) * 7);
-  overflow-y: auto;
+  /* The listbox (not the popup) scrolls, so the scroll container is the focusable element axe expects; notes under it stay in view. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-raised);
   box-shadow: var(--shadow-overlay);
 }
 .combobox-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   margin: 0;
   padding: var(--space-4) 0;
   list-style: none;
@@ -100,6 +106,9 @@
 .combobox-empty {
   padding: var(--space-12);
   color: var(--text-secondary);
+}
+.combobox-empty-action {
+  padding: 0 var(--space-12) var(--space-12);
 }
 @media (pointer: coarse) {
   .combobox-option {
@@ -144,6 +153,22 @@
 }
 .money-input[data-currency-position="prefix"] .money-input-currency {
   inset-inline-start: var(--space-12);
+}
+/* Why a keystroke was refused, or why a text is ambiguous. Out of the flow so the field never shifts when it appears. */
+.money-input-hint {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  z-index: 1;
+  padding-block-start: var(--space-4);
+  color: var(--danger-fg);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  text-align: start;
+  pointer-events: none;
+}
+.money-input-hint:empty {
+  display: none;
 }
 
 /* FileUpload: dropzone, hidden-but-focusable input, selected list. */
@@ -268,5 +293,117 @@
 @media (prefers-reduced-motion: reduce) {
   .file-upload-progress-bar {
     transition: none;
+  }
+}
+
+/* FormField label row: the label with an optional small action at its end. */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+/* ColorField: swatches, native colour control and hex text. The chosen colour arrives as the --swatch custom property (user data). */
+.color-field {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.color-field > legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 var(--space-8);
+  padding: 0;
+}
+.color-field > legend + * {
+  clear: both;
+}
+.color-field-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.button.color-field-swatch,
+.button.color-field-swatch:hover:not(:disabled) {
+  width: var(--space-24);
+  min-height: var(--space-24);
+  height: var(--space-24);
+  padding: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 50%;
+  background: var(--swatch);
+  color: var(--swatch-ink);
+}
+.button.color-field-swatch svg {
+  width: var(--space-12);
+  height: var(--space-12);
+}
+/* The selected swatch gets a ring (and a check mark) so the focus outline stays free for keyboard focus. */
+.button.color-field-swatch[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 var(--space-2) var(--surface),
+    0 0 0 var(--space-4) var(--text-primary);
+}
+.color-field-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.input.color-field-picker {
+  flex: none;
+  width: var(--control-md);
+  padding: var(--space-2);
+  cursor: pointer;
+}
+.input.color-field-picker:disabled {
+  cursor: not-allowed;
+}
+.input.color-field-hex {
+  width: calc(var(--space-64) * 2);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  text-transform: uppercase;
+}
+.input.color-field-hex::placeholder {
+  text-transform: none;
+}
+.color-field-contrast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.color-field-contrast[hidden] {
+  display: none;
+}
+.color-field-contrast svg {
+  flex: none;
+  width: var(--space-12);
+  height: var(--space-12);
+}
+.color-field-contrast[data-level="low"],
+.color-field-contrast[data-level="poor"] {
+  color: var(--warning-fg);
+}
+@media (pointer: coarse) {
+  .button.color-field-swatch,
+  .button.color-field-swatch:hover:not(:disabled) {
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .input.color-field-picker {
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+  .input.color-field-hex {
+    min-height: var(--touch-target);
   }
 }

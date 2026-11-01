@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Controller,
   type Control,
@@ -7,6 +7,7 @@ import {
 } from "react-hook-form";
 import { FormField } from "./controls";
 import { cn } from "./utils";
+import { parseMoneyInput } from "../domain/decimal-text";
 import {
   decimalMoney,
   exponentForCurrency,
@@ -35,8 +36,6 @@ export type MoneyInputProps = Omit<
   currencyPosition?: "prefix" | "suffix";
 };
 
-const maxMinor = BigInt(Number.MAX_SAFE_INTEGER);
-
 /** Group the integer digits with commas; the amount input always uses "." for decimals. */
 function group(integer: string): string {
   return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -62,30 +61,19 @@ export type ParsedMoneyText =
   { ok: true; minor: number | null; text: string } | { ok: false };
 
 /**
- * Parse what the user typed without floating point. Commas and spaces are ignored (paste-friendly),
- * "." is the decimal separator, and more fraction digits than the exponent are rejected.
+ * Parse what the user typed without floating point. "." is the decimal separator and "," groups thousands (1,234,567 or
+ * 12,34,567); a lone comma that cannot be a thousands separator is a decimal comma ("12,50" is 12.50); digits of other
+ * scripts are read as ASCII. More fraction digits than the exponent, or an ambiguous text such as "12,500" in a
+ * three-decimal currency, is `{ ok: false }`. The input itself uses `parseMoneyInput`, which also says why.
  */
 export function parseMoneyText(
   raw: string,
   exponent: number,
   allowNegative: boolean,
 ): ParsedMoneyText {
-  const text = raw.replace(/[\s,]/g, "");
-  const pattern = allowNegative ? /^-?\d*(?:\.\d*)?$/ : /^\d*(?:\.\d*)?$/;
-  if (!pattern.test(text)) return { ok: false };
-  const negative = text.startsWith("-");
-  const [integer = "", fraction = ""] = (negative ? text.slice(1) : text).split(
-    ".",
-  );
-  if (fraction.length > exponent) return { ok: false };
-  if (text.includes(".") && exponent === 0) return { ok: false };
-  if (integer === "" && fraction === "") return { ok: true, minor: null, text };
-  const magnitude =
-    BigInt(integer || "0") * 10n ** BigInt(exponent) +
-    BigInt(fraction.padEnd(exponent, "0") || "0");
-  if (magnitude > maxMinor) return { ok: false };
-  const minor = Number(magnitude);
-  return { ok: true, minor: negative && minor !== 0 ? -minor : minor, text };
+  const result = parseMoneyInput(raw, exponent, allowNegative);
+  if (!result.ok || "ambiguous" in result) return { ok: false };
+  return { ok: true, minor: result.minor, text: result.text };
 }
 
 /**
@@ -108,18 +96,27 @@ export function MoneyInput({
   ...inputProps
 }: MoneyInputProps) {
   const currencyId = useId();
+  const hintId = useId();
   const exponent = exponentForCurrency(currency);
   const code = normalizeCurrency(currency) ?? currency;
   // null means "not editing": show the grouped, fully padded amount.
   const [draft, setDraft] = useState<string | null>(null);
+  // Why the last keystroke was refused: announced politely and shown under the field until the next valid one.
+  const [refused, setRefused] = useState("");
   const isInvalid = invalid || ariaInvalid === true || ariaInvalid === "true";
 
   const draftResult =
-    draft === null ? null : parseMoneyText(draft, exponent, allowNegative);
+    draft === null ? null : parseMoneyInput(draft, exponent, allowNegative);
+  // An ambiguous text ("12,500") keeps no value; it stays on screen with its hint so nothing is guessed.
+  const ambiguous =
+    draftResult?.ok === true && "ambiguous" in draftResult
+      ? draftResult.hint
+      : "";
   // An external change to the value (form reset, server data) wins over stale draft text.
   const draftIsCurrent =
     draft !== null && draftResult?.ok === true && draftResult.minor === value;
   const shown = draftIsCurrent ? draft : formatMinorText(value, exponent, true);
+  const hint = refused || ambiguous;
 
   return (
     <div
@@ -138,29 +135,40 @@ export function MoneyInput({
         disabled={disabled}
         value={shown}
         aria-invalid={isInvalid ? true : undefined}
-        aria-describedby={[describedBy, currencyId].filter(Boolean).join(" ")}
+        aria-describedby={[describedBy, currencyId, hint ? hintId : undefined]
+          .filter(Boolean)
+          .join(" ")}
         onFocus={(event) => {
           setDraft(formatMinorText(value, exponent, false));
           onFocus?.(event);
         }}
         onChange={(event) => {
-          const result = parseMoneyText(
+          const result = parseMoneyInput(
             event.target.value,
             exponent,
             allowNegative,
           );
-          // Reject keystrokes that exceed the currency exponent or the safe-integer range.
-          if (!result.ok) return;
+          // Reject keystrokes that exceed the currency exponent or the safe-integer range, and say why.
+          if (!result.ok) {
+            setRefused(result.hint);
+            return;
+          }
+          setRefused("");
           setDraft(event.target.value);
           if (result.minor !== value) onChange(result.minor);
         }}
         onBlur={(event) => {
-          setDraft(null);
+          setRefused("");
+          // An ambiguous text stays visible with its hint instead of silently turning into an empty field.
+          if (!ambiguous) setDraft(null);
           onBlur?.(event);
         }}
       />
       <span id={currencyId} className="money-input-currency">
         {code}
+      </span>
+      <span id={hintId} className="money-input-hint" role="status">
+        {hint}
       </span>
     </div>
   );
@@ -175,6 +183,9 @@ export type RHFMoneyInputProps<T extends FieldValues> = {
   required?: boolean;
   disabled?: boolean;
   allowNegative?: boolean;
+  /** Shown at the end of the label row, see FormField. */
+  labelAction?: ReactNode;
+  placeholder?: string;
   onValueChange?: (minor: number | null) => void;
 };
 
@@ -188,6 +199,8 @@ export function RHFMoneyInput<T extends FieldValues>({
   required,
   disabled,
   allowNegative,
+  labelAction,
+  placeholder,
   onValueChange,
 }: RHFMoneyInputProps<T>) {
   return (
@@ -199,10 +212,12 @@ export function RHFMoneyInput<T extends FieldValues>({
           label={label}
           hint={hint}
           required={required}
+          labelAction={labelAction}
           error={fieldState.error?.message}
         >
           <MoneyInput
             name={field.name}
+            placeholder={placeholder}
             ref={field.ref}
             onBlur={field.onBlur}
             currency={currency}

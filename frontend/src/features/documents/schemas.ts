@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dateOnlySchema } from "../../domain/dates";
 import { normalizeCurrency } from "../../domain/money";
 import { documentDraft, type DocumentDraft } from "../../domain/document";
+import { TEMPLATE_REF_KEY } from "./templates/template-model";
 const calendar = z
   .string()
   .refine((v) => dateOnlySchema.safeParse(v).success, "Enter a valid date");
@@ -63,6 +64,8 @@ export const documentFormSchema = z.object({
     .record(z.string(), z.unknown())
     .optional()
     .nullable(),
+  /** Library template this document's design was copied from (display only; see `TEMPLATE_REF_KEY`). */
+  templateRef: z.string().nullable().optional(),
 });
 export type DocumentForm = z.infer<typeof documentFormSchema>;
 export function formDefaults(d: DocumentDraft): DocumentForm {
@@ -120,9 +123,28 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
       typeof d.metaJson.template_customization === "object"
         ? (d.metaJson.template_customization as Record<string, unknown>)
         : null,
+    templateRef:
+      typeof d.metaJson[TEMPLATE_REF_KEY] === "string"
+        ? d.metaJson[TEMPLATE_REF_KEY]
+        : null,
   };
 }
 export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
+  const metaJson: Record<string, unknown> = {
+    ...base.metaJson,
+    ...(base.kind === "quote"
+      ? { quote_pricing_mode: v.quotePricingMode }
+      : {}),
+    table_label: v.tableLabel,
+    client_display_name: v.clientDisplayName,
+    custom_fields: v.customFields,
+    hide_table_headers: v.hideTableHeaders,
+    template_customization:
+      v.templateCustomization ?? base.metaJson.template_customization ?? null,
+  };
+  // A key that was never stored is not written (a document without a template reference stays as it is).
+  if (v.templateRef) metaJson[TEMPLATE_REF_KEY] = v.templateRef;
+  else delete metaJson[TEMPLATE_REF_KEY];
   return documentDraft({
     ...base,
     ...v,
@@ -148,17 +170,6 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
       quantity: Number(i.quantity),
       unitPrice: Number(i.unitPrice),
     })),
-    metaJson: {
-      ...base.metaJson,
-      ...(base.kind === "quote"
-        ? { quote_pricing_mode: v.quotePricingMode }
-        : {}),
-      table_label: v.tableLabel,
-      client_display_name: v.clientDisplayName,
-      custom_fields: v.customFields,
-      hide_table_headers: v.hideTableHeaders,
-      template_customization:
-        v.templateCustomization ?? base.metaJson.template_customization ?? null,
-    },
+    metaJson,
   });
 }

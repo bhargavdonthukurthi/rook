@@ -8,6 +8,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
+import { saveBlob } from "../../api/exports";
 
 export function DataSection() {
   const { store } = useAuth();
@@ -26,15 +27,7 @@ export function DataSection() {
       async () => {
         const blob = await settingsApi.export(store.api, context, files);
         if (!store.isCurrent(context)) return;
-        const url = URL.createObjectURL(blob);
-        try {
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = `rook-${organization.slug}-export.json`;
-          link.click();
-        } finally {
-          URL.revokeObjectURL(url);
-        }
+        saveBlob(blob, `rook-${organization.slug}-export.json`);
       },
       [],
       "Export ready.",
@@ -73,9 +66,18 @@ export function DataSection() {
         description="Download a JSON snapshot of this organization."
       >
         <p className="settings-muted">
-          The export bundle includes all database records: clients, projects,
-          invoices, line items, retainage details, payments, employees, payroll
-          runs, and security audit logs.
+          The JSON export includes the organization profile and settings
+          (currency, time zone, sales tax, modules), members and their roles,
+          customers and clients, projects with their milestones and expenses,
+          quotes and invoices with their payments, letters, tax rates,
+          employees, the price book (items, price lists and their prices),
+          stock movements, customer account entries (sales, payments, returns
+          and opening balances), goods held for customers, notification drafts,
+          attachment records, API keys (never their secrets) and the audit log.
+        </p>
+        <p className="settings-muted">
+          It does not include payroll runs, payslips, pay rates, timesheets or
+          contracts.
         </p>
 
         <label className="settings-item-row" htmlFor="export-include-files">
@@ -91,8 +93,8 @@ export function DataSection() {
           <span className="settings-option-text">
             <span className="font-medium">Include stored files</span>
             <span className="settings-muted">
-              Exports document templates, uploaded logos, stamps, and
-              letterheads where supported.
+              Adds the contents of files stored with employees and letters.
+              Logos, stamps, signatures and letterheads are not included.
             </span>
           </span>
         </label>
@@ -103,6 +105,14 @@ export function DataSection() {
             Export to JSON
           </Button>
         </div>
+        <p className="settings-muted">
+          <span className="font-medium">Download CSV exports.</span>{" "}
+          Customers, statements, sales, payments received, items, stock, price
+          lists and goods held each have an Export button at the top of their
+          screen. It downloads the list you are looking at, filters included,
+          as a CSV file that opens in Excel. Owners, admins, members and viewers
+          can export; cost columns are left out for viewers.
+        </p>
       </SettingsSection>
       <SettingsSection
         title="Delete organization"

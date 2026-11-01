@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -7,11 +7,13 @@ import {
   HandCoins,
   Plus,
   ReceiptText,
+  Upload,
   UsersRound,
 } from "lucide-react";
 import {
   Badge,
   Button,
+  buttonVariants,
   DataTable,
   DateText,
   FilterField,
@@ -20,6 +22,7 @@ import {
   RowActions,
   Select,
   SummaryStrip,
+  StatusBadge,
   SummaryTile,
   readTableState,
   writeTableState,
@@ -30,20 +33,38 @@ import { ListPage } from "../../layouts";
 import { useAccountsList, type AccountRow } from "../../api/accounts";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
+import { can, canEditRecords, canUseCounter } from "../../auth/permissions";
+import { ChooseCustomerDialog } from "./choose-customer-dialog";
+import { accountSortIds, sortAccounts } from "./model";
+import { openFromMenu } from "./menu-focus";
 import { PaymentDialog } from "./payment-dialog";
+import { useReceiptOffer } from "./receipt-flow";
 import { SaleDialog } from "./sale-dialog";
 import { useDebounced } from "./use-debounced";
+import { ExportButton } from "../exports/public";
+
+// The import needs the spreadsheet reader: loaded only when the dialog opens.
+const CustomerImportDialog = lazy(() =>
+  import("./customer-import-dialog").then((module) => ({
+    default: module.CustomerImportDialog,
+  })),
+);
 
 /** URL parameter for the balance filter, next to the shared `table.*` state. */
 const SHOW_PARAM = "show";
-const SHOW_VALUES = ["owing", "overdue"] as const;
+const SHOW_VALUES = ["owing", "overdue", "over_limit"] as const;
 type Show = (typeof SHOW_VALUES)[number] | "";
 const showLabels: Record<(typeof SHOW_VALUES)[number], string> = {
   owing: "Owing money",
   overdue: "Overdue",
+  over_limit: "Over credit limit",
 };
 /** How long typing must pause before the search request is sent. */
 const SEARCH_DELAY_MS = 300;
+/** URL parameter other pages use to open a dialog on arrival: `?new=sale` or `?new=payment`. */
+const NEW_PARAM = "new";
+/** The server's page maximum. The server orders by balance only, so another sort loads this many and sorts them here. */
+const SORT_LOAD = 200;
 
 function Unset() {
   return (
@@ -56,29 +77,72 @@ function Unset() {
 
 type Dialog =
   | { kind: "sale"; row?: AccountRow }
-  | { kind: "payment"; row: AccountRow };
+  | { kind: "choose-payment" }
+  | { kind: "payment"; row: AccountRow }
+  | { kind: "import" };
 
 export default function AccountsPage() {
   const { context, organization, role } = useWorkspace();
   const currency = organization.currency;
-  const canEdit = role !== "viewer";
+  const canEdit = canUseCounter(role);
+  const canAddCustomer = canEditRecords(role);
+  const canImport = can(role, "importCustomers");
   const base = `/org/${context.orgId}/customer_accounts`;
+  const clientsHref = `/org/${context.orgId}/clients`;
   const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const receipts = useReceiptOffer();
+
+  // `?new=sale` and `?new=payment` open the dialog on arrival (the dashboard links here), then the parameter is cleared.
+  const wanted = params.get(NEW_PARAM);
+  const [arrived, setArrived] = useState<string | null>(null);
+  if (wanted !== arrived) {
+    setArrived(wanted);
+    if (canEdit && (wanted === "sale" || wanted === "payment"))
+      setDialog(
+        wanted === "sale" ? { kind: "sale" } : { kind: "choose-payment" },
+      );
+  }
+  useEffect(() => {
+    if (wanted !== "sale" && wanted !== "payment") return;
+    const updated = new URLSearchParams(params);
+    updated.delete(NEW_PARAM);
+    setParams(updated, { replace: true });
+  }, [wanted, params, setParams]);
 
   const table = readTableState(params);
   const raw = params.get(SHOW_PARAM);
-  const show: Show = raw === "owing" || raw === "overdue" ? raw : "";
+  const show: Show =
+    raw === "owing" || raw === "overdue" || raw === "over_limit" ? raw : "";
   const search = useDebounced(table.globalFilter, SEARCH_DELAY_MS);
   const { pageSize, pageIndex } = table.pagination;
+  const sort = table.sorting[0];
+  const sorting =
+    sort && (accountSortIds as readonly string[]).includes(sort.id)
+      ? sort
+      : undefined;
   const query = useAccountsList({
     q: search || undefined,
     only_owing: show === "owing" ? true : undefined,
     overdue: show === "overdue" ? true : undefined,
-    limit: pageSize,
-    offset: pageIndex * pageSize,
+    over_limit: show === "over_limit" ? true : undefined,
+    limit: sorting ? SORT_LOAD : pageSize,
+    offset: sorting ? 0 : pageIndex * pageSize,
   });
-  const rows = useMemo(() => query.data?.data ?? [], [query.data]);
+  const loaded = useMemo(() => query.data?.data ?? [], [query.data]);
+  // Sorted here (the server orders by balance only): the loaded customers are sorted, then paged.
+  const rows = useMemo(
+    () =>
+      sorting
+        ? sortAccounts(loaded, sorting).slice(
+            pageIndex * pageSize,
+            (pageIndex + 1) * pageSize,
+          )
+        : loaded,
+    [loaded, sorting, pageIndex, pageSize],
+  );
+  const total = query.data?.total ?? 0;
+  const sortCapped = sorting !== undefined && total > loaded.length;
   const summary = query.data?.summary;
 
   // "Clear filters" resets the search and our own filter in one click; both write the URL from this render's params,
@@ -109,123 +173,160 @@ export default function AccountsPage() {
       ]
     : [];
 
-  // Not memoized: the row actions open dialogs and follow the current role.
-  const columns: ColumnDef<AccountRow>[] = [
-    {
-      id: "name",
-      header: "Customer",
-      enableSorting: false,
-      cell: ({ row }) => (
-        <div>
-          <Link to={`${base}/${row.original.client_id}`}>
-            {row.original.name}
-          </Link>
-          {row.original.phone && (
-            <span className="text-secondary block">{row.original.phone}</span>
-          )}
-        </div>
-      ),
-    },
-    {
-      id: "balance",
-      header: "Balance",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const balance = row.original.balance_minor;
-        return balance < 0 ? (
-          <span>
-            <MoneyText minor={-balance} currency={currency} />{" "}
-            <span className="text-secondary">credit</span>
-          </span>
-        ) : (
-          <MoneyText minor={balance} currency={currency} />
-        );
-      },
-    },
-    {
-      id: "overdue",
-      header: "Overdue",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const { overdue_minor: overdue, oldest_overdue_days: days } =
-          row.original;
-        if (overdue <= 0) return <Unset />;
-        return (
-          <span className="flex flex-wrap items-center justify-end gap-2">
-            <MoneyText minor={overdue} currency={currency} />
-            {days !== null && (
-              <Badge tone="danger">
-                {days === 1 ? "1 day overdue" : `${days} days overdue`}
-              </Badge>
+  // Stable between renders: a new cell function each render would remount every cell, row menu buttons included, and a
+  // dialog opened from one could not give focus back to it.
+  const columns = useMemo<ColumnDef<AccountRow>[]>(
+    () => [
+      {
+        id: "name",
+        header: "Customer",
+        accessorFn: (row) => row.name,
+        enableSorting: true,
+        cell: ({ row }) => (
+          <div>
+            <Link to={`${base}/${row.original.client_id}`}>
+              {row.original.name}
+            </Link>
+            {row.original.phone && (
+              <span className="text-secondary block">{row.original.phone}</span>
             )}
-          </span>
-        );
-      },
-    },
-    {
-      id: "last_payment",
-      header: "Last payment",
-      enableSorting: false,
-      cell: ({ row }) =>
-        row.original.last_payment_date ? (
-          <DateText value={row.original.last_payment_date} />
-        ) : (
-          <Unset />
+          </div>
         ),
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      enableSorting: false,
-      enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const account = row.original;
-        const items: RowActionItem[] = [];
-        if (canEdit)
-          items.push(
-            {
-              label: "Record sale",
-              icon: <Plus />,
-              // Open the dialog after the modal kebab menu has fully closed (Radix leaves pointer-events: none).
-              onSelect: () =>
-                window.setTimeout(
-                  () => setDialog({ kind: "sale", row: account }),
-                  0,
-                ),
-            },
-            {
-              label: "Record payment",
-              icon: <Banknote />,
-              onSelect: () =>
-                window.setTimeout(
-                  () => setDialog({ kind: "payment", row: account }),
-                  0,
-                ),
-            },
-          );
-        return (
-          <RowActions
-            subject={account.name}
-            primary={{
-              label: "Statement",
-              icon: <ReceiptText />,
-              href: `${base}/${account.client_id}`,
-            }}
-            items={items}
-          />
-        );
       },
-    },
-  ];
+      {
+        id: "balance",
+        header: "Balance owed",
+        accessorFn: (row) => row.balance_minor,
+        enableSorting: true,
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const balance = row.original.balance_minor;
+          const owed =
+            balance < 0 ? (
+              <span>
+                <MoneyText minor={-balance} currency={currency} />{" "}
+                <span className="text-secondary">credit</span>
+              </span>
+            ) : (
+              <MoneyText minor={balance} currency={currency} />
+            );
+          // Only a customer with a credit limit that they are over (docs/retail-api-contract.md, "Credit terms and limits").
+          return row.original.over_limit === true ? (
+            <span className="flex flex-wrap items-center justify-end gap-2">
+              {owed}
+              <StatusBadge domain="account_entry" value="over_limit" />
+            </span>
+          ) : (
+            owed
+          );
+        },
+      },
+      {
+        id: "overdue",
+        header: "Overdue",
+        accessorFn: (row) => row.overdue_minor,
+        enableSorting: true,
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const { overdue_minor: overdue, oldest_overdue_days: days } =
+            row.original;
+          if (overdue <= 0) return <Unset />;
+          return (
+            <span className="flex flex-wrap items-center justify-end gap-2">
+              <MoneyText minor={overdue} currency={currency} />
+              {days !== null && (
+                <Badge tone="danger">
+                  {days === 1 ? "1 day overdue" : `${days} days overdue`}
+                </Badge>
+              )}
+            </span>
+          );
+        },
+      },
+      {
+        id: "last_payment",
+        header: "Last payment",
+        accessorFn: (row) => row.last_payment_date ?? "",
+        enableSorting: true,
+        cell: ({ row }) =>
+          row.original.last_payment_date ? (
+            <DateText value={row.original.last_payment_date} />
+          ) : (
+            <Unset />
+          ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const account = row.original;
+          const items: RowActionItem[] = [];
+          if (canEdit)
+            items.push(
+              {
+                label: "Record sale",
+                icon: <Plus />,
+                // Opens once the menu has closed, and gives focus back to the menu's button when the dialog closes.
+                onSelect: () =>
+                  openFromMenu(() => setDialog({ kind: "sale", row: account })),
+              },
+              {
+                label: "Record payment",
+                icon: <Banknote />,
+                onSelect: () =>
+                  openFromMenu(() =>
+                    setDialog({ kind: "payment", row: account }),
+                  ),
+              },
+            );
+          return (
+            <RowActions
+              subject={account.name}
+              primary={{
+                label: "Statement",
+                icon: <ReceiptText />,
+                href: `${base}/${account.client_id}`,
+              }}
+              items={items}
+            />
+          );
+        },
+      },
+    ],
+    [base, currency, canEdit],
+  );
 
-  const recordSale = canEdit ? (
-    <Button onClick={() => setDialog({ kind: "sale" })}>
-      <Plus aria-hidden="true" />
-      Record sale
+  const importCustomers = canImport ? (
+    <Button variant="secondary" onClick={() => setDialog({ kind: "import" })}>
+      <Upload aria-hidden="true" />
+      Import customers
     </Button>
+  ) : undefined;
+  const recordSale = canEdit ? (
+    <>
+      <Button onClick={() => setDialog({ kind: "sale" })}>
+        <Plus aria-hidden="true" />
+        Record sale
+      </Button>
+      <Button
+        variant="secondary"
+        onClick={() => setDialog({ kind: "choose-payment" })}
+      >
+        <Banknote aria-hidden="true" />
+        Record payment
+      </Button>
+      {importCustomers}
+    </>
+  ) : undefined;
+  // With no customers at all the one thing to do is add one; sales and payments need somebody to record them for.
+  const addCustomer = canAddCustomer ? (
+    <Link to={clientsHref} className={buttonVariants()}>
+      <Plus aria-hidden="true" />
+      Add a customer
+    </Link>
   ) : undefined;
 
   return (
@@ -276,11 +377,36 @@ export default function AccountsPage() {
           objectLabel="Customer accounts"
           title="All customers"
           primaryAction={recordSale}
+          actions={
+            <ExportButton
+              // The export route has no over-limit filter: the file would list every customer, not the ones on screen.
+              unavailableReason={
+                show === "over_limit"
+                  ? "Clear the over credit limit filter to export"
+                  : undefined
+              }
+              spec={{
+                route: "customer-accounts/export",
+                name: "customers",
+                query: {
+                  q: search,
+                  only_owing: show === "owing",
+                  overdue: show === "overdue",
+                },
+              }}
+            />
+          }
           chips={chips}
           onClearChips={() => changeShow("")}
         />
       }
     >
+      {sortCapped && (
+        <p className="text-secondary" role="status">
+          Sorting covers the first {loaded.length} of {total} customers. Search
+          to narrow the list.
+        </p>
+      )}
       <DataTable
         mode="server"
         label="Customer accounts"
@@ -288,7 +414,7 @@ export default function AccountsPage() {
         data={rows}
         columns={columns}
         getRowId={(r) => String(r.client_id)}
-        rowCount={query.data?.total ?? 0}
+        rowCount={sorting ? loaded.length : total}
         state={table}
         onStateChange={(next) =>
           setParams(
@@ -303,7 +429,12 @@ export default function AccountsPage() {
               onChange={(event) => changeShow(event.target.value as Show)}
             >
               <option value="">All customers</option>
-              {SHOW_VALUES.map((value) => (
+              {SHOW_VALUES.filter(
+                (value) =>
+                  value !== "over_limit" ||
+                  show === "over_limit" ||
+                  (summary?.customers_over_limit ?? 0) > 0,
+              ).map((value) => (
                 <option key={value} value={value}>
                   {showLabels[value]}
                 </option>
@@ -314,13 +445,13 @@ export default function AccountsPage() {
         isFiltered={show !== ""}
         onResetFilters={() => changeShow("")}
         resultCount
-        emptyTitle="No customer accounts yet"
+        emptyTitle="No customers yet"
         emptyDescription={
-          canEdit
-            ? "Record a credit sale to start a customer's account."
-            : "Customer accounts will appear here when sales are recorded."
+          canAddCustomer
+            ? "Add a customer first. Then record their sales and payments here."
+            : "Customers will appear here once they are added."
         }
-        emptyAction={recordSale}
+        emptyAction={addCustomer}
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
@@ -330,15 +461,36 @@ export default function AccountsPage() {
           clientId={dialog.row?.client_id}
           clientName={dialog.row?.name}
           close={() => setDialog(null)}
+          quiet
+          onRecorded={(result, name) =>
+            receipts.announceSale(result, name, dialog.row?.phone ?? "")
+          }
+        />
+      )}
+      {dialog?.kind === "choose-payment" && (
+        <ChooseCustomerDialog
+          close={() => setDialog(null)}
+          onChoose={(row) => setDialog({ kind: "payment", row })}
         />
       )}
       {dialog?.kind === "payment" && (
         <PaymentDialog
           clientId={dialog.row.client_id}
           clientName={dialog.row.name}
+          balanceMinor={dialog.row.balance_minor}
           close={() => setDialog(null)}
+          quiet
+          onRecorded={(entry, name) =>
+            receipts.announcePayment(entry, name, dialog.row.phone)
+          }
         />
       )}
+      {dialog?.kind === "import" && (
+        <Suspense fallback={null}>
+          <CustomerImportDialog close={() => setDialog(null)} />
+        </Suspense>
+      )}
+      {receipts.view}
     </ListPage>
   );
 }

@@ -173,7 +173,7 @@ async def test_update_org_modules_is_reusable_for_reseeding_an_existing_org(db):
     org = await domain.create_organization(db, user, OrganizationPayload.model_validate({
         "name": "Acme", "business_type": "custom",
     }))
-    assert len(await domain.list_org_modules(db, org["id"])) == 14  # custom = everything on
+    assert len(await domain.list_org_modules(db, org["id"])) == 15  # custom = everything on
     await domain.update_org_modules(db, org["id"], ["dashboard"])
     await domain.update_org_modules(db, org["id"], ["dashboard", "clients", "invoices"])
     assert set(await domain.list_org_modules(db, org["id"])) == {"dashboard", "clients", "invoices", "team"}

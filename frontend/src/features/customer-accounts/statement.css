@@ -1,0 +1,14 @@
+/* Customer statement page (customer-accounts/statement-page.tsx). Tokens only. */
+.statement-price-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+}
+/* Quick date ranges next to From and To. */
+.statement-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}

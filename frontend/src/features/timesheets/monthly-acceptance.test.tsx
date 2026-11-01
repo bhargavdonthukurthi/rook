@@ -39,7 +39,7 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 async function monthly() {
-  const app = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
+  const app = await coreSetup("/org/21/timesheets?month=2026-10", "owner", ["employees", "projects"]);
   await screen.findByRole("checkbox", { name: "Select Ada Worker" });
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeEnabled());
   return app;
@@ -108,7 +108,7 @@ test.each(["month", "view", "tenant"] as const)("late persisted-month response a
     if (scope === "view") await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
     if (scope === "tenant") {
       server.use(http.get(`${base}/organizations/22/employees`, () => HttpResponse.json([employee(9, "Tenant Beta Worker")])));
-      await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets"); });
+      await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets?month=2026-10"); });
       await screen.findByRole("heading", { name: "Workforce timesheets" });
       await user.click(screen.getByRole("tab", { name: "Monthly review" }));
       expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Tenant Beta Worker")).toBeVisible();
@@ -203,7 +203,7 @@ test("tenant replacement clears selected employee identities and monthly bulk co
     http.get(`${base}/organizations/22/employees`, () => HttpResponse.json([employee(9, "Tenant Beta Worker")])),
     http.get(`${base}/organizations/22/timesheets`, () => HttpResponse.json([])),
   );
-  await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets"); });
+  await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets?month=2026-10"); });
   await user.click(await screen.findByRole("tab", { name: "Monthly review" }));
   expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Tenant Beta Worker")).toBeVisible();
   expect(screen.queryByText("Ada Worker")).not.toBeInTheDocument();

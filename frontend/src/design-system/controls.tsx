@@ -67,27 +67,42 @@ export type IconButtonProps = Omit<ButtonProps, "children" | "aria-label"> & {
   label: string;
   children: ReactNode;
 };
-export function IconButton({ label, children, ...props }: IconButtonProps) {
+/**
+ * The one tooltip of the app: `text` shows on hover and focus of the single child (a button). It describes the control; it is
+ * never the only place something important is said.
+ */
+export function TextTooltip({
+  text,
+  children,
+}: {
+  text: string;
+  children: ReactElement;
+}) {
   return (
     <Tooltip.Provider delayDuration={200}>
       <Tooltip.Root>
-        <Tooltip.Trigger asChild>
-          <Button
-            {...props}
-            className={cn("icon-button", props.className)}
-            aria-label={label}
-          >
-            {children}
-          </Button>
-        </Tooltip.Trigger>
+        <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content className="tooltip" sideOffset={4}>
-            {label}
+            {text}
             <Tooltip.Arrow />
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>
     </Tooltip.Provider>
+  );
+}
+export function IconButton({ label, children, ...props }: IconButtonProps) {
+  return (
+    <TextTooltip text={label}>
+      <Button
+        {...props}
+        className={cn("icon-button", props.className)}
+        aria-label={label}
+      >
+        {children}
+      </Button>
+    </TextTooltip>
   );
 }
 export function Input({ className, ...props }: ComponentProps<"input">) {
@@ -103,6 +118,8 @@ export type FormFieldProps = {
   hint?: string;
   error?: string;
   required?: boolean;
+  /** A small action shown at the end of the label row (for example "Paid in full" next to "Paid now"). */
+  labelAction?: ReactNode;
   children: ReactElement<ComponentProps<"input">>;
 };
 export function FormField({
@@ -112,6 +129,7 @@ export function FormField({
   hint,
   error,
   required,
+  labelAction,
   children,
 }: FormFieldProps) {
   const generatedId = useId();
@@ -126,10 +144,20 @@ export function FormField({
       .join(" ") || undefined;
   return (
     <div className="form-field">
-      <Label.Root htmlFor={id} className="field-label">
-        {label}
-        {required && <span aria-hidden="true"> *</span>}
-      </Label.Root>
+      {labelAction ? (
+        <div className="field-label-row">
+          <Label.Root htmlFor={id} className="field-label">
+            {label}
+            {required && <span aria-hidden="true"> *</span>}
+          </Label.Root>
+          {labelAction}
+        </div>
+      ) : (
+        <Label.Root htmlFor={id} className="field-label">
+          {label}
+          {required && <span aria-hidden="true"> *</span>}
+        </Label.Root>
+      )}
       {altLabel && (
         <label htmlFor={id} className="sr-only">
           {altLabel}

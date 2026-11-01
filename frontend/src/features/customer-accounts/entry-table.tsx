@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Ban, ChevronDown, ChevronRight, Printer } from "lucide-react";
 import {
@@ -11,8 +11,10 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import type { AccountEntry, AccountLine } from "../../api/accounts";
+import { formatTaxRate } from "../../domain/sales-tax";
 import {
   coverageText,
+  entryTaxView,
   entryTypeKey,
   isSettleable,
   isVoid,
@@ -20,14 +22,17 @@ import {
   quantityLabel,
   settlesText,
 } from "./model";
+import { openFromMenu } from "./menu-focus";
 import { entryDetails } from "./statement-pdf";
+import "./entry-table.css";
 
+/** An empty cell: a dash for the eye and "None" for a screen reader. The phone layout drops the whole cell. */
 function Unset() {
   return (
-    <>
+    <span className="entry-unset">
       <span aria-hidden="true">{"—"}</span>
       <span className="sr-only">None</span>
-    </>
+    </span>
   );
 }
 
@@ -46,8 +51,7 @@ function LineRow({
     <li className="flex flex-wrap items-baseline justify-between gap-2">
       <span>
         {line.description} <span className="text-secondary">x</span>{" "}
-        {quantityLabel(line.quantity)}{" "}
-        <span className="text-secondary">@</span>{" "}
+        {quantityLabel(line.quantity)} <span className="text-secondary">@</span>{" "}
         <MoneyText minor={line.unit_price_minor} currency={currency} />
       </span>
       <span>
@@ -59,7 +63,13 @@ function LineRow({
           <strong>
             {" · "}
             {word} (<MoneyText minor={line.covered_minor} currency={currency} />{" "}
-            of <MoneyText minor={line.amount_minor} currency={currency} />)
+            of{" "}
+            {/* Coverage walks what is owed for the line, tax included. */}
+            <MoneyText
+              minor={line.total_minor ?? line.amount_minor}
+              currency={currency}
+            />
+            )
           </strong>
         )}
       </span>
@@ -67,16 +77,65 @@ function LineRow({
   );
 }
 
+/** The tax of an entry recorded with tax: the subtotal, the tax of each rate, and what was owed. */
+function TaxDetail({
+  entry,
+  currency,
+  label,
+}: {
+  entry: AccountEntry;
+  currency: string;
+  label: string;
+}) {
+  const view = entryTaxView(entry);
+  if (!view) return null;
+  const row = "flex flex-wrap items-baseline justify-between gap-2";
+  return (
+    <ul className="field-stack" aria-label="Tax">
+      <li className={row}>
+        <span>Subtotal</span>
+        <MoneyText minor={view.subtotalMinor} currency={currency} />
+      </li>
+      {view.breakdown.length > 0 ? (
+        view.breakdown.map((rate) => (
+          <li key={rate.rate} className={row}>
+            <span>
+              {label} {formatTaxRate(rate.rate)}
+              {view.inclusive ? " (included)" : ""}{" "}
+              <span className="text-secondary">
+                on <MoneyText minor={rate.taxable_minor} currency={currency} />
+              </span>
+            </span>
+            <MoneyText minor={rate.tax_minor} currency={currency} />
+          </li>
+        ))
+      ) : (
+        <li className={row}>
+          <span>{label}</span>
+          <MoneyText minor={view.taxMinor} currency={currency} />
+        </li>
+      )}
+      <li className={row}>
+        <span>Total</span>
+        <MoneyText minor={entry.amount_minor} currency={currency} />
+      </li>
+    </ul>
+  );
+}
+
 function EntryDetails({
   entry,
   all,
   currency,
+  taxLabel,
 }: {
   entry: AccountEntry;
   all: readonly AccountEntry[];
   currency: string;
+  taxLabel: string;
 }) {
   const [open, setOpen] = useState(false);
+  const taxed = entryTaxView(entry) !== null;
   const voided = isVoid(entry);
   const settles = settlesText(entry, all);
   const showSettlement = isSettleable(entry) && !voided && entry.settlement;
@@ -125,7 +184,7 @@ function EntryDetails({
           Voided{entry.void_reason ? `: ${entry.void_reason}` : ""}
         </p>
       )}
-      {entry.lines.length > 0 && (
+      {(entry.lines.length > 0 || taxed) && (
         <div>
           <Button
             variant="ghost"
@@ -138,15 +197,18 @@ function EntryDetails({
             ) : (
               <ChevronRight aria-hidden="true" />
             )}
-            {entry.lines.length === 1
-              ? "1 line"
-              : `${entry.lines.length} lines`}
+            {entry.lines.length === 0
+              ? "Tax"
+              : entry.lines.length === 1
+                ? "1 line"
+                : `${entry.lines.length} lines`}
             <span className="sr-only">
-              {open ? "Hide lines" : "Show lines"} of{" "}
+              {open ? "Hide" : "Show"}{" "}
+              {entry.lines.length === 0 ? "tax" : "lines"} of{" "}
               {entry.reference_no || entry.entry_type.toLowerCase()}
             </span>
           </Button>
-          {open && (
+          {open && entry.lines.length > 0 && (
             <ul className="field-stack" aria-label="Lines">
               {entry.lines.map((line, index) => (
                 <LineRow
@@ -157,6 +219,9 @@ function EntryDetails({
                 />
               ))}
             </ul>
+          )}
+          {open && taxed && (
+            <TaxDetail entry={entry} currency={currency} label={taxLabel} />
           )}
         </div>
       )}
@@ -182,9 +247,12 @@ export function EntryTable({
   error,
   onRetry,
   emptyAction,
+  taxLabel = "Tax",
 }: {
   entries: readonly AccountEntry[];
   currency: string;
+  /** What the organization calls its sales tax ("GST", "VAT"); only used for an entry recorded with tax. */
+  taxLabel?: string;
   canManage: boolean;
   onVoid: (entry: AccountEntry) => void;
   /** Whether and how to print a receipt for a row is decided by the page. */
@@ -198,154 +266,184 @@ export function EntryTable({
   emptyAction?: ReactNode;
 }) {
   const data = useMemo(() => [...entries], [entries]);
-  const hasReceipt = (entry: AccountEntry) =>
-    !isVoid(entry) &&
-    (entry.entry_type === "PAYMENT" ||
-      (entry.entry_type === "SALE" &&
-        entry.related_entry_id !== null &&
-        entries.some(
-          (other) =>
-            other.id === entry.related_entry_id &&
-            other.entry_type === "PAYMENT" &&
-            !isVoid(other),
-        )));
-  const columns: ColumnDef<AccountEntry>[] = [
-    {
-      id: "date",
-      header: "Date",
-      enableSorting: false,
-      accessorFn: (entry) => entry.entry_date,
-      cell: ({ row }) => <DateText value={row.original.entry_date} />,
-    },
-    {
-      id: "reference",
-      header: "Ref",
-      enableSorting: false,
-      accessorFn: (entry) => entry.reference_no,
-      cell: ({ row }) => row.original.reference_no || <Unset />,
-    },
-    {
-      id: "details",
-      header: "Details",
-      enableSorting: false,
-      accessorFn: (entry) => entryDetails(entry, entries),
-      cell: ({ row }) => (
-        <EntryDetails entry={row.original} all={entries} currency={currency} />
-      ),
-    },
-    {
-      id: "debit",
-      header: "Debit",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) =>
-        row.original.direction === "DEBIT" ? (
-          <span
-            className={
-              isVoid(row.original) ? "line-through text-secondary" : undefined
-            }
-          >
-            <MoneyText minor={row.original.amount_minor} currency={currency} />
-          </span>
-        ) : (
-          <Unset />
-        ),
-    },
-    {
-      id: "credit",
-      header: "Credit",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) =>
-        row.original.direction === "CREDIT" ? (
-          <span
-            className={
-              isVoid(row.original) ? "line-through text-secondary" : undefined
-            }
-          >
-            <MoneyText minor={row.original.amount_minor} currency={currency} />
-          </span>
-        ) : (
-          <Unset />
-        ),
-    },
-    {
-      id: "balance",
-      header: "Balance",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) =>
-        isVoid(row.original) || row.original.running_balance_minor === null ? (
-          <Unset />
-        ) : (
-          <MoneyText
-            minor={row.original.running_balance_minor}
-            currency={currency}
-          />
-        ),
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      enableSorting: false,
-      enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const entry = row.original;
-        const receipt = hasReceipt(entry);
-        const items: RowActionItem[] = [];
-        if (receipt)
-          items.push({
-            label: "Receipt (A4)",
-            icon: <Printer />,
-            onSelect: () => onReceipt(entry, "a4"),
-          });
-        if (canManage && !isVoid(entry))
-          items.push({
-            label: "Void",
-            icon: <Ban />,
-            destructive: true,
-            // Open the dialog after the modal kebab menu has fully closed (Radix leaves pointer-events: none).
-            onSelect: () => window.setTimeout(() => onVoid(entry), 0),
-          });
-        if (!receipt && items.length === 0) return null;
-        return (
-          <RowActions
-            subject={entry.reference_no || `entry ${entry.id}`}
-            primary={
-              receipt
-                ? {
-                    label: "Receipt",
-                    icon: <Printer />,
-                    onSelect: () => onReceipt(entry, "a5"),
-                  }
-                : undefined
-            }
-            items={items}
-          />
-        );
+  // Stable between renders (the callbacks are read through a ref): a new cell function each render would remount every
+  // cell, row menu buttons included, and a dialog opened from one could not give focus back to it.
+  const latest = useRef({ onVoid, onReceipt });
+  useEffect(() => {
+    latest.current = { onVoid, onReceipt };
+  });
+  const columns = useMemo<ColumnDef<AccountEntry>[]>(() => {
+    const hasReceipt = (entry: AccountEntry) =>
+      !isVoid(entry) &&
+      (entry.entry_type === "PAYMENT" ||
+        (entry.entry_type === "SALE" &&
+          entry.related_entry_id !== null &&
+          entries.some(
+            (other) =>
+              other.id === entry.related_entry_id &&
+              other.entry_type === "PAYMENT" &&
+              !isVoid(other),
+          )));
+    return [
+      {
+        id: "date",
+        header: "Date",
+        enableSorting: false,
+        accessorFn: (entry) => entry.entry_date,
+        cell: ({ row }) => <DateText value={row.original.entry_date} />,
       },
-    },
-  ];
+      {
+        id: "reference",
+        header: "Ref",
+        enableSorting: false,
+        accessorFn: (entry) => entry.reference_no,
+        cell: ({ row }) => row.original.reference_no || <Unset />,
+      },
+      {
+        id: "details",
+        header: "Details",
+        enableSorting: false,
+        accessorFn: (entry) => entryDetails(entry, entries),
+        cell: ({ row }) => (
+          <EntryDetails
+            entry={row.original}
+            all={entries}
+            currency={currency}
+            taxLabel={taxLabel}
+          />
+        ),
+      },
+      {
+        id: "debit",
+        header: "Bill amount",
+        enableSorting: false,
+        meta: { align: "right" },
+        cell: ({ row }) =>
+          row.original.direction === "DEBIT" ? (
+            <span
+              className={
+                isVoid(row.original) ? "line-through text-secondary" : undefined
+              }
+            >
+              <MoneyText
+                minor={row.original.amount_minor}
+                currency={currency}
+              />
+            </span>
+          ) : (
+            <Unset />
+          ),
+      },
+      {
+        id: "credit",
+        header: "Paid or returned",
+        enableSorting: false,
+        meta: { align: "right" },
+        cell: ({ row }) =>
+          row.original.direction === "CREDIT" ? (
+            <span
+              className={
+                isVoid(row.original) ? "line-through text-secondary" : undefined
+              }
+            >
+              {/* Money out of what is owed: the phone layout shows it with a minus sign. */}
+              <span className="entry-sign" aria-hidden="true">
+                {"−"}
+              </span>
+              <MoneyText
+                minor={row.original.amount_minor}
+                currency={currency}
+              />
+            </span>
+          ) : (
+            <Unset />
+          ),
+      },
+      {
+        id: "balance",
+        header: "Balance owed",
+        enableSorting: false,
+        meta: { align: "right", mobileLabel: "Balance owed" },
+        cell: ({ row }) => {
+          const balance = row.original.running_balance_minor;
+          if (isVoid(row.original)) return <span>Void</span>;
+          if (balance === null) return <Unset />;
+          // A negative running balance is money the customer has put in ahead of what they owe: credit.
+          return balance < 0 ? (
+            <span>
+              <MoneyText minor={-balance} currency={currency} />{" "}
+              <span className="text-secondary">credit</span>
+            </span>
+          ) : (
+            <MoneyText minor={balance} currency={currency} />
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const entry = row.original;
+          const receipt = hasReceipt(entry);
+          const items: RowActionItem[] = [];
+          if (receipt)
+            items.push({
+              label: "Receipt (A4)",
+              icon: <Printer />,
+              onSelect: () => latest.current.onReceipt(entry, "a4"),
+            });
+          if (canManage && !isVoid(entry))
+            items.push({
+              label: "Void",
+              icon: <Ban />,
+              destructive: true,
+              // Opens once the menu has closed, and gives focus back to the menu's button when the dialog closes.
+              onSelect: () => openFromMenu(() => latest.current.onVoid(entry)),
+            });
+          if (!receipt && items.length === 0) return null;
+          return (
+            <RowActions
+              subject={entry.reference_no || `entry ${entry.id}`}
+              primary={
+                receipt
+                  ? {
+                      label: "Receipt",
+                      icon: <Printer />,
+                      onSelect: () => latest.current.onReceipt(entry, "a5"),
+                    }
+                  : undefined
+              }
+              items={items}
+            />
+          );
+        },
+      },
+    ];
+  }, [entries, currency, canManage, taxLabel]);
   return (
-    <DataTable
-      mode="client"
-      pageSize={50}
-      label="Statement entries"
-      itemLabel={["entry", "entries"]}
-      data={data}
-      columns={columns}
-      getRowId={(entry) => String(entry.id)}
-      filters={filters}
-      isFiltered={isFiltered}
-      onResetFilters={onResetFilters}
-      resultCount
-      emptyTitle="No entries yet"
-      emptyDescription="Sales, payments and returns will appear here."
-      emptyAction={emptyAction}
-      loading={loading}
-      error={error}
-      onRetry={onRetry}
-    />
+    <div className="entry-table">
+      <DataTable
+        mode="client"
+        pageSize={50}
+        label="Statement entries"
+        itemLabel={["entry", "entries"]}
+        data={data}
+        columns={columns}
+        getRowId={(entry) => String(entry.id)}
+        filters={filters}
+        isFiltered={isFiltered}
+        onResetFilters={onResetFilters}
+        resultCount
+        emptyTitle="No entries yet"
+        emptyDescription="Sales, payments and returns will appear here."
+        emptyAction={emptyAction}
+        loading={loading}
+        error={error}
+        onRetry={onRetry}
+      />
+    </div>
   );
 }

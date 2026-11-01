@@ -17,39 +17,62 @@ import { ListPage } from "../../layouts";
 import { useGoodsList, useGoodsSummary } from "../../api/goods";
 import { useClients } from "../../api/resource-hooks";
 import { safeMessage } from "../../api/errors";
-import { canManage } from "../../auth/permissions";
+import {
+  canEditRecords,
+  canManage,
+  canUseCounter,
+} from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
-import { localCalendarDate } from "../../domain/dates";
+import { today as shopToday } from "../../domain/dates";
 import { clientDisplayName } from "../clients/schemas";
 import { goodsColumns } from "./goods-columns";
-import { goodsStatusOptions, readStatus, type GoodsStatusParam } from "./model";
+import {
+  OLD_HOLDING_DAYS,
+  goodsStatusOptions,
+  isHeldLongerThan,
+  readStatus,
+  type GoodsStatusParam,
+} from "./model";
 import { useDebouncedValue } from "./use-debounced";
+import { ExportButton } from "../exports/public";
 import { useGoodsDialogs } from "./use-goods-dialogs";
 
 /** URL parameters that carry the filters next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
 const CUSTOMER_PARAM = "customer";
+/** `older=1` keeps only the loaded rows held longer than OLD_HOLDING_DAYS; it is applied in the browser. */
+const OLDER_PARAM = "older";
 const DEFAULT_STATUS: GoodsStatusParam = "held";
 
-type Filters = { status: GoodsStatusParam; customer: string };
+type Filters = {
+  status: GoodsStatusParam;
+  customer: string;
+  older: boolean;
+};
 
 function applyFilters(params: URLSearchParams, filters: Filters) {
   if (filters.status === DEFAULT_STATUS) params.delete(STATUS_PARAM);
   else params.set(STATUS_PARAM, filters.status);
   if (filters.customer) params.set(CUSTOMER_PARAM, filters.customer);
   else params.delete(CUSTOMER_PARAM);
+  if (filters.older) params.set(OLDER_PARAM, "1");
+  else params.delete(OLDER_PARAM);
   return params;
 }
 
 export default function GoodsPage() {
-  const { context, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
+  const statements = modules.includes("customer_accounts");
   const base = `/org/${context.orgId}`;
-  const canEdit = role !== "viewer";
+  const canEdit = canEditRecords(role);
+  // Taking goods in and releasing them is counter work: a cashier does it, but cannot edit or delete a holding.
+  const counter = canUseCounter(role);
   const manager = canManage(role);
   const [params, setParams] = useSearchParams();
   const status = readStatus(params.get(STATUS_PARAM));
   const customerRaw = params.get(CUSTOMER_PARAM) ?? "";
   const customer = /^\d+$/.test(customerRaw) ? customerRaw : "";
+  const older = params.get(OLDER_PARAM) === "1";
   const tableState = readTableState(params);
   const search = useDebouncedValue(tableState.globalFilter.trim());
   const clients = useClients();
@@ -62,14 +85,16 @@ export default function GoodsPage() {
     offset: tableState.pagination.pageIndex * tableState.pagination.pageSize,
   });
   const { actions, dialogs } = useGoodsDialogs({ canDeleteReleases: manager });
-  const today = useMemo(() => localCalendarDate(new Date()), []);
+  // Read on every render so "days held" is right after midnight too; the string is stable within a day.
+  // The shop's calendar day (the organization timezone), not the browser's.
+  const today = shopToday(organization);
 
   // DataTable resets its search and our filters in one click ("Clear filters"); both write the URL
   // from this render's params, so the newest filters are kept here and re-applied to each write.
-  const latest = useRef<Filters>({ status, customer });
+  const latest = useRef<Filters>({ status, customer, older });
   useEffect(() => {
-    latest.current = { status, customer };
-  }, [status, customer]);
+    latest.current = { status, customer, older };
+  }, [status, customer, older]);
   function changeFilters(next: Partial<Filters>) {
     latest.current = { ...latest.current, ...next };
     const updated = applyFilters(new URLSearchParams(params), latest.current);
@@ -106,25 +131,45 @@ export default function GoodsPage() {
           },
         ]
       : []),
+    ...(older
+      ? [
+          {
+            id: OLDER_PARAM,
+            label: `Held over ${OLD_HOLDING_DAYS} days (this page)`,
+            onRemove: () => changeFilters({ older: false }),
+          },
+        ]
+      : []),
   ];
-  const filtered = status !== DEFAULT_STATUS || customer !== "";
+  const filtered = status !== DEFAULT_STATUS || customer !== "" || older;
+  // The list API cannot filter by age, so this works on the rows that are loaded (the current page).
+  const rows = useMemo(() => {
+    const loaded = list.data?.data ?? [];
+    return older
+      ? loaded.filter((row) => isHeldLongerThan(row, OLD_HOLDING_DAYS, today))
+      : loaded;
+  }, [list.data, older, today]);
 
   const columns = useMemo(
     () =>
       goodsColumns({
-        base,
+        customerHref: (id) =>
+          statements
+            ? `${base}/customer_accounts/${id}`
+            : `${base}/clients/${id}`,
         today,
         showCustomer: true,
         canEdit,
+        canCounter: counter,
         canManage: manager,
         actions,
       }),
-    [base, today, canEdit, manager, actions],
+    [base, statements, today, canEdit, counter, manager, actions],
   );
-  const receiveGoods = canEdit ? (
+  const takeInGoods = counter ? (
     <Button onClick={actions.receive}>
       <Plus aria-hidden="true" />
-      Receive goods
+      Take in goods
     </Button>
   ) : undefined;
   const customersWithGoods = summary.data?.data.length;
@@ -132,7 +177,7 @@ export default function GoodsPage() {
   return (
     <ListPage
       title="Goods held"
-      description="Goods you hold for customers. Each receipt stays on the list until it is released."
+      description={`Goods you hold for customers. Each receipt stays on the list until it is released.${counter ? "" : " You can view goods held but not change it."}`}
       metrics={
         <SummaryStrip label="Goods held summary">
           <SummaryTile
@@ -158,10 +203,29 @@ export default function GoodsPage() {
           icon={<Package />}
           objectLabel="Goods held"
           title="All holdings"
-          primaryAction={receiveGoods}
+          primaryAction={takeInGoods}
+          actions={
+            <ExportButton
+              // "Held over 30 days" is applied in the browser; the export route cannot reproduce it.
+              unavailableReason={
+                older
+                  ? `Clear the Held over ${OLD_HOLDING_DAYS} days filter to export`
+                  : undefined
+              }
+              spec={{
+                route: "goods-ledger/export",
+                name: "goods-held",
+                query: {
+                  status,
+                  client_id: customer ? Number(customer) : undefined,
+                  q: search,
+                },
+              }}
+            />
+          }
           chips={chips}
           onClearChips={() =>
-            changeFilters({ status: DEFAULT_STATUS, customer: "" })
+            changeFilters({ status: DEFAULT_STATUS, customer: "", older: false })
           }
         />
       }
@@ -170,7 +234,7 @@ export default function GoodsPage() {
         mode="server"
         label="Goods held"
         itemLabel={["holding", "holdings"]}
-        data={list.data?.data ?? []}
+        data={rows}
         rowCount={list.data?.total ?? 0}
         columns={columns}
         getRowId={(row) => String(row.id)}
@@ -214,22 +278,29 @@ export default function GoodsPage() {
                 ))}
               </Select>
             </FilterField>
+            <Button
+              variant="secondary"
+              aria-pressed={older}
+              onClick={() => changeFilters({ older: !older })}
+            >
+              Held over {OLD_HOLDING_DAYS} days (this page)
+            </Button>
           </>
         }
         isFiltered={filtered}
         onResetFilters={() =>
-          changeFilters({ status: DEFAULT_STATUS, customer: "" })
+          changeFilters({ status: DEFAULT_STATUS, customer: "", older: false })
         }
         resultCount
         emptyTitle={
           status === "held" ? "No goods held right now" : "No holdings found"
         }
         emptyDescription={
-          canEdit
-            ? "Use Receive goods when a customer leaves something with you."
+          counter
+            ? "Use Take in goods when a customer leaves something with you."
             : "Holdings will appear here when goods are received."
         }
-        emptyAction={receiveGoods}
+        emptyAction={takeInGoods}
         loading={list.isPending}
         error={list.isError ? safeMessage(list.error) : undefined}
         onRetry={() => void list.refetch()}

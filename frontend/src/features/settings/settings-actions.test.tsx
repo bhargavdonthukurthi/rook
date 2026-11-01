@@ -83,6 +83,7 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
       "team",
       "price_book",
       "customer_accounts",
+      "sales",
     ],
   });
 });
@@ -149,7 +150,10 @@ test("owner export includes files and revokes URL; offboarding requires exact sl
   expect(exported).toBe(true);
   expect(create).toHaveBeenCalledOnce();
   expect(click).toHaveBeenCalledOnce();
-  expect(revoke).toHaveBeenCalledWith("blob:export");
+  // Revoked a moment after the click (some browsers read the URL after the click returns), not in the same tick.
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:export"), {
+    timeout: 3000,
+  });
   await user.click(screen.getByRole("button", { name: "Delete organization" }));
   // Offboarding uses the shared typed confirmation: the button stays disabled until the slug matches exactly.
   const confirmInput = screen.getByLabelText('Type "alpha" to confirm');
@@ -207,7 +211,7 @@ test("branding upload retains unsaved template/name while save preserves newly r
   await chooseOption(
     user,
     screen.getByLabelText("Default PDF template"),
-    "Modern (clean data-driven)",
+    "Standard",
   );
   await user.upload(
     screen.getByLabelText("Upload logo"),
@@ -217,7 +221,7 @@ test("branding upload retains unsaved template/name while save preserves newly r
   );
   await screen.findByText("Uploaded.", {}, { timeout: 1000 });
   expect(shownOption(screen.getByLabelText("Default PDF template"))).toBe(
-    "Modern (clean data-driven)",
+    "Standard",
   );
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await screen.findByText("Changes saved.", {}, { timeout: 1000 });

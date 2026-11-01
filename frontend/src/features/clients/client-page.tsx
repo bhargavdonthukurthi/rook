@@ -24,6 +24,7 @@ import {
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { withOrgBranding } from "../../api/org-pdf-branding";
 import {
   useClients,
   useProjects,
@@ -34,6 +35,7 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditRecords } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { clientDisplayName, websiteHref } from "./schemas";
 import { ClientDialog } from "./client-dialog";
@@ -110,7 +112,7 @@ function ClientDetail({ id }: { id: number }) {
   });
   const client = clients.data?.find((c) => c.id === id);
   const base = `/org/${context.orgId}`;
-  const canEdit = role !== "viewer";
+  const canEdit = canEditRecords(role);
   const ready =
     modules.includes("projects") &&
     projects.isSuccess &&
@@ -218,16 +220,20 @@ function ClientDetail({ id }: { id: number }) {
     if (!model || !client) return;
     const owner = abort.current;
     const current = () => store.isCurrent(context) && !owner.signal.aborted;
-    const bytes = await renderDocumentPdf(
+    // The statement carries the organization's brand colour and logo like its invoices do.
+    const spec = await withOrgBranding(
       statementPdfSpec(
         organization,
         client,
         model,
         localCalendarDate(new Date()),
       ),
-      current,
+      organization,
+      context,
+      () => current(),
       owner.signal,
     );
+    const bytes = await renderDocumentPdf(spec, current, owner.signal);
     if (!current()) return;
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     const url = URL.createObjectURL(bytes);
