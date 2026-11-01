@@ -195,7 +195,7 @@ git commit -m "feat(backend): add payment application convert-to-invoice endpoin
 - Consumes: `ApiClient`, `RequestContext` from `frontend/src/api/base.ts`
 - Produces: `paymentApplicationsApi.convert(api, ctx, appId, payload)`, `paymentApplicationsApi.updateStatus(api, ctx, appId, status)`
 
-- [ ] **Step 1: Write test for API client methods**
+- [x] **Step 1: Write test for API client methods**
 
 Add test in `frontend/src/features/payment-applications/payment-applications.test.tsx`:
 ```typescript
@@ -224,12 +224,12 @@ test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoic
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-applications.test.tsx`
 Expected: FAIL with `paymentApplicationsApi.convertToInvoice is not a function`
 
-- [ ] **Step 3: Implement `convertToInvoice` and `updateStatus` in `payment-applications.ts`**
+- [x] **Step 3: Implement `convertToInvoice` and `updateStatus` in `payment-applications.ts`**
 
 In `frontend/src/api/payment-applications.ts`:
 ```typescript
@@ -252,12 +252,12 @@ updateStatus: (
   api.post(`${basePath(c)}/${appId}/status`, { status }, { signal }),
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-applications.test.tsx`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/src/api/payment-applications.ts frontend/src/features/payment-applications/payment-applications.test.tsx
