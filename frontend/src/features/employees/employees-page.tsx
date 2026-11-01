@@ -81,7 +81,9 @@ function payPeriod(row: Employee) {
       ? "/hr"
       : type === "daily"
         ? "/day"
-        : "/mo";
+        : row.employment_type?.toUpperCase() === "HOURLY"
+          ? "/hr"
+          : "/mo";
 }
 
 function WorkerBadge({ worker }: { worker: Employee["worker_type"] }) {
@@ -93,11 +95,19 @@ function WorkerBadge({ worker }: { worker: Employee["worker_type"] }) {
 function SalaryCell({ row, fallback }: { row: Employee; fallback: string }) {
   const cur = employeeCurrency(row, fallback);
   if (piiHidden(row)) return <span className="text-muted">Hidden (PII)</span>;
-  if (row.salary != null && row.salary > 0)
+  const comp = row.active_compensation;
+  const exp = exponentForCurrency(cur);
+  const minor =
+    comp?.rate_minor != null && comp.rate_minor > 0
+      ? comp.rate_minor
+      : row.salary != null && row.salary > 0
+        ? toMinor(row.salary, exp)
+        : 0;
+  if (minor > 0)
     return (
       <span>
         <MoneyText
-          minor={toMinor(row.salary, exponentForCurrency(cur))}
+          minor={minor}
           currency={cur}
         />{" "}
         <span className="text-secondary">{payPeriod(row)}</span>
@@ -575,16 +585,7 @@ export default function EmployeesPage() {
                     </div>
                     <div className="worker-card-pay">
                       <span className="text-muted">Compensation</span>
-                      {piiHidden(r) ? (
-                        <span className="text-muted">Hidden</span>
-                      ) : r.salary != null && r.salary > 0 ? (
-                        <MoneyText
-                          minor={toMinor(r.salary, exponentForCurrency(cur))}
-                          currency={cur}
-                        />
-                      ) : (
-                        <span className="text-muted">Not set</span>
-                      )}
+                      <SalaryCell row={r} fallback={organization.currency} />
                     </div>
                     <div className="worker-card-footer">
                       <RowActions

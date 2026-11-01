@@ -566,9 +566,51 @@ async def list_employees(
     )
     shaped_rows = []
     vault = pii.vault()
+
+    active_comp_by_emp_id: dict[int, dict[str, Any]] = {}
+    if can_view_compensation and rows:
+        today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+        comp_rows = await db.query(
+            '''SELECT * FROM employee_compensation
+            WHERE org_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC, id DESC''',
+            [org_id, today_str, today_str],
+        )
+        selected_comps = []
+        for c in comp_rows:
+            emp_id = c["employee_id"]
+            if emp_id not in active_comp_by_emp_id:
+                active_comp_by_emp_id[emp_id] = c
+                selected_comps.append(c)
+
+        if selected_comps:
+            comp_ids = [c["id"] for c in selected_comps]
+            placeholders = ",".join("?" for _ in comp_ids)
+            all_components = await db.query(
+                f"SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id IN ({placeholders}) ORDER BY id ASC",
+                [org_id] + comp_ids,
+            )
+            components_by_comp_id: dict[int, list[dict[str, Any]]] = {}
+            for comp in all_components:
+                components_by_comp_id.setdefault(comp["compensation_id"], []).append(comp)
+
+            for emp_id, comp in list(active_comp_by_emp_id.items()):
+                shaped_comp = await _shape_compensation(
+                    db, org_id, comp, components_by_comp_id.get(comp["id"], [])
+                )
+                active_comp_by_emp_id[emp_id] = shaped_comp
+
     for row in rows:
         shaped = pii.shape_employee(row, vault)
-        if not can_view_compensation:
+        if can_view_compensation:
+            active_comp = active_comp_by_emp_id.get(row["id"])
+            if active_comp:
+                shaped["active_compensation"] = active_comp
+                if not shaped.get("pii_masked"):
+                    shaped["salary"] = active_comp["rate"]
+                if active_comp.get("pay_type") == "hourly" and shaped.get("employment_type") in ("FULL_TIME", "PART_TIME"):
+                    shaped["employment_type"] = "HOURLY"
+        else:
             shaped["salary"] = None
         shaped_rows.append(shaped)
     return shaped_rows
@@ -596,6 +638,10 @@ async def get_employee(
         comp = await get_active_compensation(db, org_id, employee_id)
         if comp:
             shaped["active_compensation"] = comp
+            if not shaped.get("pii_masked"):
+                shaped["salary"] = comp["rate"]
+            if comp.get("pay_type") == "hourly" and shaped.get("employment_type") in ("FULL_TIME", "PART_TIME"):
+                shaped["employment_type"] = "HOURLY"
     else:
         shaped["salary"] = None
     return shaped
@@ -1201,6 +1247,61 @@ async def get_active_compensation(
     return await _shape_compensation(db, org_id, row)
 
 
+async def _sync_employee_active_compensation(
+    db: TursoPipelineClient, org_id: int, employee_id: int
+) -> None:
+    active_comp = await get_active_compensation(db, org_id, employee_id)
+    emp_row = await db.one(
+        "SELECT id, employment_type, pii_enc FROM employees WHERE org_id = ? AND id = ?",
+        [org_id, employee_id],
+    )
+    if not emp_row:
+        return
+
+    vault = pii.vault()
+    if active_comp:
+        rate = active_comp["rate"]
+        pay_type = (active_comp.get("pay_type") or "").lower()
+        curr_emp_type = emp_row.get("employment_type")
+        new_emp_type = curr_emp_type
+        if pay_type == "hourly":
+            if curr_emp_type in ("FULL_TIME", "PART_TIME"):
+                new_emp_type = "HOURLY"
+        elif pay_type in ("monthly_salary", "monthly_with_lop", "annual_salary"):
+            if curr_emp_type == "HOURLY":
+                new_emp_type = "FULL_TIME"
+
+        if not vault.enabled:
+            await db.execute(
+                "UPDATE employees SET salary = ?, employment_type = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [rate, new_emp_type, org_id, employee_id],
+            )
+        else:
+            token = emp_row.get("pii_enc")
+            current = vault.open(token) if token else {}
+            current["salary"] = rate
+            new_token = vault.seal(current)
+            await db.execute(
+                "UPDATE employees SET pii_enc = ?, employment_type = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [new_token, new_emp_type, org_id, employee_id],
+            )
+    else:
+        if not vault.enabled:
+            await db.execute(
+                "UPDATE employees SET salary = 0, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [org_id, employee_id],
+            )
+        else:
+            token = emp_row.get("pii_enc")
+            current = vault.open(token) if token else {}
+            current["salary"] = 0
+            new_token = vault.seal(current)
+            await db.execute(
+                "UPDATE employees SET pii_enc = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [new_token, org_id, employee_id],
+            )
+
+
 async def save_compensation(
     db: TursoPipelineClient,
     org_id: int,
@@ -1340,22 +1441,8 @@ async def save_compensation(
 
     final_id = comp_id
 
-    # Backwards compatibility: keep employees.salary aligned with active rate if effective now
-    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
-    is_active_now = payload.effective_from <= today_str and (not payload.effective_to or payload.effective_to >= today_str)
-    if is_active_now and rate_minor > 0 and payload.pay_type in ("monthly_salary", "annual_salary"):
-        major_salary = from_minor(rate_minor, exponent)
-        vault = pii.vault()
-        if not vault.enabled:
-            await db.execute("UPDATE employees SET salary = ? WHERE org_id = ? AND id = ?", [major_salary, org_id, employee_id])
-        else:
-            emp_row = await db.one("SELECT * FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
-            if emp_row:
-                token = emp_row.get("pii_enc")
-                current = vault.open(token) if token else {}
-                current["salary"] = major_salary
-                new_token = vault.seal(current)
-                await db.execute("UPDATE employees SET pii_enc = ? WHERE org_id = ? AND id = ?", [new_token, org_id, employee_id])
+    # Synchronize employees.salary and employment_type with current active compensation
+    await _sync_employee_active_compensation(db, org_id, employee_id)
 
     row = await verify_child(db, org_id, "employee_compensation", int(final_id))
     return await _shape_compensation(db, org_id, row)
@@ -1372,6 +1459,7 @@ async def delete_compensation(db: TursoPipelineClient, org_id: int, employee_id:
     uow.event("compensation.deleted", entity_type="employee_compensation", entity_id=comp_id,
               payload={"employee_id": employee_id})
     await uow.commit()
+    await _sync_employee_active_compensation(db, org_id, employee_id)
 
 
 # -------------------- Pay Groups (Unified Engine) ------------------------
