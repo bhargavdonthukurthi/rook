@@ -404,3 +404,65 @@ async def test_convert_payment_application_to_invoice_validation(client, org_hea
     quote_payload = {**inv_payload, "kind": "quote", "reference": "Q-2026-NEG-1"}
     quote_res = await client.post(f"/api/v1/organizations/1/payment-applications/{sub_app_id}/convert-to-invoice", json=quote_payload, headers=org_headers)
     assert quote_res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_update_payment_application_status(client, org_headers, sample_project, sample_contract):
+    payload = {
+        "project_id": sample_project["id"],
+        "contract_id": sample_contract["id"],
+        "application_number": 20,
+        "reference": "NNT/2026/020",
+        "issue_date": "2026-11-01",
+        "subject": "Status Test Claim",
+        "client_name": "Test Client LLC",
+        "project_name": "Skyline Tower",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "status": "draft",
+        "lines": [
+            {
+                "item_number": "1",
+                "description": "Item",
+                "quantity": 1,
+                "unit_of_measure": "M",
+                "unit_price_minor": 100000,
+                "total_amount_minor": 100000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 50.0,
+                "overall_progress_percent": 50.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 50000,
+                "cumulative_amount_minor": 50000,
+            }
+        ]
+    }
+    create_res = await client.post("/api/v1/organizations/1/payment-applications", json=payload, headers=org_headers)
+    assert create_res.status_code == 200
+    app_id = create_res.json()["id"]
+    assert create_res.json()["status"] == "draft"
+
+    # 1. Transition draft -> submitted
+    s1 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "submitted"}, headers=org_headers)
+    assert s1.status_code == 200
+    assert s1.json()["status"] == "submitted"
+
+    # 2. Transition submitted -> certified
+    s2 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "certified"}, headers=org_headers)
+    assert s2.status_code == 200
+    assert s2.json()["status"] == "certified"
+
+    # 3. Transition certified -> void
+    s3 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "void"}, headers=org_headers)
+    assert s3.status_code == 200
+    assert s3.json()["status"] == "void"
+
+    # 4. Voided application cannot transition further
+    s4 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "submitted"}, headers=org_headers)
+    assert s4.status_code == 400
+
+    # 5. Invalid status name -> 422
+    s5 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "unknown_status"}, headers=org_headers)
+    assert s5.status_code == 422
+

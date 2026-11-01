@@ -55,7 +55,7 @@ export const paymentApplicationSchema = z.object({
   total_amount_minor: z.number(),
   total_amount: z.number(),
   currency: z.string(),
-  status: z.enum(["draft", "submitted", "certified", "invoiced"]),
+  status: z.enum(["draft", "submitted", "certified", "invoiced", "void"]),
   storage_key: z.string().nullable().optional(),
   lines: z.array(paymentApplicationLineSchema),
   payment_terms: z.string().optional(),
@@ -96,7 +96,7 @@ export type CreatePaymentApplicationPayload = {
   retention_percent: number;
   tax_percent: number;
   currency: string;
-  status?: "draft" | "submitted" | "certified" | "invoiced";
+  status?: "draft" | "submitted" | "certified" | "invoiced" | "void";
   lines: PaymentApplicationLine[];
   payment_terms?: string;
   bank_details?: string;
@@ -169,17 +169,13 @@ export const paymentApplicationsApi = {
     appId: number,
     payload: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> => {
-    if (typeof (api as any).post === "function") {
-      return (api as any).post(`${basePath(c)}/${appId}/convert-to-invoice`, payload, { signal });
-    }
-    return api.request(`${basePath(c)}/${appId}/convert-to-invoice`, {
+  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> =>
+    api.request(`${basePath(c)}/${appId}/convert-to-invoice`, {
       context: c,
       method: "POST",
       body: payload,
       signal,
-    }) as Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }>;
-  },
+    }) as Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }>,
 
   convert: (
     api: ApiClient,
@@ -196,15 +192,11 @@ export const paymentApplicationsApi = {
     appId: number,
     status: string,
     signal?: AbortSignal,
-  ): Promise<PaymentApplicationRecord> => {
-    if (typeof (api as any).post === "function") {
-      return (api as any).post(`${basePath(c)}/${appId}/status`, { status }, { signal });
-    }
-    return api.request(`${basePath(c)}/${appId}/status`, {
+  ): Promise<PaymentApplicationRecord> =>
+    api.request(`${basePath(c)}/${appId}/status`, {
       context: c,
       method: "POST",
       body: { status },
       signal,
-    }) as Promise<PaymentApplicationRecord>;
-  },
+    }) as Promise<PaymentApplicationRecord>,
 };

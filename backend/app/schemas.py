@@ -954,7 +954,12 @@ class PaymentApplicationPayload(MetaJsonMixin):
     retention_percent: float = Field(default=10.0, ge=0.0, le=100.0)
     tax_percent: float = Field(default=5.0, ge=0.0, le=100.0)
     currency: str = Field(default="AED")
-    status: Literal["draft", "submitted", "certified", "invoiced"] = "submitted"
+    status: Literal["draft", "submitted", "certified", "invoiced", "void"] = "submitted"
     lines: list[PaymentApplicationLineItemPayload] = Field(default_factory=list)
     payment_terms: str = Field(default="")
     bank_details: str = Field(default="")
+
+
+class PaymentApplicationStatusPayload(APIModel):
+    status: str
+

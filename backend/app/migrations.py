@@ -1133,7 +1133,7 @@ async def migrate(db: TursoPipelineClient) -> None:
             tax_amount_minor INTEGER NOT NULL DEFAULT 0,
             total_amount_minor INTEGER NOT NULL DEFAULT 0,
             currency TEXT NOT NULL DEFAULT 'AED',
-            status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('draft', 'submitted', 'certified', 'invoiced')),
+            status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('draft', 'submitted', 'certified', 'invoiced', 'void')),
             storage_key TEXT,
             lines_json TEXT NOT NULL DEFAULT '[]',
             payment_terms TEXT,

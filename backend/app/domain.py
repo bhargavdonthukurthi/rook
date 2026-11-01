@@ -4876,6 +4876,54 @@ async def convert_payment_application_to_invoice(
     return {"invoice": invoice, "payment_application": _shape_payment_application(updated_app)}
 
 
+async def update_payment_application_status(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+    status: str,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    curr_status = str(pay_app.get("status") or "").lower()
+    target_status = status.strip().lower()
+
+    if target_status not in ("submitted", "certified", "void"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid status: {status}. Allowed statuses are: submitted, certified, void",
+        )
+
+    if curr_status == "invoiced":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot change status of an invoiced payment application",
+        )
+
+    if curr_status == "void":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot change status of a voided payment application",
+        )
+
+    if curr_status == target_status:
+        return _shape_payment_application(pay_app)
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+        [target_status, org_id, app_id],
+    )
+    uow.event(
+        "payment_application.updated",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={"previous_status": curr_status, "new_status": target_status},
+    )
+    await uow.commit()
+    updated_app = await verify_child(db, org_id, "payment_applications", app_id)
+    return _shape_payment_application(updated_app)
+
+
 # ─────────────────────────────────────────────────────────────
 # Employee Financial Management (Phase 4):
 # Advances, Loans, Reimbursements, and Financial Ledger

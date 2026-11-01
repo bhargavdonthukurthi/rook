@@ -113,7 +113,7 @@ test("modifying line progress updates calculations dynamically and flags over-cl
 
 test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoice payload", async () => {
   let requestedUrl = "";
-  let sentBody: any = null;
+  let sentBody: unknown = null;
   server.use(
     http.post("*/organizations/:org/payment-applications/:appId/convert-to-invoice", async ({ request }) => {
       requestedUrl = request.url;
@@ -128,8 +128,8 @@ test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoic
   const res = await paymentApplicationsApi.convertToInvoice(mockApi, mockContext, 1, {
     kind: "invoice",
     reference: "INV-2026-001",
-    total: 37800
-  } as any);
+    total: 37800,
+  });
 
   expect(res.invoice.id).toBe(42);
   expect(res.payment_application.status).toBe("invoiced");
@@ -143,7 +143,7 @@ test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoic
 
 test("paymentApplicationsApi.updateStatus calls status endpoint with status payload", async () => {
   let requestedUrl = "";
-  let sentBody: any = null;
+  let sentBody: unknown = null;
   server.use(
     http.post("*/organizations/:org/payment-applications/:appId/status", async ({ request }) => {
       requestedUrl = request.url;
