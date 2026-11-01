@@ -1,11 +1,17 @@
+import httpx
 import pytest
-from app import domain
+import pytest_asyncio
+from app import auth, domain, main
 from app.schemas import (
+    ClientPayload,
     ContractItemPayload,
     ContractPayload,
     PaymentApplicationLineItemPayload,
     PaymentApplicationPayload,
+    ProjectPayload,
 )
+from app.settings import Settings
+from api_world import MemoryStorage
 
 
 @pytest.mark.asyncio
@@ -211,3 +217,130 @@ async def test_payment_application_baseline_and_cumulative_lifecycle(world):
     assert len(apps) == 2
     assert apps[0]["application_number"] == 1
     assert apps[1]["application_number"] == 2
+
+
+@pytest_asyncio.fixture
+async def org_headers(db):
+    await db.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, status) "
+        "VALUES (1, 'owner', 'owner@example.com', 'Owner', 'x', 'active')"
+    )
+    await db.execute(
+        "INSERT INTO orgs (id, slug, name, currency, timezone, status, created_by_user_id) "
+        "VALUES (1, 'test-org', 'Test Org', 'AED', 'Asia/Dubai', 'active', 1)"
+    )
+    await db.execute(
+        "INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (1, 1, 'owner', 1)"
+    )
+    await domain.seed_org_modules(db, 1, domain.CURRENT_MODULE_IDS)
+    settings = Settings(jwt_secret="x" * 32, environment="test", module_enforcement="enforce")
+    token = auth.make_access_token(settings, 1)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest_asyncio.fixture
+async def client(db):
+    settings = Settings(jwt_secret="x" * 32, environment="test", module_enforcement="enforce")
+    main.app.state.db = db
+    main.app.state.settings = settings
+    main.app.state.storage = MemoryStorage()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as ac:
+        yield ac
+
+
+@pytest_asyncio.fixture
+async def sample_project(db, org_headers):
+    client_rec = await domain.save_client(db, 1, ClientPayload.model_validate({"name": "Test Client LLC"}))
+    project = await domain.save_project(db, 1, ProjectPayload.model_validate({
+        "name": "Skyline Tower",
+        "start_date": "2026-01-01",
+        "client_id": client_rec["id"],
+    }))
+    return project
+
+
+@pytest_asyncio.fixture
+async def sample_contract(db, sample_project):
+    contract = await domain.save_contract(db, 1, ContractPayload.model_validate({
+        "project_id": sample_project["id"],
+        "client_id": sample_project.get("client_id"),
+        "contract_number": "CNT-TEST-001",
+        "title": "Subcontract",
+        "billing_model": "PROGRESS_SOV",
+        "original_value_minor": 10000000,
+        "currency": "AED",
+        "retention_percent": 10.0,
+        "status": "ACTIVE",
+        "start_date": "2026-01-01",
+    }))
+    return contract
+
+
+@pytest.mark.asyncio
+async def test_convert_payment_application_to_invoice(client, org_headers, db, sample_project, sample_contract):
+    # 1. Create baseline application
+    payload = {
+        "project_id": sample_project["id"],
+        "contract_id": sample_contract["id"],
+        "application_number": 1,
+        "reference": "NNT/2026/001",
+        "issue_date": "2026-11-01",
+        "subject": "Electrical Subcontract Progress Claim #01",
+        "client_name": "Test Client LLC",
+        "project_name": "Skyline Tower",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "status": "certified",
+        "lines": [
+            {
+                "item_number": "1",
+                "description": "Cable tray installation",
+                "quantity": 10,
+                "unit_of_measure": "M",
+                "unit_price_minor": 100000,
+                "total_amount_minor": 1000000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 50.0,
+                "overall_progress_percent": 50.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 500000,
+                "cumulative_amount_minor": 500000
+            }
+        ]
+    }
+    create_res = await client.post(f"/api/v1/organizations/1/payment-applications", json=payload, headers=org_headers)
+    assert create_res.status_code == 200
+    app_id = create_res.json()["id"]
+
+    # 2. Convert to Tax Invoice
+    inv_payload = {
+        "kind": "invoice",
+        "client_name": "Test Client LLC",
+        "project_id": sample_project["id"],
+        "reference": "INV-2026-999",
+        "issue_date": "2026-11-02",
+        "due_date": "2026-12-02",
+        "subject": "Progress Claim #01 Invoice",
+        "currency": "AED",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "items": [
+            {
+                "description": "Progress Claim #01 - Cable tray installation",
+                "quantity": 1,
+                "unit_price": 5000.0,
+                "total": 5000.0
+            }
+        ]
+    }
+    conv_res = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/convert-to-invoice", json=inv_payload, headers=org_headers)
+    assert conv_res.status_code == 200
+    data = conv_res.json()
+    assert data["invoice"]["kind"] == "invoice"
+    assert data["invoice"]["total"] > 0
+    assert data["payment_application"]["status"] == "invoiced"
+
+    # 3. Double-invoicing must fail
+    dup_res = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/convert-to-invoice", json=inv_payload, headers=org_headers)
+    assert dup_res.status_code in (409, 422)

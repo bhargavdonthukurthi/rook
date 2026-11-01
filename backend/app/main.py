@@ -1662,6 +1662,15 @@ async def retention_release(org_id: int, invoice_id: int, payload: DocumentPaylo
     return await domain.release_retention(db_for(request), org_id, int(user["id"]), invoice_id, payload)
 
 
+@app.post("/api/v1/organizations/{org_id}/payment-applications/{app_id}/convert-to-invoice", tags=["workflows"])
+async def convert_payment_application(
+    org_id: int, app_id: int, payload: DocumentPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('invoices',)))
+) -> dict[str, Any]:
+    return await domain.convert_payment_application_to_invoice(db_for(request), org_id, int(user["id"]), app_id, payload)
+
+
 @app.get("/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments", tags=["payments"])
 async def list_invoice_payments(org_id: int, invoice_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('payments',)))) -> list[dict[str, Any]]:
     return await domain.list_payments(db_for(request), org_id, invoice_id)

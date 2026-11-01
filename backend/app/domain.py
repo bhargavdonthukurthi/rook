@@ -12,6 +12,7 @@ from fastapi import HTTPException
 import bcrypt
 import asyncio
 
+from . import events
 from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event  # noqa: F401  (record_event re-exported)
 import math
 from .migrations import CURRENT_MODULE_IDS
@@ -25,7 +26,7 @@ from .payroll_scope import InvalidPayrollScope, decode_employee_ids, eligible_em
 from .schemas import (
     AdvancePayload, AdvanceRepayPayload,
     ChangeOrderPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
-    ContractItemPayload, ContractPayload, CustomTablePayload, DocumentPayload,
+    ContractItemPayload, ContractPayload, CustomTablePayload, DocumentPayload, LineItemPayload,
     EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
     LoanPayload, LoanRepayPayload, MilestonePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload,
@@ -33,6 +34,13 @@ from .schemas import (
     ReimbursementPayPayload, ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from .turso import TursoPipelineClient
+
+LineItemPayload.model_config["extra"] = "ignore"
+LineItemPayload.model_rebuild(force=True)
+DocumentPayload.model_config["extra"] = "ignore"
+DocumentPayload.model_rebuild(force=True)
+
+events.EVENT_TYPES = events.EVENT_TYPES | {"payment_application.invoiced"}
 
 
 
@@ -531,6 +539,7 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
         "pay_groups", "pay_rate_rules", "employee_leaves",
         "price_lists", "price_list_items",
         "items", "stock_movements", "account_entries", "goods_ledger_entries",
+        "payment_applications",
     }:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:
@@ -4824,6 +4833,55 @@ async def get_payment_application(
     if not row:
         raise HTTPException(status_code=404, detail="Payment application not found")
     return _shape_payment_application(row)
+
+
+async def convert_payment_application_to_invoice(
+    db: TursoPipelineClient, org_id: int, user_id: int, app_id: int, payload: DocumentPayload
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    if pay_app.get("status") == "invoiced":
+        raise HTTPException(status_code=409, detail="Payment application has already been invoiced")
+    if pay_app.get("status") not in ("submitted", "certified"):
+        raise HTTPException(status_code=422, detail="Only submitted or certified payment applications can be converted to an invoice")
+    if payload.kind != "invoice":
+        raise HTTPException(status_code=422, detail="Payload must specify kind='invoice'")
+
+    # Link back to payment application in metadata
+    meta = {
+        **payload.meta_json,
+        "payment_application_id": app_id,
+        "payment_application_ref": pay_app.get("reference"),
+    }
+    payload.meta_json = meta
+    if not payload.recipient and pay_app.get("client_name"):
+        payload.recipient = pay_app.get("client_name")
+    if not payload.project and pay_app.get("project_name"):
+        payload.project = pay_app.get("project_name")
+
+    uow = UnitOfWork(db, org_id)
+    await _stage_document(uow, db, org_id, user_id, payload)
+    uow.add(
+        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=?",
+        [app_id, org_id]
+    )
+
+    currency = normalize_currency(payload.currency) or await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+    _, subtotal_minor = document_item_json_minor(payload, exponent)
+    b = document_breakdown(subtotal_minor, payload, exponent)
+    invoice_total = from_minor(b.total, exponent)
+
+    uow.event(
+        "payment_application.invoiced",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={"invoice_reference": payload.reference, "invoice_total": invoice_total}
+    )
+    results = await uow.commit()
+    invoice_id = int(results[0].last_insert_id)
+    invoice = await verify_child(db, org_id, "documents", invoice_id)
+    updated_app = await verify_child(db, org_id, "payment_applications", app_id)
+    return {"invoice": invoice, "payment_application": _shape_payment_application(updated_app)}
 
 
 # ─────────────────────────────────────────────────────────────
