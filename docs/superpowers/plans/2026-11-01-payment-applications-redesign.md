@@ -39,7 +39,7 @@
 - Consumes: `UnitOfWork`, `_stage_document`, `verify_child` from `backend/app/domain.py`
 - Produces: `POST /api/v1/organizations/{org_id}/payment-applications/{app_id}/convert-to-invoice`
 
-- [ ] **Step 1: Write the failing backend test**
+- [x] **Step 1: Write the failing backend test**
 
 Add to `backend/tests/test_payment_applications.py`:
 ```python
@@ -113,12 +113,12 @@ async def test_convert_payment_application_to_invoice(client, org_headers, db, s
     assert dup_res.status_code in (409, 422)
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/test_payment_applications.py::test_convert_payment_application_to_invoice -v`
 Expected: FAIL with 404 or 405 Method Not Allowed
 
-- [ ] **Step 3: Implement `convert_payment_application_to_invoice` in `domain.py` and route in `main.py`**
+- [x] **Step 3: Implement `convert_payment_application_to_invoice` in `domain.py` and route in `main.py`**
 
 In `backend/app/domain.py`:
 ```python
@@ -171,12 +171,12 @@ async def convert_payment_application(
     return await domain.convert_payment_application_to_invoice(db_for(request), org_id, int(user["id"]), app_id, payload)
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/test_payment_applications.py -v`
 Expected: PASS (all tests pass)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/app/domain.py backend/app/main.py backend/tests/test_payment_applications.py
