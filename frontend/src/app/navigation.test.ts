@@ -54,8 +54,10 @@ test.each(["owner", "admin", "member", "viewer"] as const)(
   "a %s keeps every enabled module, Team & Accounts and Settings",
   (role) => {
     const labels = navigation(21, all, "/org/21", role).map((item) => item.label);
-    // Every enabled module, Reports (under Sales), Team & Accounts and Settings.
-    expect(labels).toHaveLength(all.length + 3);
+    // Every enabled module, Reports (under Sales), Payment Applications (offered whenever invoices or projects
+    // are on, whether or not a "payment-applications" module id is enabled), Team & Accounts and Settings.
+    expect(labels).toHaveLength(all.length + 4);
+    expect(labels).toContain("Payment Applications");
     expect(labels).toContain("Team & Accounts");
     expect(labels[labels.indexOf("Sales") + 1]).toBe("Reports");
     expect(labels.at(-1)).toBe("Settings");
