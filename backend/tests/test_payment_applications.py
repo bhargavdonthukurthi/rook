@@ -448,10 +448,23 @@ async def test_update_payment_application_status(client, org_headers, sample_pro
     assert s1.status_code == 200
     assert s1.json()["status"] == "submitted"
 
+    # 1b. Revert submitted -> draft (allowed when client requests revisions)
+    s_rev = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "draft"}, headers=org_headers)
+    assert s_rev.status_code == 200
+    assert s_rev.json()["status"] == "draft"
+
+    # Re-submit: draft -> submitted
+    s_resub = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "submitted"}, headers=org_headers)
+    assert s_resub.status_code == 200
+
     # 2. Transition submitted -> certified
     s2 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "certified"}, headers=org_headers)
     assert s2.status_code == 200
     assert s2.json()["status"] == "certified"
+
+    # Certified cannot directly revert to draft
+    s_cert_draft = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "draft"}, headers=org_headers)
+    assert s_cert_draft.status_code == 422
 
     # 3. Transition certified -> void
     s3 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "void"}, headers=org_headers)
@@ -465,4 +478,166 @@ async def test_update_payment_application_status(client, org_headers, sample_pro
     # 5. Invalid status name -> 422
     s5 = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/status", json={"status": "unknown_status"}, headers=org_headers)
     assert s5.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_update_payment_application_put_and_contract_item_reconciliation(client, org_headers, db, sample_project, sample_contract):
+    # Create a contract item
+    item1 = await domain.save_contract_item(
+        db, 1, sample_contract["id"],
+        ContractItemPayload.model_validate({
+            "item_number": "1",
+            "description": "Item 1 Initial",
+            "item_type": "SOV",
+            "unit_of_measure": "M",
+            "quantity": 1.0,
+            "unit_rate_minor": 100000,
+            "total_amount_minor": 100000,
+            "progress_percent": 0.0,
+        })
+    )
+
+    # Create an initial payment application with contract item
+    payload = {
+        "project_id": sample_project["id"],
+        "contract_id": sample_contract["id"],
+        "application_number": 30,
+        "reference": "NNT/2026/030",
+        "issue_date": "2026-11-01",
+        "subject": "Initial Scope Claim",
+        "client_name": "Test Client LLC",
+        "project_name": "Skyline Tower",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "status": "draft",
+        "lines": [
+            {
+                "contract_item_id": item1["id"],
+                "item_number": "1",
+                "description": "Item 1 Initial",
+                "quantity": 1,
+                "unit_of_measure": "M",
+                "unit_price_minor": 100000,
+                "total_amount_minor": 100000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 30.0,
+                "overall_progress_percent": 30.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 30000,
+                "cumulative_amount_minor": 30000,
+            }
+        ]
+    }
+    create_res = await client.post("/api/v1/organizations/1/payment-applications", json=payload, headers=org_headers)
+    assert create_res.status_code == 200
+    app_id = create_res.json()["id"]
+
+    # Verify contract item billed amount is 30000
+    cnt_res = await client.get(f"/api/v1/organizations/1/contracts/{sample_contract['id']}/items", headers=org_headers)
+    assert cnt_res.status_code == 200
+    item = next(it for it in cnt_res.json() if it["id"] == item1["id"])
+    assert item["billed_amount_minor"] == 30000
+
+    # Now edit via PUT: update progress to 60% (current_amount_minor: 60000)
+    update_payload = {
+        **payload,
+        "subject": "Updated Scope Claim",
+        "lines": [
+            {
+                "contract_item_id": item1["id"],
+                "item_number": "1",
+                "description": "Item 1 Updated",
+                "quantity": 1,
+                "unit_of_measure": "M",
+                "unit_price_minor": 100000,
+                "total_amount_minor": 100000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 60.0,
+                "overall_progress_percent": 60.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 60000,
+                "cumulative_amount_minor": 60000,
+            }
+        ]
+    }
+    put_res = await client.put(f"/api/v1/organizations/1/payment-applications/{app_id}", json=update_payload, headers=org_headers)
+    assert put_res.status_code == 200
+    updated = put_res.json()
+    assert updated["subject"] == "Updated Scope Claim"
+    assert updated["current_work_minor"] == 60000
+
+    # Verify contract item billed amount was reconciled (delta +30000 -> 60000 total, NOT corrupted 90000)
+    cnt_res2 = await client.get(f"/api/v1/organizations/1/contracts/{sample_contract['id']}/items", headers=org_headers)
+    assert cnt_res2.status_code == 200
+    item2 = next(it for it in cnt_res2.json() if it["id"] == item1["id"])
+    assert item2["billed_amount_minor"] == 60000
+
+
+@pytest.mark.asyncio
+async def test_convert_to_invoice_links_invoice_id_and_prevents_duplicate_conversion(client, org_headers, sample_project, sample_contract):
+    payload = {
+        "project_id": sample_project["id"],
+        "contract_id": sample_contract["id"],
+        "application_number": 40,
+        "reference": "NNT/2026/040",
+        "issue_date": "2026-11-01",
+        "subject": "Conversion Linkage Claim",
+        "client_name": "Test Client LLC",
+        "project_name": "Skyline Tower",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "status": "certified",
+        "lines": [
+            {
+                "item_number": "1",
+                "description": "Item 1",
+                "quantity": 1,
+                "unit_of_measure": "M",
+                "unit_price_minor": 100000,
+                "total_amount_minor": 100000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 100.0,
+                "overall_progress_percent": 100.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 100000,
+                "cumulative_amount_minor": 100000,
+            }
+        ]
+    }
+    create_res = await client.post("/api/v1/organizations/1/payment-applications", json=payload, headers=org_headers)
+    assert create_res.status_code == 200
+    app_id = create_res.json()["id"]
+
+    inv_payload = {
+        "kind": "invoice",
+        "recipient": "Test Client LLC",
+        "project_id": sample_project["id"],
+        "reference": "INV-2026-LINK-1",
+        "issue_date": "2026-11-02",
+        "notes": "Invoice generated from claim",
+        "currency": "AED",
+        "items": [{"description": "Item 1", "quantity": 1, "unit_price": 1000.0}],
+    }
+
+    # 1. First conversion succeeds
+    conv_res = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/convert-to-invoice", json=inv_payload, headers=org_headers)
+    assert conv_res.status_code == 200
+    data = conv_res.json()
+    invoice_id = data["invoice"]["id"]
+    assert data["payment_application"]["status"] == "invoiced"
+    assert data["payment_application"]["invoice_id"] == invoice_id
+    assert data["payment_application"]["invoice_reference"] == "INV-2026-LINK-1"
+
+    # 2. GET payment application returns the linked invoice_id
+    get_res = await client.get(f"/api/v1/organizations/1/payment-applications/{app_id}", headers=org_headers)
+    assert get_res.status_code == 200
+    assert get_res.json()["invoice_id"] == invoice_id
+    assert get_res.json()["invoice_reference"] == "INV-2026-LINK-1"
+
+    # 3. Second conversion attempt fails with 409 Conflict
+    dup_res = await client.post(f"/api/v1/organizations/1/payment-applications/{app_id}/convert-to-invoice", json=inv_payload, headers=org_headers)
+    assert dup_res.status_code == 409
+
 

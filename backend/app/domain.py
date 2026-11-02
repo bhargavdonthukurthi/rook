@@ -4620,6 +4620,8 @@ def _shape_payment_application(row: dict[str, Any]) -> dict[str, Any]:
         "currency": str(row.get("currency") or "AED"),
         "status": str(row.get("status") or "submitted"),
         "storage_key": row.get("storage_key"),
+        "invoice_id": meta.get("invoice_id"),
+        "invoice_reference": meta.get("invoice_reference"),
         "lines": lines,
         "payment_terms": meta.get("payment_terms", ""),
         "bank_details": meta.get("bank_details", ""),
@@ -4796,6 +4798,117 @@ async def save_payment_application(
     return _shape_payment_application(row)
 
 
+async def update_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    curr_status = str(pay_app.get("status") or "").lower()
+    if curr_status not in ("draft", "submitted"):
+        raise HTTPException(
+            status_code=422,
+            detail="Only draft or submitted payment applications can be edited",
+        )
+
+    project = await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    contract_total_m = sum(int(l.total_amount_minor) for l in payload.lines)
+    previous_work_m = sum(int(l.previous_amount_minor) for l in payload.lines)
+    current_work_m = sum(int(l.current_amount_minor) for l in payload.lines)
+    cumulative_work_m = previous_work_m + current_work_m
+
+    retention_m = int(round(current_work_m * (payload.retention_percent / 100.0)))
+    overall_current_m = current_work_m - retention_m
+    tax_m = int(round(overall_current_m * (payload.tax_percent / 100.0)))
+    total_m = overall_current_m + tax_m
+
+    old_meta = json.loads(pay_app.get("meta_json") or "{}") if isinstance(pay_app.get("meta_json"), str) else (pay_app.get("meta_json") or {})
+    meta = {
+        **old_meta,
+        **payload.meta_json,
+        "lines": [l.model_dump() for l in payload.lines],
+        "payment_terms": payload.payment_terms,
+        "bank_details": payload.bank_details,
+    }
+    meta_str = json.dumps(meta)
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE payment_applications SET
+            project_id = ?, contract_id = ?, application_number = ?, reference = ?,
+            issue_date = ?, subject = ?, attention = ?, client_name = ?, client_address = ?,
+            project_name = ?, retention_percent = ?, tax_percent = ?,
+            contract_total_minor = ?, previous_work_minor = ?, current_work_minor = ?,
+            cumulative_work_minor = ?, retention_amount_minor = ?, overall_current_minor = ?,
+            tax_amount_minor = ?, total_amount_minor = ?, currency = ?, status = ?, meta_json = ?,
+            updated_at = datetime('now')
+        WHERE id = ? AND org_id = ?''',
+        [
+            payload.project_id, payload.contract_id, payload.application_number, payload.reference,
+            payload.issue_date, payload.subject, payload.attention, payload.client_name, payload.client_address,
+            payload.project_name, payload.retention_percent, payload.tax_percent,
+            contract_total_m, previous_work_m, current_work_m,
+            cumulative_work_m, retention_m, overall_current_m,
+            tax_m, total_m, payload.currency, payload.status, meta_str,
+            app_id, org_id
+        ]
+    )
+
+    # Reconcile contract items billed amounts
+    old_lines = old_meta.get("lines", [])
+    old_billed_by_item: dict[int, int] = {}
+    for l in old_lines:
+        item_id = l.get("contract_item_id")
+        if item_id:
+            old_billed_by_item[item_id] = old_billed_by_item.get(item_id, 0) + int(l.get("current_amount_minor") or 0)
+
+    new_billed_by_item: dict[int, tuple[int, float]] = {}
+    for l in payload.lines:
+        if l.contract_item_id:
+            curr = new_billed_by_item.get(l.contract_item_id, (0, 0.0))
+            new_billed_by_item[l.contract_item_id] = (
+                curr[0] + int(l.current_amount_minor),
+                l.overall_progress_percent,
+            )
+
+    all_item_ids = set(old_billed_by_item.keys()) | set(new_billed_by_item.keys())
+    for item_id in all_item_ids:
+        old_val = old_billed_by_item.get(item_id, 0)
+        new_val, progress = new_billed_by_item.get(item_id, (0, 0.0))
+        delta = new_val - old_val
+        if delta != 0 or item_id in new_billed_by_item:
+            uow.add(
+                '''UPDATE contract_items SET
+                    progress_percent = ?,
+                    billed_amount_minor = billed_amount_minor + ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [progress, delta, delta, org_id, item_id]
+            )
+
+    uow.event(
+        "payment_application.updated",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={
+            "project_id": payload.project_id,
+            "contract_id": payload.contract_id,
+            "application_number": payload.application_number,
+            "reference": payload.reference,
+            "total_minor": total_m,
+        }
+    )
+
+    await uow.commit()
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    return _shape_payment_application(row)
+
+
 async def list_payment_applications(
     db: TursoPipelineClient,
     org_id: int,
@@ -4852,7 +4965,7 @@ async def convert_payment_application_to_invoice(
 
     uow = UnitOfWork(db, org_id)
     await _stage_document(uow, db, org_id, user_id, payload)
-    uow.add(
+    update_step = uow.add(
         "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
         [app_id, org_id]
     )
@@ -4870,7 +4983,15 @@ async def convert_payment_application_to_invoice(
         payload={"invoice_reference": payload.reference, "invoice_total": invoice_total}
     )
     results = await uow.commit()
+
+    if results[update_step].affected_rows == 0:
+        raise HTTPException(status_code=409, detail="Payment application has already been invoiced")
+
     invoice_id = int(results[0].last_insert_id)
+    await db.execute(
+        "UPDATE payment_applications SET meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?) WHERE id = ? AND org_id = ?",
+        [invoice_id, payload.reference, app_id, org_id]
+    )
     invoice = await verify_child(db, org_id, "documents", invoice_id)
     updated_app = await verify_child(db, org_id, "payment_applications", app_id)
     return {"invoice": invoice, "payment_application": _shape_payment_application(updated_app)}
@@ -4887,10 +5008,16 @@ async def update_payment_application_status(
     curr_status = str(pay_app.get("status") or "").lower()
     target_status = status.strip().lower()
 
-    if target_status not in ("submitted", "certified", "void"):
+    if target_status not in ("draft", "submitted", "certified", "void"):
         raise HTTPException(
             status_code=422,
-            detail=f"Invalid status: {status}. Allowed statuses are: submitted, certified, void",
+            detail=f"Invalid status: {status}. Allowed statuses are: draft, submitted, certified, void",
+        )
+
+    if target_status == "draft" and curr_status != "submitted":
+        raise HTTPException(
+            status_code=422,
+            detail="Only submitted payment applications can be reverted to draft",
         )
 
     if curr_status == "invoiced":
