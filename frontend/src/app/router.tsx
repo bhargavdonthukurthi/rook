@@ -571,7 +571,7 @@ export function createAppRoutes(): RouteObject[] {
                     },
                     {
                       path: "payment-applications",
-                      element: <ModuleBoundary module="invoices" />,
+                      element: <ModuleBoundary module="projects" />,
                       children: [
                         {
                           index: true,

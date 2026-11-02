@@ -202,6 +202,7 @@ export async function renderWithProviders(
       { path: "/payment-applications/new", element: ui },
       { path: "/payment-applications/:id/edit", element: ui },
       { path: "/payment-applications", element: <div>Payment Applications List</div> },
+      { path: "/org/21/payment-applications", element: <div>Payment Applications List</div> },
       { path: "*", element: ui },
     ],
     { initialEntries },
@@ -362,13 +363,48 @@ describe("PaymentApplicationFormPage", () => {
     expect(await screen.findByText("Payment Applications List")).toBeInTheDocument();
   });
 
-  test("renders edit mode with Edit Payment Application title when id is present in route", async () => {
-    await renderWithProviders(<PaymentApplicationFormPage />, {
+  test("renders edit mode and saves via PUT endpoint", async () => {
+    let putCalled = false;
+    let putPayload: unknown = null;
+    server.use(
+      http.put(`${base}/organizations/:id/payment-applications/:appId`, async ({ request, params }) => {
+        if (params.appId === "99") {
+          putCalled = true;
+          putPayload = await request.json();
+          return HttpResponse.json({
+            ...mockExistingApp,
+            id: 99,
+            subject: "Updated Claim Subject",
+          });
+        }
+        return HttpResponse.json({ error: "Not found" }, { status: 404 });
+      }),
+    );
+
+    const { user } = await renderWithProviders(<PaymentApplicationFormPage />, {
       initialEntries: ["/payment-applications/99/edit"],
     });
 
     expect(await screen.findByText("Edit Payment Application")).toBeInTheDocument();
     expect(await screen.findByDisplayValue("APP-099")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Existing Subcontract Claim")).toBeInTheDocument();
+
+    const saveDraftBtn = screen.getByRole("button", { name: /Save as Draft/i });
+    await user.click(saveDraftBtn);
+
+    await waitFor(() => {
+      expect(putCalled).toBe(true);
+    });
+    expect((putPayload as Record<string, unknown>).status).toBe("draft");
+    expect(await screen.findByText("Payment Applications List")).toBeInTheDocument();
+  });
+
+  test("automatically fetches and applies baseline when contractId is in query parameters", async () => {
+    await renderWithProviders(<PaymentApplicationFormPage />, {
+      initialEntries: ["/payment-applications/new?contractId=1"],
+    });
+
+    expect(await screen.findByText("New Payment Application")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("APP-CTR-002")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Electrical Subcontract Package Claim 2")).toBeInTheDocument();
   });
 });

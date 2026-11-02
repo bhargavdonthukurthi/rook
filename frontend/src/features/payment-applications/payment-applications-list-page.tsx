@@ -43,14 +43,12 @@ import "./payment-applications.css";
 
 export function StatusBadge({
   status,
-  domain,
   value,
 }: {
   status?: string;
   domain?: string;
   value?: string;
 }) {
-  void domain;
   const raw = status ?? value ?? "";
   const normalized = raw.toLowerCase();
   const tone: "neutral" | "warning" | "success" | "info" =
@@ -178,6 +176,8 @@ export function PaymentApplicationsListPage() {
     [organization, toast],
   );
 
+  const basePath = `/org/${context.orgId}/payment-applications`;
+
   const columns = useMemo<ColumnDef<PaymentApplicationRecord>[]>(
     () => [
       {
@@ -185,7 +185,12 @@ export function PaymentApplicationsListPage() {
         accessorKey: "application_number",
         header: "App #",
         cell: ({ row }) => (
-          <span style={{ fontWeight: 600 }}>#{row.original.application_number}</span>
+          <Link
+            to={`${basePath}/${row.original.id}`}
+            style={{ fontWeight: 600, color: "var(--color-primary, #0969da)", textDecoration: "none" }}
+          >
+            #{row.original.application_number}
+          </Link>
         ),
       },
       {
@@ -193,9 +198,13 @@ export function PaymentApplicationsListPage() {
         accessorKey: "reference",
         header: "Reference",
         cell: ({ row }) => (
-          <span className="text-secondary" style={{ fontFamily: "monospace" }}>
+          <Link
+            to={`${basePath}/${row.original.id}`}
+            className="text-secondary"
+            style={{ fontFamily: "monospace", textDecoration: "underline" }}
+          >
             {row.original.reference}
-          </span>
+          </Link>
         ),
       },
       {
@@ -263,14 +272,14 @@ export function PaymentApplicationsListPage() {
         },
       },
     ],
-    [organization, handleDownload],
+    [organization, handleDownload, basePath],
   );
 
   const canCreate = role !== "viewer";
 
   const newButton = canCreate ? (
     <Link
-      to="/payment-applications/new"
+      to={`${basePath}/new`}
       className={buttonVariants({ variant: "primary" })}
     >
       <Plus aria-hidden="true" style={{ marginRight: 4 }} />

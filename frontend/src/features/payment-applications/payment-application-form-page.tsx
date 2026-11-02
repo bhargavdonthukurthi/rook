@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -83,6 +83,7 @@ function PaymentApplicationFormContent({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useOptionalToast();
+  const [searchParams] = useSearchParams();
 
   const [saving, setSaving] = useState(false);
   const [saveMode, setSaveMode] = useState<"draft" | "submitted" | null>(null);
@@ -235,52 +236,79 @@ function PaymentApplicationFormContent({
     }
   };
 
+  // Contract baseline applicator
+  const applyContractBaseline = useCallback(
+    async (cId: number) => {
+      setContractId(cId);
+      try {
+        setError("");
+        const baseline = await paymentApplicationsApi.nextBaseline(
+          store.api,
+          context,
+          cId,
+        );
+        setApplicationNumber(baseline.application_number);
+        setReference(baseline.reference);
+        setClientName(baseline.client_name);
+        if (baseline.client_address !== undefined) {
+          setClientAddress(baseline.client_address);
+        }
+        setProjectName(baseline.project_name);
+        setProjectId(baseline.project_id);
+        setCurrency(baseline.currency);
+        setRetentionPercent(baseline.retention_percent);
+        setTaxPercent(baseline.tax_percent);
+        setLines(baseline.lines);
+        setPaymentTerms(baseline.payment_terms);
+        setBankDetails(baseline.bank_details);
+        setSubject(baseline.subject);
+        if (baseline.attention !== undefined) {
+          setAttention(baseline.attention);
+        }
+
+        // Match client in clients list if available
+        const matchedClient = clientsQuery.data?.find(
+          (c) => c.name.toLowerCase() === baseline.client_name.toLowerCase(),
+        );
+        if (matchedClient) {
+          setSelectedClientId(matchedClient.id);
+        }
+      } catch (err) {
+        setError(safeMessage(err));
+      }
+    },
+    [clientsQuery.data, context, store.api],
+  );
+
   // Contract dropdown handler
-  const handleContractChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+  const handleContractChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value;
     if (!val) {
       setContractId(null);
       return;
     }
-    const cId = Number(val);
-    setContractId(cId);
-    try {
-      setError("");
-      const baseline = await paymentApplicationsApi.nextBaseline(
-        store.api,
-        context,
-        cId,
-      );
-      setApplicationNumber(baseline.application_number);
-      setReference(baseline.reference);
-      setClientName(baseline.client_name);
-      if (baseline.client_address !== undefined) {
-        setClientAddress(baseline.client_address);
-      }
-      setProjectName(baseline.project_name);
-      setProjectId(baseline.project_id);
-      setCurrency(baseline.currency);
-      setRetentionPercent(baseline.retention_percent);
-      setTaxPercent(baseline.tax_percent);
-      setLines(baseline.lines);
-      setPaymentTerms(baseline.payment_terms);
-      setBankDetails(baseline.bank_details);
-      setSubject(baseline.subject);
-      if (baseline.attention !== undefined) {
-        setAttention(baseline.attention);
-      }
-
-      // Match client in clients list if available
-      const matchedClient = clientsQuery.data?.find(
-        (c) => c.name.toLowerCase() === baseline.client_name.toLowerCase(),
-      );
-      if (matchedClient) {
-        setSelectedClientId(matchedClient.id);
-      }
-    } catch (err) {
-      setError(safeMessage(err));
-    }
+    void applyContractBaseline(Number(val));
   };
+
+  useEffect(() => {
+    if (!isEdit && !contractId) {
+      const qContract = searchParams.get("contractId");
+      if (qContract) {
+        const cId = Number(qContract);
+        if (!isNaN(cId) && cId > 0) {
+          void applyContractBaseline(cId);
+          return;
+        }
+      }
+      const qProject = searchParams.get("projectId");
+      if (qProject) {
+        const pId = Number(qProject);
+        if (!isNaN(pId) && pId > 0) {
+          setProjectId(pId);
+        }
+      }
+    }
+  }, [isEdit, contractId, searchParams, applyContractBaseline]);
 
   // Calculations
   const summary = useMemo(() => {
@@ -320,8 +348,10 @@ function PaymentApplicationFormContent({
     setPreviewSpec(spec);
   };
 
+  const listPath = `/org/${context.orgId}/payment-applications`;
+
   const handleDiscard = () => {
-    navigate("/payment-applications");
+    navigate(listPath);
   };
 
   const handleSave = async (status: "draft" | "submitted") => {
@@ -335,18 +365,24 @@ function PaymentApplicationFormContent({
       setSaveMode(status);
       setError("");
       const payload = constructPayload(status);
-      await paymentApplicationsApi.create(store.api, context, payload);
+      if (isEdit && initial) {
+        await paymentApplicationsApi.update(store.api, context, initial.id, payload);
+      } else {
+        await paymentApplicationsApi.create(store.api, context, payload);
+      }
       toast?.notify({
         tone: "success",
         title:
-          status === "submitted"
-            ? "Payment application claim submitted successfully"
-            : "Payment application draft saved successfully",
+          isEdit
+            ? "Payment application updated successfully"
+            : status === "submitted"
+              ? "Payment application claim submitted successfully"
+              : "Payment application draft saved successfully",
       });
       await queryClient.invalidateQueries({
         queryKey: ["payment-applications", context.orgId],
       });
-      navigate("/payment-applications");
+      navigate(listPath);
     } catch (err) {
       setError(safeMessage(err));
     } finally {

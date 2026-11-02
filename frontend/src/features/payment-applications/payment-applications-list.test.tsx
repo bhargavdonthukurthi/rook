@@ -224,7 +224,13 @@ describe("PaymentApplicationsListPage", () => {
       name: /\+ New Payment Application/i,
     });
     expect(newButton).toBeInTheDocument();
-    expect(newButton).toHaveAttribute("href", "/payment-applications/new");
+    expect(newButton.getAttribute("href")).toMatch(/payment-applications\/new$/);
+
+    // App # and Reference are links to detail page
+    const appNumLink = screen.getByRole("link", { name: "#1" });
+    expect(appNumLink).toHaveAttribute("href", "/org/21/payment-applications/101");
+    const refLink = screen.getByRole("link", { name: "APP-001" });
+    expect(refLink).toHaveAttribute("href", "/org/21/payment-applications/101");
 
     // Top KPI metrics
     const summaryStrip = screen.getByRole("group", {

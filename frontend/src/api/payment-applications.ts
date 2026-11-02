@@ -57,6 +57,8 @@ export const paymentApplicationSchema = z.object({
   currency: z.string(),
   status: z.enum(["draft", "submitted", "certified", "invoiced", "void"]),
   storage_key: z.string().nullable().optional(),
+  invoice_id: z.number().nullable().optional(),
+  invoice_reference: z.string().nullable().optional(),
   lines: z.array(paymentApplicationLineSchema),
   payment_terms: z.string().optional(),
   bank_details: z.string().optional(),
@@ -163,6 +165,21 @@ export const paymentApplicationsApi = {
       refresh: false,
     }),
 
+  update: (
+    a: ApiClient,
+    c: RequestContext,
+    id: number,
+    payload: CreatePaymentApplicationPayload,
+  ): Promise<PaymentApplicationRecord> =>
+    a.request(`${basePath(c)}/${id}`, {
+      context: c,
+      method: "PUT",
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+      schema: paymentApplicationSchema,
+      refresh: false,
+    }),
+
   convertToInvoice: (
     api: ApiClient,
     c: RequestContext,
@@ -173,6 +190,7 @@ export const paymentApplicationsApi = {
     api.request(`${basePath(c)}/${appId}/convert-to-invoice`, {
       context: c,
       method: "POST",
+      idempotencyKey: crypto.randomUUID(),
       body: payload,
       signal,
     }) as Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }>,

@@ -273,7 +273,7 @@ export function paymentApplicationSpec(
 
   const defaultBank =
     app.bank_details ||
-    `Direct Transfer of funds can also be made to our account which is furnished below:\nAccount Name: ${org.name}\nAccount No: 14462214520001\nIBAN: AE62 0030 0144 6221 4920 001\nBank: Commercial Bank of Dubai (CBD)`;
+    `Direct Transfer of funds can also be made to our account:\nAccount Name: ${org.name}\nBank Name: [Bank Name]\nAccount / IBAN No: [Account / IBAN Number]`;
 
   const blocks: PdfBlock[] = [
     {

@@ -159,7 +159,7 @@ function ConvertInvoiceDialogContent({
       } else {
         const invId = res.invoice?.id;
         if (invId) {
-          navigate(`/invoices/${invId}`);
+          navigate(`/org/${context.orgId}/invoices/${invId}`);
         }
       }
     } catch (err: unknown) {

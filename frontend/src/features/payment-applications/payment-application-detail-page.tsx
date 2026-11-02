@@ -118,13 +118,15 @@ export function PaymentApplicationDetailPage() {
     }
   }, [app, organization, toast]);
 
+  const listPath = `/org/${context.orgId}/payment-applications`;
+
   if (query.isPending) {
     return (
       <DetailPage
         title="Loading..."
         breadcrumbs={
           <Link
-            to="/payment-applications"
+            to={listPath}
             className="text-secondary back-link"
             aria-label="Payment Applications"
           >
@@ -143,7 +145,7 @@ export function PaymentApplicationDetailPage() {
         title="Payment Application Not Found"
         breadcrumbs={
           <Link
-            to="/payment-applications"
+            to={listPath}
             className="text-secondary back-link"
             aria-label="Payment Applications"
           >
@@ -163,24 +165,18 @@ export function PaymentApplicationDetailPage() {
     );
   }
 
-  const appObj = app as unknown as Record<string, unknown>;
-  const appMeta = (appObj.meta_json as Record<string, unknown> | undefined);
   const invoiceId =
     app.invoice_id ??
-    (appObj.invoiceId as number | undefined) ??
-    (appMeta?.invoice_id as number | undefined) ??
-    app.id;
-  const invoiceRef = String(
+    (app.meta_json?.invoice_id as number | undefined);
+  const invoiceRef =
     app.invoice_reference ??
-      appObj.invoiceRef ??
-      appMeta?.invoice_reference ??
-      "INV-...",
-  );
+    (app.meta_json?.invoice_reference as string | undefined) ??
+    "INV-...";
 
   const actionButtons = (
     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
       <Link
-        to={`/payment-applications/${app.id}/edit`}
+        to={`/org/${context.orgId}/payment-applications/${app.id}/edit`}
         className={buttonVariants({ variant: "secondary" })}
       >
         <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
@@ -240,7 +236,7 @@ export function PaymentApplicationDetailPage() {
             tone="success"
             action={
               <Link
-                to={`/invoices/${invoiceId}`}
+                to={`/org/${context.orgId}/invoices/${invoiceId}`}
                 className={buttonVariants({ variant: "secondary", size: "sm" })}
               >
                 View Invoice →
