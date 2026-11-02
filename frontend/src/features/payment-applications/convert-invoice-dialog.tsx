@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   FormDialog,
   FormField,
@@ -50,6 +51,7 @@ function ConvertInvoiceDialogContent({
   const { context, organization } = useWorkspace();
   const navigate = useNavigate();
   const toast = useOptionalToast();
+  const queryClient = useQueryClient();
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>("");
@@ -135,6 +137,17 @@ function ConvertInvoiceDialogContent({
         tone: "success",
         title: "Tax invoice generated successfully.",
       });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["payment-application", context.orgId, application.id],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["payment-applications", context.orgId],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["documents", context.orgId],
+      });
+
       onOpenChange(false);
 
       if (onSuccess) {
