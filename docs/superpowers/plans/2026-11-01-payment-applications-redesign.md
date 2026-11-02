@@ -553,7 +553,7 @@ git commit -m "feat(ui): implement payment application detail page and invoice c
 - Consumes: All views created in Tasks 4, 5, 6
 - Produces: Complete route hierarchy for `/payment-applications`, `/payment-applications/new`, `/payment-applications/:id`, `/payment-applications/:id/edit`
 
-- [ ] **Step 1: Write test for router paths and bidirectional link in DocumentPage**
+- [x] **Step 1: Write test for router paths and bidirectional link in DocumentPage**
 
 Add test to `frontend/src/features/documents/documents.test.tsx`:
 ```typescript
@@ -563,12 +563,12 @@ test("document page displays linked payment application origin badge when meta_j
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && pnpm test src/features/documents/documents.test.tsx`
 Expected: FAIL
 
-- [ ] **Step 3: Update `router.tsx` and `document-page.tsx`**
+- [x] **Step 3: Update `router.tsx` and `document-page.tsx`**
 
 In `frontend/src/app/router.tsx`:
 ```typescript
@@ -608,7 +608,7 @@ In `frontend/src/features/documents/document-page.tsx`:
 - Add origin badge when `doc.meta_json?.payment_application_id` is present:
   `"Generated from Payment Application"` linking to `/payment-applications/${doc.meta_json.payment_application_id}`.
 
-- [ ] **Step 4: Run test suite to verify full integration passes**
+- [x] **Step 4: Run test suite to verify full integration passes**
 
 Run:
 ```bash
@@ -618,12 +618,12 @@ cd frontend && pnpm test src/features/documents/
 ```
 Expected: PASS across all test suites
 
-- [ ] **Step 5: Run TypeScript compilation and build check**
+- [x] **Step 5: Run TypeScript compilation and build check**
 
 Run: `cd frontend && pnpm exec tsc --noEmit && pnpm build`
 Expected: SUCCESS with zero warnings/errors
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add frontend/src/app/router.tsx frontend/src/features/documents/document-page.tsx frontend/src/features/payment-applications/
