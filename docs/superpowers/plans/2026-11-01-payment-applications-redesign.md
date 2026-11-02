@@ -432,7 +432,7 @@ git commit -m "feat(ui): implement payment applications list page with metrics"
 - Consumes: `PaymentApplicationTable`, `PaymentApplicationSummaryCard`, `paymentApplicationsApi.create`, `paymentApplicationsApi.nextBaseline`
 - Produces: `<PaymentApplicationFormPage />` for `/payment-applications/new` and `/payment-applications/:id/edit`
 
-- [ ] **Step 1: Write test for Form Page editor**
+- [x] **Step 1: Write test for Form Page editor**
 
 Create `frontend/src/features/payment-applications/payment-application-form.test.tsx`:
 ```typescript
@@ -450,12 +450,12 @@ test("renders full-screen payment application editor with client and project inp
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-application-form.test.tsx`
 Expected: FAIL with module not found
 
-- [ ] **Step 3: Implement `PaymentApplicationFormPage`**
+- [x] **Step 3: Implement `PaymentApplicationFormPage`**
 
 In `payment-application-form-page.tsx`:
 - Use `FormPage` layout from `../../layouts`.
@@ -466,12 +466,12 @@ In `payment-application-form-page.tsx`:
 - Embed `PaymentApplicationTable` and `PaymentApplicationSummaryCard`.
 - Form validation preventing over-claims.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-application-form.test.tsx`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/src/features/payment-applications/payment-application-form-page.tsx frontend/src/features/payment-applications/payment-application-form.test.tsx
