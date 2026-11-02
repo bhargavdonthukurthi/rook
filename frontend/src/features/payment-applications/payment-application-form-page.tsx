@@ -294,7 +294,7 @@ function PaymentApplicationFormContent({
 
   const constructPayload = (status: "draft" | "submitted"): CreatePaymentApplicationPayload => {
     return {
-      project_id: projectId || 1,
+      project_id: projectId || (projectsQuery.data?.[0]?.id ?? 1),
       contract_id: contractId || null,
       application_number: applicationNumber,
       reference,
@@ -414,7 +414,13 @@ function PaymentApplicationFormContent({
           <div className="payment-apps-form-grid">
             <FormField label="Client">
               <Select
-                value={selectedClientId ? String(selectedClientId) : ""}
+                value={
+                  selectedClientId
+                    ? String(selectedClientId)
+                    : selectedClient
+                      ? String(selectedClient.id)
+                      : ""
+                }
                 onChange={handleClientChange}
                 aria-label="Client"
               >
@@ -526,6 +532,20 @@ function PaymentApplicationFormContent({
                 <div style={{ display: "flex", alignItems: "center", gap: "var(--space-8)", gridColumn: "1 / -1" }}>
                   <MapPin size={15} className="text-secondary" />
                   <strong>Address:</strong> {selectedClient.address}
+                </div>
+              )}
+              {Boolean(
+                selectedClient.meta_json?.tax_id ||
+                  selectedClient.meta_json?.tax_number ||
+                  selectedClient.meta_json?.trn,
+              ) && (
+                <div style={{ display: "flex", alignItems: "center", gap: "var(--space-8)", gridColumn: "1 / -1" }}>
+                  <strong>Tax ID / TRN:</strong>{" "}
+                  {String(
+                    selectedClient.meta_json?.tax_id ||
+                      selectedClient.meta_json?.tax_number ||
+                      selectedClient.meta_json?.trn,
+                  )}
                 </div>
               )}
             </div>
