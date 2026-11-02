@@ -1,0 +1,24 @@
+entry_number,name_on_sheet,standard_name,role,department,advance_amount,currency,checked,status,passport_number,nationality,notes
+1,ASLAM,Aslam,Electrician,Electrical,1500,AED,true,DISBURSED,,,Line 1. Checked.
+2,visal,Vishal,Electrician,Electrical,1500,AED,true,DISBURSED,,,Line 2. Checked.
+3,Amanullah,Amanullah,Electrician,Electrical,1700,AED,true,DISBURSED,,,Line 3. Checked.
+4,Kannaya,Kannaya,Electrician,Electrical,1400,AED,true,DISBURSED,,,Line 4. Checked.
+5,Prasanna,Prasanna,Electrician,Electrical,1300,AED,true,DISBURSED,,,Line 5. Checked.
+6,MURTHi,V.V.S. Murthy K,Electrician,Electrical,1300,AED,true,DISBURSED,X4490394,india,Line 6. Matches V.V.S. Murthy K. Checked.
+7,SRINU,Srinivas Dora T,Electrician,Electrical,1300,AED,true,DISBURSED,AB160739,india,Line 7. Matches Srinivas Dora T. Checked.
+8,Ramesh,Siva Ramesh R,Electrician,Electrical,1400,AED,true,DISBURSED,T8558229,india,Line 8. Matches Siva Ramesh R. Checked.
+9,ADAMU,Adamu,Electrician,Electrical,1300,AED,true,DISBURSED,,,Line 9. Has 1200 written above 1300. Checked.
+10,satya,Satya,Electrician,Electrical,,AED,true,REQUESTED,,,Line 10. Checked but amount left blank (-).
+11,anJay,Anjay,Electrician,Electrical,1200,AED,true,DISBURSED,,,Line 11. Anjay / Ajay. Checked.
+12,RanjiTH,Ranjith Kumar,Electrician,Electrical,1800,AED,true,DISBURSED,PA2413505,nepal,Line 12. Matches Ranjith Kumar. Checked.
+13,B. Sai,B. Sai,Electrician,Electrical,1400,AED,true,DISBURSED,,,Line 13. Checked.
+14,MoHan,Mohan Venkata K,Electrician,Electrical,1300,AED,true,DISBURSED,AB162673,india,Line 14. Matches Mohan Venkata K. Checked.
+15,JayaKrishna,Jaya Krishna T,Electrician,Electrical,1300,AED,true,DISBURSED,C9997880,india,Line 15. Matches Jaya Krishna T. Checked.
+16,SuReSH,Suresh,Electrician,Electrical,1200,AED,true,DISBURSED,,,Line 16. Checked.
+17,GanGadhaR,Gangadhar,Electrician,Electrical,1200,AED,true,DISBURSED,,,Line 17. Checked.
+18,RaJeSH,Rajesh Kadasu,Ele Forman,Electrical,,AED,false,REQUESTED,P0708358,india,Line 18. Matches Rajesh Kadasu (Ele Forman). No checkmark, amount left blank (-).
+19,PRasad,Durga Prasad,Electrician,Electrical,1300,AED,true,DISBURSED,AZ4434536,india,Line 19. Matches Durga Prasad. Checked.
+20,sai,Sai Durga K,Electrician,Electrical,3000,AED,true,DISBURSED,AB160740,india,Line 20. Matches Sai Durga K. Checked.
+21,viRenDhaR,Virendhar,Electrician,Electrical,1800,AED,false,REQUESTED,,,Line 21. No checkmark.
+22,chinna,Chinna,Electrician,Electrical,1500,AED,false,REQUESTED,,,Line 22. No checkmark.
+23,Anil,Anil,Electrician,Electrical,1500,AED,false,REQUESTED,,,Line 23. No checkmark.
