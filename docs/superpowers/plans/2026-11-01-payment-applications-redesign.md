@@ -491,7 +491,7 @@ git commit -m "feat(ui): implement full-page payment application form editor"
 - Consumes: `paymentApplicationsApi.get`, `paymentApplicationsApi.convertToInvoice`, `renderDocumentPdf`
 - Produces: `<PaymentApplicationDetailPage />` for `/payment-applications/:id`
 
-- [ ] **Step 1: Write test for Detail Page and invoice conversion trigger**
+- [x] **Step 1: Write test for Detail Page and invoice conversion trigger**
 
 Create `frontend/src/features/payment-applications/payment-application-detail.test.tsx`:
 ```typescript
@@ -509,12 +509,12 @@ test("renders payment application detail view with Generate Tax Invoice button",
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-application-detail.test.tsx`
 Expected: FAIL with module not found
 
-- [ ] **Step 3: Implement `PaymentApplicationDetailPage` and `ConvertInvoiceDialog`**
+- [x] **Step 3: Implement `PaymentApplicationDetailPage` and `ConvertInvoiceDialog`**
 
 In `convert-invoice-dialog.tsx`:
 - Form modal confirming Invoice Reference (auto-suggested), Issue Date, and Due Date.
@@ -526,12 +526,12 @@ In `payment-application-detail-page.tsx`:
 - Render read-only client details, 11-column SOV table, summary card, and terms.
 - If already invoiced, render linked invoice banner `Linked Tax Invoice: INV-... [View Invoice →]`.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-application-detail.test.tsx`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/src/features/payment-applications/payment-application-detail-page.tsx frontend/src/features/payment-applications/convert-invoice-dialog.tsx frontend/src/features/payment-applications/payment-application-detail.test.tsx
