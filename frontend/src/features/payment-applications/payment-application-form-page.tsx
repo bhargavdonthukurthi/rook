@@ -126,8 +126,16 @@ function PaymentApplicationFormContent({
 
   // Form State initialized synchronously from initial or defaults
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
-  const [projectId, setProjectId] = useState<number | null>(() => initial?.project_id ?? null);
-  const [contractId, setContractId] = useState<number | null>(() => initial?.contract_id ?? null);
+  const [projectId, setProjectId] = useState<number | null>(() => {
+    if (initial?.project_id) return initial.project_id;
+    const qProject = searchParams.get("projectId");
+    return qProject ? Number(qProject) || null : null;
+  });
+  const [contractId, setContractId] = useState<number | null>(() => {
+    if (initial?.contract_id) return initial.contract_id;
+    const qContract = searchParams.get("contractId");
+    return qContract ? Number(qContract) || null : null;
+  });
   const [applicationNumber, setApplicationNumber] = useState<number>(
     () => initial?.application_number ?? 1,
   );
@@ -291,24 +299,50 @@ function PaymentApplicationFormContent({
   };
 
   useEffect(() => {
-    if (!isEdit && !contractId) {
-      const qContract = searchParams.get("contractId");
-      if (qContract) {
-        const cId = Number(qContract);
-        if (!isNaN(cId) && cId > 0) {
-          void applyContractBaseline(cId);
-          return;
-        }
-      }
-      const qProject = searchParams.get("projectId");
-      if (qProject) {
-        const pId = Number(qProject);
-        if (!isNaN(pId) && pId > 0) {
-          setProjectId(pId);
-        }
+    const qContract = searchParams.get("contractId");
+    if (!isEdit && qContract) {
+      const cId = Number(qContract);
+      if (!isNaN(cId) && cId > 0) {
+        let active = true;
+        paymentApplicationsApi
+          .nextBaseline(store.api, context, cId)
+          .then((baseline) => {
+            if (!active) return;
+            setApplicationNumber(baseline.application_number);
+            setReference(baseline.reference);
+            setClientName(baseline.client_name);
+            if (baseline.client_address !== undefined) {
+              setClientAddress(baseline.client_address);
+            }
+            setProjectName(baseline.project_name);
+            setProjectId(baseline.project_id);
+            setCurrency(baseline.currency);
+            setRetentionPercent(baseline.retention_percent);
+            setTaxPercent(baseline.tax_percent);
+            setLines(baseline.lines);
+            setPaymentTerms(baseline.payment_terms);
+            setBankDetails(baseline.bank_details);
+            setSubject(baseline.subject);
+            if (baseline.attention !== undefined) {
+              setAttention(baseline.attention);
+            }
+            const matchedClient = clientsQuery.data?.find(
+              (c) => c.name.toLowerCase() === baseline.client_name.toLowerCase(),
+            );
+            if (matchedClient) {
+              setSelectedClientId(matchedClient.id);
+            }
+          })
+          .catch((err) => {
+            if (!active) return;
+            setError(safeMessage(err));
+          });
+        return () => {
+          active = false;
+        };
       }
     }
-  }, [isEdit, contractId, searchParams, applyContractBaseline]);
+  }, [isEdit, searchParams, store.api, context, clientsQuery.data]);
 
   // Calculations
   const summary = useMemo(() => {

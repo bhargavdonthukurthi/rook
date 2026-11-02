@@ -187,7 +187,8 @@ export function PaymentApplicationsListPage() {
         cell: ({ row }) => (
           <Link
             to={`${basePath}/${row.original.id}`}
-            style={{ fontWeight: 600, color: "var(--color-primary, #0969da)", textDecoration: "none" }}
+            className="font-semibold text-primary"
+            style={{ textDecoration: "none" }}
           >
             #{row.original.application_number}
           </Link>
