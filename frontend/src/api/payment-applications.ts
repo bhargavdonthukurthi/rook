@@ -55,8 +55,10 @@ export const paymentApplicationSchema = z.object({
   total_amount_minor: z.number(),
   total_amount: z.number(),
   currency: z.string(),
-  status: z.enum(["draft", "submitted", "certified", "invoiced"]),
+  status: z.enum(["draft", "submitted", "certified", "invoiced", "void"]),
   storage_key: z.string().nullable().optional(),
+  invoice_id: z.number().nullable().optional(),
+  invoice_reference: z.string().nullable().optional(),
   lines: z.array(paymentApplicationLineSchema),
   payment_terms: z.string().optional(),
   bank_details: z.string().optional(),
@@ -96,7 +98,7 @@ export type CreatePaymentApplicationPayload = {
   retention_percent: number;
   tax_percent: number;
   currency: string;
-  status?: "draft" | "submitted" | "certified" | "invoiced";
+  status?: "draft" | "submitted" | "certified" | "invoiced" | "void";
   lines: PaymentApplicationLine[];
   payment_terms?: string;
   bank_details?: string;
@@ -162,4 +164,57 @@ export const paymentApplicationsApi = {
       schema: paymentApplicationSchema,
       refresh: false,
     }),
+
+  update: (
+    a: ApiClient,
+    c: RequestContext,
+    id: number,
+    payload: CreatePaymentApplicationPayload,
+  ): Promise<PaymentApplicationRecord> =>
+    a.request(`${basePath(c)}/${id}`, {
+      context: c,
+      method: "PUT",
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+      schema: paymentApplicationSchema,
+      refresh: false,
+    }),
+
+  convertToInvoice: (
+    api: ApiClient,
+    c: RequestContext,
+    appId: number,
+    payload: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> =>
+    api.request(`${basePath(c)}/${appId}/convert-to-invoice`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body: payload,
+      signal,
+    }) as Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }>,
+
+  convert: (
+    api: ApiClient,
+    c: RequestContext,
+    appId: number,
+    payload: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> =>
+    paymentApplicationsApi.convertToInvoice(api, c, appId, payload, signal),
+
+  updateStatus: (
+    api: ApiClient,
+    c: RequestContext,
+    appId: number,
+    status: string,
+    signal?: AbortSignal,
+  ): Promise<PaymentApplicationRecord> =>
+    api.request(`${basePath(c)}/${appId}/status`, {
+      context: c,
+      method: "POST",
+      body: { status },
+      signal,
+    }) as Promise<PaymentApplicationRecord>,
 };

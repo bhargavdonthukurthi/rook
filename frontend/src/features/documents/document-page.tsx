@@ -13,6 +13,7 @@ import {
   DateText,
   DetailGrid,
   StatusBadge,
+  Badge,
   LoadingState,
   ErrorState,
   DetailPanel,
@@ -333,6 +334,15 @@ function DocumentDetail({
   ).blocks.filter((b) => b.type === "table");
   // The only stored cross-document link: a rates-only source quote on an invoice.
   const sourceQuote = row.meta_json.source_rates_quote_id;
+  const payAppId =
+    typeof row.meta_json?.payment_application_id === "number" ||
+    typeof row.meta_json?.payment_application_id === "string"
+      ? String(row.meta_json.payment_application_id)
+      : undefined;
+  const payAppRef =
+    typeof row.meta_json?.payment_application_ref === "string"
+      ? row.meta_json.payment_application_ref
+      : undefined;
   const linked: { label: string; to: string }[] = [
     ...(row.client_id && modules.includes("clients") && row.recipient
       ? [
@@ -358,6 +368,15 @@ function DocumentDetail({
           {
             label: `Source quote #${sourceQuote}`,
             to: `/org/${context.orgId}/quotes/${sourceQuote}`,
+          },
+        ]
+      : []),
+    ...(kind === "invoice" &&
+    Boolean(payAppId)
+      ? [
+          {
+            label: `Payment Application #${payAppId}${payAppRef ? ` (${payAppRef})` : ""}`,
+            to: `/org/${context.orgId}/payment-applications/${payAppId}`,
           },
         ]
       : []),
@@ -452,6 +471,28 @@ function DocumentDetail({
           <InlineAlert tone="info">
             Schedule of rates: final value depends on measured quantities. Unit
             rates are in {currency}; quantities shown are for reference.
+          </InlineAlert>
+        )}
+        {Boolean(payAppId) && (
+          <InlineAlert
+            tone="info"
+            action={
+              <Link
+                to={`/org/${context.orgId}/payment-applications/${payAppId}`}
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                View Payment Application →
+              </Link>
+            }
+          >
+            <Link
+              to={`/org/${context.orgId}/payment-applications/${payAppId}`}
+              style={{ textDecoration: "none" }}
+            >
+              <Badge tone="info">
+                Generated from Payment Application #{payAppId}
+              </Badge>
+            </Link>
           </InlineAlert>
         )}
         {transitions.isError && (

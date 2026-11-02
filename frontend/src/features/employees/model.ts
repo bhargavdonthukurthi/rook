@@ -682,8 +682,8 @@ export function workforceObligation(
       hidden++;
       continue;
     }
-    if (!row.salary || row.salary <= 0) continue;
-    const type = row.active_compensation?.pay_type.toLowerCase();
+    const comp = row.active_compensation;
+    const type = comp?.pay_type.toLowerCase();
     if (
       row.employment_type.toUpperCase() === "HOURLY" ||
       ["hourly", "daily", "shift"].includes(type ?? "")
@@ -692,10 +692,18 @@ export function workforceObligation(
       continue;
     }
     const currency = employeeCurrency(row, fallback);
+    const exp = exponentForCurrency(currency);
+    const salary =
+      comp?.rate_minor != null && comp.rate_minor > 0
+        ? fromMinor(comp.rate_minor, exp)
+        : row.salary != null && row.salary > 0
+          ? row.salary
+          : 0;
+    if (salary <= 0) continue;
     major.set(
       currency,
       (major.get(currency) ?? 0) +
-        row.salary / (type === "annual_salary" ? 12 : 1),
+        salary / (type === "annual_salary" ? 12 : 1),
     );
   }
   return {

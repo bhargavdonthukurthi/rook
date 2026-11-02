@@ -12,6 +12,7 @@ from fastapi import HTTPException
 import bcrypt
 import asyncio
 
+from . import events
 from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event  # noqa: F401  (record_event re-exported)
 import math
 from .migrations import CURRENT_MODULE_IDS
@@ -33,7 +34,6 @@ from .schemas import (
     ReimbursementPayPayload, ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from .turso import TursoPipelineClient
-
 
 
 READ_ROLES = {"owner", "admin", "member", "viewer"}
@@ -531,6 +531,7 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
         "pay_groups", "pay_rate_rules", "employee_leaves",
         "price_lists", "price_list_items",
         "items", "stock_movements", "account_entries", "goods_ledger_entries",
+        "payment_applications",
     }:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:
@@ -566,9 +567,51 @@ async def list_employees(
     )
     shaped_rows = []
     vault = pii.vault()
+
+    active_comp_by_emp_id: dict[int, dict[str, Any]] = {}
+    if can_view_compensation and rows:
+        today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+        comp_rows = await db.query(
+            '''SELECT * FROM employee_compensation
+            WHERE org_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC, id DESC''',
+            [org_id, today_str, today_str],
+        )
+        selected_comps = []
+        for c in comp_rows:
+            emp_id = c["employee_id"]
+            if emp_id not in active_comp_by_emp_id:
+                active_comp_by_emp_id[emp_id] = c
+                selected_comps.append(c)
+
+        if selected_comps:
+            comp_ids = [c["id"] for c in selected_comps]
+            placeholders = ",".join("?" for _ in comp_ids)
+            all_components = await db.query(
+                f"SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id IN ({placeholders}) ORDER BY id ASC",
+                [org_id] + comp_ids,
+            )
+            components_by_comp_id: dict[int, list[dict[str, Any]]] = {}
+            for comp in all_components:
+                components_by_comp_id.setdefault(comp["compensation_id"], []).append(comp)
+
+            for emp_id, comp in list(active_comp_by_emp_id.items()):
+                shaped_comp = await _shape_compensation(
+                    db, org_id, comp, components_by_comp_id.get(comp["id"], [])
+                )
+                active_comp_by_emp_id[emp_id] = shaped_comp
+
     for row in rows:
         shaped = pii.shape_employee(row, vault)
-        if not can_view_compensation:
+        if can_view_compensation:
+            active_comp = active_comp_by_emp_id.get(row["id"])
+            if active_comp:
+                shaped["active_compensation"] = active_comp
+                if not shaped.get("pii_masked"):
+                    shaped["salary"] = active_comp["rate"]
+                if active_comp.get("pay_type") == "hourly" and shaped.get("employment_type") in ("FULL_TIME", "PART_TIME"):
+                    shaped["employment_type"] = "HOURLY"
+        else:
             shaped["salary"] = None
         shaped_rows.append(shaped)
     return shaped_rows
@@ -596,6 +639,10 @@ async def get_employee(
         comp = await get_active_compensation(db, org_id, employee_id)
         if comp:
             shaped["active_compensation"] = comp
+            if not shaped.get("pii_masked"):
+                shaped["salary"] = comp["rate"]
+            if comp.get("pay_type") == "hourly" and shaped.get("employment_type") in ("FULL_TIME", "PART_TIME"):
+                shaped["employment_type"] = "HOURLY"
     else:
         shaped["salary"] = None
     return shaped
@@ -1201,6 +1248,61 @@ async def get_active_compensation(
     return await _shape_compensation(db, org_id, row)
 
 
+async def _sync_employee_active_compensation(
+    db: TursoPipelineClient, org_id: int, employee_id: int
+) -> None:
+    active_comp = await get_active_compensation(db, org_id, employee_id)
+    emp_row = await db.one(
+        "SELECT id, employment_type, pii_enc FROM employees WHERE org_id = ? AND id = ?",
+        [org_id, employee_id],
+    )
+    if not emp_row:
+        return
+
+    vault = pii.vault()
+    if active_comp:
+        rate = active_comp["rate"]
+        pay_type = (active_comp.get("pay_type") or "").lower()
+        curr_emp_type = emp_row.get("employment_type")
+        new_emp_type = curr_emp_type
+        if pay_type == "hourly":
+            if curr_emp_type in ("FULL_TIME", "PART_TIME"):
+                new_emp_type = "HOURLY"
+        elif pay_type in ("monthly_salary", "monthly_with_lop", "annual_salary"):
+            if curr_emp_type == "HOURLY":
+                new_emp_type = "FULL_TIME"
+
+        if not vault.enabled:
+            await db.execute(
+                "UPDATE employees SET salary = ?, employment_type = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [rate, new_emp_type, org_id, employee_id],
+            )
+        else:
+            token = emp_row.get("pii_enc")
+            current = vault.open(token) if token else {}
+            current["salary"] = rate
+            new_token = vault.seal(current)
+            await db.execute(
+                "UPDATE employees SET pii_enc = ?, employment_type = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [new_token, new_emp_type, org_id, employee_id],
+            )
+    else:
+        if not vault.enabled:
+            await db.execute(
+                "UPDATE employees SET salary = 0, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [org_id, employee_id],
+            )
+        else:
+            token = emp_row.get("pii_enc")
+            current = vault.open(token) if token else {}
+            current["salary"] = 0
+            new_token = vault.seal(current)
+            await db.execute(
+                "UPDATE employees SET pii_enc = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [new_token, org_id, employee_id],
+            )
+
+
 async def save_compensation(
     db: TursoPipelineClient,
     org_id: int,
@@ -1340,22 +1442,8 @@ async def save_compensation(
 
     final_id = comp_id
 
-    # Backwards compatibility: keep employees.salary aligned with active rate if effective now
-    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
-    is_active_now = payload.effective_from <= today_str and (not payload.effective_to or payload.effective_to >= today_str)
-    if is_active_now and rate_minor > 0 and payload.pay_type in ("monthly_salary", "annual_salary"):
-        major_salary = from_minor(rate_minor, exponent)
-        vault = pii.vault()
-        if not vault.enabled:
-            await db.execute("UPDATE employees SET salary = ? WHERE org_id = ? AND id = ?", [major_salary, org_id, employee_id])
-        else:
-            emp_row = await db.one("SELECT * FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
-            if emp_row:
-                token = emp_row.get("pii_enc")
-                current = vault.open(token) if token else {}
-                current["salary"] = major_salary
-                new_token = vault.seal(current)
-                await db.execute("UPDATE employees SET pii_enc = ? WHERE org_id = ? AND id = ?", [new_token, org_id, employee_id])
+    # Synchronize employees.salary and employment_type with current active compensation
+    await _sync_employee_active_compensation(db, org_id, employee_id)
 
     row = await verify_child(db, org_id, "employee_compensation", int(final_id))
     return await _shape_compensation(db, org_id, row)
@@ -1372,6 +1460,7 @@ async def delete_compensation(db: TursoPipelineClient, org_id: int, employee_id:
     uow.event("compensation.deleted", entity_type="employee_compensation", entity_id=comp_id,
               payload={"employee_id": employee_id})
     await uow.commit()
+    await _sync_employee_active_compensation(db, org_id, employee_id)
 
 
 # -------------------- Pay Groups (Unified Engine) ------------------------
@@ -4531,6 +4620,8 @@ def _shape_payment_application(row: dict[str, Any]) -> dict[str, Any]:
         "currency": str(row.get("currency") or "AED"),
         "status": str(row.get("status") or "submitted"),
         "storage_key": row.get("storage_key"),
+        "invoice_id": meta.get("invoice_id"),
+        "invoice_reference": meta.get("invoice_reference"),
         "lines": lines,
         "payment_terms": meta.get("payment_terms", ""),
         "bank_details": meta.get("bank_details", ""),
@@ -4707,6 +4798,117 @@ async def save_payment_application(
     return _shape_payment_application(row)
 
 
+async def update_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    curr_status = str(pay_app.get("status") or "").lower()
+    if curr_status not in ("draft", "submitted"):
+        raise HTTPException(
+            status_code=422,
+            detail="Only draft or submitted payment applications can be edited",
+        )
+
+    project = await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    contract_total_m = sum(int(l.total_amount_minor) for l in payload.lines)
+    previous_work_m = sum(int(l.previous_amount_minor) for l in payload.lines)
+    current_work_m = sum(int(l.current_amount_minor) for l in payload.lines)
+    cumulative_work_m = previous_work_m + current_work_m
+
+    retention_m = int(round(current_work_m * (payload.retention_percent / 100.0)))
+    overall_current_m = current_work_m - retention_m
+    tax_m = int(round(overall_current_m * (payload.tax_percent / 100.0)))
+    total_m = overall_current_m + tax_m
+
+    old_meta = json.loads(pay_app.get("meta_json") or "{}") if isinstance(pay_app.get("meta_json"), str) else (pay_app.get("meta_json") or {})
+    meta = {
+        **old_meta,
+        **payload.meta_json,
+        "lines": [l.model_dump() for l in payload.lines],
+        "payment_terms": payload.payment_terms,
+        "bank_details": payload.bank_details,
+    }
+    meta_str = json.dumps(meta)
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE payment_applications SET
+            project_id = ?, contract_id = ?, application_number = ?, reference = ?,
+            issue_date = ?, subject = ?, attention = ?, client_name = ?, client_address = ?,
+            project_name = ?, retention_percent = ?, tax_percent = ?,
+            contract_total_minor = ?, previous_work_minor = ?, current_work_minor = ?,
+            cumulative_work_minor = ?, retention_amount_minor = ?, overall_current_minor = ?,
+            tax_amount_minor = ?, total_amount_minor = ?, currency = ?, status = ?, meta_json = ?,
+            updated_at = datetime('now')
+        WHERE id = ? AND org_id = ?''',
+        [
+            payload.project_id, payload.contract_id, payload.application_number, payload.reference,
+            payload.issue_date, payload.subject, payload.attention, payload.client_name, payload.client_address,
+            payload.project_name, payload.retention_percent, payload.tax_percent,
+            contract_total_m, previous_work_m, current_work_m,
+            cumulative_work_m, retention_m, overall_current_m,
+            tax_m, total_m, payload.currency, payload.status, meta_str,
+            app_id, org_id
+        ]
+    )
+
+    # Reconcile contract items billed amounts
+    old_lines = old_meta.get("lines", [])
+    old_billed_by_item: dict[int, int] = {}
+    for l in old_lines:
+        item_id = l.get("contract_item_id")
+        if item_id:
+            old_billed_by_item[item_id] = old_billed_by_item.get(item_id, 0) + int(l.get("current_amount_minor") or 0)
+
+    new_billed_by_item: dict[int, tuple[int, float]] = {}
+    for l in payload.lines:
+        if l.contract_item_id:
+            curr = new_billed_by_item.get(l.contract_item_id, (0, 0.0))
+            new_billed_by_item[l.contract_item_id] = (
+                curr[0] + int(l.current_amount_minor),
+                l.overall_progress_percent,
+            )
+
+    all_item_ids = set(old_billed_by_item.keys()) | set(new_billed_by_item.keys())
+    for item_id in all_item_ids:
+        old_val = old_billed_by_item.get(item_id, 0)
+        new_val, progress = new_billed_by_item.get(item_id, (0, 0.0))
+        delta = new_val - old_val
+        if delta != 0 or item_id in new_billed_by_item:
+            uow.add(
+                '''UPDATE contract_items SET
+                    progress_percent = ?,
+                    billed_amount_minor = billed_amount_minor + ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [progress, delta, delta, org_id, item_id]
+            )
+
+    uow.event(
+        "payment_application.updated",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={
+            "project_id": payload.project_id,
+            "contract_id": payload.contract_id,
+            "application_number": payload.application_number,
+            "reference": payload.reference,
+            "total_minor": total_m,
+        }
+    )
+
+    await uow.commit()
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    return _shape_payment_application(row)
+
+
 async def list_payment_applications(
     db: TursoPipelineClient,
     org_id: int,
@@ -4736,6 +4938,117 @@ async def get_payment_application(
     if not row:
         raise HTTPException(status_code=404, detail="Payment application not found")
     return _shape_payment_application(row)
+
+
+async def convert_payment_application_to_invoice(
+    db: TursoPipelineClient, org_id: int, user_id: int, app_id: int, payload: DocumentPayload
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    if pay_app.get("status") == "invoiced":
+        raise HTTPException(status_code=409, detail="Payment application has already been invoiced")
+    if pay_app.get("status") not in ("submitted", "certified"):
+        raise HTTPException(status_code=422, detail="Only submitted or certified payment applications can be converted to an invoice")
+    if payload.kind != "invoice":
+        raise HTTPException(status_code=422, detail="Payload must specify kind='invoice'")
+
+    # Link back to payment application in metadata
+    meta = {
+        **payload.meta_json,
+        "payment_application_id": app_id,
+        "payment_application_ref": pay_app.get("reference"),
+    }
+    payload.meta_json = meta
+    if not payload.recipient and pay_app.get("client_name"):
+        payload.recipient = pay_app.get("client_name")
+    if not payload.project and pay_app.get("project_name"):
+        payload.project = pay_app.get("project_name")
+
+    uow = UnitOfWork(db, org_id)
+    await _stage_document(uow, db, org_id, user_id, payload)
+    update_step = uow.add(
+        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
+        [app_id, org_id]
+    )
+
+    currency = normalize_currency(payload.currency) or await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+    _, subtotal_minor = document_item_json_minor(payload, exponent)
+    b = document_breakdown(subtotal_minor, payload, exponent)
+    invoice_total = from_minor(b.total, exponent)
+
+    uow.event(
+        "payment_application.invoiced",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={"invoice_reference": payload.reference, "invoice_total": invoice_total}
+    )
+    results = await uow.commit()
+
+    if results[update_step].affected_rows == 0:
+        raise HTTPException(status_code=409, detail="Payment application has already been invoiced")
+
+    invoice_id = int(results[0].last_insert_id)
+    await db.execute(
+        "UPDATE payment_applications SET meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?) WHERE id = ? AND org_id = ?",
+        [invoice_id, payload.reference, app_id, org_id]
+    )
+    invoice = await verify_child(db, org_id, "documents", invoice_id)
+    updated_app = await verify_child(db, org_id, "payment_applications", app_id)
+    return {"invoice": invoice, "payment_application": _shape_payment_application(updated_app)}
+
+
+async def update_payment_application_status(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+    status: str,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    curr_status = str(pay_app.get("status") or "").lower()
+    target_status = status.strip().lower()
+
+    if target_status not in ("draft", "submitted", "certified", "void"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid status: {status}. Allowed statuses are: draft, submitted, certified, void",
+        )
+
+    if target_status == "draft" and curr_status != "submitted":
+        raise HTTPException(
+            status_code=422,
+            detail="Only submitted payment applications can be reverted to draft",
+        )
+
+    if curr_status == "invoiced":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot change status of an invoiced payment application",
+        )
+
+    if curr_status == "void":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot change status of a voided payment application",
+        )
+
+    if curr_status == target_status:
+        return _shape_payment_application(pay_app)
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+        [target_status, org_id, app_id],
+    )
+    uow.event(
+        "payment_application.updated",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={"previous_status": curr_status, "new_status": target_status},
+    )
+    await uow.commit()
+    updated_app = await verify_child(db, org_id, "payment_applications", app_id)
+    return _shape_payment_application(updated_app)
 
 
 # ─────────────────────────────────────────────────────────────

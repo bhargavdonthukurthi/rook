@@ -1,0 +1,250 @@
+[
+  {
+    "entry_number": 1,
+    "name_on_sheet": "ASLAM",
+    "name": "Aslam",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1500,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 2,
+    "name_on_sheet": "visal",
+    "name": "Vishal",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1500,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 3,
+    "name_on_sheet": "Amanullah",
+    "name": "Amanullah",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1700,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 4,
+    "name_on_sheet": "Kannaya",
+    "name": "Kannaya",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1400,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 5,
+    "name_on_sheet": "Prasanna",
+    "name": "Prasanna",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 6,
+    "name_on_sheet": "MURTHi",
+    "name": "V.V.S. Murthy K",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "passport_number": "X4490394",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 7,
+    "name_on_sheet": "SRINU",
+    "name": "Srinivas Dora T",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "passport_number": "AB160739",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 8,
+    "name_on_sheet": "Ramesh",
+    "name": "Siva Ramesh R",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1400,
+    "currency": "AED",
+    "passport_number": "T8558229",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 9,
+    "name_on_sheet": "ADAMU",
+    "name": "Adamu",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 10,
+    "name_on_sheet": "satya",
+    "name": "Satya",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 0,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 11,
+    "name_on_sheet": "anJay",
+    "name": "Anjay",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1200,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 12,
+    "name_on_sheet": "RanjiTH",
+    "name": "Ranjith Kumar",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1800,
+    "currency": "AED",
+    "passport_number": "PA2413505",
+    "nationality": "nepal",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 13,
+    "name_on_sheet": "B. Sai",
+    "name": "B. Sai",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1400,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 14,
+    "name_on_sheet": "MoHan",
+    "name": "Mohan Venkata K",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "passport_number": "AB162673",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 15,
+    "name_on_sheet": "JayaKrishna",
+    "name": "Jaya Krishna T",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "passport_number": "C9997880",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 16,
+    "name_on_sheet": "SuReSH",
+    "name": "Suresh",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1200,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 17,
+    "name_on_sheet": "GanGadhaR",
+    "name": "Gangadhar",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1200,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 18,
+    "name_on_sheet": "RaJeSH",
+    "name": "Rajesh Kadasu",
+    "role": "Ele Forman",
+    "department": "Electrical",
+    "salary": 0,
+    "currency": "AED",
+    "passport_number": "P0708358",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 19,
+    "name_on_sheet": "PRasad",
+    "name": "Durga Prasad",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1300,
+    "currency": "AED",
+    "passport_number": "AZ4434536",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 20,
+    "name_on_sheet": "sai",
+    "name": "Sai Durga K",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 3000,
+    "currency": "AED",
+    "passport_number": "AB160740",
+    "nationality": "india",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 21,
+    "name_on_sheet": "viRenDhaR",
+    "name": "Virendhar",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1800,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 22,
+    "name_on_sheet": "chinna",
+    "name": "Chinna",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1500,
+    "currency": "AED",
+    "pay_period": "monthly"
+  },
+  {
+    "entry_number": 23,
+    "name_on_sheet": "Anil",
+    "name": "Anil",
+    "role": "Electrician",
+    "department": "Electrical",
+    "salary": 1500,
+    "currency": "AED",
+    "pay_period": "monthly"
+  }
+]

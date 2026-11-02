@@ -27,7 +27,7 @@ from .schemas import (
     ExpensePayload, FirebaseExchangeRequest, GenerateContractInvoicePayload, LetterPayload,
     LoanDisbursePayload, LoanPayload, LoanRepayPayload, LoginRequest, LogoutRequest,
     MemberPayload, MilestonePayload, ModuleUpdatePayload,
-    OrganizationPayload, PaymentApplicationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollCapabilities, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
+    OrganizationPayload, PaymentApplicationPayload, PaymentApplicationStatusPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollCapabilities, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
     ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
     ResetPasswordPayload, StatusPayload, TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
     UpdateMemberRolePayload,
@@ -1421,6 +1421,34 @@ async def create_payment_application(
     return await domain.save_payment_application(db_for(request), org_id, payload, user_id=user["id"])
 
 
+@app.put("/api/v1/organizations/{org_id}/payment-applications/{app_id}", tags=["payment-applications"])
+async def update_payment_application(
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.update_payment_application(
+        db_for(request), org_id, app_id, payload, user_id=user["id"]
+    )
+
+
+@app.post("/api/v1/organizations/{org_id}/payment-applications/{app_id}/status", tags=["payment-applications"])
+async def update_payment_application_status(
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationStatusPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.update_payment_application_status(
+        db_for(request), org_id, app_id, payload.status, user_id=user["id"]
+    )
+
+
 @app.get("/api/v1/organizations/{org_id}/clients", tags=["clients"])
 async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.RETAIL_READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
     return await domain.list_clients(db_for(request), org_id)
@@ -1660,6 +1688,15 @@ async def retention_release(org_id: int, invoice_id: int, payload: DocumentPaylo
     if payload.kind != "invoice" or payload.retention_percent != 0:
         raise HTTPException(status_code=422, detail="Retention release must be a zero-retention invoice")
     return await domain.release_retention(db_for(request), org_id, int(user["id"]), invoice_id, payload)
+
+
+@app.post("/api/v1/organizations/{org_id}/payment-applications/{app_id}/convert-to-invoice", tags=["workflows"])
+async def convert_payment_application(
+    org_id: int, app_id: int, payload: DocumentPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('invoices',)))
+) -> dict[str, Any]:
+    return await domain.convert_payment_application_to_invoice(db_for(request), org_id, int(user["id"]), app_id, payload)
 
 
 @app.get("/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments", tags=["payments"])
