@@ -222,9 +222,10 @@ _ROUTES: list[R] = [
     # ---- payment applications ----
     R("GET", "/payment-applications", "viewer", ("projects",)),
     R("POST", "/payment-applications", "member", ("projects",), body="payment_application"),
+    R("GET", "/payment-applications/{app_id}", "viewer", ("projects",)),
+    R("PUT", "/payment-applications/{app_id}", "member", ("projects",), body="payment_application"),
     R("POST", "/payment-applications/{app_id}/status", "member", ("projects",), body="payment_application_status"),
     R("POST", "/payment-applications/{app_id}/convert-to-invoice", "member", ("invoices",), body="payment_application_convert"),
-    R("GET", "/payment-applications/{app_id}", "viewer", ("projects",)),
     R("GET", "/contracts/{contract_id}/payment-applications/next-baseline", "viewer", ("projects",)),
     # ---- documents (the fixtures use invoices, so the module is `invoices`) ----
     R("GET", "/documents", "viewer", ("invoices",), query="?kind=invoice"),
@@ -397,6 +398,7 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("DELETE", "/contracts/{contract_id}/change-orders/{change_order_id}"): ("change_order.deleted",),
     ("POST", "/contracts/{contract_id}/generate-invoice"): ("document.created", "invoice.contract_billed"),
     ("POST", "/payment-applications"): ("payment_application.created",),
+    ("PUT", "/payment-applications/{app_id}"): ("payment_application.updated",),
     ("POST", "/payment-applications/{app_id}/status"): ("payment_application.updated",),
     ("POST", "/payment-applications/{app_id}/convert-to-invoice"): ("document.created", "payment_application.invoiced"),
     ("POST", "/documents"): ("document.created",),
@@ -633,7 +635,7 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
     "account_void": lambda ids: {"reason": "Matrix void"},
     "day_close": lambda ids: {"date": "2026-02-01", "counted": {"cash": 1000}, "note": "Matrix close"},
     "day_reopen": lambda ids: {"reason": "Matrix reopen"},
-    "payment_application_status": lambda ids: {"status": "submitted"},
+    "payment_application_status": lambda ids: {"status": "certified"},
     "payment_application_convert": lambda ids: {
         "kind": "invoice",
         "recipient": "Matrix Client",

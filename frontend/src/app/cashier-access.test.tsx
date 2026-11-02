@@ -86,9 +86,8 @@ test("an owner, a member and a viewer keep every page and Settings in the menu",
       "Reports",
     ])
       expect(labels, role).toContain(label);
-    // Every module, Reports (under Sales), Payment Applications (shown with invoices or projects), Team & Accounts
-    // and Settings.
-    expect(labels.length, role).toBe(everything.length + 4);
+    // Every module, Reports (under Sales), Team & Accounts and Settings.
+    expect(labels.length, role).toBe(everything.length + 3);
   }
 });
 
