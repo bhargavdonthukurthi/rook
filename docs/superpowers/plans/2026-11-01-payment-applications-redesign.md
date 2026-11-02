@@ -277,7 +277,7 @@ git commit -m "feat(frontend): add convertToInvoice and updateStatus to payment-
 - Consumes: `PaymentApplicationLine` and `computeLineProgress` from `frontend/src/domain/payment-application.ts`
 - Produces: `<PaymentApplicationTable lines={lines} onChange={setLines} currency={currency} readOnly={boolean} />`, `<PaymentApplicationSummaryCard summary={summary} currency={currency} />`
 
-- [ ] **Step 1: Write test for table calculation and summary card rendering**
+- [x] **Step 1: Write test for table calculation and summary card rendering**
 
 Create `frontend/src/features/payment-applications/payment-application-table.test.tsx`:
 ```typescript
@@ -337,12 +337,12 @@ describe("PaymentApplicationTable & SummaryCard", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-application-table.test.tsx`
 Expected: FAIL (modules not found)
 
-- [ ] **Step 3: Implement `PaymentApplicationTable` and `PaymentApplicationSummaryCard`**
+- [x] **Step 3: Implement `PaymentApplicationTable` and `PaymentApplicationSummaryCard`**
 
 Write `payment-application-table.tsx` with:
 - 11 columns with crisp borders and clean typography.
@@ -354,12 +354,12 @@ Write `payment-application-table.tsx` with:
 Write `payment-application-summary-card.tsx` with:
 - Contract Total, Previous Work Done, Current Work Done, Retention Withheld deduction, Net Work, VAT, and large Total Claim Due.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-application-table.test.tsx`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/src/features/payment-applications/payment-application-table.tsx frontend/src/features/payment-applications/payment-application-summary-card.tsx frontend/src/features/payment-applications/payment-application-table.test.tsx
