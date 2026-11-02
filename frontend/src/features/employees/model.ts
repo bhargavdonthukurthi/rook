@@ -691,14 +691,15 @@ export function workforceObligation(
       variable++;
       continue;
     }
+    const currency = employeeCurrency(row, fallback);
+    const exp = exponentForCurrency(currency);
     const salary =
-      comp?.rate != null && comp.rate > 0
-        ? comp.rate
+      comp?.rate_minor != null && comp.rate_minor > 0
+        ? fromMinor(comp.rate_minor, exp)
         : row.salary != null && row.salary > 0
           ? row.salary
           : 0;
     if (salary <= 0) continue;
-    const currency = employeeCurrency(row, fallback);
     major.set(
       currency,
       (major.get(currency) ?? 0) +

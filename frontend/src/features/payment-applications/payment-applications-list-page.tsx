@@ -78,7 +78,7 @@ export function PaymentApplicationsListPage() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
-  const currency = normalizeCurrency(organization.currency);
+  const currency = normalizeCurrency(organization.currency) || "USD";
 
   const [params, setParams] = useSearchParams();
   const statusFilter = params.get("status") ?? "all";
@@ -172,7 +172,7 @@ export function PaymentApplicationsListPage() {
         const filename = `${app.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
         await saveLocalPdf(blob, filename);
       } catch (err: unknown) {
-        toast?.(safeMessage(err), { tone: "danger" });
+        toast?.notify({ tone: "error", title: safeMessage(err) });
       }
     },
     [organization, toast],
@@ -214,7 +214,7 @@ export function PaymentApplicationsListPage() {
         id: "issue_date",
         accessorKey: "issue_date",
         header: "Date",
-        cell: ({ row }) => <DateText date={row.original.issue_date} />,
+        cell: ({ row }) => <DateText value={row.original.issue_date} />,
       },
       {
         id: "total_amount_minor",
@@ -271,7 +271,7 @@ export function PaymentApplicationsListPage() {
   const newButton = canCreate ? (
     <Link
       to="/payment-applications/new"
-      className={buttonVariants({ variant: "default" })}
+      className={buttonVariants({ variant: "primary" })}
     >
       <Plus aria-hidden="true" style={{ marginRight: 4 }} />
       + New Payment Application

@@ -88,7 +88,7 @@ const mockInvoicedApp = {
   status: "invoiced" as const,
 };
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen());
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();

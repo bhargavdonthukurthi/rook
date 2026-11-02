@@ -578,7 +578,37 @@ export function createAppRoutes(): RouteObject[] {
                           lazy: async () => ({
                             Component: (
                               await import(
-                                "../features/payment-applications/payment-applications-page"
+                                "../features/payment-applications/payment-applications-list-page"
+                              )
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "new",
+                          lazy: async () => ({
+                            Component: (
+                              await import(
+                                "../features/payment-applications/payment-application-form-page"
+                              )
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":appId",
+                          lazy: async () => ({
+                            Component: (
+                              await import(
+                                "../features/payment-applications/payment-application-detail-page"
+                              )
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":appId/edit",
+                          lazy: async () => ({
+                            Component: (
+                              await import(
+                                "../features/payment-applications/payment-application-form-page"
                               )
                             ).default,
                           }),

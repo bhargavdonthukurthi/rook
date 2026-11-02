@@ -675,3 +675,41 @@ test("Flutter import waits while current editor has unsaved changes, preserving 
   expect(item).toHaveAttribute("aria-disabled", "true");
   expect(item).toHaveTextContent("Save or discard your current changes first.");
 });
+
+test("document page displays linked payment application origin badge when meta_json has payment_application_id", async () => {
+  const payAppDoc = {
+    ...doc,
+    id: 99,
+    reference: "INV-99",
+    meta_json: {
+      payment_application_id: 12,
+      payment_application_ref: "APP-001",
+    },
+  };
+
+  server.use(
+    http.get(`${base}/organizations/21/documents/99`, () =>
+      HttpResponse.json(payAppDoc),
+    ),
+    http.get(`${base}/organizations/21/documents/99/transitions`, () =>
+      HttpResponse.json({
+        kind: "invoice",
+        status: "draft",
+        allowed: ["open", "pending_approval", "approved"],
+        money_locked: false,
+        can_record_payment: false,
+      }),
+    ),
+  );
+
+  await coreSetup("/org/21/invoices/99", "member");
+
+  const badge = await screen.findByText(/Generated from Payment Application #12/i);
+  expect(badge).toBeVisible();
+
+  const link = screen.getByRole("link", {
+    name: /Generated from Payment Application #12/i,
+  });
+  expect(link).toHaveAttribute("href", "/org/21/payment-applications/12");
+});
+

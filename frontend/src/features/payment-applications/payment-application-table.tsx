@@ -1,4 +1,3 @@
-import React from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import {
@@ -33,9 +32,11 @@ export function PaymentApplicationTable({
 }: PaymentApplicationTableProps) {
   const handleCurrentPctChange = (index: number, rawVal: string) => {
     if (readOnly || !onChange) return;
+    const targetLine = lines[index];
+    if (!targetLine) return;
     const numericVal = rawVal === "" ? 0 : parseFloat(rawVal);
     const updatedLine = computeLineProgress(
-      lines[index],
+      targetLine,
       Number.isNaN(numericVal) ? 0 : numericVal,
     );
     const newLines = lines.map((l, i) => (i === index ? updatedLine : l));

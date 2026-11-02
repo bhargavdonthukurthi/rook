@@ -537,7 +537,6 @@ export default function EmployeesPage() {
             <div className="worker-directory">
               {cardRows.map((r) => {
                 const displayName = employeeDisplayName(r);
-                const cur = employeeCurrency(r, organization.currency);
                 return (
                   <article key={r.id} className="worker-card">
                     <div className="worker-card-top">

@@ -62,7 +62,7 @@ describe("PaymentApplicationTable & SummaryCard", () => {
   test("displays over-claim warning badge when overall progress exceeds 100%", () => {
     const overclaimedLines = [
       {
-        ...sampleLines[0],
+        ...sampleLines[0]!,
         previous_progress_percent: 60,
         current_progress_percent: 50,
         overall_progress_percent: 110,
@@ -132,7 +132,7 @@ describe("PaymentApplicationTable & SummaryCard", () => {
     const defaultAddBtn = screen.getByRole("button", { name: /add line/i });
     fireEvent.click(defaultAddBtn);
     expect(handleChange).toHaveBeenCalled();
-    const calledWith = handleChange.mock.calls[0][0];
+    const calledWith = handleChange.mock.calls[0]?.[0];
     expect(calledWith).toHaveLength(2);
   });
 });

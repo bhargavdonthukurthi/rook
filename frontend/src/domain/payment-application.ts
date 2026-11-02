@@ -61,8 +61,10 @@ export interface PaymentApplicationRecord {
   total_amount_minor: number;
   total_amount: number;
   currency: string;
-  status: "draft" | "submitted" | "certified" | "invoiced";
+  status: "draft" | "submitted" | "certified" | "invoiced" | "void";
   storage_key?: string | null;
+  invoice_id?: number | null;
+  meta_json?: Record<string, unknown>;
   lines: PaymentApplicationLine[];
   payment_terms?: string;
   bank_details?: string;

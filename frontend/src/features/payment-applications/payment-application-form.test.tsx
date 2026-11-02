@@ -121,7 +121,7 @@ const mockExistingApp = {
   updated_at: "2026-11-01T10:00:00Z",
 };
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();

@@ -1,4 +1,3 @@
-import React from "react";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import type { PaymentApplicationSummary } from "../../domain/payment-application";
 import "./payment-applications.css";

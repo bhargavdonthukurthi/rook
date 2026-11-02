@@ -67,7 +67,11 @@ function ConvertInvoiceDialogContent({
 
   const defaultDueDate = useMemo(() => {
     const d = new Date();
-    d.setDate(d.getDate() + (organization.default_due_days || 30));
+    const days =
+      typeof (organization as { default_due_days?: number }).default_due_days === "number"
+        ? (organization as { default_due_days?: number }).default_due_days!
+        : 30;
+    d.setDate(d.getDate() + days);
     return d.toISOString().slice(0, 10);
   }, [organization]);
 

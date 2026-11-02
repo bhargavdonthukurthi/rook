@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -163,22 +163,25 @@ export function PaymentApplicationDetailPage() {
     );
   }
 
+  const appObj = app as unknown as Record<string, unknown>;
+  const appMeta = (appObj.meta_json as Record<string, unknown> | undefined);
   const invoiceId =
     app.invoice_id ??
-    (app as Record<string, unknown>).invoiceId ??
-    ((app as Record<string, unknown>).meta_json as Record<string, unknown> | undefined)?.invoice_id ??
+    (appObj.invoiceId as number | undefined) ??
+    (appMeta?.invoice_id as number | undefined) ??
     app.id;
-  const invoiceRef =
+  const invoiceRef = String(
     app.invoice_reference ??
-    (app as Record<string, unknown>).invoiceRef ??
-    ((app as Record<string, unknown>).meta_json as Record<string, unknown> | undefined)?.invoice_reference ??
-    "INV-...";
+      appObj.invoiceRef ??
+      appMeta?.invoice_reference ??
+      "INV-...",
+  );
 
   const actionButtons = (
     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
       <Link
         to={`/payment-applications/${app.id}/edit`}
-        className={buttonVariants({ variant: "outline" })}
+        className={buttonVariants({ variant: "secondary" })}
       >
         <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
       </Link>
@@ -238,7 +241,7 @@ export function PaymentApplicationDetailPage() {
             action={
               <Link
                 to={`/invoices/${invoiceId}`}
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
               >
                 View Invoice →
               </Link>
@@ -314,7 +317,7 @@ export function PaymentApplicationDetailPage() {
               }}
             >
               <span>
-                Issue Date: <DateText date={app.issue_date} />
+                Issue Date: <DateText value={app.issue_date} />
               </span>
               {app.contract_id ? (
                 <span>
