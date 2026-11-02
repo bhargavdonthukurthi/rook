@@ -378,7 +378,7 @@ git commit -m "feat(ui): add 11-column sov table and summary card components"
 - Consumes: `paymentApplicationsApi.list`
 - Produces: `<PaymentApplicationsListPage />` for route `/payment-applications`
 
-- [ ] **Step 1: Write test for List Page rendering, metrics, and filters**
+- [x] **Step 1: Write test for List Page rendering, metrics, and filters**
 
 Create `frontend/src/features/payment-applications/payment-applications-list.test.tsx`:
 ```typescript
@@ -394,12 +394,12 @@ test("renders payment applications list page with metrics and table", async () =
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-applications-list.test.tsx`
 Expected: FAIL with module not found
 
-- [ ] **Step 3: Implement `PaymentApplicationsListPage`**
+- [x] **Step 3: Implement `PaymentApplicationsListPage`**
 
 In `payment-applications-list-page.tsx`:
 - Render `ListPage` layout from `../../layouts`.
@@ -408,12 +408,12 @@ In `payment-applications-list-page.tsx`:
 - Search field.
 - `DataTable` with: App #, Reference, Project, Client, Date, Amount, StatusBadge, and Actions (`View`, `PDF`).
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cd frontend && pnpm test src/features/payment-applications/payment-applications-list.test.tsx`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add frontend/src/features/payment-applications/payment-applications-list-page.tsx frontend/src/features/payment-applications/payment-applications-list.test.tsx
