@@ -177,3 +177,57 @@
   color: var(--color-error);
   margin-bottom: 12px;
 }
+
+.payment-apps-summary-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+  margin-bottom: 4px;
+}
+
+.payment-apps-row-over {
+  background-color: var(--surface-error-subtle, #fef2f2);
+}
+
+.payment-apps-badge-prev {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-muted, #f1f5f9);
+  font-size: 0.8125rem;
+}
+
+.payment-apps-btn-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface, #ffffff);
+  cursor: pointer;
+  color: var(--text, #0f172a);
+}
+
+.payment-apps-btn-remove {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.payment-apps-empty-cell {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-muted, #64748b);
+}
+
+.payment-apps-tfoot-row {
+  font-weight: 600;
+  background: var(--surface-muted, #f8fafc);
+}
+
