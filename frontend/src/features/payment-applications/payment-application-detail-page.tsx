@@ -214,7 +214,7 @@ export function PaymentApplicationDetailPage() {
       title={`PAYMENT APPLICATION #${app.application_number}`}
       breadcrumbs={
         <Link
-          to="/payment-applications"
+          to={listPath}
           className="text-secondary back-link"
           aria-label="Payment Applications"
         >
@@ -318,13 +318,17 @@ export function PaymentApplicationDetailPage() {
               {app.contract_id ? (
                 <span>
                   Contract:{" "}
-                  <Link
-                    to={`/contracts/${app.contract_id}`}
-                    className="payment-apps-text-brand"
-                    style={{ textDecoration: "underline" }}
-                  >
-                    Contract #{app.contract_id}
-                  </Link>
+                  {app.project_id ? (
+                    <Link
+                      to={`/org/${context.orgId}/projects/${app.project_id}`}
+                      className="payment-apps-text-brand"
+                      style={{ textDecoration: "underline" }}
+                    >
+                      Contract #{app.contract_id}
+                    </Link>
+                  ) : (
+                    <Badge tone="neutral">Contract #{app.contract_id}</Badge>
+                  )}
                 </span>
               ) : null}
               <span>Currency: {app.currency}</span>
