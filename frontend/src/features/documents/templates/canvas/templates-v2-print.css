@@ -463,6 +463,72 @@
   background: var(--doc-tint-color);
 }
 
+/* 9. Payment Terms */
+.payment-terms-container {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--doc-text-color);
+}
+
+.payment-terms-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.payment-terms-list {
+  margin: 0;
+  padding-left: 18px;
+  list-style-type: disc;
+}
+
+.payment-terms-item {
+  margin-bottom: 2px;
+}
+
+/* 10. Bank Details */
+.doc-bank-card {
+  border: 1px solid var(--doc-border-color);
+  border-radius: 4px;
+  padding: 10px 14px;
+  background: #FFFFFF;
+  font-size: 11px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.bank-card-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--doc-text-color);
+}
+
+.bank-intro-note {
+  font-size: 10px;
+  color: var(--doc-muted-color);
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.bank-grid {
+  display: grid;
+  grid-template-columns: 120px auto;
+  gap: 4px 8px;
+  font-family: monospace, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.bank-label {
+  font-weight: 600;
+  color: var(--doc-muted-color);
+}
+
+.bank-value {
+  font-weight: 600;
+  color: var(--doc-text-color);
+  word-break: break-all;
+}
+
 /* Unified CSS Print Rules */
 @media print {
   body {
@@ -489,6 +555,7 @@
 
   .waterfall-totals-container,
   .signature-matrix-container,
+  .doc-bank-card,
   .doc-table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;

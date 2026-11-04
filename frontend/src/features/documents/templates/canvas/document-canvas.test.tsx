@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { DocumentCanvas } from "./document-canvas";
-import { createDefaultTemplateSchema } from "../types/template-schema";
+import {
+  createDefaultTemplateSchema,
+  type TemplateLayoutSchema,
+} from "../types/template-schema";
 import { getPresetSchemaV2 } from "../template-migration";
 
 describe("DocumentCanvas & Atomic Blocks DOM Rendering", () => {
@@ -43,7 +46,7 @@ describe("DocumentCanvas & Atomic Blocks DOM Rendering", () => {
 
   it("renders 10-column Interim Payment Application (IPC) table correctly", () => {
     const ipcSchema = getPresetSchemaV2("subcontractor_ipc");
-    const { container } = render(
+    render(
       <DocumentCanvas schema={ipcSchema} sampleMode={true} />,
     );
 
@@ -144,5 +147,81 @@ describe("DocumentCanvas & Atomic Blocks DOM Rendering", () => {
     expect(dateRight).toBeInTheDocument();
     expect(dateRight?.textContent).toContain("Date:");
     expect(dateRight?.textContent).toContain("September 29, 2026");
+  });
+
+  it("renders BankDetailsBlock and PaymentTermsBlock matching INV-2026-0006", () => {
+    const schema: TemplateLayoutSchema = {
+      version: 2,
+      kind: "tax_invoice",
+      pageConfig: {
+        size: "A4",
+        orientation: "portrait",
+        isPreprintedLetterhead: false,
+        marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
+        fontFamilyEn: "Inter",
+        fontFamilyAr: "Cairo",
+        baseFontSizePt: 10,
+      },
+      brandConfig: {
+        accentColor: "#0F172A",
+        secondaryTintColor: "#F8FAFC",
+        headerLayout: "bilingual_3col",
+        showLogo: true,
+        showArabicName: true,
+        showTagline: false,
+        showContactDetails: true,
+        showTrn: true,
+        trnLabel: "TRN:",
+        showCrn: false,
+        crnLabel: "CRN:",
+      },
+      rows: [
+        {
+          id: "row_terms_bank",
+          visible: true,
+          columns: [
+            {
+              id: "col_terms",
+              widthPct: 100,
+              block: {
+                type: "payment_terms",
+                id: "terms_1",
+                title: "Payment Terms:",
+                terms: [
+                  "90% Progress payment due within 30 days.",
+                  "10% Retention upon final inspection & handover.",
+                ],
+              },
+            },
+            {
+              id: "col_bank",
+              widthPct: 100,
+              block: {
+                type: "bank_details",
+                id: "bank_1",
+                accountName: "NIKITH NOVA TECHNICAL SERVICES LLC",
+                accountNumber: "144622145200011",
+                iban: "AE62 0030 0144 6221 4920 001",
+                bankName: "Abu Dhabi Commercial Bank (ADCB)",
+                branch: "Al Jurf Branch, Ajman - UAE",
+                swiftCode: "ADCBAEAA",
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const { container } = render(
+      <DocumentCanvas schema={schema} sampleMode={true} />,
+    );
+    expect(screen.getByText("Payment Terms:")).toBeInTheDocument();
+    expect(
+      screen.getByText(/10% Retention upon final inspection/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("AE62 0030 0144 6221 4920 001"),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".doc-bank-card")).toBeInTheDocument();
   });
 });

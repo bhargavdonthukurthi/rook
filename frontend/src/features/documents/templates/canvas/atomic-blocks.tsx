@@ -1,11 +1,13 @@
 import type { FC } from "react";
 import type {
+  BankDetailsBlock,
   BrandConfig,
   CompanyHeaderBlock,
   DocumentTitleBlock,
   DynamicTableBlock,
   KeyValueGridBlock,
   PartyCardBlock,
+  PaymentTermsBlock,
   RichTextSectionBlock,
   SignatureMatrixBlock,
   TemplateBlock,
@@ -44,6 +46,10 @@ export const AtomicBlockRenderer: FC<{
       return <WaterfallTotalsBlockView block={block} context={context} />;
     case "signature_matrix":
       return <SignatureMatrixBlockView block={block} context={context} />;
+    case "payment_terms":
+      return <PaymentTermsBlockView block={block} context={context} />;
+    case "bank_details":
+      return <BankDetailsBlockView block={block} context={context} />;
     default:
       return null;
   }
@@ -510,6 +516,63 @@ export const SignatureMatrixBlockView: FC<{
           {col.stamp && <div className="sig-stamp-box">Official Stamp</div>}
         </div>
       ))}
+    </div>
+  );
+};
+
+/* 9. PaymentTermsBlockView */
+export const PaymentTermsBlockView: FC<{
+  block: PaymentTermsBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  const title = block.title ?? "Payment Terms:";
+  return (
+    <div className="payment-terms-container">
+      {title && <div className="payment-terms-title">{title}</div>}
+      <ul className="payment-terms-list">
+        {(block.terms || []).map((term, idx) => (
+          <li key={idx} className="payment-terms-item">
+            {term}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
+/* 10. BankDetailsBlockView */
+export const BankDetailsBlockView: FC<{
+  block: BankDetailsBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  return (
+    <div className="doc-bank-card">
+      {block.title && <div className="bank-card-title">{block.title}</div>}
+      <div className="bank-intro-note">
+        Direct Transfer of funds can also be made to our account which is furnished below.
+      </div>
+      <div className="bank-grid">
+        <span className="bank-label">Account Name:</span>
+        <span className="bank-value">{block.accountName}</span>
+        <span className="bank-label">Account No:</span>
+        <span className="bank-value">{block.accountNumber}</span>
+        <span className="bank-label">IBAN:</span>
+        <span className="bank-value">{block.iban}</span>
+        <span className="bank-label">Bank Name:</span>
+        <span className="bank-value">{block.bankName}</span>
+        {block.branch ? (
+          <>
+            <span className="bank-label">Branch:</span>
+            <span className="bank-value">{block.branch}</span>
+          </>
+        ) : null}
+        {block.swiftCode ? (
+          <>
+            <span className="bank-label">SWIFT CODE:</span>
+            <span className="bank-value">{block.swiftCode}</span>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 };
