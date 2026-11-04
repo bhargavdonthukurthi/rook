@@ -50,6 +50,7 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           className={`studio-tool-btn ${activeTool === "select" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("select")}
           aria-label="Select"
+          aria-pressed={activeTool === "select"}
           title="Select"
         >
           Select
@@ -59,6 +60,7 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           className={`studio-tool-btn ${activeTool === "draw" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("draw")}
           aria-label="Draw"
+          aria-pressed={activeTool === "draw"}
           title="Draw annotations"
         >
           Draw
@@ -68,6 +70,7 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           className={`studio-tool-btn ${activeTool === "text" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("text")}
           aria-label="Add text"
+          aria-pressed={activeTool === "text"}
           title="Add text field"
         >
           Add Text
@@ -77,6 +80,7 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           className={`studio-tool-btn ${activeTool === "sign" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("sign")}
           aria-label="Sign"
+          aria-pressed={activeTool === "sign"}
           title="Place signature"
         >
           Sign

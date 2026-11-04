@@ -33,6 +33,7 @@ export const PageThumbnailRail: FC<PageThumbnailRailProps> = ({
               role="button"
               tabIndex={0}
               aria-label={`Page ${pageNum}`}
+              aria-current={isActive ? "page" : undefined}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();

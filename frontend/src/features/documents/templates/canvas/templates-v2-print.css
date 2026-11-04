@@ -29,7 +29,6 @@
   color: var(--doc-text-color);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   transition: transform 0.15s ease-in-out;
-  position: relative;
 }
 
 .doc-watermark-overlay {
@@ -565,6 +564,7 @@
     box-shadow: none !important;
     width: 100% !important;
     min-height: 100% !important;
+    transform: none !important;
   }
 
   @page {
