@@ -10,6 +10,10 @@ import {
   type DocumentTemplateConfig,
 } from "../template-customization";
 import { isPdfLayoutId } from "./pdf-layouts";
+import {
+  templateLayoutSchemaValidator,
+  type TemplateLayoutSchema,
+} from "./types/template-schema";
 
 /**
  * The organization's document template library, stored at `organization.meta_json.document_templates`.
@@ -75,6 +79,8 @@ export interface TemplateItem {
   /** The `pdf_layout` this template implies, when it sets one; absent leaves the document's own layout alone. */
   pdfLayout?: string;
   updatedAt: string;
+  /** 2D Modular Block AST layout schema */
+  layoutSchemaV2?: TemplateLayoutSchema;
 }
 
 export interface TemplateLibrary {
@@ -266,6 +272,12 @@ function readItem(raw: unknown): TemplateItem | null {
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
   };
   if (isPdfLayoutId(raw.pdfLayout)) item.pdfLayout = raw.pdfLayout;
+  if (isRecord(raw.layoutSchemaV2)) {
+    const parsed = templateLayoutSchemaValidator.safeParse(raw.layoutSchemaV2);
+    if (parsed.success) {
+      item.layoutSchemaV2 = parsed.data;
+    }
+  }
   return item;
 }
 
@@ -317,7 +329,11 @@ export function writeLibrary(
     [LIBRARY_KEY]: {
       v: 1,
       defaultByKind: { ...library.defaultByKind },
-      items: library.items.map((item) => ({ ...item, overrides: clone(item.overrides) })),
+      items: library.items.map((item) => ({
+        ...item,
+        overrides: clone(item.overrides),
+        layoutSchemaV2: item.layoutSchemaV2 ? clone(item.layoutSchemaV2) : undefined,
+      })),
     },
   };
 }
@@ -461,6 +477,7 @@ export interface TemplatePatch {
   /** The full design to store; only its differences against the starter are kept. */
   config?: DocumentTemplateConfig;
   pdfLayout?: string | null;
+  layoutSchemaV2?: TemplateLayoutSchema;
 }
 
 /** Changes one template (name, design, layout). Existing documents are not touched: they hold their own copy. */
@@ -485,6 +502,9 @@ export function updateTemplate(
     next.overrides = sanitizeOverrides(
       diffAgainstPreset(patch.config, current.basePreset, current.kind),
     );
+  if (patch.layoutSchemaV2 !== undefined) {
+    next.layoutSchemaV2 = clone(patch.layoutSchemaV2);
+  }
   if (patch.pdfLayout !== undefined) {
     if (isPdfLayoutId(patch.pdfLayout)) next.pdfLayout = patch.pdfLayout;
     else delete next.pdfLayout;

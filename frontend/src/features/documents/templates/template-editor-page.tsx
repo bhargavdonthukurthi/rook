@@ -46,6 +46,7 @@ import {
   type TemplateKind,
 } from "./template-model";
 import { TemplateSettingsPanel } from "./template-settings-panel";
+import { DocumentCanvas } from "./canvas/document-canvas";
 import {
   valueOfStarter,
   valueOfTemplate,
@@ -122,6 +123,8 @@ function TemplateEditor({
   const [discarding, setDiscarding] = useState(false);
   const [pane, setPane] = useState<Pane>("settings");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"canvas" | "pdf">("pdf");
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const failure = useRef("");
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
@@ -187,6 +190,7 @@ function TemplateEditor({
           name: name !== savedName ? name : undefined,
           config: value.config,
           pdfLayout: value.pdfLayout,
+          layoutSchemaV2: value.layoutSchemaV2,
         },
         orgMeta,
       ),
@@ -201,7 +205,11 @@ function TemplateEditor({
     const drafted = updateTemplate(
       library,
       item.id,
-      { config: value.config, pdfLayout: value.pdfLayout },
+      {
+        config: value.config,
+        pdfLayout: value.pdfLayout,
+        layoutSchemaV2: value.layoutSchemaV2,
+      },
       orgMeta,
     );
     if (!drafted.ok) {
@@ -397,7 +405,44 @@ function TemplateEditor({
         )}
         {showInlinePreview && (
           <div className="tpl-editor-preview">
-            <PdfPreviewFrame preview={preview} />
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "8px 12px",
+                backgroundColor: "#F8FAFC",
+                borderBottom: "1px solid #E2E8F0",
+                marginBottom: "8px",
+                borderRadius: "4px",
+              }}
+            >
+              <ButtonGroup label="Preview Mode">
+                <Button
+                  variant={previewMode === "canvas" ? "primary" : "secondary"}
+                  onClick={() => setPreviewMode("canvas")}
+                >
+                  Interactive Canvas
+                </Button>
+                <Button
+                  variant={previewMode === "pdf" ? "primary" : "secondary"}
+                  onClick={() => setPreviewMode("pdf")}
+                >
+                  PDF Print Preview
+                </Button>
+              </ButtonGroup>
+            </div>
+
+            {previewMode === "canvas" && value.layoutSchemaV2 ? (
+              <DocumentCanvas
+                schema={value.layoutSchemaV2}
+                sampleMode={true}
+                selectedBlockId={selectedBlockId}
+                onSelectBlock={setSelectedBlockId}
+              />
+            ) : (
+              <PdfPreviewFrame preview={preview} />
+            )}
           </div>
         )}
       </div>

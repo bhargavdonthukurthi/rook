@@ -47,7 +47,11 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
   };
 
   return (
-    <div className="canvas-a4-wrapper">
+    <div
+      className="canvas-a4-wrapper"
+      title="Template preview (sample data)"
+      aria-label="Template preview (sample data)"
+    >
       <div className="canvas-a4-sheet" style={sheetStyle}>
         {rows
           .filter((row) => row.visible !== false)

@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import {
+  Button,
   ColorField,
   DetailPanel,
   FormField,
@@ -13,6 +14,7 @@ import {
 } from "../template-customization";
 import { pdfLayoutLabels } from "./pdf-layouts";
 import { SectionList } from "./section-list";
+import { getPresetSchemaV2 } from "./template-migration";
 import {
   DENSITY_OPTIONS,
   GRID_STYLE_OPTIONS,
@@ -181,6 +183,47 @@ export function TemplateSettingsPanel({
   return (
     <div className="tpl-settings">
       <Section title="Brand" defaultOpen readOnly={readOnly}>
+        <div style={{ marginBottom: "12px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            <Button
+              variant="secondary"
+              disabled={readOnly}
+              onClick={() => {
+                const ipcSchema = getPresetSchemaV2("subcontractor_ipc");
+                onChange({
+                  ...value,
+                  layoutSchemaV2: ipcSchema,
+                  config: {
+                    ...config,
+                    headerLayout: "standard",
+                    showRetention: true,
+                    showTaxBreakdown: true,
+                  },
+                });
+              }}
+            >
+              Apply Subcontractor Preset
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={readOnly}
+              onClick={() => {
+                const agencySchema = getPresetSchemaV2("clean_service_quote");
+                onChange({
+                  ...value,
+                  layoutSchemaV2: agencySchema,
+                  config: {
+                    ...config,
+                    headerLayout: "modern",
+                    accentColor: "#0284C7",
+                  },
+                });
+              }}
+            >
+              Apply Agency Preset
+            </Button>
+          </div>
+        </div>
         <ColorField
           label="Accent colour"
           value={config.accentColor}

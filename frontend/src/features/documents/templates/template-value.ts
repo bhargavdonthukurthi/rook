@@ -6,23 +6,33 @@ import {
   type TemplateItem,
   type TemplateKind,
 } from "./template-model";
+import { migrateLegacyTemplateToV2 } from "./template-migration";
+import type { TemplateLayoutSchema } from "./types/template-schema";
 
 /** What the editor edits and the preview draws: a template's full design and its page layout (`null` keeps the document's). */
 export interface TemplateValue {
   config: DocumentTemplateConfig;
   pdfLayout: string | null;
+  layoutSchemaV2?: TemplateLayoutSchema;
 }
 
 export function valueOfTemplate(item: TemplateItem): TemplateValue {
+  const config = resolveTemplateConfig(item);
   return {
-    config: resolveTemplateConfig(item),
+    config,
     pdfLayout: item.pdfLayout ?? null,
+    layoutSchemaV2:
+      item.layoutSchemaV2 ?? migrateLegacyTemplateToV2(config, item.kind),
   };
 }
 
 export function valueOfStarter(starter: Starter, kind: TemplateKind): TemplateValue {
   const applied = applyTemplateToDocument(starter, kind);
-  return { config: applied.config, pdfLayout: applied.pdfLayout };
+  return {
+    config: applied.config,
+    pdfLayout: applied.pdfLayout,
+    layoutSchemaV2: migrateLegacyTemplateToV2(applied.config, kind),
+  };
 }
 
 function normalised(value: TemplateValue): string {
