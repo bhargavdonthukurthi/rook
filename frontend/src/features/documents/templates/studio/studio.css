@@ -1,0 +1,489 @@
+/* Studio UI & Multi-Page Styling */
+
+.studio-thumbnail-rail {
+  width: 96px;
+  min-width: 96px;
+  background: #F8FAFC;
+  border-right: 1px solid var(--border, #E2E8F0);
+  padding: 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  user-select: none;
+}
+
+.studio-thumbnail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.studio-thumbnail-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  outline: none;
+}
+
+.studio-thumbnail-mini-page {
+  width: 68px;
+  height: 96px;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: all 0.15s ease-in-out;
+}
+
+.studio-thumbnail-card:hover .studio-thumbnail-mini-page {
+  border-color: #94A3B8;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.08);
+}
+
+.studio-thumbnail-card.is-active .studio-thumbnail-mini-page {
+  border: 2px solid var(--primary, #0284C7);
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.2);
+}
+
+.mini-page-header-bar {
+  height: 4px;
+  background: #E2E8F0;
+  border-radius: 2px;
+  width: 100%;
+}
+
+.mini-page-content-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.mini-line {
+  height: 3px;
+  background: #F1F5F9;
+  border-radius: 1px;
+}
+
+.studio-thumbnail-page-number {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+}
+
+.studio-thumbnail-card.is-active .studio-thumbnail-page-number {
+  color: var(--primary, #0284C7);
+}
+
+.studio-add-page-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 64px;
+  width: 68px;
+  margin: 0 auto;
+  border: 1px dashed #CBD5E1;
+  border-radius: 4px;
+  background: transparent;
+  color: #64748B;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.studio-add-page-btn:hover {
+  background: #F1F5F9;
+  border-color: #94A3B8;
+  color: #0F172A;
+}
+
+.studio-add-icon {
+  font-size: 16px;
+  font-weight: bold;
+}
+
+.studio-add-text {
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+/* Studio Toolbar */
+
+.studio-toolbar {
+  height: 44px;
+  background: #FFFFFF;
+  border-bottom: 1px solid var(--border, #E2E8F0);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.studio-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-page-indicator {
+  font-weight: 600;
+  color: #475569;
+  font-size: 12px;
+}
+
+.studio-tool-actions {
+  gap: 4px;
+}
+
+.studio-tool-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #475569;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.studio-tool-btn:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.studio-tool-btn.is-active {
+  background: #0F172A;
+  color: #FFFFFF;
+  border-color: #0F172A;
+}
+
+.studio-zoom-group {
+  gap: 4px;
+}
+
+.studio-zoom-btn,
+.studio-zoom-fit-btn {
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.studio-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.studio-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-weight: 600;
+  color: #0F172A;
+}
+
+/* Signers and Fields Drawer */
+.signers-field-drawer {
+  width: 280px;
+  min-width: 280px;
+  height: 100%;
+  background: #FFFFFF;
+  border-left: 1px solid var(--border, #E2E8F0);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.signers-drawer-header {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border, #E2E8F0);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.signers-drawer-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0F172A;
+  margin: 0;
+}
+
+.signers-drawer-close-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: #64748B;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.signers-drawer-close-btn:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.signers-drawer-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.signers-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.signers-section-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.signers-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.signers-add-signer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--primary, #0284C7);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 0.15s ease;
+}
+
+.signers-add-signer-btn:hover {
+  background: #F0F9FF;
+  text-decoration: underline;
+}
+
+.signers-dropdown {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #0F172A;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.signers-dropdown:focus {
+  border-color: var(--primary, #0284C7);
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+}
+
+.signers-fields-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.signers-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.signers-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.signers-group-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.studio-field-token-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 6px;
+  color: #1E293B;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease-in-out;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+}
+
+.studio-field-token-btn:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8;
+  transform: translateY(-0.5px);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+}
+
+.studio-field-token-btn:active {
+  transform: translateY(0);
+  background: #F1F5F9;
+}
+
+.studio-field-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: #64748B;
+}
+
+.studio-field-token-btn:hover .studio-field-icon-wrap {
+  color: var(--primary, #0284C7);
+}
+
+.studio-field-name {
+  flex: 1;
+}
+
+/* Interactive Signature Matrix Block Enhancements */
+.active-signature-box {
+  outline: 2px solid var(--primary, #0284C7);
+  outline-offset: 2px;
+  background: rgba(2, 132, 199, 0.03);
+  position: relative;
+}
+
+.sig-bounding-box {
+  border: 1.5px dashed #CBD5E1;
+  border-radius: 6px;
+  padding: 8px 10px;
+  min-height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  background: #FAFBFD;
+  transition: all 0.15s ease;
+  margin-bottom: 8px;
+}
+
+.sig-bounding-box:hover {
+  border-color: #94A3B8;
+  background: #F1F5F9;
+}
+
+.sig-bounding-box.active-signature-box {
+  border-color: var(--primary, #0284C7);
+  border-style: solid;
+  background: rgba(2, 132, 199, 0.04);
+  box-shadow: 0 0 0 1px var(--primary, #0284C7), 0 2px 8px rgba(2, 132, 199, 0.12);
+}
+
+.sig-box-tag {
+  position: absolute;
+  top: -8px;
+  left: 8px;
+  background: var(--primary, #0284C7);
+  color: #FFFFFF;
+  font-size: 8.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.sig-vector-signature {
+  width: 100%;
+  max-width: 160px;
+  height: 42px;
+}
+
+.sig-box-handle {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: #FFFFFF;
+  border: 1.5px solid var(--primary, #0284C7);
+  border-radius: 1px;
+}
+
+.sig-box-handle-nw { top: -3px; left: -3px; }
+.sig-box-handle-ne { top: -3px; right: -3px; }
+.sig-box-handle-se { bottom: -3px; right: -3px; }
+.sig-box-handle-sw { bottom: -3px; left: -3px; }
+
+.sig-date-slot {
+  font-size: 9.5px;
+  color: var(--doc-muted-color, #64748B);
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.sig-stamp-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--doc-border-color, #CBD5E1);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--doc-muted-color, #64748B);
+  background: var(--doc-tint-color, #F8FAFC);
+  margin-top: 8px;
+}
+

@@ -5,8 +5,29 @@ on:
   push:
     branches:
       - develop
+  workflow_dispatch:
+    inputs:
+      frontend_target:
+        description: 'Frontend framework to test (all, react, flutter)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - react
+          - flutter
+      run_browser_e2e:
+        description: 'Run Playwright E2E browser checks'
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
+      frontend_target:
+        description: 'Frontend framework to test (all, react, flutter)'
+        required: false
+        type: string
+        default: 'all'
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -40,6 +61,7 @@ jobs:
 
   flutter-tests:
     name: Flutter analyze & tests
+    if: (inputs.frontend_target || 'all') != 'react'
     runs-on: ubuntu-latest
 
     steps:
@@ -51,17 +73,27 @@ jobs:
       - name: Check for Flutter changes
         id: filter
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          TARGET="${{ inputs.frontend_target || 'all' }}"
+          if [ "$TARGET" = "flutter" ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+            echo "Explicitly targeting Flutter; running Flutter tests."
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch origin ${{ github.base_ref }} --depth=1
             DIFF=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+            if echo "$DIFF" | grep -qE '^(lib/|test/|pubspec\.yaml)'; then
+              echo "changed=true" >> $GITHUB_OUTPUT
+            else
+              echo "changed=false" >> $GITHUB_OUTPUT
+              echo "No Flutter changes detected; skipping Flutter tests."
+            fi
           else
             DIFF=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "lib/")
-          fi
-          if echo "$DIFF" | grep -qE '^(lib/|test/|pubspec\.yaml)'; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-          else
-            echo "changed=false" >> $GITHUB_OUTPUT
-            echo "No Flutter changes detected; skipping Flutter tests."
+            if echo "$DIFF" | grep -qE '^(lib/|test/|pubspec\.yaml)'; then
+              echo "changed=true" >> $GITHUB_OUTPUT
+            else
+              echo "changed=false" >> $GITHUB_OUTPUT
+              echo "No Flutter changes detected; skipping Flutter tests."
+            fi
           fi
 
       - name: Set up Flutter
@@ -85,6 +117,7 @@ jobs:
 
   frontend-tests:
     name: React build, lint and unit tests
+    if: (inputs.frontend_target || 'all') != 'flutter'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -113,7 +146,7 @@ jobs:
 
   frontend-e2e:
     name: Playwright E2E & Browser Gates
-    if: github.event_name == 'pull_request' || inputs.run_browser_e2e == true
+    if: (inputs.frontend_target || 'all') != 'flutter' && (github.event_name == 'pull_request' || inputs.run_browser_e2e == true)
     runs-on: ubuntu-24.04
     defaults:
       run:

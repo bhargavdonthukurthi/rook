@@ -26,6 +26,8 @@ jobs:
   ci:
     name: Tests
     uses: ./.github/workflows/ci.yml
+    with:
+      frontend_target: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'all' }}
 
   build-web:
     name: Build Web Frontend (staging)
@@ -133,3 +135,21 @@ jobs:
           B64_ENV=$(base64 -w 0 < backend/.env.staging.generated)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging"
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml up -d --build"
+
+  deploy-cloudflare:
+    name: Deploy Staging Frontend to Cloudflare Pages (Preview)
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Web Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build-staging
+          path: web_out
+
+      - name: Deploy to Cloudflare Pages (Preview)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy web_out --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=staging

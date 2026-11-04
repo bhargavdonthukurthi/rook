@@ -1,0 +1,598 @@
+/* Unified CSS Print & Live DOM Canvas Stylesheet for TemplateLayoutSchema v2 */
+
+:root {
+  --doc-accent-color: #0F172A;
+  --doc-tint-color: #F8FAFC;
+  --doc-border-color: #E2E8F0;
+  --doc-text-color: #0F172A;
+  --doc-muted-color: #64748B;
+}
+
+/* A4 Sheet Container */
+.canvas-a4-wrapper {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 24px;
+  background-color: #F1F5F9;
+  min-height: 100%;
+  overflow-x: auto;
+}
+
+.canvas-a4-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  background: #FFFFFF;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+  box-sizing: border-box;
+  position: relative;
+  color: var(--doc-text-color);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  transition: transform 0.15s ease-in-out;
+}
+
+.doc-watermark-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 0;
+}
+
+.doc-watermark-overlay img {
+  max-width: 60%;
+  max-height: 60%;
+  object-fit: contain;
+}
+
+/* 2D Row & Column Grid */
+.doc-row {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  margin-bottom: 14px;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.doc-row.page-break-before {
+  page-break-before: always;
+  break-before: page;
+}
+
+.doc-col {
+  box-sizing: border-box;
+  padding: 0 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-col:first-child {
+  padding-left: 0;
+}
+
+.doc-col:last-child {
+  padding-right: 0;
+}
+
+/* Interactive Block Selection & Hover States */
+.doc-block-wrapper {
+  position: relative;
+  border-radius: 4px;
+  transition: outline 0.15s ease, background-color 0.15s ease;
+  cursor: pointer;
+}
+
+.doc-block-wrapper:hover {
+  outline: 1.5px dashed #3B82F6;
+  background-color: rgba(59, 130, 246, 0.02);
+}
+
+.doc-block-wrapper.is-selected {
+  outline: 2px solid #2563EB;
+  background-color: rgba(37, 99, 235, 0.04);
+}
+
+/* 1. Company Header */
+.doc-header-bilingual {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 2px solid var(--doc-accent-color);
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+.doc-header-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-bottom: 2px solid var(--doc-accent-color);
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+.doc-header-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  border-bottom: 2px solid var(--doc-accent-color);
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+.doc-header-minimal {
+  display: flex;
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--doc-border-color);
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+}
+
+.doc-header-en {
+  text-align: left;
+}
+
+.doc-header-ar {
+  text-align: right;
+  direction: rtl;
+  font-family: 'Cairo', 'Noto Naskh Arabic', sans-serif;
+}
+
+.doc-header-logo img,
+.doc-header-logo-placeholder {
+  max-height: 58px;
+  max-width: 140px;
+  object-fit: contain;
+}
+
+.doc-header-logo-placeholder {
+  width: 90px;
+  height: 50px;
+  border: 1px dashed var(--doc-border-color);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--doc-muted-color);
+  background: var(--doc-tint-color);
+}
+
+.doc-trn-badge {
+  display: inline-block;
+  background-color: var(--doc-tint-color);
+  border: 1px solid var(--doc-border-color);
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--doc-text-color);
+  margin-top: 3px;
+}
+
+/* 2. Document Title */
+.doc-title-container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--doc-border-color);
+}
+
+.doc-title-container.doc-title-3col {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  border-bottom: none;
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+
+.doc-title-ref-left {
+  text-align: left;
+  font-size: 11px;
+  color: var(--doc-text-color);
+}
+
+.doc-title-center {
+  text-align: center;
+}
+
+.doc-title-date-right {
+  text-align: right;
+  font-size: 11px;
+  color: var(--doc-text-color);
+}
+
+.doc-title-meta-label {
+  font-weight: 700;
+  color: var(--doc-text-color);
+}
+
+.doc-title-meta-val {
+  color: var(--doc-text-color);
+}
+
+.doc-title-container.doc-title-center-only {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+
+.doc-title-text {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--doc-accent-color);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.doc-subtitle-text {
+  font-size: 11px;
+  color: var(--doc-muted-color);
+  margin-top: 2px;
+}
+
+.doc-ref-badge {
+  background: var(--doc-accent-color);
+  color: #FFFFFF;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 3. Party Card */
+.party-card-container {
+  border: 1px solid var(--doc-border-color);
+  border-radius: 4px;
+  padding: 10px;
+  background: #FFFFFF;
+  font-size: 11px;
+}
+
+.party-card-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--doc-muted-color);
+  margin-bottom: 4px;
+  letter-spacing: 0.5px;
+}
+
+.party-card-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--doc-text-color);
+  margin-bottom: 4px;
+}
+
+/* 4. Key Value Grid */
+.kv-grid-container {
+  border: 1px solid var(--doc-border-color);
+  border-radius: 4px;
+  overflow: hidden;
+  font-size: 11px;
+}
+
+.kv-grid-row {
+  display: flex;
+  border-bottom: 1px solid var(--doc-border-color);
+}
+
+.kv-grid-row:last-child {
+  border-bottom: none;
+}
+
+.kv-grid-label {
+  width: 40%;
+  background: var(--doc-tint-color);
+  padding: 5px 8px;
+  font-weight: 600;
+  color: var(--doc-muted-color);
+  border-right: 1px solid var(--doc-border-color);
+}
+
+.kv-grid-value {
+  width: 60%;
+  padding: 5px 8px;
+  font-weight: 500;
+  color: var(--doc-text-color);
+}
+
+/* 5. Rich Text */
+.rich-text-container {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--doc-text-color);
+}
+
+.rich-text-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+  color: var(--doc-muted-color);
+}
+
+/* 6. Dynamic Table */
+.doc-table-container {
+  width: 100%;
+  overflow-x: auto;
+  margin: 6px 0;
+}
+
+.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+}
+
+.doc-table th {
+  padding: 6px 8px;
+  font-weight: 700;
+  text-align: left;
+  border: 1px solid var(--doc-border-color);
+  position: relative;
+}
+
+.doc-table th.header-solid {
+  background-color: var(--doc-accent-color);
+  color: #FFFFFF;
+  border-color: var(--doc-accent-color);
+}
+
+.doc-table th.header-charcoal {
+  background-color: #334155;
+  color: #FFFFFF;
+}
+
+.doc-table th.header-subtle {
+  background-color: var(--doc-tint-color);
+  color: var(--doc-text-color);
+}
+
+.doc-table th.header-clean {
+  background: transparent;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: 2px solid var(--doc-accent-color);
+}
+
+.doc-table td {
+  padding: 5px 8px;
+  border: 1px solid var(--doc-border-color);
+}
+
+.doc-table.grid-horizontal td {
+  border-left: none;
+  border-right: none;
+}
+
+.doc-table.grid-minimal td {
+  border: none;
+  border-bottom: 1px solid #F1F5F9;
+}
+
+.doc-table.density-compact th,
+.doc-table.density-compact td {
+  padding: 3px 6px;
+  font-size: 9.5px;
+}
+
+.doc-table.density-relaxed th,
+.doc-table.density-relaxed td {
+  padding: 8px 10px;
+  font-size: 11px;
+}
+
+/* 7. Waterfall Totals (45% right aligned, locked) */
+.waterfall-totals-container {
+  width: 100%;
+  border: 1px solid var(--doc-border-color);
+  border-radius: 4px;
+  background: #FFFFFF;
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.waterfall-item-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 10px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--doc-border-color);
+}
+
+.waterfall-item-row:last-child {
+  border-bottom: none;
+}
+
+.waterfall-item-row.is-grand-total {
+  background-color: var(--doc-tint-color);
+  font-weight: 800;
+  font-size: 12px;
+  color: var(--doc-accent-color);
+  border-top: 2px solid var(--doc-accent-color);
+}
+
+.waterfall-amount-words {
+  padding: 6px 10px;
+  font-size: 9.5px;
+  font-style: italic;
+  color: var(--doc-muted-color);
+  background: var(--doc-tint-color);
+  border-top: 1px dashed var(--doc-border-color);
+}
+
+/* 8. Signature Matrix */
+.signature-matrix-container {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  margin-top: 12px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.sig-col {
+  border: 1px dashed var(--doc-border-color);
+  border-radius: 4px;
+  padding: 10px;
+  text-align: center;
+  font-size: 10.5px;
+  background: #FFFFFF;
+}
+
+.sig-col-label {
+  font-weight: 700;
+  color: var(--doc-muted-color);
+  text-transform: uppercase;
+  margin-bottom: 24px;
+}
+
+.sig-col-line {
+  border-top: 1px solid var(--doc-border-color);
+  margin: 12px auto 6px;
+  width: 80%;
+}
+
+.sig-stamp-box {
+  width: 80px;
+  height: 60px;
+  border: 1px dashed var(--doc-border-color);
+  border-radius: 4px;
+  margin: 8px auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  color: var(--doc-muted-color);
+  background: var(--doc-tint-color);
+}
+
+/* 9. Payment Terms */
+.payment-terms-container {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--doc-text-color);
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.payment-terms-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.payment-terms-list {
+  margin: 0;
+  padding-left: 18px;
+  list-style-type: disc;
+}
+
+.payment-terms-item {
+  margin-bottom: 2px;
+}
+
+/* 10. Bank Details */
+.doc-bank-card {
+  border: 1px solid var(--doc-border-color);
+  border-radius: 4px;
+  padding: 10px 14px;
+  background: #FFFFFF;
+  font-size: 11px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.bank-card-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--doc-text-color);
+}
+
+.bank-intro-note {
+  font-size: 10px;
+  color: var(--doc-muted-color);
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.bank-grid {
+  display: grid;
+  grid-template-columns: 120px auto;
+  gap: 4px 8px;
+  font-family: monospace, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.bank-label {
+  font-weight: 600;
+  color: var(--doc-muted-color);
+}
+
+.bank-value {
+  font-weight: 600;
+  color: var(--doc-text-color);
+  word-break: break-all;
+}
+
+/* Unified CSS Print Rules */
+@media print {
+  body {
+    background: #FFFFFF !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .canvas-a4-wrapper {
+    background: transparent !important;
+    padding: 0 !important;
+  }
+
+  .canvas-a4-sheet {
+    box-shadow: none !important;
+    width: 100% !important;
+    min-height: 100% !important;
+    transform: none !important;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  .waterfall-totals-container,
+  .signature-matrix-container,
+  .payment-terms-container,
+  .doc-bank-card,
+  .doc-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .page-break-before {
+    page-break-before: always !important;
+    break-before: page !important;
+  }
+
+  .sig-box-handle,
+  .sig-box-tag {
+    display: none !important;
+  }
+
+  .active-signature-box {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+}

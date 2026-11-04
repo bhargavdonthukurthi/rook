@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import {
+  Button,
   ColorField,
   DetailPanel,
   FormField,
@@ -13,6 +14,13 @@ import {
 } from "../template-customization";
 import { pdfLayoutLabels } from "./pdf-layouts";
 import { SectionList } from "./section-list";
+import { getPresetSchemaV2 } from "./template-migration";
+import { TableColumnManager } from "./dnd/table-column-manager";
+import type {
+  DocumentTitleBlock,
+  DynamicTableBlock,
+  TitleLayoutStyle,
+} from "./types/template-schema";
 import {
   DENSITY_OPTIONS,
   GRID_STYLE_OPTIONS,
@@ -139,7 +147,46 @@ export function TemplateSettingsPanel({
   const set = <K extends keyof DocumentTemplateConfig>(
     key: K,
     next: DocumentTemplateConfig[K],
-  ) => onChange({ ...value, config: { ...config, [key]: next } });
+  ) => {
+    let nextSchema = value.layoutSchemaV2;
+    if (nextSchema && (key === "documentTitle" || key === "referencePrefix")) {
+      nextSchema = structuredClone(nextSchema);
+      for (const r of nextSchema.rows) {
+        for (const c of r.columns) {
+          if (c.block.type === "document_title") {
+            if (key === "documentTitle") {
+              c.block.title = (next as string) || defaultDocumentTitle(kind);
+            }
+            if (key === "referencePrefix") {
+              c.block.referenceLabel = (next as string) || "Ref:";
+            }
+          }
+        }
+      }
+    }
+    onChange({
+      ...value,
+      config: { ...config, [key]: next },
+      layoutSchemaV2: nextSchema,
+    });
+  };
+
+  const titleBlock = value.layoutSchemaV2?.rows
+    .flatMap((r) => r.columns.map((c) => c.block))
+    .find((b) => b.type === "document_title") as DocumentTitleBlock | undefined;
+
+  const updateTitleBlock = (patch: Partial<DocumentTitleBlock>) => {
+    if (!value.layoutSchemaV2) return;
+    const updatedSchema = structuredClone(value.layoutSchemaV2);
+    for (const r of updatedSchema.rows) {
+      for (const c of r.columns) {
+        if (c.block.type === "document_title") {
+          c.block = { ...c.block, ...patch };
+        }
+      }
+    }
+    onChange({ ...value, layoutSchemaV2: updatedSchema });
+  };
   const toggle = (key: BooleanKey, label: string, hint?: ReactNode) => (
     <Toggle
       label={label}
@@ -181,6 +228,47 @@ export function TemplateSettingsPanel({
   return (
     <div className="tpl-settings">
       <Section title="Brand" defaultOpen readOnly={readOnly}>
+        <div style={{ marginBottom: "12px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            <Button
+              variant="secondary"
+              disabled={readOnly}
+              onClick={() => {
+                const ipcSchema = getPresetSchemaV2("subcontractor_ipc");
+                onChange({
+                  ...value,
+                  layoutSchemaV2: ipcSchema,
+                  config: {
+                    ...config,
+                    headerLayout: "standard",
+                    showRetention: true,
+                    showTaxBreakdown: true,
+                  },
+                });
+              }}
+            >
+              Apply Subcontractor Preset
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={readOnly}
+              onClick={() => {
+                const agencySchema = getPresetSchemaV2("clean_service_quote");
+                onChange({
+                  ...value,
+                  layoutSchemaV2: agencySchema,
+                  config: {
+                    ...config,
+                    headerLayout: "modern",
+                    accentColor: "#0284C7",
+                  },
+                });
+              }}
+            >
+              Apply Agency Preset
+            </Button>
+          </div>
+        </div>
         <ColorField
           label="Accent colour"
           value={config.accentColor}
@@ -216,6 +304,73 @@ export function TemplateSettingsPanel({
           placeholder: defaultDocumentTitle(kind),
           hint: `Leave it blank to print ${defaultDocumentTitle(kind)}.`,
         })}
+        {value.layoutSchemaV2 && titleBlock && (
+          <>
+            <FormField
+              label="Title layout"
+              hint="Choose how the title, reference number, and date are arranged."
+            >
+              <Select
+                value={
+                  titleBlock.layoutStyle ??
+                  (kind === "tax_invoice"
+                    ? "center_title_ref_left_date_right"
+                    : "left_title_badge_right")
+                }
+                disabled={readOnly}
+                onChange={(event) => {
+                  const style = event.target.value as TitleLayoutStyle;
+                  updateTitleBlock({
+                    layoutStyle: style,
+                    underline:
+                      style === "center_title_ref_left_date_right"
+                        ? true
+                        : titleBlock.underline,
+                  });
+                }}
+              >
+                <option value="center_title_ref_left_date_right">
+                  Centered title (Ref on left, Date on right)
+                </option>
+                <option value="left_title_badge_right">
+                  Left title with reference badge
+                </option>
+                <option value="center_title_only">
+                  Centered title only
+                </option>
+                <option value="left_title_only">
+                  Left title only
+                </option>
+              </Select>
+            </FormField>
+            <Toggle
+              label="Underline document title"
+              checked={
+                titleBlock.underline ??
+                (titleBlock.layoutStyle === "center_title_ref_left_date_right" ||
+                  (!titleBlock.layoutStyle && kind === "tax_invoice"))
+              }
+              disabled={readOnly}
+              onChange={(checked) => updateTitleBlock({ underline: checked })}
+              hint="Underlines the document title, standard for UAE Tax Invoices."
+            />
+            {(titleBlock.layoutStyle === "center_title_ref_left_date_right" ||
+              (!titleBlock.layoutStyle && kind === "tax_invoice")) && (
+              <FormField label="Date label" hint="Printed before the document date.">
+                <Input
+                  type="text"
+                  value={titleBlock.dateLabel ?? "Date:"}
+                  maxLength={L.prefix}
+                  placeholder="Date:"
+                  disabled={readOnly}
+                  onChange={(event) =>
+                    updateTitleBlock({ dateLabel: event.target.value })
+                  }
+                />
+              </FormField>
+            )}
+          </>
+        )}
         {text("referencePrefix", "Reference label", L.prefix, {
           placeholder: "Ref:",
           hint: "Printed before the document number.",
@@ -297,6 +452,31 @@ export function TemplateSettingsPanel({
             ))}
           </Select>
         </FormField>
+        {(() => {
+          if (!value.layoutSchemaV2) return null;
+          const tableBlock = value.layoutSchemaV2.rows
+            .flatMap((r) => r.columns.map((c) => c.block))
+            .find((b) => b.type === "dynamic_table") as DynamicTableBlock | undefined;
+          if (!tableBlock) return null;
+          return (
+            <div style={{ marginTop: "16px" }}>
+              <TableColumnManager
+                block={tableBlock}
+                onChange={(patch) => {
+                  const updatedSchema = structuredClone(value.layoutSchemaV2!);
+                  for (const r of updatedSchema.rows) {
+                    for (const c of r.columns) {
+                      if (c.block.type === "dynamic_table" && c.block.id === tableBlock.id) {
+                        c.block = { ...c.block, ...patch };
+                      }
+                    }
+                  }
+                  onChange({ ...value, layoutSchemaV2: updatedSchema });
+                }}
+              />
+            </div>
+          );
+        })()}
       </Section>
 
       <Section title="Totals" readOnly={readOnly}>
