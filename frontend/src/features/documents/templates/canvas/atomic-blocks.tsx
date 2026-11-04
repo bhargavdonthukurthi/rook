@@ -573,6 +573,7 @@ export const SignatureMatrixBlockView: FC<{
               aria-label={`Signature slot for ${col.name || col.label}`}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
                   setActiveSlotIdx(idx);
                 }
               }}

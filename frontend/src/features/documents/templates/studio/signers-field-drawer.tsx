@@ -142,7 +142,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
               aria-label="Add or edit signers"
             >
               <Plus size={13} aria-hidden="true" />
-              <span>+ Add/Edit Signers</span>
+              <span>Add/Edit Signers</span>
             </button>
           </div>
           <select
@@ -152,11 +152,17 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             value={selectedSignerId}
             onChange={(e) => onSelectSigner(e.target.value)}
           >
-            {signers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
+            {signers.length > 0 ? (
+              signers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))
+            ) : (
+              <option value="" disabled>
+                No signers available
               </option>
-            ))}
+            )}
           </select>
         </div>
 
