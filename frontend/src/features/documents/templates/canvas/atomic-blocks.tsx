@@ -1,4 +1,4 @@
-import type { FC } from "react";
+import { useState, type FC } from "react";
 import type {
   BankDetailsBlock,
   BrandConfig,
@@ -550,6 +550,7 @@ export const SignatureMatrixBlockView: FC<{
   block: SignatureMatrixBlock;
   context: BlockRenderContext;
 }> = ({ block }) => {
+  const [activeSlotIdx, setActiveSlotIdx] = useState<number | null>(0);
   const cols = block.columns;
   const gridStyle = {
     gridTemplateColumns: `repeat(${Math.min(cols.length, 4)}, 1fr)`,
@@ -557,22 +558,77 @@ export const SignatureMatrixBlockView: FC<{
 
   return (
     <div className="signature-matrix-container" style={gridStyle}>
-      {cols.map((col, idx) => (
-        <div key={idx} className="sig-col">
-          <div className="sig-col-label">{col.label}</div>
-          <div className="sig-col-line" />
-          <div style={{ fontWeight: 700, fontSize: "11px" }}>{col.name || "Authorized Person"}</div>
-          <div style={{ color: "var(--doc-muted-color)", fontSize: "10px" }}>
-            {col.designation || "Signatory"}
-          </div>
-          {col.date !== false && (
-            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "4px" }}>
-              Date: 04 Nov 2026
+      {cols.map((col, idx) => {
+        const isActive = activeSlotIdx === idx;
+        return (
+          <div key={idx} className="sig-col">
+            <div className="sig-col-label">{col.label}</div>
+
+            {/* Interactive signature bounding box */}
+            <div
+              className={`sig-bounding-box ${isActive ? "active-signature-box" : ""}`}
+              onClick={() => setActiveSlotIdx(idx)}
+              role="button"
+              tabIndex={0}
+              aria-label={`Signature slot for ${col.name || col.label}`}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  setActiveSlotIdx(idx);
+                }
+              }}
+            >
+              {isActive && <span className="sig-box-tag">Signature</span>}
+              <svg
+                className="sig-vector-signature"
+                viewBox="0 0 200 60"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-label="Signature vector"
+              >
+                <path
+                  d="M 20 44 C 32 32, 48 14, 56 18 C 64 22, 58 46, 72 40 C 84 34, 102 12, 110 16 C 118 20, 102 48, 126 42 C 146 37, 168 22, 185 26"
+                  stroke="var(--primary, #0284C7)"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M 45 42 C 75 40, 125 41, 175 38"
+                  stroke="var(--primary, #0284C7)"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                  opacity="0.5"
+                />
+              </svg>
+              {isActive && (
+                <>
+                  <span className="sig-box-handle sig-box-handle-nw" />
+                  <span className="sig-box-handle sig-box-handle-ne" />
+                  <span className="sig-box-handle sig-box-handle-se" />
+                  <span className="sig-box-handle sig-box-handle-sw" />
+                </>
+              )}
             </div>
-          )}
-          {col.stamp && <div className="sig-stamp-box">Official Stamp</div>}
-        </div>
-      ))}
+
+            <div className="sig-col-line" />
+            <div style={{ fontWeight: 700, fontSize: "11px" }}>{col.name || "Authorized Person"}</div>
+            <div style={{ color: "var(--doc-muted-color)", fontSize: "10px" }}>
+              {col.designation || "Signatory"}
+            </div>
+            {col.date !== false && (
+              <div
+                className="sig-date-slot"
+                style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "4px" }}
+              >
+                Date: 04 Nov 2026
+              </div>
+            )}
+            {col.stamp && (
+              <div className="sig-stamp-box sig-stamp-badge">Official Stamp</div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 };

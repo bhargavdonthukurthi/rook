@@ -585,4 +585,14 @@
     page-break-before: always !important;
     break-before: page !important;
   }
+
+  .sig-box-handle,
+  .sig-box-tag {
+    display: none !important;
+  }
+
+  .active-signature-box {
+    outline: none !important;
+    box-shadow: none !important;
+  }
 }
