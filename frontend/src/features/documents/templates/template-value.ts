@@ -35,6 +35,23 @@ export function valueOfStarter(starter: Starter, kind: TemplateKind): TemplateVa
   };
 }
 
+function deepSortKeys(obj: unknown): unknown {
+  if (obj === null || typeof obj !== "object") {
+    return obj;
+  }
+  if (Array.isArray(obj)) {
+    return obj.map(deepSortKeys);
+  }
+  const record = obj as Record<string, unknown>;
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(record).sort()) {
+    if (record[key] !== undefined) {
+      sorted[key] = deepSortKeys(record[key]);
+    }
+  }
+  return sorted;
+}
+
 function normalised(value: TemplateValue): string {
   const config = value.config as unknown as Record<string, unknown>;
   const entries = Object.keys(config)
@@ -47,7 +64,11 @@ function normalised(value: TemplateValue): string {
         ? [...(config[key] as string[])].sort()
         : config[key],
     ]);
-  return JSON.stringify([entries, value.pdfLayout, value.layoutSchemaV2]);
+  return JSON.stringify([
+    entries,
+    value.pdfLayout,
+    value.layoutSchemaV2 ? deepSortKeys(value.layoutSchemaV2) : undefined,
+  ]);
 }
 
 /** True when two designs would print the same page; key order and the order blocks were hidden in do not count. */

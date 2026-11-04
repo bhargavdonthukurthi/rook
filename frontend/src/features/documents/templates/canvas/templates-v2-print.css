@@ -168,6 +168,47 @@
   border-bottom: 1px solid var(--doc-border-color);
 }
 
+.doc-title-container.doc-title-3col {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  border-bottom: none;
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+
+.doc-title-ref-left {
+  text-align: left;
+  font-size: 11px;
+  color: var(--doc-text-color);
+}
+
+.doc-title-center {
+  text-align: center;
+}
+
+.doc-title-date-right {
+  text-align: right;
+  font-size: 11px;
+  color: var(--doc-text-color);
+}
+
+.doc-title-meta-label {
+  font-weight: 700;
+  color: var(--doc-text-color);
+}
+
+.doc-title-meta-val {
+  color: var(--doc-text-color);
+}
+
+.doc-title-container.doc-title-center-only {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+
 .doc-title-text {
   font-size: 16px;
   font-weight: 800;

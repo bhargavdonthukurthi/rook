@@ -108,6 +108,12 @@ const companyHeaderBlockSchema = z.object({
 });
 
 // 2. DocumentTitleBlock
+export type TitleLayoutStyle =
+  | "left_title_badge_right"
+  | "center_title_ref_left_date_right"
+  | "center_title_only"
+  | "left_title_only";
+
 export interface DocumentTitleBlock {
   type: "document_title";
   id: string;
@@ -115,6 +121,10 @@ export interface DocumentTitleBlock {
   subtitle?: string;
   showReferenceBadge?: boolean;
   referenceLabel?: string;
+  layoutStyle?: TitleLayoutStyle;
+  underline?: boolean;
+  showDate?: boolean;
+  dateLabel?: string;
 }
 
 const documentTitleBlockSchema = z.object({
@@ -124,6 +134,17 @@ const documentTitleBlockSchema = z.object({
   subtitle: z.string().optional(),
   showReferenceBadge: z.boolean().optional(),
   referenceLabel: z.string().optional(),
+  layoutStyle: z
+    .enum([
+      "left_title_badge_right",
+      "center_title_ref_left_date_right",
+      "center_title_only",
+      "left_title_only",
+    ])
+    .optional(),
+  underline: z.boolean().optional(),
+  showDate: z.boolean().optional(),
+  dateLabel: z.string().optional(),
 });
 
 // 3. PartyCardBlock
@@ -437,8 +458,14 @@ export function createDefaultTemplateSchema(
                     ? "NO OBJECTION CERTIFICATE"
                     : "QUOTATION / BILL OF QUANTITIES",
             subtitle: isIpc ? "Subcontractor Valuation & Progress Claim" : undefined,
-            showReferenceBadge: true,
-            referenceLabel: "Ref #:",
+            layoutStyle:
+              kind === "tax_invoice"
+                ? "center_title_ref_left_date_right"
+                : "left_title_badge_right",
+            underline: kind === "tax_invoice",
+            referenceLabel: "Ref:",
+            dateLabel: "Date:",
+            showReferenceBadge: kind !== "tax_invoice",
           },
         },
       ],

@@ -141,13 +141,59 @@ export const DocumentTitleBlockView: FC<{
   block: DocumentTitleBlock;
   context: BlockRenderContext;
 }> = ({ block }) => {
+  const is3Col = block.layoutStyle === "center_title_ref_left_date_right";
+  const isCenter = block.layoutStyle === "center_title_only";
+  const isLeftOnly = block.layoutStyle === "left_title_only";
+
+  const hasUnderline = block.underline !== undefined ? block.underline : is3Col;
+  const titleUnderlineStyle = {
+    textDecoration: hasUnderline ? "underline" : "none",
+    textUnderlineOffset: "4px",
+  };
+
+  if (is3Col) {
+    return (
+      <div className="doc-title-container doc-title-3col">
+        <div className="doc-title-ref-left">
+          <span className="doc-title-meta-label">{block.referenceLabel ?? "Ref:"}</span>{" "}
+          <span className="doc-title-meta-val">INV-2026-0006</span>
+        </div>
+        <div className="doc-title-center">
+          <div className="doc-title-text" style={titleUnderlineStyle}>
+            {block.title}
+          </div>
+          {block.subtitle && <div className="doc-subtitle-text">{block.subtitle}</div>}
+        </div>
+        <div className="doc-title-date-right">
+          <span className="doc-title-meta-label">{block.dateLabel ?? "Date:"}</span>{" "}
+          <span className="doc-title-meta-val">September 29, 2026</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (isCenter) {
+    return (
+      <div className="doc-title-container doc-title-center-only">
+        <div className="doc-title-center">
+          <div className="doc-title-text" style={titleUnderlineStyle}>
+            {block.title}
+          </div>
+          {block.subtitle && <div className="doc-subtitle-text">{block.subtitle}</div>}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="doc-title-container">
       <div>
-        <div className="doc-title-text">{block.title}</div>
+        <div className="doc-title-text" style={titleUnderlineStyle}>
+          {block.title}
+        </div>
         {block.subtitle && <div className="doc-subtitle-text">{block.subtitle}</div>}
       </div>
-      {block.showReferenceBadge !== false && (
+      {block.showReferenceBadge !== false && !isLeftOnly && (
         <div className="doc-ref-badge">
           {block.referenceLabel ?? "Ref #:"} ROOK-2026-089
         </div>

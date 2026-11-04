@@ -116,4 +116,33 @@ describe("DocumentCanvas & Atomic Blocks DOM Rendering", () => {
     titleEl.click();
     expect(selectedId).toBe("doc_title_1");
   });
+
+  it("renders UAE Tax Invoice with 3-part centered title layout (Ref left, TAX INVOICE centered & underlined, Date right)", () => {
+    const taxInvoiceSchema = getPresetSchemaV2("uae_tax_invoice");
+    const { container } = render(
+      <DocumentCanvas schema={taxInvoiceSchema} sampleMode={true} />,
+    );
+
+    // Verify 3-column container
+    const title3Col = container.querySelector(".doc-title-3col");
+    expect(title3Col).toBeInTheDocument();
+
+    // Verify left reference
+    const refLeft = container.querySelector(".doc-title-ref-left");
+    expect(refLeft).toBeInTheDocument();
+    expect(refLeft?.textContent).toContain("Ref:");
+    expect(refLeft?.textContent).toContain("INV-2026-0006");
+
+    // Verify center title with underline
+    const centerTitle = container.querySelector(".doc-title-center .doc-title-text");
+    expect(centerTitle).toBeInTheDocument();
+    expect(centerTitle?.textContent).toBe("TAX INVOICE");
+    expect(centerTitle).toHaveStyle({ textDecoration: "underline" });
+
+    // Verify right date
+    const dateRight = container.querySelector(".doc-title-date-right");
+    expect(dateRight).toBeInTheDocument();
+    expect(dateRight?.textContent).toContain("Date:");
+    expect(dateRight?.textContent).toContain("September 29, 2026");
+  });
 });
