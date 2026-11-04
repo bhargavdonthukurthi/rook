@@ -3,7 +3,10 @@ import {
   DOCUMENT_KINDS,
   createDefaultTemplateSchema,
   templateLayoutSchemaValidator,
+  templateBlockSchema,
+  pageConfigSchema,
   type TemplateLayoutSchema,
+  type TemplateBlock,
   type DynamicTableBlock,
   type WaterfallTotalsBlock,
   type CompanyHeaderBlock,
@@ -13,13 +16,58 @@ describe("TemplateLayoutSchema v2 Definition & Validation", () => {
   it("defines all required DocumentKinds", () => {
     expect(DOCUMENT_KINDS).toEqual([
       "quote",
-      "ipc_payment_app",
       "tax_invoice",
+      "ipc_payment_app",
       "purchase_order",
       "delivery_note",
+      "subcontract_agreement",
+      "completion_certificate",
       "offer_letter",
       "noc_letter",
     ]);
+  });
+
+  it("validates bank_details and payment_terms blocks within templateBlockSchema", () => {
+    const bankBlock: TemplateBlock = {
+      type: "bank_details",
+      id: "bank_1",
+      accountName: "NIKITH NOVA TECHNICAL SERVICES LLC",
+      accountNumber: "144622145200011",
+      iban: "AE620030014462214920001",
+      bankName: "Abu Dhabi Commercial Bank (ADCB)",
+      branch: "Al Jurf Branch, Ajman - UAE",
+      swiftCode: "ADCBAEAA",
+    };
+    const termsBlock: TemplateBlock = {
+      type: "payment_terms",
+      id: "terms_1",
+      title: "Payment Terms:",
+      terms: [
+        "90% Progress payment due within 30 days.",
+        "10% Retention upon final inspection & handover.",
+      ],
+    };
+
+    expect(templateBlockSchema.safeParse(bankBlock).success).toBe(true);
+    expect(templateBlockSchema.safeParse(termsBlock).success).toBe(true);
+  });
+
+  it("validates watermark configuration in pageConfigSchema", () => {
+    const pageWithWatermark = {
+      size: "A4",
+      orientation: "portrait",
+      isPreprintedLetterhead: false,
+      marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
+      fontFamilyEn: "Inter",
+      fontFamilyAr: "Cairo",
+      baseFontSizePt: 10,
+      watermark: {
+        enabled: true,
+        url: "https://example.com/watermark.png",
+        opacityPct: 6,
+      },
+    };
+    expect(pageConfigSchema.safeParse(pageWithWatermark).success).toBe(true);
   });
 
   it("creates a valid default schema for quote", () => {

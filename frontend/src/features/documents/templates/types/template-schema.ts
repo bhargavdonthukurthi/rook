@@ -2,10 +2,12 @@ import { z } from "zod";
 
 export const DOCUMENT_KINDS = [
   "quote",
-  "ipc_payment_app",
   "tax_invoice",
+  "ipc_payment_app",
   "purchase_order",
   "delivery_note",
+  "subcontract_agreement",
+  "completion_certificate",
   "offer_letter",
   "noc_letter",
 ] as const;
@@ -13,12 +15,26 @@ export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
 /* ------------------------------------------------------------- Page Config */
 
+export interface WatermarkConfig {
+  enabled: boolean;
+  url?: string;
+  opacityPct: number;
+}
+
+export const watermarkConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  url: z.string().optional(),
+  opacityPct: z.number().min(0).max(100).default(6),
+});
+
 export interface PageConfig {
   size: "A4" | "LETTER";
   orientation: "portrait" | "landscape";
   isPreprintedLetterhead: boolean;
   marginsMm: { top: number; right: number; bottom: number; left: number };
   backgroundStationeryUrl?: string;
+  backgroundWatermarkUrl?: string;
+  watermark?: WatermarkConfig;
   fontFamilyEn: "Inter" | "Plus Jakarta Sans" | "Roboto" | "Times New Roman";
   fontFamilyAr: "Cairo" | "Tajawal" | "Noto Naskh Arabic";
   baseFontSizePt: 9 | 10 | 11;
@@ -35,6 +51,8 @@ export const pageConfigSchema = z.object({
     left: z.number().min(0).max(50).default(15),
   }),
   backgroundStationeryUrl: z.string().optional(),
+  backgroundWatermarkUrl: z.string().optional(),
+  watermark: watermarkConfigSchema.optional(),
   fontFamilyEn: z
     .enum(["Inter", "Plus Jakarta Sans", "Roboto", "Times New Roman"])
     .default("Inter"),
@@ -336,6 +354,46 @@ const signatureMatrixBlockSchema = z.object({
   ),
 });
 
+// 9. BankDetailsBlock
+export interface BankDetailsBlock {
+  type: "bank_details";
+  id: string;
+  title?: string;
+  accountName: string;
+  accountNumber: string;
+  iban: string;
+  bankName: string;
+  branch?: string;
+  swiftCode?: string;
+}
+
+export const bankDetailsBlockSchema = z.object({
+  type: z.literal("bank_details"),
+  id: z.string(),
+  title: z.string().optional(),
+  accountName: z.string(),
+  accountNumber: z.string(),
+  iban: z.string(),
+  bankName: z.string(),
+  branch: z.string().optional(),
+  swiftCode: z.string().optional(),
+});
+
+// 10. PaymentTermsBlock
+export interface PaymentTermsBlock {
+  type: "payment_terms";
+  id: string;
+  title?: string;
+  terms: string[];
+}
+
+export const paymentTermsBlockSchema = z.object({
+  type: z.literal("payment_terms"),
+  id: z.string(),
+  title: z.string().optional(),
+  terms: z.array(z.string()),
+});
+
 /* ------------------------------------------------------------- TemplateBlock */
 
 export type TemplateBlock =
@@ -346,7 +404,9 @@ export type TemplateBlock =
   | RichTextSectionBlock
   | DynamicTableBlock
   | WaterfallTotalsBlock
-  | SignatureMatrixBlock;
+  | SignatureMatrixBlock
+  | BankDetailsBlock
+  | PaymentTermsBlock;
 
 export const templateBlockSchema = z.discriminatedUnion("type", [
   companyHeaderBlockSchema,
@@ -357,6 +417,8 @@ export const templateBlockSchema = z.discriminatedUnion("type", [
   dynamicTableBlockSchema,
   waterfallTotalsBlockSchema,
   signatureMatrixBlockSchema,
+  bankDetailsBlockSchema,
+  paymentTermsBlockSchema,
 ]);
 
 /* ------------------------------------------------------------- 2D Grid Row */
