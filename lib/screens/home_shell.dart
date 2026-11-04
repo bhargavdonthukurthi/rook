@@ -123,10 +123,16 @@ class _HomeShellState extends State<HomeShell> {
       }).toList();
 
   int? _lastOrgId;
+  final Set<String> _loadedModuleIds = {'dashboard'};
 
   @override
   void initState() {
     super.initState();
+    if (_index < _items.length) {
+      _loadedModuleIds.add(_items[_index].moduleId);
+    } else {
+      _loadedModuleIds.add('dashboard');
+    }
     _lastOrgId = Session.orgId;
     auth.addListener(_onAuthChanged);
     modulesNotifier.addListener(_loadModules);
@@ -143,6 +149,8 @@ class _HomeShellState extends State<HomeShell> {
   void _onAuthChanged() {
     if (_lastOrgId != Session.orgId) {
       _lastOrgId = Session.orgId;
+      _loadedModuleIds.clear();
+      _loadedModuleIds.add('dashboard');
       _loadModules();
       if (mounted) setState(() {});
     }
@@ -156,6 +164,9 @@ class _HomeShellState extends State<HomeShell> {
         _enabledModuleIds = modules;
         _items = _filterItems(modules);
         if (_index >= _items.length) _index = 0;
+        if (_index < _items.length) {
+          _loadedModuleIds.add(_items[_index].moduleId);
+        }
       });
     } catch (_) {
       // Keep the optimistic "everything enabled" default on failure -- a
@@ -171,7 +182,12 @@ class _HomeShellState extends State<HomeShell> {
   /// modules count as "primary".
   static const _mobilePrimaryIds = ['dashboard', 'invoices', 'clients', 'projects'];
 
-  void _select(int i) => setState(() => _index = i);
+  void _select(int i) {
+    if (i >= 0 && i < _items.length) {
+      _loadedModuleIds.add(_items[i].moduleId);
+    }
+    setState(() => _index = i);
+  }
 
   /// Navigate by module id instead of a raw index -- safe against the nav
   /// list being filtered by entitlements, unlike a hardcoded position.
@@ -271,7 +287,12 @@ class _HomeShellState extends State<HomeShell> {
                 key: ValueKey(Session.orgId),
                 child: IndexedStack(
                   index: index,
-                  children: [for (final item in items) _buildScreen(item)],
+                  children: [
+                    for (final item in items)
+                      _loadedModuleIds.contains(item.moduleId)
+                          ? _buildScreen(item)
+                          : const SizedBox.shrink(),
+                  ],
                 ),
               ),
             ),
@@ -301,7 +322,12 @@ class _HomeShellState extends State<HomeShell> {
         key: ValueKey(Session.orgId),
         child: IndexedStack(
           index: index,
-          children: [for (final item in items) _buildScreen(item)],
+          children: [
+            for (final item in items)
+              _loadedModuleIds.contains(item.moduleId)
+                  ? _buildScreen(item)
+                  : const SizedBox.shrink(),
+          ],
         ),
       ),
       bottomNavigationBar: _MobileBottomBar(

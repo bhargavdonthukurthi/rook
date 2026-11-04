@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "client_id": 3,
+      "name": "Ravi",
+      "phone": "+96550000001",
+      "balance_minor": 41297,
+      "overdue_minor": 22799,
+      "oldest_overdue_days": 29,
+      "last_payment_date": "2026-02-10",
+      "last_entry_date": "2026-02-21"
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0,
+  "summary": {
+    "total_owed_minor": 41297,
+    "customers_owing": 1,
+    "overdue_minor": 22799
+  }
+}

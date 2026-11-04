@@ -1,0 +1,13 @@
+{
+  "amount_minor": 7000,
+  "settles": [
+    {
+      "entry_id": 3,
+      "reference_no": "OB-000001",
+      "entry_date": "2026-01-01",
+      "amount_minor": 7000,
+      "remaining_after_minor": 301
+    }
+  ],
+  "credit_left_minor": 0
+}

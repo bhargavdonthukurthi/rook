@@ -1,77 +1,54 @@
-name: Deploy Python & Flutter to Oracle VM (Docker)
+name: Deploy Production (Cloudflare Pages & Oracle VM)
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      frontend_target:
+        description: 'Frontend framework to build & deploy to Cloudflare Pages'
+        required: true
+        default: 'react'
+        type: choice
+        options:
+          - react
+          - flutter
 
 jobs:
-  ci:
-    name: Tests
-    uses: ./.github/workflows/ci.yml
-
-  build-flutter:
-    name: Build Flutter Web
-    needs: ci
+  # ==========================================
+  # 1. Backend Verification & VM Deploy
+  # ==========================================
+  verify-backend:
+    name: Backend tests
     runs-on: ubuntu-latest
-
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          channel: 'stable'
-          cache: true
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: flutter pub get
+        run: pip install -r requirements.txt
 
-      - name: Build Flutter Web
-        run: |
-          flutter build web --release \
-            --dart-define=ROOK_API_URL=${{ secrets.API_BASE_URL }}
-
-      - name: Upload Web Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: flutter-web-build
-          path: build/web
-
-  deploy-cloudflare:
-    name: Deploy Frontend to Cloudflare Pages
-    needs: build-flutter
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Web Build Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: flutter-web-build
-          path: build/web
-
-      - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy build/web --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=main
+      - name: Run pytest
+        run: python -m pytest tests/ -q
 
   deploy-vm:
     name: Deploy Backend & Services to Oracle VM
-    needs: build-flutter
+    needs: verify-backend
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Download Web Build Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: flutter-web-build
-          path: build/web
 
       - name: Set up SSH Key
         uses: webfactory/ssh-agent@v0.9.0
@@ -83,21 +60,33 @@ jobs:
           mkdir -p ~/.ssh
           ssh-keyscan -p ${{ secrets.SSH_PORT || 22 }} -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
 
+      - name: Generate production environment configuration
+        env:
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+          ENVIRONMENT: ${{ secrets.ENVIRONMENT }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          OCI_PAR_URL: ${{ secrets.OCI_PAR_URL }}
+          AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+          AXIOM_DATASET: ${{ secrets.AXIOM_DATASET }}
+          AXIOM_EDGE_URL: ${{ secrets.AXIOM_EDGE_URL }}
+          TURSO_URL: ${{ secrets.TURSO_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python3 scripts/generate_env.py --output backend/.env.production
+
       - name: Deploy to Oracle VM via Docker Compose
         env:
-          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_USER: ${{ secrets.SSH_USER || 'opc' }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
-          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
         run: |
           # Create target app directories on VM
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/web_build ~/rook/certs ~/rook/scripts"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/certs ~/rook/scripts"
 
           # Transfer backend source code using tar over SSH
-          tar -czf - --exclude='.env' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
-
-          # Transfer Flutter Web build artifact using tar over SSH
-          tar -czf - -C build/web . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/web_build"
+          tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
 
           # Transfer scripts directory
           tar -czf - -C scripts . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/scripts"
@@ -105,8 +94,8 @@ jobs:
           # Transfer root docker-compose.yml, nginx.conf and the Cloudflare real-IP include using scp
           scp -P $SSH_PORT docker-compose.yml nginx.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
 
-          # Safely write multiline backend environment secrets
-          B64_ENV=$(echo "$BACKEND_ENV" | base64 -w 0)
+          # Safely write the generated production environment configuration
+          B64_ENV=$(base64 -w 0 < backend/.env.production)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env"
 
           # Ensure SSL certs exist on VM (generate self-signed certs if missing)
@@ -115,3 +104,89 @@ jobs:
           # Run Docker Compose natively on the Oracle Ampere ARM64 VM
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose up -d --build"
 
+  # ==========================================
+  # 2. Frontend Build & Cloudflare Pages Deploy
+  # ==========================================
+  build-web:
+    name: Build Web Frontend
+    runs-on: ubuntu-24.04
+    env:
+      FRONTEND_TARGET: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'react' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ------------------------------------------
+      # Option 1: React Build (Vite)
+      # ------------------------------------------
+      - name: Set up pnpm (React)
+        if: env.FRONTEND_TARGET == 'react'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js (React)
+        if: env.FRONTEND_TARGET == 'react'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build React Web
+        if: env.FRONTEND_TARGET == 'react'
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ secrets.API_BASE_URL }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir -p ../web_out
+          cp -r dist/* ../web_out/
+
+      # ------------------------------------------
+      # Option 2: Flutter Build
+      # ------------------------------------------
+      - name: Set up Flutter
+        if: env.FRONTEND_TARGET == 'flutter'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Build Flutter Web
+        if: env.FRONTEND_TARGET == 'flutter'
+        run: |
+          flutter pub get
+          flutter build web --release \
+            --dart-define=ROOK_API_URL="${{ secrets.API_BASE_URL }}" \
+            --dart-define=ROOK_OCI_PAR_URL="${{ secrets.OCI_PAR_URL }}"
+          mkdir -p web_out
+          cp -r build/web/* web_out/
+
+      # ------------------------------------------
+      # Package unified artifact
+      # ------------------------------------------
+      - name: Upload Web Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: web_out
+
+  deploy-cloudflare:
+    name: Deploy Frontend to Cloudflare Pages
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Web Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build
+          path: web_out
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy web_out --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=main

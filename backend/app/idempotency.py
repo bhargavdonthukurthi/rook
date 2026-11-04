@@ -22,6 +22,12 @@ _NEVER_STORE_SUFFIXES = ("/api-keys",)
 _KEY_MAX_LENGTH = 200
 # Long enough for a client that was offline for a while to retry safely (the offline plan allows up to two weeks).
 _RETENTION = "-14 days"
+# A request that never recorded its outcome (the process died mid-request) holds its key only this long; after that the same key
+# may be used again, instead of answering 409 until the 14-day cleanup removes the row.
+_IN_FLIGHT_TIMEOUT = "-5 minutes"
+_LOOKUP = ("SELECT request_hash, status_code, response_json, "
+           f"(status_code IS NULL AND created_at < datetime('now', '{_IN_FLIGHT_TIMEOUT}')) AS abandoned "
+           "FROM idempotency_keys WHERE org_id = ? AND principal = ? AND idem_key = ?")
 
 
 def request_fingerprint(request: Request, body: bytes) -> str:
@@ -53,8 +59,7 @@ class IdempotentRoute(APIRoute):
             fingerprint = request_fingerprint(request, body)
             scope = (org_id, principal.ref, key)
 
-            existing = await db.one(
-                "SELECT request_hash, status_code, response_json FROM idempotency_keys WHERE org_id = ? AND principal = ? AND idem_key = ?", scope)
+            existing = await _lookup(db, scope)
             if existing:
                 return _replay(existing, fingerprint)
 
@@ -65,8 +70,7 @@ class IdempotentRoute(APIRoute):
             except Exception as exc:                # a concurrent request with the same key won the race
                 if "UNIQUE constraint failed" not in str(exc):
                     raise
-                existing = await db.one(
-                    "SELECT request_hash, status_code, response_json FROM idempotency_keys WHERE org_id = ? AND principal = ? AND idem_key = ?", scope)
+                existing = await _lookup(db, scope)
                 if existing:
                     return _replay(existing, fingerprint)
                 raise
@@ -87,6 +91,18 @@ class IdempotentRoute(APIRoute):
             return response
 
         return handler
+
+
+async def _lookup(db, scope: tuple[int, str, str]) -> dict | None:
+    """The stored row for this key, or None. A row whose request never finished (status still NULL after the timeout) is deleted
+    and reported as missing, so a retry runs the request again."""
+    existing = await db.one(_LOOKUP, list(scope))
+    if existing and existing.get("abandoned"):
+        await db.execute(
+            "DELETE FROM idempotency_keys WHERE org_id = ? AND principal = ? AND idem_key = ? AND status_code IS NULL "
+            f"AND created_at < datetime('now', '{_IN_FLIGHT_TIMEOUT}')", list(scope))
+        return None
+    return existing
 
 
 async def _release(db, scope: tuple[int, str, str]) -> None:

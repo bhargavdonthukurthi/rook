@@ -1,0 +1,19 @@
+[WebServer] (node:18347) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:18357) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:18371) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 4 tests using 1 worker
+
+(node:18418) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 [documents-desktop] › e2e/documents.spec.ts:4:1 › built authoring grid, real import, issue/PDF partial retry, payment and tenant clearing (15.0s)
+  ✓  2 [documents-desktop] › e2e/documents.spec.ts:131:1 › built member quote submission uses only authorized save and denied stored PDF remains explicit (1.9s)
+(node:18728) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  3 [documents-mobile-dark] › e2e/documents.spec.ts:4:1 › built authoring grid, real import, issue/PDF partial retry, payment and tenant clearing (13.7s)
+  ✓  4 [documents-mobile-dark] › e2e/documents.spec.ts:131:1 › built member quote submission uses only authorized save and denied stored PDF remains explicit (2.0s)
+
+  4 passed (38.0s)

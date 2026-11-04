@@ -1,0 +1,10 @@
+$ vitest run src/features/employee-finance/recovery.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+   Start at  11:32:02
+   Duration  2.33s (tests 44%, environment 26%, import 15%, transform 9%, setup 6%)
+

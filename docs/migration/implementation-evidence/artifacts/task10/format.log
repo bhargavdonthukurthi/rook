@@ -1,0 +1,22 @@
+src/api/dashboard.ts 112ms
+src/api/critical-posts.test.ts 50ms
+src/api/documents.ts 40ms (unchanged)
+src/api/billing.ts 81ms
+src/api/timesheets.ts 23ms
+src/api/employee-finance.ts 21ms (unchanged)
+src/api/projects.ts 21ms
+src/features/dashboard/dashboard-page.tsx 94ms
+src/features/dashboard/dashboard.test.tsx 40ms
+src/features/dashboard/model.test.ts 19ms
+src/features/dashboard/model.ts 25ms
+src/features/timesheets/timesheets-page.tsx 132ms
+src/features/timesheets/timesheets.test.tsx 160ms
+src/app/router.tsx 39ms
+src/app/workspace.tsx 26ms
+src/auth/login-page.tsx 17ms (unchanged)
+src/features/organizations/picker-page.tsx 8ms (unchanged)
+src/features/organizations/create-page.tsx 34ms (unchanged)
+vite.config.ts 5ms (unchanged)
+playwright.integration.config.ts 11ms
+e2e/integration-server.mjs 66ms
+e2e/integration.spec.ts 17ms

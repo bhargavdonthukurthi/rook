@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import secrets
 from contextlib import asynccontextmanager
 from typing import Any
@@ -26,7 +27,7 @@ from .schemas import (
     ExpensePayload, FirebaseExchangeRequest, GenerateContractInvoicePayload, LetterPayload,
     LoanDisbursePayload, LoanPayload, LoanRepayPayload, LoginRequest, LogoutRequest,
     MemberPayload, MilestonePayload, ModuleUpdatePayload,
-    OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
+    OrganizationPayload, PaymentApplicationPayload, PaymentApplicationStatusPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollCapabilities, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload, RefreshRequest,
     ReimbursementPayPayload, ReimbursementPayload, ReimbursementRejectPayload,
     ResetPasswordPayload, StatusPayload, TaxRatePayload, TimesheetPayload, TimesheetStatusPayload,
     UpdateMemberRolePayload,
@@ -79,7 +80,14 @@ app = FastAPI(title="Rook API", version="1.0.0", openapi_url="/api/v1/openapi.js
               generate_unique_id_function=lambda route: route.name)
 app.router.route_class = IdempotentRoute   # must be set before any route is declared
 
-origins = get_settings().cors_origin_list
+DEFAULT_ALLOWED_ORIGINS = {
+    "https://nikithtechservice.com",
+    "https://www.nikithtechservice.com",
+    "https://rook-web.pages.dev",
+}
+
+configured_origins = set(get_settings().cors_origin_list)
+origins = list(configured_origins | DEFAULT_ALLOWED_ORIGINS)
 if not origins or "*" in get_settings().cors_origins or get_settings().environment == "development":
     origins = ["*"]
 
@@ -87,11 +95,29 @@ app.add_middleware(AxiomLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=r"^https?://([a-zA-Z0-9-]+\.)*(nikithtechservice\.com|pages\.dev)(:\d+)?$",
     allow_credentials=True if "*" not in origins else False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+
+
+def _json_safe(value: Any) -> Any:
+    """A validation error echoes the rejected input; NaN and Infinity cannot be written as JSON, so they become text."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError) -> Response:
+    from fastapi.encoders import jsonable_encoder
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(_json_safe(exc.errors()))})
 
 
 @app.exception_handler(Exception)
@@ -266,7 +292,7 @@ async def create_organization(payload: OrganizationPayload, request: Request, us
 
 
 @app.get("/api/v1/organizations/{org_id}", tags=["organizations"])
-async def get_organization(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> dict[str, Any]:
+async def get_organization(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.ORG_ROLES))) -> dict[str, Any]:
     return await domain.get_organization(db_for(request), user, org_id)
 
 
@@ -329,7 +355,7 @@ async def remove_member(org_id: int, user_id: int, request: Request, user: dict[
 # ----- Module entitlements ---------------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
-async def get_org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES))) -> list[str]:
+async def get_org_modules(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.ORG_ROLES))) -> list[str]:
     return await domain.list_org_modules(db_for(request), org_id)
 
 
@@ -461,14 +487,14 @@ async def employees(org_id: int, request: Request, user: dict[str, Any] = Depend
 @app.post("/api/v1/organizations/{org_id}/employees", tags=["employees"])
 async def create_employee(org_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
     db = db_for(request)
-    return await domain.save_employee(db, org_id, payload)
+    return await domain.save_employee(db, org_id, payload, user_id=user.get("id"))
 
 
 @app.put("/api/v1/organizations/{org_id}/employees/{employee_id}", tags=["employees"])
 async def update_employee(org_id: int, employee_id: int, payload: EmployeePayload, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True))) -> dict[str, Any]:
     db = db_for(request)
     await domain.verify_child(db, org_id, "employees", employee_id)
-    return await domain.save_employee(db, org_id, payload, employee_id)
+    return await domain.save_employee(db, org_id, payload, employee_id, user_id=user.get("id"))
 
 
 @app.get("/api/v1/organizations/{org_id}/employees/{employee_id}/pii", tags=["employees"])
@@ -742,6 +768,15 @@ async def create_payroll_run(
     ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('employees',), strict_modules=True)),
 ) -> dict[str, Any]:
     return await domain.save_payroll_run(db_for(request), org_id, payload, user_id=int(user["id"]))
+
+
+@app.get("/api/v1/organizations/{org_id}/payroll-runs/capabilities", tags=["payroll"], response_model=PayrollCapabilities)
+async def get_payroll_capabilities(
+    org_id: int,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('employees',), strict_modules=True)),
+) -> PayrollCapabilities:
+    return PayrollCapabilities()
 
 
 @app.get("/api/v1/organizations/{org_id}/payroll-runs/{run_id}", tags=["payroll"])
@@ -1341,8 +1376,81 @@ async def generate_contract_invoice(
     return await domain.generate_contract_invoice(db, org_id, user["id"], payload)
 
 
+@app.get("/api/v1/organizations/{org_id}/payment-applications", tags=["payment-applications"])
+async def list_payment_applications(
+    org_id: int,
+    request: Request,
+    project_id: int | None = None,
+    contract_id: int | None = None,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> list[dict[str, Any]]:
+    return await domain.list_payment_applications(db_for(request), org_id, project_id=project_id, contract_id=contract_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/payment-applications/{app_id}", tags=["payment-applications"])
+async def get_payment_application(
+    org_id: int,
+    app_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.get_payment_application(db_for(request), org_id, app_id)
+
+
+@app.get("/api/v1/organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline", tags=["payment-applications"])
+async def get_payment_application_baseline(
+    org_id: int,
+    contract_id: int,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.get_next_payment_application_baseline(db_for(request), org_id, contract_id)
+
+
+@app.post("/api/v1/organizations/{org_id}/payment-applications", tags=["payment-applications"])
+async def create_payment_application(
+    org_id: int,
+    payload: PaymentApplicationPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.save_payment_application(db_for(request), org_id, payload, user_id=user["id"])
+
+
+@app.put("/api/v1/organizations/{org_id}/payment-applications/{app_id}", tags=["payment-applications"])
+async def update_payment_application(
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.update_payment_application(
+        db_for(request), org_id, app_id, payload, user_id=user["id"]
+    )
+
+
+@app.post("/api/v1/organizations/{org_id}/payment-applications/{app_id}/status", tags=["payment-applications"])
+async def update_payment_application_status(
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationStatusPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('projects',))),
+) -> dict[str, Any]:
+    return await domain.update_payment_application_status(
+        db_for(request), org_id, app_id, payload.status, user_id=user["id"]
+    )
+
+
 @app.get("/api/v1/organizations/{org_id}/clients", tags=["clients"])
-async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
+async def list_clients(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.RETAIL_READ_ROLES, modules=('clients',)))) -> list[dict[str, Any]]:
     return await domain.list_clients(db_for(request), org_id)
 
 
@@ -1582,6 +1690,15 @@ async def retention_release(org_id: int, invoice_id: int, payload: DocumentPaylo
     return await domain.release_retention(db_for(request), org_id, int(user["id"]), invoice_id, payload)
 
 
+@app.post("/api/v1/organizations/{org_id}/payment-applications/{app_id}/convert-to-invoice", tags=["workflows"])
+async def convert_payment_application(
+    org_id: int, app_id: int, payload: DocumentPayload, request: Request,
+    user: dict[str, Any] = Depends(current_user),
+    ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('invoices',)))
+) -> dict[str, Any]:
+    return await domain.convert_payment_application_to_invoice(db_for(request), org_id, int(user["id"]), app_id, payload)
+
+
 @app.get("/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments", tags=["payments"])
 async def list_invoice_payments(org_id: int, invoice_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('payments',)))) -> list[dict[str, Any]]:
     return await domain.list_payments(db_for(request), org_id, invoice_id)
@@ -1665,3 +1782,26 @@ async def get_dashboard(org_id: int, request: Request, user: dict[str, Any] = De
 async def get_invoice_summary(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('invoices',)))) -> dict[str, float]:
     db = db_for(request)
     return await domain.get_invoice_summary(db, org_id)
+
+
+# --- Retail modules: price book, customer accounts, inventory, goods held for customers ---
+# Each lives in its own router module (docs/retail-api-contract.md); handlers keep unique names (operation ids).
+from . import routes_accounts, routes_exports, routes_goods, routes_items, routes_stock  # noqa: E402
+
+# Exports first: `/items/export` and `/sales/export` must be matched before `/items/{item_id}` and `/sales/{entry_id}`.
+app.include_router(routes_exports.router)
+
+for _retail_router in (routes_items.router, routes_accounts.router, routes_stock.router, routes_goods.router):
+    app.include_router(_retail_router)
+
+from . import routes_price_lists  # noqa: E402
+
+app.include_router(routes_price_lists.router)
+
+from . import routes_sales  # noqa: E402
+
+app.include_router(routes_sales.router)
+
+from . import routes_reports  # noqa: E402
+
+app.include_router(routes_reports.router)

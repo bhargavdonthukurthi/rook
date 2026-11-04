@@ -1,0 +1,37 @@
+$ vitest run src/features/stamper/stamper-selection.test.tsx --testNamePattern 'older custom decode' --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/stamper/stamper-selection.test.tsx (3 tests | 1 failed | 2 skipped) 1259ms
+   × older custom decode cannot overwrite a newer completed mark 1244ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/stamper/stamper-selection.test.tsx > older custom decode cannot overwrite a newer completed mark
+AssertionError: expected Uint8Array[ 11 ] to deeply equal Uint8Array[ 22 ]
+
+- Expected
++ Received
+
+  Uint8Array [
+-   22,
++   11,
+  ]
+
+ ❯ src/features/stamper/stamper-selection.test.tsx:62:36
+     60|   expect(await bytes("signature")).toEqual(new Uint8Array([22]));
+     61|   await act(async()=>a.resolve(image(11)));
+     62|   expect(await bytes("signature")).toEqual(new Uint8Array([22]));
+       |                                    ^
+     63|   expect(screen.getByText("Custom signature: B.svg")).toBeVisible();
+     64| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 skipped (3)
+   Start at  15:54:03
+   Duration  3.97s (tests 34%, environment 32%, import 17%, transform 11%, setup 6%)
+
+[ELIFECYCLE] Test failed. See above for more details.

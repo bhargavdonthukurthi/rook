@@ -1,4 +1,4 @@
-from app.migrations import CURRENT_SCHEMA, migrate
+from app.migrations import CURRENT_SCHEMA, RETAIL_MODULE_IDS, migrate
 from fake_turso import FakeTursoClient
 import pytest_asyncio
 import pytest
@@ -39,8 +39,11 @@ async def test_migration_9_does_not_touch_org_modules(pre_existing_org_db):
     await migrate(pre_existing_org_db)
     rows = await pre_existing_org_db.query(
         "SELECT module_id, enabled FROM org_modules WHERE org_id = 1 ORDER BY module_id")
-    assert len(rows) == 10  # one per CURRENT_MODULE_IDS, from migration 6's own backfill
-    assert all(row["enabled"] == 1 for row in rows)
+    assert len(rows) == 15  # one per CURRENT_MODULE_IDS: 10 from migration 6's backfill, 4 retail from migration 29, sales from migration 33
+    enabled = {row["module_id"]: row["enabled"] for row in rows}
+    # An org that existed before the retail modules keeps everything it had, and the new modules start OFF.
+    assert all(enabled[m] == 1 for m in enabled if m not in RETAIL_MODULE_IDS)
+    assert all(enabled[m] == 0 for m in RETAIL_MODULE_IDS)
 
 
 async def test_migrate_is_idempotent_on_an_already_current_db(db):
@@ -84,3 +87,19 @@ async def test_migrate_propagates_a_non_duplicate_alter_failure(pre_existing_org
     # The failed migration must not be recorded as applied, so it retries on next start.
     applied = await pre_existing_org_db.query("SELECT version FROM schema_migrations WHERE version = 3")
     assert applied == []
+
+
+async def test_migration_33_gives_existing_orgs_the_sales_module_switched_off_and_is_idempotent(db):
+    # An org that predates the sales module: it has every other module on, and no `sales` row yet.
+    await db.execute("INSERT INTO orgs (id, slug, name) VALUES (901, 'old-shop', 'Old Shop')")
+    await db.batch([("INSERT INTO org_modules (org_id, module_id, enabled) VALUES (901, ?, 1)", [m])
+                    for m in ("dashboard", "clients", "customer_accounts")])
+    await db.execute("DELETE FROM schema_migrations WHERE version = 33")
+    await migrate(db)
+    rows = {r["module_id"]: r["enabled"] for r in await db.query("SELECT module_id, enabled FROM org_modules WHERE org_id = 901")}
+    assert rows == {"dashboard": 1, "clients": 1, "customer_accounts": 1, "sales": 0}
+    assert len(await db.query("SELECT version FROM schema_migrations WHERE version = 33")) == 1
+    await db.execute("UPDATE org_modules SET enabled = 1 WHERE org_id = 901 AND module_id = 'sales'")
+    await db.execute("DELETE FROM schema_migrations WHERE version = 33")
+    await migrate(db)                       # re-running keeps an owner's choice (INSERT OR IGNORE)
+    assert (await db.one("SELECT enabled FROM org_modules WHERE org_id = 901 AND module_id = 'sales'"))["enabled"] == 1

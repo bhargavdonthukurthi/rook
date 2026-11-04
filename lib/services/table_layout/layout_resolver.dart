@@ -79,7 +79,17 @@ class LayoutResolver {
       // Sample data rows (up to first 50 rows) for unbreakable tokens (SKUs, IDs, numbers)
       for (int r = 0; r < table.rows.length && r < 50; r++) {
         if (i < table.rows[r].length) {
-          final cellVal = table.rows[r][i];
+          final row = table.rows[r];
+          // Skip full banner / write-up rows spanning the table
+          final isBannerRow =
+              row.length > 1 && row.sublist(1).every((c) => c == '<<');
+          if (isBannerRow) continue;
+
+          // Skip cells that are merged horizontally to the right
+          final isMergedRight = (i + 1 < row.length) && row[i + 1] == '<<';
+          if (isMergedRight) continue;
+
+          final cellVal = row[i];
           if (cellVal != '<<' && cellVal != '^^' && cellVal.isNotEmpty) {
             for (final line in cellVal.split('\n')) {
               final cellWordW = dataMeasurer.measureMaxWordWidth(line);
@@ -94,6 +104,10 @@ class LayoutResolver {
       final minContentW = lines.length > 1 ? maxLineW : maxWordW;
       minColWidths[i] =
           minContentW + (hPadding * 2) + 2.0; // 2.0pt safety margin
+
+      if (_isSerialHeader(canonicalHeaders[i], i)) {
+        minColWidths[i] = minColWidths[i].clamp(32.0, 42.0);
+      }
     }
 
     // 4. Orientation resolution:
@@ -277,17 +291,26 @@ class LayoutResolver {
     // Give each column at least its minimum required width + distribute remaining space
     if (minSum < availableWidth) {
       final surplus = availableWidth - minSum;
-      // Distribute surplus proportionally based on header text length
+      // Distribute surplus proportionally based on header text length, but keep
+      // serial number columns (#, SL.NO.) capped so they do not absorb page surplus.
+      final hasSerial = _isSerialHeader(canonicalHeaders[0], 0);
       final weights = [
         for (int i = 0; i < colCount; i++)
-          math.max(
-            1.0,
-            measurer.measureLineWidth(
-              canonicalHeaders[i].replaceAll('\n', ' '),
+          if (i == 0 && hasSerial)
+            0.0
+          else
+            math.max(
+              1.0,
+              measurer.measureLineWidth(
+                canonicalHeaders[i].replaceAll('\n', ' '),
+              ) * (_isDescriptionHeader(canonicalHeaders[i]) ? 3.0 : 1.0),
             ),
-          ),
       ];
       final totalWeight = weights.fold<double>(0.0, (a, b) => a + b);
+
+      if (totalWeight <= 0) {
+        return minWidths;
+      }
 
       return [
         for (int i = 0; i < colCount; i++)
@@ -296,6 +319,28 @@ class LayoutResolver {
     }
 
     return minWidths;
+  }
+
+  static bool _isSerialHeader(String header, int colIdx) {
+    if (colIdx != 0) return false;
+    final clean = header.trim().toLowerCase().replaceAll(RegExp(r'[\s\.\-_/]+'), '');
+    return clean == '#' ||
+        clean == 'sn' ||
+        clean == 'sno' ||
+        clean == 'sl' ||
+        clean == 'slno' ||
+        clean == 'sr' ||
+        clean == 'srno' ||
+        clean == 'no';
+  }
+
+  static bool _isDescriptionHeader(String header) {
+    final h = header.trim().toLowerCase();
+    return h.contains('desc') ||
+        h.contains('scope') ||
+        h.contains('particular') ||
+        h.contains('item') ||
+        h.contains('detail');
   }
 
   static pw.Alignment _resolveAlignment(
@@ -313,12 +358,7 @@ class LayoutResolver {
         h.contains('rate')) {
       return pw.Alignment.centerRight;
     }
-    if (h == '#' ||
-        h == 's no' ||
-        h == 's.no' ||
-        h == 'sn' ||
-        h == 'no' ||
-        h == 'no.') {
+    if (_isSerialHeader(header, colIdx)) {
       return pw.Alignment.center;
     }
     if (h.contains('qty') ||

@@ -1,0 +1,177 @@
+import { useRef } from "react";
+import {
+  ConfirmDialog,
+  statusLabel,
+  type PathStep,
+} from "../../design-system";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
+import { documentsApi } from "../../api/documents";
+import { useResourceAction } from "../../api/resource-hooks";
+import { safeMessage } from "../../api/errors";
+import { useInvalidateDocuments } from "./hooks";
+import type { DocumentRow } from "./model";
+
+type Kind = "invoice" | "quote";
+
+/**
+ * Presentation order of the lifecycle `Path` (design-standard 5). It only decides how steps are drawn:
+ * which moves are allowed always comes from the server transitions endpoint.
+ */
+const PATH_STEPS: Record<Kind, readonly string[]> = {
+  invoice: ["draft", "pending_approval", "approved", "partially_paid", "paid"],
+  quote: ["draft", "pending_approval", "approved"],
+};
+/** Statuses that sit between two path steps; shown as an extra step only while the document is in them. */
+const PATH_INSERT_AFTER: Record<Kind, Readonly<Record<string, string>>> = {
+  invoice: { open: "draft", overdue: "approved", paid_retention: "partially_paid" },
+  quote: { open: "draft" },
+};
+/** Reached only through recorded payments (backend rule), never by a manual transition. */
+const PAYMENT_DRIVEN = new Set(["partially_paid", "paid", "paid_retention"]);
+
+/**
+ * Steps and current step for the record `Path`, or `null` for terminal statuses that are not on the
+ * path (void, rejected) and for unknown values. Upcoming manual steps the server does not offer are
+ * flagged `disabled`; nothing is flagged until the transitions have loaded.
+ */
+export function documentPath(
+  kind: Kind,
+  status: string,
+  allowed?: readonly string[],
+): { steps: PathStep[]; currentId: string } | null {
+  const ids = [...PATH_STEPS[kind]];
+  if (!ids.includes(status)) {
+    const after = PATH_INSERT_AFTER[kind][status];
+    if (!after) return null;
+    ids.splice(ids.indexOf(after) + 1, 0, status);
+  }
+  const current = ids.indexOf(status);
+  return {
+    currentId: status,
+    steps: ids.map((id, index) => ({
+      id,
+      label: statusLabel(kind, id),
+      disabled:
+        allowed !== undefined &&
+        index > current &&
+        !PAYMENT_DRIVEN.has(id) &&
+        !allowed.includes(id),
+    })),
+  };
+}
+
+export type TransitionAction = {
+  /** Target status sent to the server. */
+  target: string;
+  label: string;
+  destructive: boolean;
+};
+
+const ACTION_LABELS: Record<Kind, Readonly<Record<string, string>>> = {
+  invoice: {
+    approved: "Issue invoice",
+    void: "Void invoice",
+    overdue: "Mark overdue",
+    pending_approval: "Submit for approval",
+    open: "Mark open",
+    draft: "Return to draft",
+  },
+  quote: {
+    approved: "Approve quote",
+    rejected: "Reject quote",
+    pending_approval: "Submit for approval",
+    open: "Mark open",
+    draft: "Return to draft",
+  },
+};
+
+function actionLabel(kind: Kind, status: string, target: string) {
+  // The server allows overdue -> approved to clear the overdue flag; it is not an issue step.
+  if (kind === "invoice" && status === "overdue" && target === "approved")
+    return "Clear overdue status";
+  return (
+    ACTION_LABELS[kind][target] ?? `Move to ${statusLabel(kind, target)}`
+  );
+}
+
+/**
+ * Header actions from the server's allowed targets, in the server's order. The primary action is the
+ * first allowed move that advances along the lifecycle path; everything else goes to the overflow menu.
+ */
+export function transitionActions(
+  kind: Kind,
+  status: string,
+  allowed: readonly string[],
+): { primary: TransitionAction | undefined; others: TransitionAction[] } {
+  const actions = allowed
+    .filter((target) => target !== status)
+    .map<TransitionAction>((target) => ({
+      target,
+      label: actionLabel(kind, status, target),
+      destructive: target === "void",
+    }));
+  const path = documentPath(kind, status)?.steps.map((step) => step.id) ?? [];
+  const current = path.indexOf(status);
+  const primary = actions.find(
+    (action) =>
+      !action.destructive &&
+      current >= 0 &&
+      path.indexOf(action.target) > current,
+  );
+  return { primary, others: actions.filter((action) => action !== primary) };
+}
+
+/**
+ * Confirmation for one status move. The server verifies the transition; a failure keeps the dialog
+ * open with the server's message.
+ */
+export function StatusTransitionDialog({
+  row,
+  target,
+  onClose,
+}: {
+  row: DocumentRow;
+  /** Target status, or "" when closed. */
+  target: string;
+  onClose: () => void;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const failure = useRef("");
+  const action = useResourceAction((error) => {
+    failure.current = safeMessage(error);
+  });
+  const invalidate = useInvalidateDocuments();
+  const kind: Kind = row.kind;
+  const label = statusLabel(kind, target);
+  return (
+    <ConfirmDialog
+      open={!!target}
+      title={target === "void" ? "Void invoice" : "Change document status"}
+      description={`Move ${row.reference} to ${label}? The server verifies this transition.`}
+      destructive={target === "void"}
+      confirmLabel="Confirm status change"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      onConfirm={async () => {
+        failure.current = "";
+        const saved = await action.run(
+          async () => {
+            await documentsApi.status(store.api, context, row.id, target);
+            await invalidate(context);
+          },
+          [],
+          "Status updated.",
+        );
+        // ConfirmDialog keeps itself open and shows this message.
+        if (!saved)
+          throw new Error(
+            failure.current || "The status could not be changed.",
+          );
+        onClose();
+      }}
+    />
+  );
+}

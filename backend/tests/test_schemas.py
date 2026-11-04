@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from app.schemas import META_JSON_MAX_BYTES, LetterPayload, OrganizationPayload
+from app.schemas import (
+    META_JSON_MAX_BYTES,
+    LetterPayload,
+    OrganizationPayload,
+    PaymentApplicationLineItemPayload,
+    PaymentApplicationPayload,
+)
 
 
 def test_meta_json_within_cap_is_accepted():
@@ -56,3 +62,56 @@ def test_organization_payload_accepts_the_flutter_wizard_shape():
     })
     assert payload.business_type == "subcontractor"
     assert payload.enabled_modules == ["dashboard", "projects", "clients"]
+
+
+def test_payment_application_payload_validation():
+    valid = PaymentApplicationPayload.model_validate({
+        "project_id": 1,
+        "contract_id": 10,
+        "application_number": 1,
+        "reference": "NNT/2026/008",
+        "issue_date": "2026-09-25",
+        "subject": "ELECTRICAL SUBCONTRACT WORK",
+        "client_name": "M/S M.A.G. international electromechanical",
+        "project_name": "MAG G+15 AL FURJON",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "lines": [
+            {
+                "item_number": "1",
+                "description": "ELECTRICAL ROOM (10th - 15th) Floor",
+                "quantity": 6.0,
+                "unit_price_minor": 340000,
+                "total_amount_minor": 2040000,
+                "previous_progress_percent": 0.0,
+                "current_progress_percent": 50.0,
+                "overall_progress_percent": 50.0,
+                "previous_amount_minor": 0,
+                "current_amount_minor": 1020000,
+                "cumulative_amount_minor": 1020000,
+            }
+        ]
+    })
+    assert valid.reference == "NNT/2026/008"
+    assert valid.retention_percent == 10.0
+    assert len(valid.lines) == 1
+    assert valid.lines[0].current_amount_minor == 1020000
+
+    # Reject retention percent > 100
+    with pytest.raises(ValidationError):
+        PaymentApplicationPayload.model_validate({
+            "project_id": 1,
+            "reference": "NNT/2026/008",
+            "issue_date": "2026-09-25",
+            "client_name": "Client",
+            "project_name": "Project",
+            "retention_percent": 105.0,
+        })
+
+    # Reject line progress > 100
+    with pytest.raises(ValidationError):
+        PaymentApplicationLineItemPayload.model_validate({
+            "description": "Invalid line",
+            "current_progress_percent": 150.0,
+        })

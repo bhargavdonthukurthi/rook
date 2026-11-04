@@ -1,0 +1,200 @@
+/* Retail dashboard: tokens only, flat cards, one column on narrow screens (no horizontal scroll at 375px). */
+
+/* Chart (left) and who owes you (right) side by side on wide screens. */
+.retail-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(var(--dashboard-column-min), 1fr);
+  gap: var(--space-16);
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.retail-main-grid > * {
+  min-width: 0;
+}
+/* Low stock, goods held: as many as fit, never wider than the page. */
+.retail-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--dashboard-column-min)), 1fr)
+  );
+  gap: var(--space-16);
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.retail-cards-grid > * {
+  min-width: 0;
+}
+
+/* ---- Chart ---- */
+/* Reserve the plot's height while it loads so the layout does not jump. */
+.retail-chart-slot {
+  min-height: calc(var(--space-64) * 3);
+  min-width: 0;
+}
+.retail-chart {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  min-width: 0;
+}
+.retail-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-16);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.retail-chart-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.retail-chart-peak {
+  margin-inline-start: auto;
+}
+.retail-chart-swatch {
+  width: var(--space-24);
+  height: var(--space-8);
+  flex: none;
+}
+.retail-chart-plot {
+  display: block;
+  width: 100%;
+  height: calc(var(--space-64) * 2.5);
+  overflow: visible;
+}
+.retail-chart-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+/* Solid for sales, dashed for money received: the two never rely on colour alone. */
+.retail-chart-sales {
+  stroke: var(--brand);
+}
+.retail-chart-received {
+  stroke: var(--success-fg);
+  stroke-dasharray: 6 4;
+}
+.retail-chart-area {
+  fill: var(--brand-subtle);
+  stroke: none;
+}
+.retail-chart-axis {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.retail-chart-hit {
+  fill: transparent;
+}
+.retail-chart-hit:hover {
+  fill: var(--brand-subtle);
+  opacity: 0.5;
+}
+.retail-chart-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.retail-chart-empty {
+  padding: var(--space-16) 0;
+}
+
+/* ---- Lists ---- */
+.retail-overdue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+.retail-entry-type {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+.retail-fact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* ---- Getting started ---- */
+.retail-steps {
+  display: grid;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.retail-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.retail-step[data-done="true"] {
+  background: var(--surface-subtle);
+}
+.retail-step-mark {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+.retail-step[data-done="true"] .retail-step-mark {
+  color: var(--success-fg);
+}
+.retail-step-text {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.retail-step-text p {
+  margin: 0;
+}
+.retail-step-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  font-weight: 600;
+}
+
+@media (max-width: 839px) {
+  .retail-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 599px) {
+  .retail-step {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .retail-step > a {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .retail-chart-peak {
+    margin-inline-start: 0;
+  }
+}
+/* Tap targets are 48px on coarse pointers (AGENTS.md rule 15). */
+@media (pointer: coarse) {
+  .retail-step > a {
+    min-height: var(--touch-target);
+  }
+}

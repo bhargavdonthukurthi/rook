@@ -1,0 +1,409 @@
+/* inputs components (design-standard.md). Tokens only; no raw colours or sizes. */
+
+/* Combobox: searchable select. The listbox is positioned under the input. */
+.combobox {
+  position: relative;
+  width: 100%;
+}
+.combobox-input {
+  padding-inline-end: var(--space-32);
+  text-overflow: ellipsis;
+}
+.combobox[data-invalid] .combobox-input {
+  border-color: var(--danger-fg);
+}
+.combobox-chevron {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-8);
+  margin-block: auto;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.combobox-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-32);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  margin-block: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.combobox-clear:hover {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.combobox:has(.combobox-clear) .combobox-input {
+  padding-inline-end: calc(var(--space-32) + var(--control-sm));
+}
+.combobox-popup {
+  /* Placed with inline fixed coordinates from the control's position (see Combobox); this is the fallback. */
+  position: fixed;
+  z-index: var(--z-header-menu);
+  width: max-content;
+  max-width: min(calc(var(--space-64) * 6), calc(100vw - var(--space-16)));
+  max-height: calc(var(--row-height) * 7);
+  /* The listbox (not the popup) scrolls, so the scroll container is the focusable element axe expects; notes under it stay in view. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-overlay);
+}
+.combobox-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-4) 0;
+  list-style: none;
+}
+.combobox-option {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  min-height: var(--row-height);
+  padding: var(--space-8) var(--space-12);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.combobox-option[data-active] {
+  background: var(--surface-subtle);
+}
+.combobox-option[aria-selected="true"] .combobox-option-label {
+  font-weight: 600;
+}
+.combobox-option[aria-selected="true"]::after {
+  content: "\2713";
+  position: absolute;
+  inset-block-start: var(--space-8);
+  inset-inline-end: var(--space-12);
+}
+.combobox-option[data-create] {
+  border-top: 1px solid var(--border);
+  color: var(--link);
+  font-weight: 500;
+}
+.combobox-option[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+.combobox-option-description {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.combobox-empty {
+  padding: var(--space-12);
+  color: var(--text-secondary);
+}
+.combobox-empty-action {
+  padding: 0 var(--space-12) var(--space-12);
+}
+@media (pointer: coarse) {
+  .combobox-option {
+    min-height: var(--touch-target);
+  }
+  .combobox-clear {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+}
+
+/* MoneyInput: text field with a currency code label. */
+.money-input {
+  position: relative;
+  width: 100%;
+}
+.money-input-field {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.money-input[data-currency-position="suffix"] .money-input-field {
+  padding-inline-end: var(--space-48);
+}
+.money-input[data-currency-position="prefix"] .money-input-field {
+  padding-inline-start: var(--space-48);
+}
+.money-input[data-invalid] .money-input-field {
+  border-color: var(--danger-fg);
+}
+.money-input-currency {
+  position: absolute;
+  inset-block: 0;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-weight: 500;
+  pointer-events: none;
+}
+.money-input[data-currency-position="suffix"] .money-input-currency {
+  inset-inline-end: var(--space-12);
+}
+.money-input[data-currency-position="prefix"] .money-input-currency {
+  inset-inline-start: var(--space-12);
+}
+/* Why a keystroke was refused, or why a text is ambiguous. Out of the flow so the field never shifts when it appears. */
+.money-input-hint {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  z-index: 1;
+  padding-block-start: var(--space-4);
+  color: var(--danger-fg);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  text-align: start;
+  pointer-events: none;
+}
+.money-input-hint:empty {
+  display: none;
+}
+
+/* FileUpload: dropzone, hidden-but-focusable input, selected list. */
+.file-upload {
+  display: grid;
+  gap: var(--space-8);
+}
+.file-upload-zone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-24) var(--space-16);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  text-align: center;
+}
+.file-upload-zone[data-dragging] {
+  border-style: solid;
+  border-color: var(--focus-ring);
+  background: var(--brand-subtle);
+}
+.file-upload[data-invalid] .file-upload-zone {
+  border-color: var(--danger-fg);
+}
+.file-upload[data-disabled] .file-upload-zone {
+  opacity: 0.6;
+}
+.file-upload-icon {
+  color: var(--text-secondary);
+}
+.file-upload-title {
+  font-weight: 600;
+}
+.file-upload-prompt {
+  color: var(--text-secondary);
+}
+/* Visually hidden but still focusable: it is the real keyboard and screen-reader control. */
+.file-upload-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.file-upload-trigger {
+  margin-top: var(--space-4);
+}
+.file-upload-input:focus-visible + .file-upload-trigger {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.file-upload-input:disabled + .file-upload-trigger {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.file-upload-errors {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-upload-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.file-upload-progress-track {
+  flex: 1;
+  height: var(--space-8);
+  overflow: hidden;
+  border-radius: var(--radius-badge);
+  background: var(--surface-subtle);
+}
+.file-upload-progress-bar {
+  height: 100%;
+  background: var(--brand);
+  transition: width var(--motion-normal) ease-out;
+}
+.file-upload-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.file-upload-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--row-height);
+  padding: var(--space-4) var(--space-12);
+}
+.file-upload-item + .file-upload-item {
+  border-top: 1px solid var(--border);
+}
+.file-upload-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-upload-size {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .file-upload-item {
+    min-height: var(--touch-target);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-upload-progress-bar {
+    transition: none;
+  }
+}
+
+/* FormField label row: the label with an optional small action at its end. */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+/* ColorField: swatches, native colour control and hex text. The chosen colour arrives as the --swatch custom property (user data). */
+.color-field {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.color-field > legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 var(--space-8);
+  padding: 0;
+}
+.color-field > legend + * {
+  clear: both;
+}
+.color-field-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.button.color-field-swatch,
+.button.color-field-swatch:hover:not(:disabled) {
+  width: var(--space-24);
+  min-height: var(--space-24);
+  height: var(--space-24);
+  padding: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 50%;
+  background: var(--swatch);
+  color: var(--swatch-ink);
+}
+.button.color-field-swatch svg {
+  width: var(--space-12);
+  height: var(--space-12);
+}
+/* The selected swatch gets a ring (and a check mark) so the focus outline stays free for keyboard focus. */
+.button.color-field-swatch[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 var(--space-2) var(--surface),
+    0 0 0 var(--space-4) var(--text-primary);
+}
+.color-field-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.input.color-field-picker {
+  flex: none;
+  width: var(--control-md);
+  padding: var(--space-2);
+  cursor: pointer;
+}
+.input.color-field-picker:disabled {
+  cursor: not-allowed;
+}
+.input.color-field-hex {
+  width: calc(var(--space-64) * 2);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  text-transform: uppercase;
+}
+.input.color-field-hex::placeholder {
+  text-transform: none;
+}
+.color-field-contrast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.color-field-contrast[hidden] {
+  display: none;
+}
+.color-field-contrast svg {
+  flex: none;
+  width: var(--space-12);
+  height: var(--space-12);
+}
+.color-field-contrast[data-level="low"],
+.color-field-contrast[data-level="poor"] {
+  color: var(--warning-fg);
+}
+@media (pointer: coarse) {
+  .button.color-field-swatch,
+  .button.color-field-swatch:hover:not(:disabled) {
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .input.color-field-picker {
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+  .input.color-field-hex {
+    min-height: var(--touch-target);
+  }
+}

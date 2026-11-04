@@ -104,48 +104,29 @@ class _ClientsScreenState extends State<ClientsScreen> {
               if (all.isEmpty) return _emptyState();
               if (items.isEmpty) return _noResultsState();
 
-              return LayoutBuilder(builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                final cols = width >= 1100 ? 3 : width >= 700 ? 2 : 1;
-
-                if (cols == 1) {
-                  return Column(
-                    children: [
-                      for (int i = 0; i < items.length; i++) ...[
-                        _ClientCard(
-                          client: items[i],
-                          canDelete: auth.isAdmin,
-                          onView: () => _viewClient(items[i]),
-                          onDelete: () => _deleteClient(items[i]),
-                          intrinsicHeight: true,
-                        ),
-                        if (i < items.length - 1) const SizedBox(height: 12),
-                      ],
-                    ],
-                  );
-                }
-
-                return GridView.builder(
+              return Container(
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(AppRadius.card),
+                  border: Border.all(color: AppTheme.border),
+                  boxShadow: AppShadows.subtle(themeNotifier.isDark),
+                ),
+                child: ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   itemCount: items.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    crossAxisSpacing: 18,
-                    mainAxisSpacing: 18,
-                    childAspectRatio: cols >= 3 ? 1.42 : 1.32,
-                  ),
+                  separatorBuilder: (_, __) => entityListDivider(),
                   itemBuilder: (context, index) {
                     final client = items[index];
-                    return _ClientCard(
+                    return _ClientListRow(
                       client: client,
                       canDelete: auth.isAdmin,
                       onView: () => _viewClient(client),
                       onDelete: () => _deleteClient(client),
                     );
                   },
-                );
-              });
+                ),
+              );
             },
           ),
         ],
@@ -398,174 +379,179 @@ class _ClientsScreenState extends State<ClientsScreen> {
 //  Client card tile
 // ─────────────────────────────────────────────────────────
 
-class _ClientCard extends StatelessWidget {
+class _ClientListRow extends StatefulWidget {
   final Client client;
   final bool canDelete;
   final VoidCallback onView;
   final VoidCallback onDelete;
-  /// True when this card sizes itself to its content instead of filling a
-  /// fixed-aspect-ratio grid cell (the single-column phone layout).
-  final bool intrinsicHeight;
 
-  const _ClientCard({
+  const _ClientListRow({
     required this.client,
     required this.canDelete,
     required this.onView,
     required this.onDelete,
-    this.intrinsicHeight = false,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final display = client.displayName;
-    final letter = display.trim().isNotEmpty ? display.trim()[0].toUpperCase() : 'C';
+  State<_ClientListRow> createState() => _ClientListRowState();
+}
 
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.lg),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(AppRadius.panel),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+class _ClientListRowState extends State<_ClientListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.client;
+    final display = c.displayName;
+    final initials = display.trim().isNotEmpty ? display.trim()[0].toUpperCase() : 'C';
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: InkWell(
+        onTap: widget.onView,
+        child: Container(
+          color: _hovered ? AppTheme.hover : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.lg),
+          child: Row(
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppTheme.subtle,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                ),
-                child: Center(
-                  child: Text(
-                    letter,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                      color: AppTheme.accent,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
+              // Avatar & Name
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
+                flex: 3,
+                child: Row(
                   children: [
-                    Text(
-                      client.displayName,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        initials,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      client.hasCustomDisplayName
-                          ? '${client.name} • ${client.industry.isNotEmpty ? client.industry : "No Industry"}'
-                          : (client.industry.isNotEmpty ? client.industry : 'No Industry Specified'),
-                      style: TextStyle(color: AppTheme.muted, fontSize: 12),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _StatusChip(client.status),
-            ],
-          ),
-          const SizedBox(height: AppSpace.md),
-          const Divider(height: 1),
-          const SizedBox(height: AppSpace.md),
-          _infoRows(),
-          const SizedBox(height: AppSpace.sm),
-          const Divider(height: 1),
-          const SizedBox(height: AppSpace.xs),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: onView,
-                child: const Text('View profile', style: TextStyle(fontSize: 12.5)),
-              ),
-              if (canDelete)
-                PopupMenuButton<String>(
-                  icon: Icon(Icons.more_vert, size: 18, color: AppTheme.muted),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  tooltip: 'Actions',
-                  itemBuilder: (ctx) => [
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.delete_outline, size: 16, color: Colors.red),
-                          SizedBox(width: 8),
-                          Text('Delete client', style: TextStyle(fontSize: 12.5, color: Colors.red)),
+                          Text(
+                            c.displayName,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            c.hasCustomDisplayName
+                                ? '${c.name} • ${c.industry.isNotEmpty ? c.industry : "No Industry"}'
+                                : (c.industry.isNotEmpty ? c.industry : 'No Industry Specified'),
+                            style: TextStyle(color: AppTheme.muted, fontSize: 12.5),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ],
                       ),
                     ),
                   ],
-                  onSelected: (action) {
-                    if (action == 'delete') onDelete();
-                  },
                 ),
+              ),
+              const SizedBox(width: 16),
+              // Contact Info
+              Expanded(
+                flex: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.person_outline, size: 14, color: AppTheme.muted),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            c.contactName.isNotEmpty ? c.contactName : '—',
+                            style: const TextStyle(fontSize: 13),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(Icons.mail_outline, size: 14, color: AppTheme.muted),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            c.email.isNotEmpty ? c.email : '—',
+                            style: const TextStyle(fontSize: 13),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Status
+              Expanded(
+                flex: 2,
+                child: _StatusChip(c.status),
+              ),
+              // Actions
+              SizedBox(
+                width: 50,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: PopupMenuButton<String>(
+                    icon: Icon(Icons.more_vert, size: 20, color: AppTheme.muted),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    tooltip: 'Actions',
+                    itemBuilder: (ctx) => [
+                      const PopupMenuItem(
+                        value: 'view',
+                        child: Row(
+                          children: [
+                            Icon(Icons.visibility_outlined, size: 16),
+                            SizedBox(width: 8),
+                            Text('View profile', style: TextStyle(fontSize: 12.5)),
+                          ],
+                        ),
+                      ),
+                      if (widget.canDelete)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                              SizedBox(width: 8),
+                              Text('Delete client', style: TextStyle(fontSize: 12.5, color: Colors.red)),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onSelected: (action) {
+                      if (action == 'view') widget.onView();
+                      if (action == 'delete') widget.onDelete();
+                    },
+                  ),
+                ),
+              ),
             ],
           ),
-        ],
+        ),
       ),
-    );
-  }
-
-  Widget _infoRows() {
-    final rows = [
-      _infoRow(Icons.person_outline, client.contactName.isNotEmpty ? client.contactName : '—'),
-      _infoRow(Icons.mail_outline, client.email.isNotEmpty ? client.email : '—'),
-      _infoRow(Icons.phone_outlined, client.phone.isNotEmpty ? client.phone : '—'),
-    ];
-    if (!intrinsicHeight) {
-      return Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: rows,
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (int i = 0; i < rows.length; i++) ...[
-          rows[i],
-          if (i < rows.length - 1) const SizedBox(height: 10),
-        ],
-      ],
-    );
-  }
-
-  Widget _infoRow(IconData icon, String val) {
-    return Row(
-      children: [
-        Icon(icon, size: 15, color: AppTheme.muted),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            val,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -637,7 +623,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
   @override
   Widget build(BuildContext context) {
     final currencyFmt = NumberFormat.currency(symbol: _org?.currency ?? '₹', decimalDigits: 2);
-    
+
     // Calculate Client-Wide Totals
     double totalContracted = _projects.fold(0.0, (sum, p) => sum + p.contractValue);
     double totalBilled = _invoices.fold(0.0, (sum, inv) => sum + inv.total);
@@ -1012,7 +998,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
         children: [
           _section('Statement of Account Summaries'),
           const SizedBox(height: 8),
-          
+
           // ── Tiles ──
           Row(
             children: [
@@ -1030,7 +1016,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
             ],
           ),
           const SizedBox(height: 28),
-          
+
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1094,7 +1080,7 @@ class _ClientOverviewDialogState extends State<_ClientOverviewDialog> {
 
   Future<void> _openStatementPreview() async {
     final org = await Database.getOrganization() ?? Organization();
-    
+
     if (!mounted) return;
     Navigator.push(
       context,

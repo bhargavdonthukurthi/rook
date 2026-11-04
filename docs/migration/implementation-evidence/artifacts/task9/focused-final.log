@@ -1,0 +1,14 @@
+$ vitest run src/features/payroll src/features/letters src/features/stamper src/api/payroll-letters.test.ts src/api/render-branded.test.ts src/api/client.test.ts src/layouts/form-page.test.tsx src/app/identity-flows.test.tsx --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  14 passed (14)
+      Tests  46 passed (46)
+   Start at  10:06:14
+   Duration  19.20s (tests 38%, environment 38%, import 11%, setup 10%, transform 2%)
+
+Environment  jsdom was created 14 times · 6.73s total, 38% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

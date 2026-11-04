@@ -1,0 +1,92 @@
+$ vitest run src/features/employee-finance/recovery.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+stderr | src/features/employee-finance/recovery.test.ts > StrictMode retains finance:7:loans recovery after replay, render and close/reopen, then prunes a resolved owner
+[MSW] Error: intercepted a request without a matching request handler:
+
+  • GET http://api.test/api/v1/organizations/21/members
+
+If you still wish to intercept this unhandled request, please create a request handler for it.
+Read more: https://mswjs.io/docs/http/intercepting-requests
+
+stderr | src/features/employee-finance/recovery.test.ts > StrictMode retains week:7:2026-10-12 recovery after replay, render and close/reopen, then prunes a resolved owner
+[MSW] Error: intercepted a request without a matching request handler:
+
+  • GET http://api.test/api/v1/organizations/21/members
+
+If you still wish to intercept this unhandled request, please create a request handler for it.
+Read more: https://mswjs.io/docs/http/intercepting-requests
+
+ ❯ src/features/employee-finance/recovery.test.ts (4 tests | 3 failed) 534ms
+   × StrictMode retains finance:7:loans recovery after replay, render and close/reopen, then prunes a resolved owner 222ms
+   × StrictMode retains week:7:2026-10-12 recovery after replay, render and close/reopen, then prunes a resolved owner 84ms
+   × subscription reconnects a live owner and an old read cannot acknowledge a replacement owner 26ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employee-finance/recovery.test.ts > StrictMode retains finance:7:loans recovery after replay, render and close/reopen, then prunes a resolved owner
+ FAIL  src/features/employee-finance/recovery.test.ts > StrictMode retains week:7:2026-10-12 recovery after replay, render and close/reopen, then prunes a resolved owner
+AssertionError: expected { version: +0, pending: false, …(3) } to match object { pending: true, required: true }
+(3 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "pending": true,
+-   "required": true,
++   "pending": false,
++   "required": false,
+  }
+
+ ❯ src/features/employee-finance/recovery.test.ts:84:21
+     82|     await user.click(screen.getByRole('button',{name:'Begin recovery'}…
+     83|     const state = () => JSON.parse(screen.getByTestId('recovery-state'…
+     84|     expect(state()).toMatchObject({pending:true,required:true});
+       |                     ^
+     85|     expect(registeredAfterReplay).toBeDefined();
+     86|     await user.click(screen.getByRole('button',{name:'Accept current r…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/features/employee-finance/recovery.test.ts > subscription reconnects a live owner and an old read cannot acknowledge a replacement owner
+AssertionError: expected undefined to be Recovery{ active: [Function], …(5) } // Object.is equality
+
+- Expected:
+Recovery {
+  "active": [Function anonymous],
+  "listeners": Set {
+    [Function anonymous],
+  },
+  "prune": [Function anonymous],
+  "snapshot": [Function snapshot],
+  "state": {
+    "pending": false,
+    "receipts": [],
+    "required": false,
+    "version": 1,
+  },
+  "subscribe": [Function subscribe],
+}
+
++ Received:
+undefined
+
+ ❯ src/features/employee-finance/recovery.test.ts:114:48
+    112|   expect(findWriteRecovery(store,context,key)).toBeUndefined();
+    113|   const reconnect = first.subscribe(() => {});
+    114|   expect(findWriteRecovery(store,context,key)).toBe(first);
+       |                                                ^
+    115|   reconnect();
+    116|   const replacement = writeRecovery(store,context,key);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 1 passed (4)
+   Start at  11:30:59
+   Duration  1.89s (environment 33%, tests 30%, import 18%, transform 12%, setup 7%)
+
+[ELIFECYCLE] Test failed. See above for more details.

@@ -1,0 +1,9 @@
+
+Running 4 tests using 1 worker
+
+  ✓  1 [documents-desktop] › e2e/documents-review.spec.ts:17:3 › native document PDF supports Arabic-only primary organization name (5.5s)
+  ✓  2 [documents-desktop] › e2e/documents-review.spec.ts:17:3 › native document PDF supports Arabic-only reference (5.8s)
+  ✓  3 [documents-mobile-dark] › e2e/documents-review.spec.ts:17:3 › native document PDF supports Arabic-only primary organization name (5.6s)
+  ✓  4 [documents-mobile-dark] › e2e/documents-review.spec.ts:17:3 › native document PDF supports Arabic-only reference (5.5s)
+
+  4 passed (25.5s)

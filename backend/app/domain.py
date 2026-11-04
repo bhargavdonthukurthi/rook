@@ -10,12 +10,19 @@ from typing import Any
 from fastapi import HTTPException
 
 import bcrypt
+import asyncio
 
+from . import events
 from .events import LAST_INSERT, Latest, UnitOfWork, current_actor, record_event  # noqa: F401  (record_event re-exported)
 import math
 from .migrations import CURRENT_MODULE_IDS
 from . import pii
+from . import credit_terms
+from . import sale_tax
+from .org_time import DEFAULT_TIMEZONE, validate_timezone
 from .money import DEFAULT_CURRENCY, compute_breakdown, currency_exponent, from_minor, line_total_minor, normalize_currency, to_minor
+from .retail_stock import StockReference, stage_sale_deduction, stage_void_restore
+from .payroll_scope import InvalidPayrollScope, decode_employee_ids, eligible_employees, encode_employee_ids, select_eligible_employees
 from .schemas import (
     AdvancePayload, AdvanceRepayPayload,
     ChangeOrderPayload, ClientPayload, CompensationComponentPayload, CompensationPayload,
@@ -23,15 +30,28 @@ from .schemas import (
     EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload, EmployeeTerminatePayload, ExpensePayload, GenerateContractInvoicePayload, LetterPayload,
     LoanPayload, LoanRepayPayload, MilestonePayload,
     OrganizationPayload, PaymentPayload, PayGroupPayload, PayRateRulePayload, PayrollPayPayload, PayrollRunCalculatePayload, PayrollRunPayload, PayslipUpdatePayload, ProjectPayload,
+    PaymentApplicationLineItemPayload, PaymentApplicationPayload,
     ReimbursementPayPayload, ReimbursementPayload, TaxRatePayload, TimesheetPayload,
 )
 from .turso import TursoPipelineClient
 
 
-
 READ_ROLES = {"owner", "admin", "member", "viewer"}
 EDIT_ROLES = {"owner", "admin", "member"}
 MANAGE_ROLES = {"owner", "admin"}
+
+# The cashier is a counter person (ARCHITECTURE.md §10.1 rule 7): it is deliberately NOT in READ_ROLES / EDIT_ROLES, so every non-retail
+# route stays closed to it; the retail routes opt in through the sets below.
+CASHIER_ROLE = "cashier"
+ORG_ROLES = READ_ROLES | {CASHIER_ROLE}               # every role an organization member can have
+RETAIL_READ_ROLES = ORG_ROLES                         # retail reads: customers, accounts, items, price lists, stock levels, sales
+COUNTER_ROLES = EDIT_ROLES | {CASHIER_ROLE}           # what a counter does: record sales, payments, returns by lines, goods in / out
+COST_ROLES = EDIT_ROLES                               # who may see what an item costs, and so margin and stock value
+
+
+def can_see_cost(role: str | None) -> bool:
+    """Cost prices, margin and stock value are hidden from the cashier and the viewer. None = a trusted internal call."""
+    return role is None or role in COST_ROLES
 
 DEFAULT_PLAN_ID = "trial"
 # Must stay <= 53: Flutter Web is compiled to JS, where integers above 2**53 lose precision.
@@ -87,7 +107,7 @@ BUSINESS_TYPE_PRESETS: dict[str, BusinessTypePreset] = {
         features={"seal_stamping": True},
     ),
     "retail": BusinessTypePreset(
-        modules=("dashboard", "clients", "invoices", "payments", "team"),
+        modules=("dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts", "sales"),
         default_due_days=0,
         default_payment_terms="Due upon receipt.",
         retention_percent=0.0,
@@ -107,6 +127,16 @@ def entitled_modules(plan_id: str) -> set[str]:
     return set(PLAN_MODULE_MAP.get(plan_id, ()))
 
 
+# A module that cannot work without another one (retail modules). Checked wherever a module set is chosen:
+# create-organization, update_org_modules and apply_preset all go through resolve_module_selection.
+MODULE_REQUIRES: dict[str, frozenset[str]] = {
+    "inventory": frozenset({"price_book"}),
+    "customer_accounts": frozenset({"clients"}),
+    "goods_ledger": frozenset({"clients"}),
+    "sales": frozenset({"customer_accounts"}),
+}
+
+
 def resolve_module_selection(requested: list[str], plan_id: str) -> set[str]:
     unknown = set(requested) - set(CURRENT_MODULE_IDS)
     if unknown:
@@ -114,7 +144,12 @@ def resolve_module_selection(requested: list[str], plan_id: str) -> set[str]:
     disallowed = set(requested) - BASE_MODULE_IDS - entitled_modules(plan_id)
     if disallowed:
         raise HTTPException(status_code=403, detail=f"Your plan does not include module(s): {sorted(disallowed)}")
-    return set(requested) | BASE_MODULE_IDS
+    selected = set(requested) | BASE_MODULE_IDS
+    for module_id, needs in MODULE_REQUIRES.items():
+        missing = needs - selected
+        if module_id in selected and missing:
+            raise HTTPException(status_code=422, detail=f"Module '{module_id}' requires: {sorted(missing)}")
+    return selected
 
 
 def org_feature(org: dict[str, Any], name: str) -> bool:
@@ -219,7 +254,7 @@ async def membership(db: TursoPipelineClient, user: dict[str, Any], org_id: int)
     return str(member["role"])
 
 
-ROLE_RANK = {"viewer": 1, "member": 2, "admin": 3, "owner": 4}
+ROLE_RANK = {"viewer": 1, "cashier": 2, "member": 3, "admin": 4, "owner": 5}
 
 
 def check_role_grant(actor_role: str, new_role: str) -> None:
@@ -367,6 +402,7 @@ async def organizations_for_user(db: TursoPipelineClient, user: dict[str, Any]) 
 async def create_organization(db: TursoPipelineClient, user: dict[str, Any], payload: OrganizationPayload) -> dict[str, Any]:
     slug = slugify(payload.name)
     fields_set = payload.model_fields_set
+    timezone = validate_timezone(payload.timezone) if payload.timezone is not None else DEFAULT_TIMEZONE
     resolved = resolve_preset(
         payload.business_type,
         plan_id=DEFAULT_PLAN_ID,
@@ -386,15 +422,15 @@ async def create_organization(db: TursoPipelineClient, user: dict[str, Any], pay
                 tax_id, registration_number, founded_year, company_size, logo_url, stamp_url, signature_url, bank_details, currency,
                 letterhead_url, name_arabic, brand_color, default_pdf_template, quote_number_prefix, invoice_number_prefix,
                 next_quote_number, next_invoice_number, default_payment_terms, default_due_days, fiscal_year_start_month, created_by_user_id,
-                business_type, plan_id, meta_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                business_type, plan_id, meta_json, timezone)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                 [org_id, slug, payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email,
                  payload.website, payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size,
                  payload.logo_url, payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
                  payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
                  payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
                  resolved.payment_terms, resolved.due_days, payload.fiscal_year_start_month, user["id"],
-                 resolved.business_type, DEFAULT_PLAN_ID, json.dumps(resolved.meta_json)])
+                 resolved.business_type, DEFAULT_PLAN_ID, json.dumps(resolved.meta_json), timezone])
             break
         except Exception as exc:
             if "UNIQUE constraint failed: orgs.id" not in str(exc) or attempt == 4:
@@ -415,29 +451,57 @@ async def create_organization(db: TursoPipelineClient, user: dict[str, Any], pay
 
 async def get_organization(db: TursoPipelineClient, user: dict[str, Any], org_id: int) -> dict[str, Any]:
     if user.get("principal") != "agent":   # an API key is already bound to its organization by the request context
-        await require_org(db, user, org_id)
+        await require_org(db, user, org_id, ORG_ROLES)    # the cashier reads its organization too (currency, timezone, modules)
     org = await db.one("SELECT * FROM orgs WHERE id = ? AND status = 'active'", [org_id])
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return org
+    return await sale_tax.decorate_org(db, org)
+
+
+CURRENCY_LOCKED = "The currency cannot be changed once the organization has customer account entries or price-book items"
+
+
+async def _require_currency_unchanged_if_retail_data(db: TursoPipelineClient, org_id: int, new_currency: str) -> None:
+    """Retail amounts (account entries, item prices) are plain numbers in the org's currency, so changing it would silently
+    re-label them. Re-sending the same currency (or the same code written as a symbol) is fine."""
+    current = await db.one("SELECT currency FROM orgs WHERE id = ?", [org_id])
+    if not current:
+        return
+    old, new = current.get("currency"), new_currency
+    if str(old or "") == str(new or "") or (normalize_currency(old) is not None and normalize_currency(old) == normalize_currency(new)):
+        return
+    if await db.one("SELECT 1 AS x FROM account_entries WHERE org_id = ? LIMIT 1", [org_id]) or await db.one(
+            "SELECT 1 AS x FROM items WHERE org_id = ? LIMIT 1", [org_id]):
+        raise HTTPException(status_code=409, detail=CURRENCY_LOCKED)
 
 
 async def update_organization(db: TursoPipelineClient, user: dict[str, Any], org_id: int, payload: OrganizationPayload) -> dict[str, Any]:
     await require_org(db, user, org_id, MANAGE_ROLES)
+    await _require_currency_unchanged_if_retail_data(db, org_id, payload.currency)
+    timezone = validate_timezone(payload.timezone) if payload.timezone is not None else None     # omitted = keep the stored zone
+    tax_changes = sale_tax.settings_changes(payload)       # optional sales tax settings; only the fields sent, validated (422)
+    credit_changes = await credit_terms.settings_changes(db, org_id, payload)      # credit limit policy and bill number prefixes, same rules
     uow = UnitOfWork(db, org_id)
     uow.add('''UPDATE orgs SET name=?, tagline=?, industry=?, address=?, phone=?, email=?, website=?,
         tax_id=?, registration_number=?, founded_year=?, company_size=?, logo_url=?, stamp_url=?, signature_url=?, bank_details=?, currency=?,
         letterhead_url=?, name_arabic=?, brand_color=?, default_pdf_template=?, quote_number_prefix=?, invoice_number_prefix=?,
         next_quote_number=?, next_invoice_number=?, default_payment_terms=?, default_due_days=?, fiscal_year_start_month=?,
-        meta_json=?, updated_at=datetime('now') WHERE id = ?''',
+        meta_json=?, timezone=COALESCE(?, timezone), updated_at=datetime('now') WHERE id = ?''',
         [payload.name, payload.tagline, payload.industry, payload.address, payload.phone, payload.email, payload.website,
          payload.tax_id, payload.registration_number, payload.founded_year, payload.company_size, payload.logo_url,
          payload.stamp_url, payload.signature_url, payload.bank_details, payload.currency,
          payload.letterhead_url, payload.name_arabic, payload.brand_color, payload.default_pdf_template,
          payload.quote_number_prefix, payload.invoice_number_prefix, payload.next_quote_number, payload.next_invoice_number,
          payload.default_payment_terms, payload.default_due_days, payload.fiscal_year_start_month,
-         json.dumps(payload.meta_json), org_id])
-    uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id)
+         json.dumps(payload.meta_json), timezone, org_id])
+    if tax_changes:
+        uow.add(*sale_tax.settings_update_sql(tax_changes, org_id))
+    if credit_changes:
+        uow.add(*sale_tax.settings_update_sql(credit_changes, org_id))
+    event_payload = sale_tax.settings_event_payload(tax_changes)
+    if credit_changes:
+        event_payload = {**(event_payload or {}), "retail_settings": dict(credit_changes)}
+    uow.event("org.settings_changed", entity_type="orgs", entity_id=org_id, payload=event_payload)
     await uow.commit()
     return await get_organization(db, user, org_id)
 
@@ -465,6 +529,9 @@ async def verify_child(db: TursoPipelineClient, org_id: int, table: str, entity_
         "payroll_runs", "payslips",
         "employee_documents", "employee_assignments", "departments",
         "pay_groups", "pay_rate_rules", "employee_leaves",
+        "price_lists", "price_list_items",
+        "items", "stock_movements", "account_entries", "goods_ledger_entries",
+        "payment_applications",
     }:
         raise RuntimeError("Invalid table")
     if table in {"project_milestones", "project_expenses"}:
@@ -500,9 +567,51 @@ async def list_employees(
     )
     shaped_rows = []
     vault = pii.vault()
+
+    active_comp_by_emp_id: dict[int, dict[str, Any]] = {}
+    if can_view_compensation and rows:
+        today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+        comp_rows = await db.query(
+            '''SELECT * FROM employee_compensation
+            WHERE org_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC, id DESC''',
+            [org_id, today_str, today_str],
+        )
+        selected_comps = []
+        for c in comp_rows:
+            emp_id = c["employee_id"]
+            if emp_id not in active_comp_by_emp_id:
+                active_comp_by_emp_id[emp_id] = c
+                selected_comps.append(c)
+
+        if selected_comps:
+            comp_ids = [c["id"] for c in selected_comps]
+            placeholders = ",".join("?" for _ in comp_ids)
+            all_components = await db.query(
+                f"SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id IN ({placeholders}) ORDER BY id ASC",
+                [org_id] + comp_ids,
+            )
+            components_by_comp_id: dict[int, list[dict[str, Any]]] = {}
+            for comp in all_components:
+                components_by_comp_id.setdefault(comp["compensation_id"], []).append(comp)
+
+            for emp_id, comp in list(active_comp_by_emp_id.items()):
+                shaped_comp = await _shape_compensation(
+                    db, org_id, comp, components_by_comp_id.get(comp["id"], [])
+                )
+                active_comp_by_emp_id[emp_id] = shaped_comp
+
     for row in rows:
         shaped = pii.shape_employee(row, vault)
-        if not can_view_compensation:
+        if can_view_compensation:
+            active_comp = active_comp_by_emp_id.get(row["id"])
+            if active_comp:
+                shaped["active_compensation"] = active_comp
+                if not shaped.get("pii_masked"):
+                    shaped["salary"] = active_comp["rate"]
+                if active_comp.get("pay_type") == "hourly" and shaped.get("employment_type") in ("FULL_TIME", "PART_TIME"):
+                    shaped["employment_type"] = "HOURLY"
+        else:
             shaped["salary"] = None
         shaped_rows.append(shaped)
     return shaped_rows
@@ -530,6 +639,10 @@ async def get_employee(
         comp = await get_active_compensation(db, org_id, employee_id)
         if comp:
             shaped["active_compensation"] = comp
+            if not shaped.get("pii_masked"):
+                shaped["salary"] = comp["rate"]
+            if comp.get("pay_type") == "hourly" and shaped.get("employment_type") in ("FULL_TIME", "PART_TIME"):
+                shaped["employment_type"] = "HOURLY"
     else:
         shaped["salary"] = None
     return shaped
@@ -681,7 +794,8 @@ async def save_employee(
         date_of_birth, payload.nationality.strip(), national_id, passport_number, payload.passport_expiry,
         json.dumps(payload.meta_json), pii_enc,
         payload.worker_type, emp_code, payload.employment_type, payload.manager_id,
-        payload.work_location.strip(), payload.address.strip()
+        payload.work_location.strip(), payload.address.strip(),
+        payload.contractor_type.strip(), payload.termination_reason.strip()
     ]
 
     uow = UnitOfWork(db, org_id)
@@ -694,8 +808,8 @@ async def save_employee(
             date_of_birth, nationality, national_id, passport_number, passport_expiry,
             meta_json, pii_enc,
             worker_type, employee_code, employment_type, manager_id,
-            work_location, address, created_by_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            work_location, address, contractor_type, termination_reason, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         [org_id, *values, user_id])
         uow.event("employee.created", entity_type="employees", entity_id=Latest("employees"))
 
@@ -716,7 +830,7 @@ async def save_employee(
             date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?,
             meta_json=?, pii_enc=?,
             worker_type=?, employee_code=?, employment_type=?, manager_id=?,
-            work_location=?, address=?, updated_by_user_id=?,
+            work_location=?, address=?, contractor_type=?, termination_reason=?, updated_by_user_id=?,
             updated_at=datetime('now')
             WHERE org_id = ? AND id = ?''', [*values, user_id, org_id, employee_id])
         uow.event("employee.updated", entity_type="employees", entity_id=employee_id)
@@ -765,19 +879,65 @@ async def save_employee(
         await save_compensation(db, org_id, int(new_id), payload.compensation)
     elif employee_id is None and salary and float(salary) > 0:
         eff_from = payload.joining_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        pay_type = "hourly" if payload.employment_type == "HOURLY" else "monthly_salary"
+        comp_name = "Hourly Rate" if pay_type == "hourly" else "Basic Salary"
         initial_comp = CompensationPayload(
-            pay_type="monthly_salary",
+            pay_type=pay_type,
             rate=float(salary),
             effective_from=eff_from,
             overtime_multiplier=1.5,
             components=[CompensationComponentPayload(
                 component_type="EARNING",
-                name="Basic Salary",
+                name=comp_name,
                 amount=float(salary),
                 frequency="RECURRING",
+                meta_json={"base_pay": True},
             )],
         )
         await save_compensation(db, org_id, int(new_id), initial_comp)
+    elif employee_id is not None and payload.compensation is None:
+        if type_changed or (salary is not None and existing.get("salary") != float(salary)):
+            active_comp = await get_active_compensation(db, org_id, employee_id)
+            if active_comp:
+                target_pay_type = active_comp.get("pay_type")
+                if type_changed:
+                    if payload.employment_type == "HOURLY" and target_pay_type in ("monthly_salary", "monthly_with_lop"):
+                        target_pay_type = "hourly"
+                    elif payload.employment_type in ("FULL_TIME", "PART_TIME") and target_pay_type == "hourly":
+                        target_pay_type = "monthly_salary"
+
+                target_rate = float(salary) if salary is not None else (active_comp.get("rate_minor", 0) / 100.0)
+                target_rate_minor = int(round(target_rate * 100))
+
+                if target_pay_type != active_comp.get("pay_type") or target_rate_minor != active_comp.get("rate_minor"):
+                    await db.execute(
+                        "UPDATE employee_compensation SET pay_type = ?, rate_minor = ? WHERE org_id = ? AND id = ?",
+                        [target_pay_type, target_rate_minor, org_id, active_comp["id"]],
+                    )
+                    comps = active_comp.get("components") or []
+                    if len(comps) == 1:
+                        await db.execute(
+                            "UPDATE compensation_components SET amount_minor = ? WHERE org_id = ? AND id = ?",
+                            [target_rate_minor, org_id, comps[0]["id"]],
+                        )
+            elif salary and float(salary) > 0:
+                eff_from = payload.joining_date or datetime.now(UTC).strftime("%Y-%m-%d")
+                pay_type = "hourly" if payload.employment_type == "HOURLY" else "monthly_salary"
+                comp_name = "Hourly Rate" if pay_type == "hourly" else "Basic Salary"
+                initial_comp = CompensationPayload(
+                    pay_type=pay_type,
+                    rate=float(salary),
+                    effective_from=eff_from,
+                    overtime_multiplier=1.5,
+                    components=[CompensationComponentPayload(
+                        component_type="EARNING",
+                        name=comp_name,
+                        amount=float(salary),
+                        frequency="RECURRING",
+                        meta_json={"base_pay": True},
+                    )],
+                )
+                await save_compensation(db, org_id, employee_id, initial_comp)
 
     return await get_employee(db, org_id, int(new_id))
 
@@ -895,6 +1055,37 @@ async def list_employee_documents(
     db: TursoPipelineClient, org_id: int, employee_id: int, warning_days: int = 30
 ) -> list[dict[str, Any]]:
     await verify_child(db, org_id, "employees", employee_id)
+
+    # Automatically discover any unlinked attachments uploaded for this employee
+    # and synchronize them into employee_documents so all documents are unified
+    unlinked_attachments = await db.query(
+        "SELECT a.* FROM attachments a "
+        "LEFT JOIN employee_documents ed ON ed.org_id = a.org_id AND ed.attachment_id = a.id "
+        "WHERE a.org_id = ? AND a.owner_type = 'employee' AND a.owner_id = ? AND ed.id IS NULL",
+        [org_id, employee_id],
+    )
+    for att in unlinked_attachments:
+        await db.execute(
+            '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked,
+               status, file_url, attachment_id, notes, meta_json, created_at, updated_at)
+               VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, COALESCE(?, datetime('now')), datetime('now'))''',
+            [
+                org_id,
+                employee_id,
+                att.get("filename") or "Attachment",
+                f"/api/v1/organizations/{org_id}/attachments/{att['id']}/content",
+                att["id"],
+                f"Attachment ({att.get('size_bytes', 0)} bytes)",
+                json.dumps({
+                    "source": "attachment",
+                    "filename": att.get("filename"),
+                    "mime_type": att.get("mime_type"),
+                    "size_bytes": att.get("size_bytes"),
+                }),
+                att.get("created_at"),
+            ],
+        )
+
     rows = await db.query(
         "SELECT * FROM employee_documents WHERE org_id = ? AND employee_id = ? ORDER BY id DESC",
         [org_id, employee_id]
@@ -960,10 +1151,13 @@ async def delete_employee_document(
     db: TursoPipelineClient, org_id: int, employee_id: int, doc_id: int, user_id: int | None = None
 ) -> None:
     await verify_child(db, org_id, "employees", employee_id)
-    await verify_child(db, org_id, "employee_documents", doc_id)
+    doc = await verify_child(db, org_id, "employee_documents", doc_id)
+    att_id = doc.get("attachment_id")
     uow = UnitOfWork(db, org_id)
     uow.add("DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?", [org_id, employee_id, doc_id])
-    uow.event("employee.document_deleted", entity_type="employees", entity_id=employee_id, payload={"document_id": doc_id})
+    if att_id:
+        uow.add("DELETE FROM attachments WHERE org_id = ? AND id = ?", [org_id, att_id])
+    uow.event("employee.document_deleted", entity_type="employees", entity_id=employee_id, payload={"document_id": doc_id, "attachment_id": att_id})
     await uow.commit()
 
 
@@ -1054,6 +1248,61 @@ async def get_active_compensation(
     return await _shape_compensation(db, org_id, row)
 
 
+async def _sync_employee_active_compensation(
+    db: TursoPipelineClient, org_id: int, employee_id: int
+) -> None:
+    active_comp = await get_active_compensation(db, org_id, employee_id)
+    emp_row = await db.one(
+        "SELECT id, employment_type, pii_enc FROM employees WHERE org_id = ? AND id = ?",
+        [org_id, employee_id],
+    )
+    if not emp_row:
+        return
+
+    vault = pii.vault()
+    if active_comp:
+        rate = active_comp["rate"]
+        pay_type = (active_comp.get("pay_type") or "").lower()
+        curr_emp_type = emp_row.get("employment_type")
+        new_emp_type = curr_emp_type
+        if pay_type == "hourly":
+            if curr_emp_type in ("FULL_TIME", "PART_TIME"):
+                new_emp_type = "HOURLY"
+        elif pay_type in ("monthly_salary", "monthly_with_lop", "annual_salary"):
+            if curr_emp_type == "HOURLY":
+                new_emp_type = "FULL_TIME"
+
+        if not vault.enabled:
+            await db.execute(
+                "UPDATE employees SET salary = ?, employment_type = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [rate, new_emp_type, org_id, employee_id],
+            )
+        else:
+            token = emp_row.get("pii_enc")
+            current = vault.open(token) if token else {}
+            current["salary"] = rate
+            new_token = vault.seal(current)
+            await db.execute(
+                "UPDATE employees SET pii_enc = ?, employment_type = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [new_token, new_emp_type, org_id, employee_id],
+            )
+    else:
+        if not vault.enabled:
+            await db.execute(
+                "UPDATE employees SET salary = 0, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [org_id, employee_id],
+            )
+        else:
+            token = emp_row.get("pii_enc")
+            current = vault.open(token) if token else {}
+            current["salary"] = 0
+            new_token = vault.seal(current)
+            await db.execute(
+                "UPDATE employees SET pii_enc = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                [new_token, org_id, employee_id],
+            )
+
+
 async def save_compensation(
     db: TursoPipelineClient,
     org_id: int,
@@ -1125,6 +1374,9 @@ async def save_compensation(
         elif payload.pay_type in ("daily", "DAILY"):
             daily_hourly = rate_minor // 8 if rate_minor >= 8 else rate_minor
             overtime_rate_minor = int(round(daily_hourly * payload.overtime_multiplier))
+        elif payload.pay_type in ("annual_salary", "ANNUAL_SALARY"):
+            annual_hours = (payload.standard_hours_per_week * 52.0) if payload.standard_hours_per_week > 0 else 2080.0
+            overtime_rate_minor = int(round(rate_minor / annual_hours * payload.overtime_multiplier))
 
     values = [
         payload.pay_type,
@@ -1190,22 +1442,8 @@ async def save_compensation(
 
     final_id = comp_id
 
-    # Backwards compatibility: keep employees.salary aligned with active rate if effective now
-    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
-    is_active_now = payload.effective_from <= today_str and (not payload.effective_to or payload.effective_to >= today_str)
-    if is_active_now and rate_minor > 0 and payload.pay_type in ("monthly_salary", "annual_salary"):
-        major_salary = from_minor(rate_minor, exponent)
-        vault = pii.vault()
-        if not vault.enabled:
-            await db.execute("UPDATE employees SET salary = ? WHERE org_id = ? AND id = ?", [major_salary, org_id, employee_id])
-        else:
-            emp_row = await db.one("SELECT * FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
-            if emp_row:
-                token = emp_row.get("pii_enc")
-                current = vault.open(token) if token else {}
-                current["salary"] = major_salary
-                new_token = vault.seal(current)
-                await db.execute("UPDATE employees SET pii_enc = ? WHERE org_id = ? AND id = ?", [new_token, org_id, employee_id])
+    # Synchronize employees.salary and employment_type with current active compensation
+    await _sync_employee_active_compensation(db, org_id, employee_id)
 
     row = await verify_child(db, org_id, "employee_compensation", int(final_id))
     return await _shape_compensation(db, org_id, row)
@@ -1222,6 +1460,7 @@ async def delete_compensation(db: TursoPipelineClient, org_id: int, employee_id:
     uow.event("compensation.deleted", entity_type="employee_compensation", entity_id=comp_id,
               payload={"employee_id": employee_id})
     await uow.commit()
+    await _sync_employee_active_compensation(db, org_id, employee_id)
 
 
 # -------------------- Pay Groups (Unified Engine) ------------------------
@@ -1607,7 +1846,31 @@ async def add_attachment(
     uow.event("attachment.created", entity_type="attachments", entity_id=Latest("attachments"),
               payload={"owner_type": owner_type, "owner_id": owner_id, "size_bytes": size_bytes})
     results = await uow.commit()
-    return (await db.one(f"SELECT {_ATTACHMENT_COLUMNS} FROM attachments WHERE id = ? AND org_id = ?", [results[0].last_insert_id, org_id])) or {}
+    att_id = results[0].last_insert_id
+    if owner_type == "employee":
+        try:
+            await db.execute(
+                '''INSERT INTO employee_documents (org_id, employee_id, document_type, title, document_number_masked,
+                   status, file_url, attachment_id, notes, meta_json, created_at, updated_at)
+                   VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))''',
+                [
+                    org_id,
+                    owner_id,
+                    filename or "Attachment",
+                    f"/api/v1/organizations/{org_id}/attachments/{att_id}/content",
+                    att_id,
+                    f"Attachment ({size_bytes} bytes)",
+                    json.dumps({
+                        "source": "attachment",
+                        "filename": filename,
+                        "mime_type": mime_type,
+                        "size_bytes": size_bytes,
+                    }),
+                ],
+            )
+        except Exception:
+            pass
+    return (await db.one(f"SELECT {_ATTACHMENT_COLUMNS} FROM attachments WHERE id = ? AND org_id = ?", [att_id, org_id])) or {}
 
 
 async def delete_attachment(db: TursoPipelineClient, org_id: int, attachment_id: int) -> dict[str, Any]:
@@ -1615,6 +1878,7 @@ async def delete_attachment(db: TursoPipelineClient, org_id: int, attachment_id:
     row = await verify_child(db, org_id, "attachments", attachment_id)
     uow = UnitOfWork(db, org_id)
     uow.add("DELETE FROM attachments WHERE id = ? AND org_id = ?", [attachment_id, org_id])
+    uow.add("DELETE FROM employee_documents WHERE org_id = ? AND attachment_id = ?", [org_id, attachment_id])
     uow.event("attachment.deleted", entity_type="attachments", entity_id=attachment_id)
     await uow.commit()
     return row
@@ -1624,15 +1888,33 @@ async def list_clients(db: TursoPipelineClient, org_id: int) -> list[dict[str, A
     return await db.query("SELECT * FROM clients WHERE org_id = ? ORDER BY created_at DESC, id DESC", [org_id])
 
 
+RESERVED_CLIENT_META_KEYS = ("walk_in",)     # set by the system only (the retail walk-in customer), never by a client payload
+
+
+def _client_meta(payload_meta: dict[str, Any], existing_meta_json: str | None) -> dict[str, Any]:
+    """The meta_json to store: the payload's, minus the reserved keys, which keep whatever the stored row has (so a form that sends
+    the whole record back cannot unflag the walk-in customer, and no other customer can be flagged as one)."""
+    meta = {key: value for key, value in payload_meta.items() if key not in RESERVED_CLIENT_META_KEYS}
+    try:
+        stored = json.loads(existing_meta_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    for key in RESERVED_CLIENT_META_KEYS:
+        if isinstance(stored, dict) and key in stored:
+            meta[key] = stored[key]
+    return meta
+
+
 async def save_client(db: TursoPipelineClient, org_id: int, payload: ClientPayload, client_id: int | None = None) -> dict[str, Any]:
-    values = [payload.name, payload.contact_name, payload.email, payload.phone, payload.address, payload.industry, payload.website, payload.notes, payload.status, json.dumps(payload.meta_json)]
+    existing = await verify_child(db, org_id, "clients", client_id) if client_id is not None else None
+    meta = _client_meta(payload.meta_json, existing.get("meta_json") if existing else None)
+    values = [payload.name, payload.contact_name, payload.email, payload.phone, payload.address, payload.industry, payload.website, payload.notes, payload.status, json.dumps(meta)]
     uow = UnitOfWork(db, org_id)
     if client_id is None:
         uow.add('''INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
         uow.event("client.created", entity_type="clients", entity_id=Latest("clients"))
     else:
-        await verify_child(db, org_id, "clients", client_id)
         uow.add('''UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, website=?, notes=?, status=?, meta_json=?,
             updated_at=datetime('now') WHERE org_id = ? AND id = ?''', [*values, org_id, client_id])
         uow.event("client.updated", entity_type="clients", entity_id=client_id)
@@ -1642,11 +1924,33 @@ async def save_client(db: TursoPipelineClient, org_id: int, payload: ClientPaylo
 
 
 async def delete_client(db: TursoPipelineClient, org_id: int, client_id: int) -> None:
-    await verify_child(db, org_id, "clients", client_id)
+    client = await verify_child(db, org_id, "clients", client_id)
+    try:
+        walk_in = bool(json.loads(client.get("meta_json") or "{}").get("walk_in"))
+    except (TypeError, ValueError, AttributeError):
+        walk_in = False
+    if walk_in:
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_WALK_IN)
+    # Customer-account and goods history is kept for good (void entries included); a customer that has any is never hard-deleted.
+    if await db.one("SELECT 1 AS x FROM account_entries WHERE org_id = ? AND client_id = ? LIMIT 1", [org_id, client_id]):
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_ACCOUNT_ENTRIES)
+    if await db.one("SELECT 1 AS x FROM goods_ledger_entries WHERE org_id = ? AND client_id = ? LIMIT 1", [org_id, client_id]):
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_GOODS)
     uow = UnitOfWork(db, org_id)
-    uow.add("DELETE FROM clients WHERE org_id = ? AND id = ?", [org_id, client_id])
-    uow.event("client.deleted", entity_type="clients", entity_id=client_id)
-    await uow.commit()
+    # Guarded in SQL as well, so an entry recorded between the checks above and the delete still blocks it.
+    uow.add("DELETE FROM clients WHERE org_id = ? AND id = ? "
+            "AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND client_id = ?) "
+            "AND NOT EXISTS (SELECT 1 FROM goods_ledger_entries WHERE org_id = ? AND client_id = ?)",
+            [org_id, client_id, org_id, client_id, org_id, client_id])
+    uow.event("client.deleted", entity_type="clients", entity_id=client_id, only_if_last_step_changed=True)
+    results = await uow.commit()
+    if results[0].affected_rows == 0:
+        raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_ACCOUNT_ENTRIES)
+
+
+CLIENT_DELETE_WALK_IN = "The walk-in customer is a system customer and cannot be deleted"
+CLIENT_DELETE_HAS_ACCOUNT_ENTRIES = "This customer has account entries (sales, payments, returns or an opening balance) and cannot be deleted"
+CLIENT_DELETE_HAS_GOODS = "This customer has goods in the goods ledger and cannot be deleted"
 
 
 async def list_projects(db: TursoPipelineClient, org_id: int, client_id: int | None = None) -> list[dict[str, Any]]:
@@ -1834,8 +2138,44 @@ def document_item_json_minor(payload: DocumentPayload, exponent: int) -> tuple[s
     items: list[dict[str, Any]] = []
     for item in payload.items:
         subtotal += line_total_minor(item.type, item.quantity, item.unit_price, exponent)
-        items.append({"description": item.description, "quantity": item.quantity, "unitPrice": item.unit_price, "type": item.type})
+        entry = {"description": item.description, "quantity": item.quantity, "unitPrice": item.unit_price, "type": item.type}
+        if item.item_id is not None:
+            entry["itemId"] = item.item_id   # only when set, so documents without price-book items keep byte-identical items_json
+        items.append(entry)
     return json.dumps(items), subtotal
+
+
+def _stock_lines_from_payload(payload: DocumentPayload) -> list[dict[str, Any]]:
+    """Price-book lines of a document payload, in the shape the stock hooks take (only 'standard' lines carry a quantity)."""
+    if payload.custom_table is not None:
+        return []
+    return [{"item_id": item.item_id, "quantity": item.quantity} for item in payload.items
+            if item.item_id is not None and item.type == "standard"]
+
+
+def _stock_lines_from_items_json(items_json: str | None) -> list[dict[str, Any]]:
+    try:
+        stored = json.loads(items_json or "[]")
+    except ValueError:
+        return []
+    if not isinstance(stored, list):   # a custom table is stored as an object and never carries item ids
+        return []
+    return [{"item_id": line.get("itemId"), "quantity": line.get("quantity")} for line in stored
+            if isinstance(line, dict) and line.get("itemId") is not None and line.get("type", "standard") == "standard"]
+
+
+def _stock_movement_date(issue_date: Any = None) -> str:
+    """The invoice's issue date when it is a valid date, else today."""
+    text = str(issue_date or "")[:10]
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        return datetime.now(UTC).date().isoformat()
+
+
+def _stock_user_id() -> int | None:
+    actor = current_actor()
+    return actor.user_id if actor.actor_type == "user" else None
 
 
 def document_item_json(payload: DocumentPayload, exponent: int = 2) -> tuple[str, float]:
@@ -1992,6 +2332,29 @@ async def _org_currency(db: TursoPipelineClient, org_id: int) -> str:
     return normalize_currency((row or {}).get("currency")) or DEFAULT_CURRENCY
 
 
+async def _employee_currency(db: TursoPipelineClient, org_id: int, employee_id: int) -> str:
+    comp_row = await db.one(
+        "SELECT currency FROM employee_compensation WHERE org_id = ? AND employee_id = ? "
+        "ORDER BY effective_from DESC, id DESC LIMIT 1",
+        [org_id, employee_id]
+    )
+    if comp_row and comp_row.get("currency"):
+        code = normalize_currency(comp_row["currency"])
+        if code:
+            return code
+    emp_row = await db.one("SELECT meta_json FROM employees WHERE org_id = ? AND id = ?", [org_id, employee_id])
+    if emp_row and emp_row.get("meta_json"):
+        try:
+            meta = json.loads(emp_row["meta_json"])
+            if meta.get("currency"):
+                code = normalize_currency(meta["currency"])
+                if code:
+                    return code
+        except Exception:
+            pass
+    return await _org_currency(db, org_id)
+
+
 def _document_exponent(document: dict[str, Any]) -> int:
     return currency_exponent(normalize_currency(document.get("currency")))
 
@@ -2023,7 +2386,26 @@ async def _claim_reference(db: TursoPipelineClient, org_id: int, kind: str, requ
 
 async def _stage_document(
     uow: UnitOfWork, db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None,
+    *, move_stock: bool = True,
 ) -> None:
+    mode = payload.meta_json.get("quote_pricing_mode")
+    if mode is not None and mode not in ("priced", "rates_only"):
+        raise HTTPException(status_code=422, detail="Unknown quote pricing mode")
+    if payload.kind != "quote" and mode == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only mode is available only for quotes")
+    source_rates_id = payload.meta_json.get("source_rates_quote_id")
+    if source_rates_id is not None:
+        if payload.kind != "invoice" or type(source_rates_id) is not int or source_rates_id <= 0:
+            raise HTTPException(status_code=422, detail="Invalid rates-only source quote")
+        source = await verify_child(db, org_id, "documents", source_rates_id)
+        if source.get("kind") != "quote" or source.get("status") != "approved":
+            raise HTTPException(status_code=422, detail="Source quote must be approved before creating an invoice")
+        # Validate before allocating a reference or staging any writes.
+        source_currency = normalize_currency(payload.currency) or normalize_currency(payload.meta_json.get("currency")) or await _org_currency(db, org_id)
+        source_exponent = currency_exponent(source_currency)
+        _, reviewed_subtotal = document_item_json_minor(payload, source_exponent)
+        if document_breakdown(reviewed_subtotal, payload, source_exponent).total <= 0:
+            raise HTTPException(status_code=422, detail="Review billed quantities and amounts before saving this rates-only invoice")
     if payload.client_id is not None:
         await verify_child(db, org_id, "clients", payload.client_id)
     if payload.project_id is not None:
@@ -2112,6 +2494,17 @@ async def _stage_document(
         if previous.get("status") != status:
             uow.event("document.status_changed", entity_type="documents", entity_id=document_id,
                       payload={"from": previous.get("status"), "to": status})
+    # Retail stock: an invoice leaving the pre-issue states (or created already issued) deducts its price-book lines. Staged AFTER
+    # the document INSERT/UPDATE (callers read results[0].last_insert_id) and, for a new document, found by a lookup subselect.
+    prior_status = None if previous is None else str(previous.get("status") or "draft")
+    if (move_stock and payload.kind == "invoice" and status not in PRE_ISSUE_STATUSES and status != "void"
+            and (prior_status is None or prior_status in PRE_ISSUE_STATUSES)):
+        stock_lines = _stock_lines_from_payload(payload)
+        if stock_lines:
+            reference_ref = (StockReference("document", lookup=("documents", "reference", reference), where=(("kind", "invoice"),))
+                             if document_id is None else StockReference("document", id=document_id))
+            await stage_sale_deduction(uow, db, org_id, reference=reference_ref, lines=stock_lines,
+                                       movement_date=_stock_movement_date(payload.issue_date), user_id=user_id)
 
 
 async def save_document(db: TursoPipelineClient, org_id: int, user_id: int, payload: DocumentPayload, document_id: int | None = None) -> dict[str, Any]:
@@ -2142,6 +2535,16 @@ async def set_document_status(db: TursoPipelineClient, org_id: int, document_id:
         if status == "void":
             uow.event("document.voided", entity_type="documents", entity_id=document_id,
                       payload={"reference": document.get("reference"), "total": document.get("total")})
+    if kind == "invoice" and current != status:
+        # Retail stock: issuing deducts the price-book lines, voiding puts back exactly what was recorded (see retail_stock).
+        if status == "approved" and current in PRE_ISSUE_STATUSES:
+            stock_lines = _stock_lines_from_items_json(document.get("items_json"))
+            if stock_lines:
+                await stage_sale_deduction(uow, db, org_id, reference=StockReference("document", id=document_id), lines=stock_lines,
+                                           movement_date=_stock_movement_date(document.get("issue_date")), user_id=_stock_user_id())
+        elif status == "void":
+            await stage_void_restore(uow, db, org_id, reference=StockReference("document", id=document_id),
+                                     movement_date=datetime.now(UTC).date().isoformat(), user_id=_stock_user_id())
     await uow.commit()
     return await verify_child(db, org_id, "documents", document_id)
 
@@ -2159,8 +2562,10 @@ async def convert_quote_to_invoice(db: TursoPipelineClient, org_id: int, user_id
     quote = await verify_child(db, org_id, "documents", quote_id)
     if quote.get("kind") != "quote":
         raise HTTPException(status_code=422, detail="Only quotes can be converted")
-    if quote.get("status") == "rejected":
-        raise HTTPException(status_code=422, detail="A rejected quote cannot be converted")
+    if quote.get("status") != "approved":
+        raise HTTPException(status_code=422, detail="Quote must be approved before creating an invoice")
+    if json.loads(quote.get("meta_json") or "{}").get("quote_pricing_mode") == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only quotes require reviewing billed quantities and amounts in the invoice editor")
     uow = UnitOfWork(db, org_id)
     await _stage_document(uow, db, org_id, user_id, payload)
     uow.add("UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?", [quote_id, org_id])
@@ -2174,6 +2579,10 @@ async def create_project_from_quote(db: TursoPipelineClient, org_id: int, quote_
     quote = await verify_child(db, org_id, "documents", quote_id)
     if quote.get("kind") != "quote":
         raise HTTPException(status_code=422, detail="Only quotes can create projects")
+    if quote.get("status") != "approved":
+        raise HTTPException(status_code=422, detail="Quote must be approved before creating a project")
+    if json.loads(quote.get("meta_json") or "{}").get("quote_pricing_mode") == "rates_only":
+        raise HTTPException(status_code=422, detail="Rates-only quotes have no fixed contract value; agree a project budget before creating a project from this quote")
     payload = ProjectPayload(
         client_id=quote.get("client_id"), name=quote.get("project") or f"{quote.get('recipient') or 'Client'} Project",
         tagline=f"Created from Quote {quote.get('reference') or quote_id}", contract_value=float(quote.get("total") or 0),
@@ -2207,7 +2616,7 @@ async def release_retention(db: TursoPipelineClient, org_id: int, user_id: int, 
     if original.get("kind") != "invoice" or float(original.get("retention_amount") or 0) <= 0:
         raise HTTPException(status_code=422, detail="Invoice has no retention to release")
     uow = UnitOfWork(db, org_id)
-    await _stage_document(uow, db, org_id, user_id, payload)
+    await _stage_document(uow, db, org_id, user_id, payload, move_stock=False)   # releasing retention is not a new sale
     uow.add("UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=?", [invoice_id, org_id])
     uow.event("retention.released", entity_type="documents", entity_id=invoice_id,
               payload={"retention_amount": float(original.get("retention_amount") or 0)})
@@ -2638,8 +3047,10 @@ async def portfolio_profitability_summary(db: TursoPipelineClient, org_id: int) 
     over_budget_count = 0
     active_count = 0
 
-    for p in projects:
-        p_prof = await project_profitability(db, org_id, int(p["id"]))
+    # Fetch all project profitabilities concurrently to avoid N+1 sequential requests
+    p_profs = await asyncio.gather(*(project_profitability(db, org_id, int(p["id"])) for p in projects))
+
+    for p, p_prof in zip(projects, p_profs):
         if str(p.get("status") or "").lower() == "active":
             active_count += 1
         if p_prof["is_over_budget"]:
@@ -2713,43 +3124,65 @@ async def portfolio_profitability_summary(db: TursoPipelineClient, org_id: int) 
 
 
 async def dashboard(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
-    counts = await db.one('''SELECT (SELECT COUNT(*) FROM employees WHERE org_id=?) AS employees,
-        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='quote') AS quotes,
-        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='invoice') AS invoices''', [org_id, org_id, org_id])
-    retentions = await db.query("SELECT * FROM documents WHERE org_id=? AND kind='invoice' AND retention_percent > 0 AND retention_status='held' AND status != 'void' ORDER BY retention_release_date", [org_id])
     currency = await _org_currency(db, org_id)
     exponent = currency_exponent(currency)
-    total_expenses = await db.one("SELECT COALESCE(SUM(e.amount_minor),0) AS total FROM project_expenses e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?", [org_id])
-    # Whole numbers in minor units; only invoices in the organization's own currency count towards a project's revenue,
-    # because amounts in different currencies cannot be added.
-    profit_rows = await db.query('''SELECT p.id, p.name, p.contract_value_minor, p.status, COALESCE(inv.revenue,0) AS revenue_minor,
+
+    batch_results = await db.query_all([
+        (
+            '''SELECT (SELECT COUNT(*) FROM employees WHERE org_id=?) AS employees,
+        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='quote') AS quotes,
+        (SELECT COUNT(*) FROM documents WHERE org_id=? AND kind='invoice') AS invoices''',
+            [org_id, org_id, org_id],
+        ),
+        (
+            "SELECT * FROM documents WHERE org_id=? AND kind='invoice' AND retention_percent > 0 AND retention_status='held' AND status != 'void' ORDER BY retention_release_date",
+            [org_id],
+        ),
+        (
+            "SELECT COALESCE(SUM(e.amount_minor),0) AS total FROM project_expenses e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?",
+            [org_id],
+        ),
+        (
+            '''SELECT p.id, p.name, p.contract_value_minor, p.status, COALESCE(inv.revenue,0) AS revenue_minor,
         COALESCE(exp.cost,0) AS cost_minor FROM projects p
         LEFT JOIN (SELECT project_id, SUM(total_minor) AS revenue FROM documents WHERE org_id=? AND kind='invoice' AND currency=? AND status NOT IN ('draft', 'void') GROUP BY project_id) inv ON inv.project_id=p.id
         LEFT JOIN (SELECT project_id, SUM(amount_minor) AS cost FROM project_expenses GROUP BY project_id) exp ON exp.project_id=p.id
-        WHERE p.org_id=? ORDER BY p.name''', [org_id, currency, org_id])
+        WHERE p.org_id=? ORDER BY p.name''',
+            [org_id, currency, org_id],
+        ),
+        (
+            '''SELECT
+        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total ELSE 0 END), 0) AS total_invoiced,
+        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due ELSE 0 END), 0) AS total_outstanding,
+        COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount ELSE 0 END), 0) AS total_retention_locked,
+        COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total ELSE 0 END), 0) AS month_billing
+        FROM documents WHERE org_id = ? AND kind = 'invoice' ''',
+            [org_id],
+        ),
+        (
+            '''SELECT currency,
+        COALESCE(SUM(total_minor), 0) AS total_invoiced_minor, COALESCE(SUM(balance_due_minor), 0) AS total_outstanding_minor
+        FROM documents WHERE org_id = ? AND kind = 'invoice' AND status NOT IN ('draft', 'void') GROUP BY currency ORDER BY currency''',
+            [org_id],
+        ),
+        (
+            "SELECT * FROM documents WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 5",
+            [org_id],
+        ),
+    ])
+
+    counts = batch_results[0][0] if batch_results[0] else None
+    retentions = batch_results[1]
+    total_expenses = batch_results[2][0] if batch_results[2] else None
+    profit_rows = batch_results[3]
     profitability = [
         {**row, "currency": currency, "profit_minor": row["revenue_minor"] - row["cost_minor"],
          "contract_value": from_minor(row["contract_value_minor"], exponent), "revenue": from_minor(row["revenue_minor"], exponent),
          "cost": from_minor(row["cost_minor"], exponent), "profit": from_minor(row["revenue_minor"] - row["cost_minor"], exponent)}
         for row in profit_rows]
-
-    # Pre-calculated aggregates so clients avoid downloading entire document tables
-    doc_aggregates = await db.one('''SELECT
-        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total ELSE 0 END), 0) AS total_invoiced,
-        COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due ELSE 0 END), 0) AS total_outstanding,
-        COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount ELSE 0 END), 0) AS total_retention_locked,
-        COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total ELSE 0 END), 0) AS month_billing
-        FROM documents WHERE org_id = ? AND kind = 'invoice' ''', [org_id])
-
-    # Amounts in different currencies must never be added together: report each currency on its own.
-    by_currency = await db.query('''SELECT currency,
-        COALESCE(SUM(total_minor), 0) AS total_invoiced_minor, COALESCE(SUM(balance_due_minor), 0) AS total_outstanding_minor
-        FROM documents WHERE org_id = ? AND kind = 'invoice' AND status NOT IN ('draft', 'void') GROUP BY currency ORDER BY currency''', [org_id])
-
-    recent_documents = await db.query(
-        "SELECT * FROM documents WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 5",
-        [org_id],
-    )
+    doc_aggregates = batch_results[4][0] if batch_results[4] else None
+    by_currency = batch_results[5]
+    recent_documents = batch_results[6]
 
     return {
         "stats": counts or {"employees": 0, "quotes": 0, "invoices": 0},
@@ -2962,8 +3395,40 @@ async def resolve_timesheet_rates(
     )
     cost_rate_minor = rate_res["rate_minor"]
     cost_ot_rate_minor = rate_res["overtime_rate_minor"]
-    pay_type = rate_res.get("pay_type") or "hourly"
+    pay_type = (rate_res.get("pay_type") or "hourly").lower()
     threshold = float(rate_res.get("standard_hours_per_day") or 8.0)
+
+    if cost_rate_minor > 0:
+        raw_cost_rate = cost_rate_minor
+        if pay_type in ("monthly_salary", "monthly_with_lop"):
+            std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+            monthly_hours = (std_hours_week * 52.0 / 12.0) if std_hours_week > 0 else 173.33
+            cost_rate_minor = max(1, int(round(cost_rate_minor / monthly_hours)))
+            if cost_ot_rate_minor >= raw_cost_rate * 0.5:
+                cost_ot_rate_minor = max(1, int(round(cost_ot_rate_minor / monthly_hours)))
+            elif cost_ot_rate_minor <= 0:
+                cost_ot_rate_minor = int(round(cost_rate_minor * 1.5))
+            cost_ot_rate_minor = max(cost_ot_rate_minor, cost_rate_minor)
+        elif pay_type == "annual_salary":
+            std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+            annual_hours = (std_hours_week * 52.0) if std_hours_week > 0 else 2080.0
+            cost_rate_minor = max(1, int(round(cost_rate_minor / annual_hours)))
+            if cost_ot_rate_minor >= raw_cost_rate * 0.5:
+                cost_ot_rate_minor = max(1, int(round(cost_ot_rate_minor / annual_hours)))
+            elif cost_ot_rate_minor <= 0:
+                cost_ot_rate_minor = int(round(cost_rate_minor * 1.5))
+            cost_ot_rate_minor = max(cost_ot_rate_minor, cost_rate_minor)
+        elif pay_type in ("daily", "shift"):
+            std_hours_day = float(rate_res.get("standard_hours_per_day") or 8.0)
+            std_hours_day = std_hours_day if std_hours_day > 0 else 8.0
+            cost_rate_minor = max(1, int(round(cost_rate_minor / std_hours_day)))
+            if cost_ot_rate_minor >= raw_cost_rate * 0.5:
+                cost_ot_rate_minor = max(1, int(round(cost_ot_rate_minor / std_hours_day)))
+            elif cost_ot_rate_minor <= 0:
+                cost_ot_rate_minor = int(round(cost_rate_minor * 1.5))
+            cost_ot_rate_minor = max(cost_ot_rate_minor, cost_rate_minor)
+        elif pay_type == "hourly":
+            pass
 
     if regular_hours is not None and overtime_hours is not None:
         reg = max(0.0, float(regular_hours))
@@ -2983,7 +3448,12 @@ async def resolve_timesheet_rates(
     else:
         bill_ot_rate = round(bill_rate * 1.5)
 
-    cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
+    sunday_factor = _sunday_cost_factor(rate_res, work_date)
+    if sunday_factor != 1.0:
+        # Sunday work is costed at the Sunday multiplier instead of regular/overtime rates, as payroll pays it.
+        cost_amount_minor = round((reg + ot) * cost_rate_minor * sunday_factor)
+    else:
+        cost_amount_minor = round(reg * cost_rate_minor + ot * cost_ot_rate_minor)
     if is_billable:
         billable_amount_minor = round(reg * bill_rate + ot * bill_ot_rate)
     else:
@@ -3033,13 +3503,58 @@ async def save_timesheet(
 
     if existing and existing["status"] in ("SUBMITTED", "APPROVED", "LOCKED") and not is_admin:
         cost_rate_m = existing["cost_rate_minor"]
-        pay_type = existing["cost_pay_type"]
+        pay_type = (existing.get("cost_pay_type") or "hourly").lower()
         cost_ot_m = existing["cost_overtime_rate_minor"]
         bill_rate_m = payload.billing_rate_minor if payload.billing_rate_minor is not None else existing["billing_rate_minor"]
         bill_ot_m = payload.billing_overtime_rate_minor if payload.billing_overtime_rate_minor is not None else existing["billing_overtime_rate_minor"]
         reg = payload.regular_hours if payload.regular_hours is not None else max(0.0, min(8.0, tot_hours))
         ot = payload.overtime_hours if payload.overtime_hours is not None else max(0.0, tot_hours - reg)
+
+        if pay_type != "hourly" and cost_rate_m > 0:
+            rate_res = await resolve_worker_rate(
+                db, org_id, existing["employee_id"], existing["work_date"],
+                project_id=existing.get("project_id"), location=existing.get("location") or "",
+            )
+            if cost_rate_m == rate_res["rate_minor"] and rate_res["rate_minor"] > 0:
+                raw_rate = cost_rate_m
+                if pay_type in ("monthly_salary", "monthly_with_lop"):
+                    std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+                    monthly_hours = (std_hours_week * 52.0 / 12.0) if std_hours_week > 0 else 173.33
+                    cost_rate_m = max(1, int(round(cost_rate_m / monthly_hours)))
+                    if cost_ot_m >= raw_rate * 0.5:
+                        cost_ot_m = max(1, int(round(cost_ot_m / monthly_hours)))
+                    elif cost_ot_m <= 0:
+                        cost_ot_m = int(round(cost_rate_m * 1.5))
+                    cost_ot_m = max(cost_ot_m, cost_rate_m)
+                elif pay_type == "annual_salary":
+                    std_hours_week = float(rate_res.get("standard_hours_per_week") or 40.0)
+                    annual_hours = (std_hours_week * 52.0) if std_hours_week > 0 else 2080.0
+                    cost_rate_m = max(1, int(round(cost_rate_m / annual_hours)))
+                    if cost_ot_m >= raw_rate * 0.5:
+                        cost_ot_m = max(1, int(round(cost_ot_m / annual_hours)))
+                    elif cost_ot_m <= 0:
+                        cost_ot_m = int(round(cost_rate_m * 1.5))
+                    cost_ot_m = max(cost_ot_m, cost_rate_m)
+                elif pay_type in ("daily", "shift"):
+                    std_hours_day = float(rate_res.get("standard_hours_per_day") or 8.0)
+                    std_hours_day = std_hours_day if std_hours_day > 0 else 8.0
+                    cost_rate_m = max(1, int(round(cost_rate_m / std_hours_day)))
+                    if cost_ot_m >= raw_rate * 0.5:
+                        cost_ot_m = max(1, int(round(cost_ot_m / std_hours_day)))
+                    elif cost_ot_m <= 0:
+                        cost_ot_m = int(round(cost_rate_m * 1.5))
+                    cost_ot_m = max(cost_ot_m, cost_rate_m)
+
         cost_amount_m = round(reg * cost_rate_m + ot * cost_ot_m)
+        sunday_factor = _sunday_cost_factor(
+            await resolve_worker_rate(
+                db, org_id, existing["employee_id"], existing["work_date"],
+                project_id=existing.get("project_id"), location=existing.get("location") or "",
+            ),
+            existing["work_date"],
+        )
+        if sunday_factor != 1.0:
+            cost_amount_m = round((reg + ot) * cost_rate_m * sunday_factor)
         bill_amount_m = round(reg * bill_rate_m + ot * bill_ot_m) if payload.is_billable else 0
     else:
         (
@@ -4064,6 +4579,479 @@ async def generate_contract_invoice(
 
 
 # ─────────────────────────────────────────────────────────────
+# Subcontractor Cumulative Payment Applications
+# ─────────────────────────────────────────────────────────────
+
+def _shape_payment_application(row: dict[str, Any]) -> dict[str, Any]:
+    meta = json.loads(row.get("meta_json") or "{}") if isinstance(row.get("meta_json"), str) else (row.get("meta_json") or {})
+    lines = meta.get("lines", [])
+    exp = currency_exponent(row.get("currency") or "AED")
+    return {
+        "id": int(row["id"]),
+        "org_id": int(row["org_id"]),
+        "project_id": int(row["project_id"]),
+        "contract_id": int(row["contract_id"]) if row.get("contract_id") is not None else None,
+        "application_number": int(row["application_number"]),
+        "reference": str(row["reference"]),
+        "issue_date": str(row["issue_date"]),
+        "subject": str(row.get("subject") or ""),
+        "attention": str(row.get("attention") or ""),
+        "client_name": str(row.get("client_name") or ""),
+        "client_address": str(row.get("client_address") or ""),
+        "project_name": str(row.get("project_name") or ""),
+        "retention_percent": float(row.get("retention_percent") or 10.0),
+        "tax_percent": float(row.get("tax_percent") or 5.0),
+        "contract_total_minor": int(row.get("contract_total_minor") or 0),
+        "contract_total": from_minor(int(row.get("contract_total_minor") or 0), exp),
+        "previous_work_minor": int(row.get("previous_work_minor") or 0),
+        "previous_work": from_minor(int(row.get("previous_work_minor") or 0), exp),
+        "current_work_minor": int(row.get("current_work_minor") or 0),
+        "current_work": from_minor(int(row.get("current_work_minor") or 0), exp),
+        "cumulative_work_minor": int(row.get("cumulative_work_minor") or 0),
+        "cumulative_work": from_minor(int(row.get("cumulative_work_minor") or 0), exp),
+        "retention_amount_minor": int(row.get("retention_amount_minor") or 0),
+        "retention_amount": from_minor(int(row.get("retention_amount_minor") or 0), exp),
+        "overall_current_minor": int(row.get("overall_current_minor") or 0),
+        "overall_current": from_minor(int(row.get("overall_current_minor") or 0), exp),
+        "tax_amount_minor": int(row.get("tax_amount_minor") or 0),
+        "tax_amount": from_minor(int(row.get("tax_amount_minor") or 0), exp),
+        "total_amount_minor": int(row.get("total_amount_minor") or 0),
+        "total_amount": from_minor(int(row.get("total_amount_minor") or 0), exp),
+        "currency": str(row.get("currency") or "AED"),
+        "status": str(row.get("status") or "submitted"),
+        "storage_key": row.get("storage_key"),
+        "invoice_id": meta.get("invoice_id"),
+        "invoice_reference": meta.get("invoice_reference"),
+        "lines": lines,
+        "payment_terms": meta.get("payment_terms", ""),
+        "bank_details": meta.get("bank_details", ""),
+        "meta_json": meta,
+        "created_at": str(row.get("created_at") or ""),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+async def get_next_payment_application_baseline(
+    db: TursoPipelineClient,
+    org_id: int,
+    contract_id: int,
+) -> dict[str, Any]:
+    contract = await verify_child(db, org_id, "contracts", contract_id)
+    project = await verify_child(db, org_id, "projects", contract["project_id"])
+    client_id = contract.get("client_id") or project.get("client_id")
+    client = await db.one("SELECT * FROM clients WHERE id = ? AND org_id = ?", [client_id, org_id]) if client_id else None
+    org = await db.one("SELECT * FROM orgs WHERE id = ?", [org_id]) or {}
+
+    prev_app = await db.one(
+        "SELECT * FROM payment_applications WHERE org_id = ? AND contract_id = ? ORDER BY application_number DESC LIMIT 1",
+        [org_id, contract_id]
+    )
+
+    if prev_app:
+        next_app_num = int(prev_app["application_number"]) + 1
+        prev_meta = json.loads(prev_app.get("meta_json") or "{}") if isinstance(prev_app.get("meta_json"), str) else (prev_app.get("meta_json") or {})
+        prev_lines = {l.get("contract_item_id"): l for l in prev_meta.get("lines", []) if l.get("contract_item_id")}
+        prev_lines_by_item_num = {str(l.get("item_number")): l for l in prev_meta.get("lines", []) if l.get("item_number")}
+    else:
+        next_app_num = 1
+        prev_lines = {}
+        prev_lines_by_item_num = {}
+
+    year = datetime.now(UTC).year
+    suggested_ref = f"NNT/{year}/{next_app_num:03d}"
+
+    items = await db.query(
+        "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? ORDER BY sort_order, item_number, id",
+        [org_id, contract_id]
+    )
+
+    lines = []
+    for idx, item in enumerate(items):
+        ci_id = item["id"]
+        item_num = item["item_number"] or str(idx + 1)
+        prev = prev_lines.get(ci_id) or prev_lines_by_item_num.get(item_num)
+        prev_prog = float(prev.get("overall_progress_percent", 0.0)) if prev else 0.0
+        prev_amt = int(prev.get("cumulative_amount_minor", 0)) if prev else 0
+
+        tot_amt = int(item.get("total_amount_minor") or 0)
+        lines.append({
+            "contract_item_id": ci_id,
+            "item_number": item_num,
+            "description": item["description"],
+            "quantity": item["quantity"],
+            "unit_of_measure": item.get("unit_of_measure", "No"),
+            "unit_price_minor": int(item.get("unit_rate_minor") or 0),
+            "total_amount_minor": tot_amt,
+            "previous_progress_percent": prev_prog,
+            "current_progress_percent": 0.0,
+            "overall_progress_percent": prev_prog,
+            "previous_amount_minor": prev_amt,
+            "current_amount_minor": 0,
+            "cumulative_amount_minor": prev_amt,
+        })
+
+    client_name = client.get("name", "") if client else (contract.get("client_name") or "")
+    client_addr = client.get("address", "") if client else ""
+    currency = contract.get("currency") or "AED"
+    retention_pct = float(contract.get("retention_percent") if contract.get("retention_percent") is not None else 10.0)
+
+    default_terms = (
+        "• 90% Payment is due within 30 days from payment Application.\n"
+        "• 10% Retention upon final inspection & handover."
+    )
+
+    return {
+        "contract_id": contract_id,
+        "project_id": contract["project_id"],
+        "project_name": project["name"],
+        "client_name": client_name,
+        "client_address": client_addr,
+        "application_number": next_app_num,
+        "reference": suggested_ref,
+        "subject": contract.get("title") or "ELECTRICAL SUBCONTRACT WORK",
+        "attention": client.get("contact_name", "") if client else "THE MANAGER",
+        "retention_percent": retention_pct,
+        "tax_percent": 5.0,
+        "currency": currency,
+        "lines": lines,
+        "payment_terms": default_terms,
+        "bank_details": org.get("bank_details") or "",
+    }
+
+
+async def save_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    payload: PaymentApplicationPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    project = await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    contract_total_m = sum(int(l.total_amount_minor) for l in payload.lines)
+    previous_work_m = sum(int(l.previous_amount_minor) for l in payload.lines)
+    current_work_m = sum(int(l.current_amount_minor) for l in payload.lines)
+    cumulative_work_m = previous_work_m + current_work_m
+
+    retention_m = int(round(current_work_m * (payload.retention_percent / 100.0)))
+    overall_current_m = current_work_m - retention_m
+    tax_m = int(round(overall_current_m * (payload.tax_percent / 100.0)))
+    total_m = overall_current_m + tax_m
+
+    meta = {
+        **payload.meta_json,
+        "lines": [l.model_dump() for l in payload.lines],
+        "payment_terms": payload.payment_terms,
+        "bank_details": payload.bank_details,
+    }
+    meta_str = json.dumps(meta)
+
+    uow = UnitOfWork(db, org_id)
+    step = uow.add(
+        '''INSERT INTO payment_applications (
+            org_id, project_id, contract_id, application_number, reference,
+            issue_date, subject, attention, client_name, client_address,
+            project_name, retention_percent, tax_percent,
+            contract_total_minor, previous_work_minor, current_work_minor,
+            cumulative_work_minor, retention_amount_minor, overall_current_minor,
+            tax_amount_minor, total_amount_minor, currency, status, meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [
+            org_id, payload.project_id, payload.contract_id, payload.application_number, payload.reference,
+            payload.issue_date, payload.subject, payload.attention, payload.client_name, payload.client_address,
+            payload.project_name, payload.retention_percent, payload.tax_percent,
+            contract_total_m, previous_work_m, current_work_m,
+            cumulative_work_m, retention_m, overall_current_m,
+            tax_m, total_m, payload.currency, payload.status, meta_str
+        ]
+    )
+
+    for line in payload.lines:
+        if line.contract_item_id:
+            uow.add(
+                '''UPDATE contract_items SET
+                    progress_percent = ?,
+                    billed_amount_minor = billed_amount_minor + ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [line.overall_progress_percent, line.current_amount_minor, line.current_amount_minor, org_id, line.contract_item_id]
+            )
+
+    uow.event(
+        "payment_application.created",
+        entity_type="payment_applications",
+        entity_id=Latest("payment_applications"),
+        payload={
+            "project_id": payload.project_id,
+            "contract_id": payload.contract_id,
+            "application_number": payload.application_number,
+            "reference": payload.reference,
+            "total_minor": total_m,
+        }
+    )
+
+    results = await uow.commit()
+    app_id = results[step].last_insert_id
+
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    return _shape_payment_application(row)
+
+
+async def update_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+    payload: PaymentApplicationPayload,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    curr_status = str(pay_app.get("status") or "").lower()
+    if curr_status not in ("draft", "submitted"):
+        raise HTTPException(
+            status_code=422,
+            detail="Only draft or submitted payment applications can be edited",
+        )
+
+    project = await verify_child(db, org_id, "projects", payload.project_id)
+    if payload.contract_id is not None:
+        await verify_child(db, org_id, "contracts", payload.contract_id)
+
+    contract_total_m = sum(int(l.total_amount_minor) for l in payload.lines)
+    previous_work_m = sum(int(l.previous_amount_minor) for l in payload.lines)
+    current_work_m = sum(int(l.current_amount_minor) for l in payload.lines)
+    cumulative_work_m = previous_work_m + current_work_m
+
+    retention_m = int(round(current_work_m * (payload.retention_percent / 100.0)))
+    overall_current_m = current_work_m - retention_m
+    tax_m = int(round(overall_current_m * (payload.tax_percent / 100.0)))
+    total_m = overall_current_m + tax_m
+
+    old_meta = json.loads(pay_app.get("meta_json") or "{}") if isinstance(pay_app.get("meta_json"), str) else (pay_app.get("meta_json") or {})
+    meta = {
+        **old_meta,
+        **payload.meta_json,
+        "lines": [l.model_dump() for l in payload.lines],
+        "payment_terms": payload.payment_terms,
+        "bank_details": payload.bank_details,
+    }
+    meta_str = json.dumps(meta)
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        '''UPDATE payment_applications SET
+            project_id = ?, contract_id = ?, application_number = ?, reference = ?,
+            issue_date = ?, subject = ?, attention = ?, client_name = ?, client_address = ?,
+            project_name = ?, retention_percent = ?, tax_percent = ?,
+            contract_total_minor = ?, previous_work_minor = ?, current_work_minor = ?,
+            cumulative_work_minor = ?, retention_amount_minor = ?, overall_current_minor = ?,
+            tax_amount_minor = ?, total_amount_minor = ?, currency = ?, status = ?, meta_json = ?,
+            updated_at = datetime('now')
+        WHERE id = ? AND org_id = ?''',
+        [
+            payload.project_id, payload.contract_id, payload.application_number, payload.reference,
+            payload.issue_date, payload.subject, payload.attention, payload.client_name, payload.client_address,
+            payload.project_name, payload.retention_percent, payload.tax_percent,
+            contract_total_m, previous_work_m, current_work_m,
+            cumulative_work_m, retention_m, overall_current_m,
+            tax_m, total_m, payload.currency, payload.status, meta_str,
+            app_id, org_id
+        ]
+    )
+
+    # Reconcile contract items billed amounts
+    old_lines = old_meta.get("lines", [])
+    old_billed_by_item: dict[int, int] = {}
+    for l in old_lines:
+        item_id = l.get("contract_item_id")
+        if item_id:
+            old_billed_by_item[item_id] = old_billed_by_item.get(item_id, 0) + int(l.get("current_amount_minor") or 0)
+
+    new_billed_by_item: dict[int, tuple[int, float]] = {}
+    for l in payload.lines:
+        if l.contract_item_id:
+            curr = new_billed_by_item.get(l.contract_item_id, (0, 0.0))
+            new_billed_by_item[l.contract_item_id] = (
+                curr[0] + int(l.current_amount_minor),
+                l.overall_progress_percent,
+            )
+
+    all_item_ids = set(old_billed_by_item.keys()) | set(new_billed_by_item.keys())
+    for item_id in all_item_ids:
+        old_val = old_billed_by_item.get(item_id, 0)
+        new_val, progress = new_billed_by_item.get(item_id, (0, 0.0))
+        delta = new_val - old_val
+        if delta != 0 or item_id in new_billed_by_item:
+            uow.add(
+                '''UPDATE contract_items SET
+                    progress_percent = ?,
+                    billed_amount_minor = billed_amount_minor + ?,
+                    status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+                WHERE org_id = ? AND id = ?''',
+                [progress, delta, delta, org_id, item_id]
+            )
+
+    uow.event(
+        "payment_application.updated",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={
+            "project_id": payload.project_id,
+            "contract_id": payload.contract_id,
+            "application_number": payload.application_number,
+            "reference": payload.reference,
+            "total_minor": total_m,
+        }
+    )
+
+    await uow.commit()
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    return _shape_payment_application(row)
+
+
+async def list_payment_applications(
+    db: TursoPipelineClient,
+    org_id: int,
+    project_id: int | None = None,
+    contract_id: int | None = None,
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM payment_applications WHERE org_id = ?"
+    params: list[Any] = [org_id]
+    if project_id is not None:
+        sql += " AND project_id = ?"
+        params.append(project_id)
+    if contract_id is not None:
+        sql += " AND contract_id = ?"
+        params.append(contract_id)
+    sql += " ORDER BY application_number ASC, id ASC"
+
+    rows = await db.query(sql, params)
+    return [_shape_payment_application(r) for r in rows]
+
+
+async def get_payment_application(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+) -> dict[str, Any]:
+    row = await db.one("SELECT * FROM payment_applications WHERE id = ? AND org_id = ?", [app_id, org_id])
+    if not row:
+        raise HTTPException(status_code=404, detail="Payment application not found")
+    return _shape_payment_application(row)
+
+
+async def convert_payment_application_to_invoice(
+    db: TursoPipelineClient, org_id: int, user_id: int, app_id: int, payload: DocumentPayload
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    if pay_app.get("status") == "invoiced":
+        raise HTTPException(status_code=409, detail="Payment application has already been invoiced")
+    if pay_app.get("status") not in ("submitted", "certified"):
+        raise HTTPException(status_code=422, detail="Only submitted or certified payment applications can be converted to an invoice")
+    if payload.kind != "invoice":
+        raise HTTPException(status_code=422, detail="Payload must specify kind='invoice'")
+
+    # Link back to payment application in metadata
+    meta = {
+        **payload.meta_json,
+        "payment_application_id": app_id,
+        "payment_application_ref": pay_app.get("reference"),
+    }
+    payload.meta_json = meta
+    if not payload.recipient and pay_app.get("client_name"):
+        payload.recipient = pay_app.get("client_name")
+    if not payload.project and pay_app.get("project_name"):
+        payload.project = pay_app.get("project_name")
+
+    uow = UnitOfWork(db, org_id)
+    await _stage_document(uow, db, org_id, user_id, payload)
+    update_step = uow.add(
+        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
+        [app_id, org_id]
+    )
+
+    currency = normalize_currency(payload.currency) or await _org_currency(db, org_id)
+    exponent = currency_exponent(currency)
+    _, subtotal_minor = document_item_json_minor(payload, exponent)
+    b = document_breakdown(subtotal_minor, payload, exponent)
+    invoice_total = from_minor(b.total, exponent)
+
+    uow.event(
+        "payment_application.invoiced",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={"invoice_reference": payload.reference, "invoice_total": invoice_total}
+    )
+    results = await uow.commit()
+
+    if results[update_step].affected_rows == 0:
+        raise HTTPException(status_code=409, detail="Payment application has already been invoiced")
+
+    invoice_id = int(results[0].last_insert_id)
+    await db.execute(
+        "UPDATE payment_applications SET meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?) WHERE id = ? AND org_id = ?",
+        [invoice_id, payload.reference, app_id, org_id]
+    )
+    invoice = await verify_child(db, org_id, "documents", invoice_id)
+    updated_app = await verify_child(db, org_id, "payment_applications", app_id)
+    return {"invoice": invoice, "payment_application": _shape_payment_application(updated_app)}
+
+
+async def update_payment_application_status(
+    db: TursoPipelineClient,
+    org_id: int,
+    app_id: int,
+    status: str,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    pay_app = await verify_child(db, org_id, "payment_applications", app_id)
+    curr_status = str(pay_app.get("status") or "").lower()
+    target_status = status.strip().lower()
+
+    if target_status not in ("draft", "submitted", "certified", "void"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid status: {status}. Allowed statuses are: draft, submitted, certified, void",
+        )
+
+    if target_status == "draft" and curr_status != "submitted":
+        raise HTTPException(
+            status_code=422,
+            detail="Only submitted payment applications can be reverted to draft",
+        )
+
+    if curr_status == "invoiced":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot change status of an invoiced payment application",
+        )
+
+    if curr_status == "void":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot change status of a voided payment application",
+        )
+
+    if curr_status == target_status:
+        return _shape_payment_application(pay_app)
+
+    uow = UnitOfWork(db, org_id)
+    uow.add(
+        "UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+        [target_status, org_id, app_id],
+    )
+    uow.event(
+        "payment_application.updated",
+        entity_type="payment_applications",
+        entity_id=app_id,
+        payload={"previous_status": curr_status, "new_status": target_status},
+    )
+    await uow.commit()
+    updated_app = await verify_child(db, org_id, "payment_applications", app_id)
+    return _shape_payment_application(updated_app)
+
+
+# ─────────────────────────────────────────────────────────────
 # Employee Financial Management (Phase 4):
 # Advances, Loans, Reimbursements, and Financial Ledger
 # ─────────────────────────────────────────────────────────────
@@ -4121,6 +5109,8 @@ async def save_advance(
     if payload.purpose:
         meta.setdefault("purpose", payload.purpose)
 
+    curr = normalize_currency(payload.currency) or await _employee_currency(db, org_id, employee_id)
+
     if advance_id is None:
         adv_num = payload.advance_number or await _generate_advance_number(db, org_id)
         disbursed_dt = payload.disbursed_date if payload.status == "DISBURSED" else None
@@ -4128,26 +5118,26 @@ async def save_advance(
             '''INSERT INTO employee_advances (
                 org_id, employee_id, advance_number, advance_type, amount_minor,
                 disbursed_date, status, approved_by_user_id, approved_date,
-                repaid_amount_minor, recovery_method, notes, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)''',
+                repaid_amount_minor, recovery_method, notes, currency, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)''',
             [
                 org_id, employee_id, adv_num, payload.advance_type, payload.amount_minor,
                 disbursed_dt, payload.status,
                 user_id if payload.status in ("APPROVED", "DISBURSED") else None,
                 datetime.now().strftime("%Y-%m-%d") if payload.status in ("APPROVED", "DISBURSED") else None,
-                payload.recovery_method, payload.notes, json.dumps(meta)
+                payload.recovery_method, payload.notes, curr, json.dumps(meta)
             ]
         )
         if payload.status == "DISBURSED":
             uow.add(
                 '''INSERT INTO employee_ledger (
                     org_id, employee_id, entry_date, entry_type, amount_minor,
-                    direction, reference_type, reference_id, notes
+                    direction, reference_type, reference_id, notes, currency
                 ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance',
-                    LAST_INSERT_ROWID(), ?)''',
+                    LAST_INSERT_ROWID(), ?, ?)''',
                 [
                     org_id, employee_id, disbursed_dt or datetime.now().strftime("%Y-%m-%d"),
-                    payload.amount_minor, f"Advance #{adv_num} ({payload.advance_type}) disbursed"
+                    payload.amount_minor, f"Advance #{adv_num} ({payload.advance_type}) disbursed", curr
                 ]
             )
             uow.event("advance.disbursed", entity_type="employee_advances", entity_id=Latest("employee_advances"),
@@ -4166,11 +5156,11 @@ async def save_advance(
         uow.add(
             '''UPDATE employee_advances SET
                 advance_type = ?, amount_minor = ?, recovery_method = ?,
-                notes = ?, meta_json = ?, updated_at = (datetime('now'))
+                notes = ?, currency = ?, meta_json = ?, updated_at = (datetime('now'))
             WHERE org_id = ? AND id = ?''',
             [
                 payload.advance_type, payload.amount_minor, payload.recovery_method,
-                payload.notes, json.dumps(meta), org_id, advance_id
+                payload.notes, curr, json.dumps(meta), org_id, advance_id
             ]
         )
         uow.event("advance.updated", entity_type="employee_advances", entity_id=advance_id,
@@ -4196,6 +5186,7 @@ async def disburse_advance(
     if existing["status"] == "CANCELLED":
         raise HTTPException(status_code=400, detail="Cancelled advance cannot be disbursed")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     dt = disbursed_date or datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4208,11 +5199,11 @@ async def disburse_advance(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'ADVANCE_DISBURSEMENT', ?, 'DEBIT', 'advance', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, existing["amount_minor"],
-            advance_id, f"Advance #{existing['advance_number']} ({existing['advance_type']}) disbursed"
+            advance_id, f"Advance #{existing['advance_number']} ({existing['advance_type']}) disbursed", curr
         ]
     )
     uow.event("advance.disbursed", entity_type="employee_advances", entity_id=advance_id,
@@ -4236,6 +5227,7 @@ async def repay_advance(
     if payload.amount_minor > remaining:
         raise HTTPException(status_code=400, detail=f"Repayment amount ({payload.amount_minor}) exceeds outstanding balance ({remaining})")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     new_repaid = existing["repaid_amount_minor"] + payload.amount_minor
     new_status = "REPAID" if new_repaid >= existing["amount_minor"] else "DISBURSED"
     dt = payload.repayment_date or payload.repaid_date or datetime.now().strftime("%Y-%m-%d")
@@ -4250,11 +5242,11 @@ async def repay_advance(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, payload.amount_minor,
-            advance_id, payload.notes or f"Repayment on advance #{existing['advance_number']}"
+            advance_id, payload.notes or f"Repayment on advance #{existing['advance_number']}", curr
         ]
     )
     uow.event("advance.repaid", entity_type="employee_advances", entity_id=advance_id,
@@ -4327,6 +5319,8 @@ async def save_loan(
     if monthly_emi is None or monthly_emi <= 0:
         monthly_emi = _calculate_loan_installment(payload.principal_minor, payload.interest_rate, payload.term_months)
 
+    curr = normalize_currency(payload.currency) or await _employee_currency(db, org_id, employee_id)
+
     if loan_id is None:
         ln_num = payload.loan_number or await _generate_loan_number(db, org_id)
         disbursed_dt = payload.disbursed_date if payload.status == "ACTIVE" else None
@@ -4335,27 +5329,27 @@ async def save_loan(
                 org_id, employee_id, loan_number, principal_minor, interest_rate,
                 term_months, monthly_installment_minor, disbursed_date, status,
                 total_repaid_minor, balance_minor, approved_by_user_id, approved_date,
-                notes, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)''',
+                notes, currency, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)''',
             [
                 org_id, employee_id, ln_num, payload.principal_minor, payload.interest_rate,
                 payload.term_months, monthly_emi, disbursed_dt, payload.status,
                 payload.principal_minor,
                 user_id if payload.status in ("APPROVED", "ACTIVE") else None,
                 datetime.now().strftime("%Y-%m-%d") if payload.status in ("APPROVED", "ACTIVE") else None,
-                payload.notes, json.dumps(meta)
+                payload.notes, curr, json.dumps(meta)
             ]
         )
         if payload.status == "ACTIVE":
             uow.add(
                 '''INSERT INTO employee_ledger (
                     org_id, employee_id, entry_date, entry_type, amount_minor,
-                    direction, reference_type, reference_id, notes
+                    direction, reference_type, reference_id, notes, currency
                 ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan',
-                    LAST_INSERT_ROWID(), ?)''',
+                    LAST_INSERT_ROWID(), ?, ?)''',
                 [
                     org_id, employee_id, disbursed_dt or datetime.now().strftime("%Y-%m-%d"),
-                    payload.principal_minor, f"Company loan #{ln_num} principal disbursed"
+                    payload.principal_minor, f"Company loan #{ln_num} principal disbursed", curr
                 ]
             )
             uow.event("loan.disbursed", entity_type="employee_loans", entity_id=Latest("employee_loans"),
@@ -4374,11 +5368,11 @@ async def save_loan(
         uow.add(
             '''UPDATE employee_loans SET
                 interest_rate = ?, term_months = ?, monthly_installment_minor = ?,
-                notes = ?, meta_json = ?, updated_at = (datetime('now'))
+                notes = ?, currency = ?, meta_json = ?, updated_at = (datetime('now'))
             WHERE org_id = ? AND id = ?''',
             [
                 payload.interest_rate, payload.term_months, monthly_emi,
-                payload.notes, json.dumps(meta), org_id, loan_id
+                payload.notes, curr, json.dumps(meta), org_id, loan_id
             ]
         )
         uow.event("loan.updated", entity_type="employee_loans", entity_id=loan_id,
@@ -4404,6 +5398,7 @@ async def disburse_loan(
     if existing["status"] == "CANCELLED":
         raise HTTPException(status_code=400, detail="Cancelled loan cannot be disbursed")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     dt = disbursed_date or datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4417,11 +5412,11 @@ async def disburse_loan(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'LOAN_DISBURSEMENT', ?, 'DEBIT', 'loan', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, existing["principal_minor"],
-            loan_id, f"Company loan #{existing['loan_number']} principal disbursed"
+            loan_id, f"Company loan #{existing['loan_number']} principal disbursed", curr
         ]
     )
     uow.event("loan.disbursed", entity_type="employee_loans", entity_id=loan_id,
@@ -4444,6 +5439,7 @@ async def repay_loan(
     if payload.amount_minor > existing["balance_minor"]:
         raise HTTPException(status_code=400, detail=f"Repayment amount ({payload.amount_minor}) exceeds outstanding balance ({existing['balance_minor']})")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     new_balance = max(0, existing["balance_minor"] - payload.amount_minor)
     new_repaid = existing["total_repaid_minor"] + payload.amount_minor
     new_status = "PAID_OFF" if new_balance == 0 else "ACTIVE"
@@ -4459,11 +5455,11 @@ async def repay_loan(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, payload.amount_minor,
-            loan_id, payload.notes or f"EMI / Repayment on loan #{existing['loan_number']}"
+            loan_id, payload.notes or f"EMI / Repayment on loan #{existing['loan_number']}", curr
         ]
     )
     uow.event("loan.repaid", entity_type="employee_loans", entity_id=loan_id,
@@ -4528,6 +5524,8 @@ async def save_reimbursement(
     if payload.currency:
         meta.setdefault("currency", payload.currency)
 
+    curr = normalize_currency(payload.currency) or await _employee_currency(db, org_id, employee_id)
+
     uow = UnitOfWork(db, org_id)
     if claim_id is None:
         c_num = payload.claim_number or await _generate_claim_number(db, org_id)
@@ -4535,13 +5533,13 @@ async def save_reimbursement(
             '''INSERT INTO employee_reimbursements (
                 org_id, employee_id, claim_number, expense_date, category,
                 amount_minor, description, receipt_url, project_id, contract_id,
-                is_billable, status, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)''',
+                is_billable, status, currency, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?)''',
             [
                 org_id, employee_id, c_num, payload.expense_date, payload.category,
                 payload.amount_minor, payload.description, payload.receipt_url,
                 payload.project_id, payload.contract_id, int(payload.is_billable),
-                json.dumps(meta)
+                curr, json.dumps(meta)
             ]
         )
         uow.event("reimbursement.created", entity_type="employee_reimbursements", entity_id=Latest("employee_reimbursements"),
@@ -4558,12 +5556,12 @@ async def save_reimbursement(
             '''UPDATE employee_reimbursements SET
                 expense_date = ?, category = ?, amount_minor = ?, description = ?,
                 receipt_url = ?, project_id = ?, contract_id = ?, is_billable = ?,
-                meta_json = ?, updated_at = (datetime('now'))
+                currency = ?, meta_json = ?, updated_at = (datetime('now'))
             WHERE org_id = ? AND id = ?''',
             [
                 payload.expense_date, payload.category, payload.amount_minor,
                 payload.description, payload.receipt_url, payload.project_id,
-                payload.contract_id, int(payload.is_billable), json.dumps(meta),
+                payload.contract_id, int(payload.is_billable), curr, json.dumps(meta),
                 org_id, claim_id
             ]
         )
@@ -4603,6 +5601,7 @@ async def approve_reimbursement(
     if existing["status"] != "SUBMITTED":
         raise HTTPException(status_code=400, detail=f"Only submitted claims can be approved (currently {existing['status']})")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     today = datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4615,12 +5614,12 @@ async def approve_reimbursement(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'REIMBURSEMENT_APPROVED', ?, 'CREDIT', 'reimbursement', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'REIMBURSEMENT_APPROVED', ?, 'CREDIT', 'reimbursement', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], existing["expense_date"],
             existing["amount_minor"], claim_id,
-            f"Approved expense claim #{existing['claim_number']} ({existing['category']})"
+            f"Approved expense claim #{existing['claim_number']} ({existing['category']})", curr
         ]
     )
     uow.event("reimbursement.approved", entity_type="employee_reimbursements", entity_id=claim_id,
@@ -4663,6 +5662,7 @@ async def pay_reimbursement(
     if existing["status"] != "APPROVED":
         raise HTTPException(status_code=400, detail="Only approved claims can be marked paid")
 
+    curr = normalize_currency(existing.get("currency")) or await _employee_currency(db, org_id, existing["employee_id"])
     dt = payload.paid_date or datetime.now().strftime("%Y-%m-%d")
     uow = UnitOfWork(db, org_id)
     uow.add(
@@ -4675,11 +5675,11 @@ async def pay_reimbursement(
     uow.add(
         '''INSERT INTO employee_ledger (
             org_id, employee_id, entry_date, entry_type, amount_minor,
-            direction, reference_type, reference_id, notes
-        ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?)''',
+            direction, reference_type, reference_id, notes, currency
+        ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)''',
         [
             org_id, existing["employee_id"], dt, existing["amount_minor"],
-            claim_id, payload.notes or f"Paid reimbursement #{existing['claim_number']} via {payload.payment_method}"
+            claim_id, payload.notes or f"Paid reimbursement #{existing['claim_number']} via {payload.payment_method}", curr
         ]
     )
     uow.event("reimbursement.paid", entity_type="employee_reimbursements", entity_id=claim_id,
@@ -4736,6 +5736,7 @@ async def list_employee_ledger(
     employee_id: int,
 ) -> list[dict[str, Any]]:
     await verify_child(db, org_id, "employees", employee_id)
+    emp_currency = await _employee_currency(db, org_id, employee_id)
     rows = await db.query(
         "SELECT * FROM employee_ledger WHERE org_id = ? AND employee_id = ? ORDER BY entry_date ASC, id ASC",
         [org_id, employee_id]
@@ -4743,15 +5744,17 @@ async def list_employee_ledger(
     # Compute running net balance:
     # DEBIT (+): Company disburse advance/loan, or pay reimbursement -> employee owes more / payable settled
     # CREDIT (-): Employee repay advance/loan, or company approves expense claim -> employee owes less / company owes employee
+    # PAYOUT: Informational payroll disbursement -> does NOT alter employee debt receivable balance
     running = 0
     results: list[dict[str, Any]] = []
     for r in rows:
         amt = int(r["amount_minor"])
         if r["direction"] == "DEBIT":
             running += amt
-        else:
+        elif r["direction"] == "CREDIT":
             running -= amt
         entry = dict(r)
+        entry["currency"] = normalize_currency(r.get("currency")) or emp_currency
         entry["balance_after_minor"] = running
         results.append(entry)
     return list(reversed(results))
@@ -4801,6 +5804,38 @@ async def get_employee_financial_summary(
 #  Phase 5: Payroll Calculation Engine & Payslip System
 # =========================================================================
 
+_PAYROLL_SNAPSHOT_FIELDS = (
+    "run_number", "title", "period_start", "period_end", "pay_date", "currency",
+    "notes", "meta_json", "employee_ids_json", "status", "total_gross_minor",
+    "total_deductions_minor", "total_reimbursements_minor", "total_net_minor",
+    "employees_count", "approved_by_user_id", "approved_date", "paid_date",
+    "payment_reference",
+)
+
+
+def _add_payroll_snapshot_guard(uow: UnitOfWork, org_id: int, run: dict[str, Any]) -> None:
+    """Abort the atomic batch if this run changed since it was read.
+
+    The conditional insert writes no row when the snapshot matches. A mismatch
+    attempts a NULL event_type, violating its existing NOT NULL constraint and
+    rolling back the entire transaction before any payroll mutation runs.
+    """
+    predicates = " AND ".join(f"{field} IS ?" for field in _PAYROLL_SNAPSHOT_FIELDS)
+    uow.add(
+        "INSERT INTO events (event_type) SELECT NULL WHERE NOT EXISTS "
+        f"(SELECT 1 FROM payroll_runs WHERE id = ? AND org_id = ? AND {predicates})",
+        [run["id"], org_id, *(run[field] for field in _PAYROLL_SNAPSHOT_FIELDS)],
+    )
+
+
+async def _commit_guarded_payroll(uow: UnitOfWork) -> None:
+    try:
+        await uow.commit(atomic=True)
+    except Exception as exc:
+        if "NOT NULL constraint failed: events.event_type" in str(exc):
+            raise HTTPException(status_code=409, detail="Payroll run changed; refresh and retry") from exc
+        raise
+
 async def save_payroll_run(
     db: TursoPipelineClient,
     org_id: int,
@@ -4810,12 +5845,19 @@ async def save_payroll_run(
 ) -> dict[str, Any]:
     uow = UnitOfWork(db, org_id)
     if run_id is None:
+        employee_ids = payload.employee_ids
+        if employee_ids is not None:
+            eligible = await eligible_employees(db, org_id, payload.period_start, payload.period_end)
+            try:
+                select_eligible_employees(eligible, employee_ids)
+            except InvalidPayrollScope as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         run_number = payload.run_number or f"PAY-{payload.period_start[:7]}-{secrets.token_hex(2).upper()}"
         step = uow.add(
-            "INSERT INTO payroll_runs (org_id, run_number, title, period_start, period_end, pay_date, currency, notes, meta_json, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')",
+            "INSERT INTO payroll_runs (org_id, run_number, title, period_start, period_end, pay_date, currency, notes, meta_json, employee_ids_json, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')",
             [org_id, run_number, payload.title, payload.period_start, payload.period_end, payload.pay_date,
-             payload.currency, payload.notes, json.dumps(payload.meta_json)],
+             payload.currency, payload.notes, json.dumps(payload.meta_json), encode_employee_ids(employee_ids)],
         )
         uow.event("payroll.run_created", entity_type="payroll_runs", entity_id=Latest("payroll_runs"), payload=payload.model_dump())
         results = await uow.commit()
@@ -4827,22 +5869,55 @@ async def save_payroll_run(
         existing = await verify_child(db, org_id, "payroll_runs", run_id)
         if existing["status"] in ("APPROVED", "PAID"):
             raise HTTPException(status_code=400, detail="Cannot modify an approved or paid payroll run")
+        saved_ids = _decode_payroll_run_scope(existing)
+        employee_ids = payload.employee_ids if "employee_ids" in payload.model_fields_set else saved_ids
+        if employee_ids is not None:
+            eligible = await eligible_employees(db, org_id, payload.period_start, payload.period_end)
+            try:
+                select_eligible_employees(eligible, employee_ids)
+            except InvalidPayrollScope as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        changed_inputs = (
+            employee_ids != saved_ids
+            or payload.period_start != existing["period_start"]
+            or payload.period_end != existing["period_end"]
+            or payload.pay_date != existing["pay_date"]
+            or payload.currency != existing["currency"]
+        )
+        existing_meta = json.loads(existing["meta_json"] or "{}")
+        run_meta = {**existing_meta, **payload.meta_json} if "meta_json" in payload.model_fields_set else existing_meta
+        _add_payroll_snapshot_guard(uow, org_id, existing)
+        if changed_inputs:
+            run_meta = {key: value for key, value in run_meta.items() if key not in ("exceptions", "overrides")}
+            uow.add("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
         uow.add(
             "UPDATE payroll_runs SET title = ?, period_start = ?, period_end = ?, pay_date = ?, currency = ?, "
-            "notes = ?, meta_json = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            "notes = ?, meta_json = ?, employee_ids_json = ?, "
+            + ("status = 'DRAFT', total_gross_minor = 0, total_deductions_minor = 0, "
+               "total_reimbursements_minor = 0, total_net_minor = 0, employees_count = 0, " if changed_inputs else "")
+            + "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
             [payload.title, payload.period_start, payload.period_end, payload.pay_date, payload.currency,
-             payload.notes, json.dumps(payload.meta_json), run_id, org_id],
+             payload.notes, json.dumps(run_meta), encode_employee_ids(employee_ids), run_id, org_id],
         )
         uow.event("payroll.run_updated", entity_type="payroll_runs", entity_id=run_id, payload=payload.model_dump())
-        await uow.commit()
+        await _commit_guarded_payroll(uow)
         final_id = run_id
 
     row = await verify_child(db, org_id, "payroll_runs", final_id)
     return _shape_payroll_run(row)
 
 
+def _decode_payroll_run_scope(row: dict[str, Any]) -> list[int] | None:
+    try:
+        return decode_employee_ids(row.get("employee_ids_json"))
+    except InvalidPayrollScope as exc:
+        raise HTTPException(status_code=500, detail="Invalid saved payroll employee selection") from exc
+
+
 def _shape_payroll_run(row: dict[str, Any]) -> dict[str, Any]:
     d = dict(row)
+    d["employee_ids"] = _decode_payroll_run_scope(d)
+    d.pop("employee_ids_json", None)
     if d.get("meta_json"):
         try:
             meta = json.loads(d["meta_json"]) if isinstance(d["meta_json"], str) else d["meta_json"]
@@ -4881,6 +5956,55 @@ async def get_payroll_run(
     return _shape_payroll_run(row)
 
 
+# Names that mean "the base pay itself". An earning component with one of these names, or one flagged
+# base_pay when it was created for a new employee, mirrors the agreement rate and is already paid through it.
+_BASE_PAY_COMPONENT_NAMES = {
+    "basic salary", "basic", "base salary", "basic pay", "base pay", "base rate", "salary",
+    "monthly salary", "hourly rate", "daily rate",
+}
+# How the less common pay types are paid:
+# - hybrid, commission: a fixed base per period (may be 0) plus overtime and the agreement's extra pay
+#   components; commission is entered as components (a fixed amount, or a percentage of base pay).
+# - piece_rate: rate x pieces, where each approved hour logged in the timesheet counts as one piece.
+# - project_fixed: the fee is paid once, in the run whose period contains the agreement's end date.
+
+
+def _is_sunday(work_date: Any) -> bool:
+    try:
+        return datetime.strptime(str(work_date)[:10], "%Y-%m-%d").weekday() == 6
+    except ValueError:
+        return False
+
+
+def _sunday_cost_factor(rate_res: dict[str, Any], work_date: Any) -> float:
+    """Labour cost multiplier for a Sunday worked under an agreement with a sunday_multiplier (1.0 otherwise)."""
+    if rate_res.get("rate_source") != "PAY_AGREEMENT" or not _is_sunday(work_date):
+        return 1.0
+    meta = rate_res.get("meta_json") or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+    try:
+        mult = float(meta.get("sunday_multiplier") or 0)
+    except (TypeError, ValueError):
+        mult = 0.0
+    return mult if mult > 0 else 1.0
+
+
+def _is_base_pay_component(component: dict[str, Any]) -> bool:
+    meta = component.get("meta_json")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta else {}
+        except ValueError:
+            meta = {}
+    if isinstance(meta, dict) and meta.get("base_pay"):
+        return True
+    return (component.get("name") or "").strip().lower() in _BASE_PAY_COMPONENT_NAMES
+
+
 async def calculate_payroll_run(
     db: TursoPipelineClient,
     org_id: int,
@@ -4907,15 +6031,13 @@ async def calculate_payroll_run(
             "entry_ids": list(override_ids),
         })
 
-    # 1. Fetch eligible direct employees
-    employees = await db.query(
-        "SELECT * FROM employees WHERE org_id = ? AND worker_type = 'employee' AND status = 'Active' "
-        "AND joining_date <= ? AND (leaving_date IS NULL OR leaving_date >= ?) ORDER BY id ASC",
-        [org_id, period_end, period_start],
-    )
-
-    # 2. Clear old draft payslips for this run
-    await db.execute("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
+    # Revalidate the saved selection before queueing any replacement writes.
+    employee_ids = _decode_payroll_run_scope(run)
+    eligible = await eligible_employees(db, org_id, period_start, period_end)
+    try:
+        employees = select_eligible_employees(eligible, employee_ids)
+    except InvalidPayrollScope as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     tot_gross = 0
     tot_deductions = 0
@@ -4924,6 +6046,8 @@ async def calculate_payroll_run(
     exceptions: list[dict[str, Any]] = []
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
+    uow.add("DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
 
     # Calculate expected working days (Mon-Fri) in the pay period
     try:
@@ -5017,6 +6141,9 @@ async def calculate_payroll_run(
         if comp:
             pay_type = (comp["pay_type"] or "monthly_salary").lower()
             base_rate_minor = int(comp["rate_minor"])
+            if pay_type == "annual_salary":
+                # Paid in twelve parts; the rest of the run treats it like a monthly salary.
+                base_rate_minor = int(round(base_rate_minor / 12))
             overtime_rate_minor = int(comp["overtime_rate_minor"])
             std_hours_day = float(comp["standard_hours_per_day"] or 8.0)
             std_hours_week = float(comp["standard_hours_per_week"] or 40.0)
@@ -5033,6 +6160,24 @@ async def calculate_payroll_run(
             std_hours_day = 8.0
             std_hours_week = 40.0
 
+        project_fee_due = True
+        if pay_type == "project_fixed":
+            fee_end = str((comp or {}).get("effective_to") or "")[:10]
+            if not fee_end:
+                project_fee_due = False
+                exceptions.append({
+                    "type": "PROJECT_FEE_NO_END_DATE",
+                    "employee_id": emp_id,
+                    "employee_name": emp["name"],
+                    "message": (
+                        f"{emp['name']} has a fixed project fee with no end date, so nothing is paid. "
+                        "Set the agreement's end date; the fee is paid in the run that contains it."
+                    ),
+                    "pay_type": pay_type,
+                })
+            else:
+                project_fee_due = period_start <= fee_end <= period_end
+
         # Fetch all timesheets in the period for this employee
         all_emp_timesheets = timesheets_by_emp.get(emp_id, [])
 
@@ -5045,6 +6190,19 @@ async def calculate_payroll_run(
             t for t in all_emp_timesheets
             if t["status"] not in ("APPROVED", "LOCKED") and t["id"] not in override_ids
         ]
+
+        # Special Sunday pay (agreement meta_json "sunday_multiplier"): approved Sunday work is paid at that
+        # multiple of the normal rate instead of regular/overtime, so it is taken out of the normal calculation.
+        sunday_mult = 0.0
+        try:
+            sunday_mult = float(comp_meta.get("sunday_multiplier") or 0)
+        except (TypeError, ValueError):
+            sunday_mult = 0.0
+        sunday_timesheets: list[dict[str, Any]] = []
+        if sunday_mult > 0:
+            sunday_timesheets = [t for t in payable_timesheets if _is_sunday(t["work_date"])]
+            sunday_ids = {t["id"] for t in sunday_timesheets}
+            payable_timesheets = [t for t in payable_timesheets if t["id"] not in sunday_ids]
 
         # Check for unapproved hours exception
         if unapproved_timesheets:
@@ -5239,8 +6397,108 @@ async def calculate_payroll_run(
                     "reference_id": None,
                 })
 
+        elif pay_type in ("monthly_timesheet_hours", "monthly_hourly_prorated") or comp_meta.get("prorate_by_hours") or comp_meta.get("calculate_by_hours"):
+            # Salaried monthly base divided per hour, calculated based on number of approved timesheet hours
+            hourly_equiv = base_rate_minor / (float(expected_period_hours) or 160.0)
+            emp_reg_hours = sum(float(t["regular_hours"]) for t in payable_timesheets)
+            emp_ot_hours = sum(float(t["overtime_hours"]) for t in payable_timesheets)
+            total_reg_hours = emp_reg_hours
+            total_ot_hours = emp_ot_hours
+
+            basic_pay = int(round(emp_reg_hours * hourly_equiv))
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Monthly Salary by Hours ({emp_reg_hours:.1f} hrs @ {hourly_equiv/100:.2f}/hr of {expected_period_hours:.1f}h base)",
+                "amount_minor": basic_pay,
+                "unit": "HOURS",
+                "quantity": emp_reg_hours,
+                "base_rate_minor": int(round(hourly_equiv)),
+                "multiplier": 1.0,
+                "effective_rate_minor": int(round(hourly_equiv)),
+                "rate_source": "MONTHLY_HOURLY_PRORATION",
+                "rule_used": f"Monthly Base divided by {expected_period_hours:.1f} standard hours",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in payable_timesheets],
+                "work_dates": [t["work_date"] for t in payable_timesheets],
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+            # Overtime for monthly salaried workers
+            if emp_ot_hours > 0:
+                if overtime_rate_minor > 0:
+                    ot_eff_rate = overtime_rate_minor
+                    ot_mult = 1.0
+                else:
+                    ot_mult = float(comp.get("overtime_multiplier") or 1.5) if comp and comp.get("overtime_multiplier") else 1.5
+                    ot_eff_rate = int(round(hourly_equiv * ot_mult))
+                ot_pay = int(round(emp_ot_hours * ot_eff_rate))
+                line_items.append({
+                    "category": "EARNING",
+                    "name": f"Overtime Pay ({emp_ot_hours:.1f} hrs @ {ot_mult}x)",
+                    "amount_minor": ot_pay,
+                    "unit": "HOURS",
+                    "quantity": emp_ot_hours,
+                    "base_rate_minor": overtime_rate_minor if overtime_rate_minor > 0 else int(round(hourly_equiv)),
+                    "multiplier": ot_mult,
+                    "effective_rate_minor": ot_eff_rate,
+                    "rate_source": "AGREEMENT" if overtime_rate_minor > 0 else "DEFAULT_RULE",
+                    "rule_used": f"Overtime {ot_mult}x Multiplier",
+                    "source_type": "timesheet",
+                    "source_ids": [t["id"] for t in payable_timesheets if float(t["overtime_hours"]) > 0],
+                    "work_dates": [t["work_date"] for t in payable_timesheets if float(t["overtime_hours"]) > 0],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
+        elif pay_type == "piece_rate":
+            pieces = sum(
+                float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"])))
+                for t in payable_timesheets
+            )
+            basic_pay = int(round(pieces * base_rate_minor))
+            total_reg_hours = pieces
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Piece Rate ({pieces:g} pieces)",
+                "amount_minor": basic_pay,
+                "unit": "PIECES",
+                "quantity": pieces,
+                "base_rate_minor": base_rate_minor,
+                "multiplier": 1.0,
+                "effective_rate_minor": base_rate_minor,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Piece Rate x Pieces",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in payable_timesheets],
+                "work_dates": [t["work_date"] for t in payable_timesheets],
+                "reference_type": None,
+                "reference_id": None,
+            })
+
+        elif pay_type == "project_fixed":
+            basic_pay = base_rate_minor if project_fee_due else 0
+            if basic_pay:
+                line_items.append({
+                    "category": "EARNING",
+                    "name": "Fixed Project Fee",
+                    "amount_minor": basic_pay,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": basic_pay,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": basic_pay,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Project Fee Paid At End Date",
+                    "source_type": "agreement",
+                    "source_ids": [comp["id"]] if comp else [],
+                    "work_dates": [],
+                    "reference_type": None,
+                    "reference_id": None,
+                })
+
         else:
-            # MONTHLY_SALARY or MONTHLY_WITH_LOP
+            # MONTHLY_SALARY, MONTHLY_WITH_LOP, ANNUAL_SALARY (per month), COMMISSION and HYBRID (fixed base)
             basic_pay = base_rate_minor
             line_items.append({
                 "category": "EARNING",
@@ -5292,14 +6550,49 @@ async def calculate_payroll_run(
                     "reference_id": None,
                 })
 
+        if sunday_timesheets:
+            sunday_hours = sum(
+                float(t["total_hours"] or (float(t["regular_hours"]) + float(t["overtime_hours"])))
+                for t in sunday_timesheets
+            )
+            sunday_dates = sorted({str(t["work_date"])[:10] for t in sunday_timesheets})
+            if pay_type == "daily":
+                sunday_unit, sunday_qty, sunday_base = "DAYS", float(len(sunday_dates)), float(base_rate_minor)
+            elif pay_type == "shift":
+                sunday_unit, sunday_qty, sunday_base = "SHIFTS", float(len(sunday_timesheets)), float(base_rate_minor)
+            elif pay_type == "hourly":
+                sunday_unit, sunday_qty, sunday_base = "HOURS", sunday_hours, float(base_rate_minor)
+            else:
+                # Salaried: Sunday hours are a premium on the hourly equivalent of the monthly pay.
+                sunday_unit, sunday_qty = "HOURS", sunday_hours
+                sunday_base = base_rate_minor / (float(period_workdays * std_hours_day) or 160.0)
+            sunday_amount = int(round(sunday_qty * sunday_base * sunday_mult))
+            ot_pay += sunday_amount
+            line_items.append({
+                "category": "EARNING",
+                "name": f"Sunday Pay ({sunday_qty:g} {sunday_unit.lower()} @ {sunday_mult:g}x)",
+                "amount_minor": sunday_amount,
+                "unit": sunday_unit,
+                "quantity": sunday_qty,
+                "base_rate_minor": int(round(sunday_base)),
+                "multiplier": sunday_mult,
+                "effective_rate_minor": int(round(sunday_base * sunday_mult)),
+                "rate_source": "AGREEMENT",
+                "rule_used": f"Sunday {sunday_mult:g}x Multiplier",
+                "source_type": "timesheet",
+                "source_ids": [t["id"] for t in sunday_timesheets],
+                "work_dates": sunday_dates,
+                "reference_type": None,
+                "reference_id": None,
+            })
+
         # Allowances from compensation components
         allowances = 0
         for c in components:
             if c["component_type"] == "EARNING":
-                name_clean = (c.get("name") or "").strip().lower()
-                if name_clean in ("basic salary", "basic", "base salary", "basic pay"):
+                if _is_base_pay_component(c):
                     continue
-                amt = int(c["amount_minor"])
+                amt = int(c["amount_minor"]) or int(round(basic_pay * float(c.get("percentage") or 0) / 100.0))
                 allowances += amt
                 line_items.append({
                     "category": "EARNING",
@@ -5325,7 +6618,7 @@ async def calculate_payroll_run(
         statutory = 0
         for c in components:
             if c["component_type"] == "DEDUCTION":
-                amt = int(c["amount_minor"])
+                amt = int(c["amount_minor"]) or int(round(basic_pay * float(c.get("percentage") or 0) / 100.0))
                 statutory += amt
                 line_items.append({
                     "category": "DEDUCTION",
@@ -5380,6 +6673,31 @@ async def calculate_payroll_run(
                     "reference_type": "leave",
                     "reference_id": leave_source_ids[0] if leave_source_ids else None,
                 })
+
+            # Missing timesheet hours LOP deduction (if configured)
+            if comp_meta.get("deduct_missing_hours") or comp_meta.get("lop_basis") == "HOURLY":
+                missing_h = max(0.0, round(expected_period_hours - payable_total_hours, 1))
+                if missing_h > 0:
+                    hourly_equiv = base_rate_minor / (float(expected_period_hours) or 160.0)
+                    missing_hrs_ded = int(round(missing_h * hourly_equiv))
+                    lop_ded += missing_hrs_ded
+                    line_items.append({
+                        "category": "DEDUCTION",
+                        "name": f"Loss of Pay - Missing Hours ({missing_h:.1f} hrs @ {hourly_equiv/100:.2f}/hr)",
+                        "amount_minor": missing_hrs_ded,
+                        "unit": "HOURS",
+                        "quantity": missing_h,
+                        "base_rate_minor": int(round(hourly_equiv)),
+                        "multiplier": 1.0,
+                        "effective_rate_minor": int(round(hourly_equiv)),
+                        "rate_source": "MISSING_TIMESHEET_HOURS",
+                        "rule_used": f"Missing Timesheet Hours ({missing_h:.1f}h of {expected_period_hours:.1f}h expected)",
+                        "source_type": "timesheet",
+                        "source_ids": [t["id"] for t in payable_timesheets],
+                        "work_dates": [],
+                        "reference_type": None,
+                        "reference_id": None,
+                    })
 
         # Advance repayments
         advances = advances_by_emp.get(emp_id, [])
@@ -5512,7 +6830,7 @@ async def calculate_payroll_run(
     uow.event("payroll.run_calculated", entity_type="payroll_runs", entity_id=run_id,
               payload={"total_gross_minor": tot_gross, "total_net_minor": tot_net, "employees_count": len(employees),
                        "exceptions_count": len(exceptions)})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5529,6 +6847,7 @@ async def approve_payroll_run(
         raise HTTPException(status_code=400, detail=f"Cannot approve payroll run in status '{run['status']}'; must be 'CALCULATED'")
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add(
         "UPDATE payroll_runs SET status = 'APPROVED', approved_by_user_id = ?, approved_date = datetime('now'), "
         "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
@@ -5539,7 +6858,7 @@ async def approve_payroll_run(
         [run_id, org_id],
     )
     uow.event("payroll.run_approved", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5561,6 +6880,7 @@ async def pay_payroll_run(
     payslips = await db.query("SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?", [org_id, run_id])
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add(
         "UPDATE payroll_runs SET status = 'PAID', paid_date = ?, payment_reference = ?, notes = ?, "
         "updated_at = datetime('now') WHERE id = ? AND org_id = ?",
@@ -5574,6 +6894,8 @@ async def pay_payroll_run(
     for ps in payslips:
         emp_id = ps["employee_id"]
         line_items = json.loads(ps["line_items_json"]) if ps["line_items_json"] else []
+
+        run_curr = normalize_currency(run.get("currency")) or await _org_currency(db, org_id)
 
         for item in line_items:
             ref_type = item.get("reference_type")
@@ -5589,9 +6911,9 @@ async def pay_payroll_run(
                     [amt, amt, ref_id, org_id],
                 )
                 uow.add(
-                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                    "VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?)",
-                    [org_id, emp_id, paid_date, amt, ref_id, f"Deducted in payroll {run['run_number']}"],
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                    "VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"Deducted in payroll {run['run_number']}", run_curr],
                 )
             elif ref_type == "loan" and ref_id:
                 # Update loan
@@ -5603,9 +6925,9 @@ async def pay_payroll_run(
                     [amt, amt, amt, ref_id, org_id],
                 )
                 uow.add(
-                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                    "VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?)",
-                    [org_id, emp_id, paid_date, amt, ref_id, f"EMI deducted in payroll {run['run_number']}"],
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                    "VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"EMI deducted in payroll {run['run_number']}", run_curr],
                 )
             elif ref_type == "reimbursement" and ref_id:
                 # Settle reimbursement
@@ -5615,23 +6937,23 @@ async def pay_payroll_run(
                     [paid_date, ref_id, org_id],
                 )
                 uow.add(
-                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                    "VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?)",
-                    [org_id, emp_id, paid_date, amt, ref_id, f"Paid in payroll {run['run_number']}"],
+                    "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                    "VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)",
+                    [org_id, emp_id, paid_date, amt, ref_id, f"Paid in payroll {run['run_number']}", run_curr],
                 )
 
-        # Net pay payout ledger entry
+        # Net pay payout ledger entry (Informational payout; direction PAYOUT does not alter employee debt balance)
         net_pay = int(ps["net_pay_minor"])
         if net_pay > 0:
             uow.add(
-                "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes) "
-                "VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'DEBIT', 'payroll', ?, ?)",
-                [org_id, emp_id, paid_date, net_pay, ps["id"], f"Net salary payout for {run['title']}"],
+                "INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) "
+                "VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'PAYOUT', 'payroll', ?, ?, ?)",
+                [org_id, emp_id, paid_date, net_pay, ps["id"], f"Net salary payout for {run['title']}", run_curr],
             )
 
     uow.event("payroll.run_paid", entity_type="payroll_runs", entity_id=run_id,
               payload={"paid_date": paid_date, "payment_reference": payload.payment_reference})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5648,6 +6970,7 @@ async def cancel_payroll_run(
         raise HTTPException(status_code=400, detail="Cannot cancel an already paid payroll run")
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add(
         "UPDATE payroll_runs SET status = 'CANCELLED', updated_at = datetime('now') WHERE id = ? AND org_id = ?",
         [run_id, org_id],
@@ -5657,7 +6980,7 @@ async def cancel_payroll_run(
         [run_id, org_id],
     )
     uow.event("payroll.run_cancelled", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
     row = await verify_child(db, org_id, "payroll_runs", run_id)
     return _shape_payroll_run(row)
@@ -5674,10 +6997,11 @@ async def delete_payroll_run(
         raise HTTPException(status_code=400, detail="Cannot delete an approved or paid payroll run; cancel it first if not paid")
 
     uow = UnitOfWork(db, org_id)
+    _add_payroll_snapshot_guard(uow, org_id, run)
     uow.add("DELETE FROM payslips WHERE payroll_run_id = ? AND org_id = ?", [run_id, org_id])
     uow.add("DELETE FROM payroll_runs WHERE id = ? AND org_id = ?", [run_id, org_id])
     uow.event("payroll.run_deleted", entity_type="payroll_runs", entity_id=run_id, payload={"run_number": run["run_number"]})
-    await uow.commit()
+    await _commit_guarded_payroll(uow)
 
 
 def _shape_payslip(row: dict[str, Any]) -> dict[str, Any]:

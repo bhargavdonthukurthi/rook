@@ -1,0 +1,1040 @@
+{
+  "items-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {
+      "q": "rice",
+      "category": "Groceries",
+      "track_stock": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "items-list-low": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {
+      "stock": "low",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "items-exact-sku": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {
+      "sku": "RICE-5",
+      "limit": "5",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "items-exact-barcode-archived": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {
+      "barcode": "6001",
+      "archived": "true",
+      "limit": "5",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "items-categories": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items/categories",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "items-get": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items/910003",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "items-create": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {},
+    "body": {
+      "name": "Basmati rice 5 kg",
+      "sku": "RICE-5",
+      "barcode": "8901234567890",
+      "unit": "bag",
+      "category": "Groceries",
+      "price_minor": 12500,
+      "cost_price_minor": 9800,
+      "tax_rate": 5,
+      "track_stock": true,
+      "reorder_level_milli": 5000,
+      "meta_json": {}
+    },
+    "expect": 200
+  },
+  "items-create-plain": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {},
+    "body": {
+      "name": "Carrier bag",
+      "sku": null,
+      "barcode": null,
+      "unit": "each",
+      "category": "",
+      "price_minor": 10,
+      "cost_price_minor": null,
+      "tax_rate": null,
+      "track_stock": false,
+      "reorder_level_milli": null,
+      "meta_json": {}
+    },
+    "expect": 200
+  },
+  "items-update": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/items/910003",
+    "query": {},
+    "body": {
+      "name": "Basmati rice 5 kg",
+      "sku": "RICE-5",
+      "barcode": "8901234567890",
+      "unit": "bag",
+      "category": "Groceries",
+      "price_minor": 13000,
+      "cost_price_minor": 9800,
+      "tax_rate": 5,
+      "track_stock": true,
+      "reorder_level_milli": 5000,
+      "meta_json": {
+        "keep": 1
+      }
+    },
+    "expect": 200
+  },
+  "items-archive": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items/910003/archive",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "items-restore": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items/910003/restore",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "items-delete": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/items/910004",
+    "query": {},
+    "body": null,
+    "expect": 204
+  },
+  "items-create-409": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {},
+    "body": {
+      "name": "Basmati rice 5 kg",
+      "sku": "RICE-5",
+      "barcode": "8901234567890",
+      "unit": "bag",
+      "category": "Groceries",
+      "price_minor": 12500,
+      "cost_price_minor": 9800,
+      "tax_rate": 5,
+      "track_stock": true,
+      "reorder_level_milli": 5000,
+      "meta_json": {}
+    },
+    "expect": 409
+  },
+  "items-delete-409": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/items/910003",
+    "query": {},
+    "body": null,
+    "expect": 409
+  },
+  "items-import-dry-run": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items/import",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "name": "Basmati rice 5 kg",
+          "price_minor": 1300,
+          "cost_price_minor": 980,
+          "tax_rate": 5,
+          "track_stock": true,
+          "sku": "RICE-5",
+          "barcode": "8901234567890",
+          "unit": "bag",
+          "category": "Groceries"
+        },
+        {
+          "name": "Green tea",
+          "price_minor": 450,
+          "sku": "TEA-1",
+          "unit": "box",
+          "category": "Beverages"
+        },
+        {
+          "name": "Salt 1 kg",
+          "price_minor": 80,
+          "cost_price_minor": 50,
+          "tax_rate": 0,
+          "track_stock": true,
+          "sku": "SALT-1",
+          "category": "Groceries"
+        }
+      ],
+      "dry_run": true,
+      "on_duplicate": "update"
+    },
+    "expect": 200
+  },
+  "items-import-dry-run-errors": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items/import",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "name": "Soap A",
+          "price_minor": 300,
+          "sku": "SOAP-1"
+        },
+        {
+          "name": "Soap B",
+          "price_minor": 350,
+          "sku": "soap-1"
+        }
+      ],
+      "dry_run": true,
+      "on_duplicate": "update"
+    },
+    "expect": 200
+  },
+  "items-import-422": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items/import",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "name": "Soap A",
+          "price_minor": 300,
+          "sku": "SOAP-1"
+        },
+        {
+          "name": "Soap B",
+          "price_minor": 350,
+          "sku": "soap-1"
+        }
+      ],
+      "dry_run": false,
+      "on_duplicate": "update"
+    },
+    "expect": 422
+  },
+  "items-import-commit": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/items/import",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "name": "Basmati rice 5 kg",
+          "price_minor": 1300,
+          "cost_price_minor": 980,
+          "tax_rate": 5,
+          "track_stock": true,
+          "sku": "RICE-5",
+          "barcode": "8901234567890",
+          "unit": "bag",
+          "category": "Groceries"
+        },
+        {
+          "name": "Green tea",
+          "price_minor": 450,
+          "sku": "TEA-1",
+          "unit": "box",
+          "category": "Beverages"
+        },
+        {
+          "name": "Salt 1 kg",
+          "price_minor": 80,
+          "cost_price_minor": 50,
+          "tax_rate": 0,
+          "track_stock": true,
+          "sku": "SALT-1",
+          "category": "Groceries"
+        }
+      ],
+      "dry_run": false,
+      "on_duplicate": "update"
+    },
+    "expect": 200
+  },
+  "accounts-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts",
+    "query": {
+      "q": "rav",
+      "only_owing": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-statement-all": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/statement",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "accounts-statement-range": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/statement",
+    "query": {
+      "from": "2026-02-01",
+      "to": "2026-02-28"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-statement-empty": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/910006/statement",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "accounts-preview": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/settlement-preview",
+    "query": {
+      "amount_minor": "7000"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-sale": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/sales",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-01",
+      "due_date": "2026-03-03",
+      "note": "weekly shop",
+      "lines": [
+        {
+          "description": "Basmati rice 5 kg",
+          "quantity": 2.5,
+          "unit_price_minor": 399,
+          "item_id": 910003
+        },
+        {
+          "description": "Delivery",
+          "quantity": 1,
+          "unit_price_minor": 12000
+        },
+        {
+          "description": "Loose tea",
+          "quantity": 33.333,
+          "unit_price_minor": 150
+        }
+      ]
+    },
+    "expect": 200
+  },
+  "accounts-sale-cash": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/sales",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-01",
+      "note": "weekly shop",
+      "reference_no": "S-CASH-1",
+      "lines": [
+        {
+          "description": "Basmati rice 5 kg",
+          "quantity": 2.5,
+          "unit_price_minor": 399,
+          "item_id": 910003
+        },
+        {
+          "description": "Delivery",
+          "quantity": 1,
+          "unit_price_minor": 12000
+        },
+        {
+          "description": "Loose tea",
+          "quantity": 33.333,
+          "unit_price_minor": 150
+        }
+      ],
+      "paid_now_minor": 2500,
+      "method": "upi"
+    },
+    "expect": 200
+  },
+  "accounts-sale-total": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/sales",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-01",
+      "due_date": "2026-03-03",
+      "amount_minor": 5000
+    },
+    "expect": 200
+  },
+  "accounts-payment": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/payments",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-10",
+      "amount_minor": 7000,
+      "method": "cash",
+      "note": "part payment"
+    },
+    "expect": 200
+  },
+  "accounts-return": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/returns",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-20",
+      "lines": [
+        {
+          "description": "Basmati rice 5 kg",
+          "quantity": 1,
+          "unit_price_minor": 399,
+          "item_id": 910003
+        }
+      ]
+    },
+    "expect": 200
+  },
+  "accounts-return-refund": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/returns",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-20",
+      "note": "damaged",
+      "lines": [
+        {
+          "description": "Basmati rice 5 kg",
+          "quantity": 1,
+          "unit_price_minor": 399,
+          "item_id": 910003
+        }
+      ],
+      "refund_now": true,
+      "refund_method": "cash"
+    },
+    "expect": 200
+  },
+  "accounts-opening": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/opening-balance",
+    "query": {},
+    "body": {
+      "entry_date": "2026-01-01",
+      "amount_minor": 15000,
+      "due_date": "2026-01-31",
+      "note": "carried over"
+    },
+    "expect": 200
+  },
+  "accounts-adjustment": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/adjustments",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-15",
+      "direction": "CREDIT",
+      "amount_minor": 300,
+      "note": "rounding"
+    },
+    "expect": 200
+  },
+  "accounts-refund": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/refunds",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-21",
+      "amount_minor": 500,
+      "method": "bank"
+    },
+    "expect": 200
+  },
+  "accounts-void": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/entries/910002/void",
+    "query": {},
+    "body": {
+      "reason": "entered by mistake"
+    },
+    "expect": 200
+  },
+  "accounts-walk-in": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/walk-in",
+    "query": {},
+    "body": {},
+    "expect": 200
+  },
+  "accounts-opening-409": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/opening-balance",
+    "query": {},
+    "body": {
+      "entry_date": "2026-01-01",
+      "amount_minor": 100
+    },
+    "expect": 409
+  },
+  "accounts-void-409": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/entries/910002/void",
+    "query": {},
+    "body": {
+      "reason": "again"
+    },
+    "expect": 409
+  },
+  "accounts-sale-422": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/sales",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-01",
+      "due_date": "2026-03-03",
+      "note": "weekly shop",
+      "amount_minor": 1000,
+      "paid_now_minor": 2000,
+      "method": "cash"
+    },
+    "expect": 422
+  },
+  "accounts-payment-422": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/payments",
+    "query": {},
+    "body": {
+      "entry_date": "2026-02-10",
+      "amount_minor": 0,
+      "method": "cash"
+    },
+    "expect": 422
+  },
+  "documents-invoice-create": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/documents",
+    "query": {},
+    "body": {
+      "client_id": 910001,
+      "project_id": null,
+      "kind": "invoice",
+      "reference": "INV-WIRE-1",
+      "recipient": "Ravi",
+      "client_email": "",
+      "client_address": "",
+      "status": "approved",
+      "issue_date": "2026-02-12",
+      "due_date": "2026-03-12",
+      "notes": "",
+      "tax_percent": 0,
+      "items": [
+        {
+          "description": "Basmati rice 5 kg",
+          "quantity": 2,
+          "unit_price": 13,
+          "type": "standard",
+          "item_id": 910003
+        },
+        {
+          "description": "Delivery",
+          "quantity": 1,
+          "unit_price": 5,
+          "type": "standard"
+        }
+      ],
+      "custom_table": null,
+      "additional_tables": null,
+      "project": "",
+      "payment_terms": "",
+      "bank_details": "",
+      "pdf_layout": "letterhead",
+      "retention_percent": 0,
+      "retention_release_date": null,
+      "retention_status": "held",
+      "discount_value": 0,
+      "discount_is_percent": true,
+      "shipping_charges": 0,
+      "adjustment": 0,
+      "round_off": 0,
+      "currency": "",
+      "expected_updated_at": null,
+      "meta_json": {
+        "subject": "",
+        "salutation": "",
+        "show_subtotal": true,
+        "custom_fields": []
+      }
+    },
+    "expect": 200
+  },
+  "documents-invoice-void": {
+    "method": "PATCH",
+    "path": "/api/v1/organizations/910000/documents/910008/status",
+    "query": {},
+    "body": {
+      "status": "void"
+    },
+    "expect": 200
+  },
+  "stock-record": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/stock-movements",
+    "query": {},
+    "body": {
+      "item_id": 910003,
+      "quantity_milli": 10000,
+      "reason": "purchase",
+      "unit_cost_minor": 9800,
+      "note": "supplier delivery",
+      "movement_date": "2026-02-02"
+    },
+    "expect": 200
+  },
+  "stock-record-out": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/stock-movements",
+    "query": {},
+    "body": {
+      "item_id": 910003,
+      "quantity_milli": -500,
+      "reason": "adjustment",
+      "movement_date": "2026-02-02"
+    },
+    "expect": 200
+  },
+  "stock-movements": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/stock-movements",
+    "query": {
+      "item_id": "910003",
+      "date_from": "2026-01-01",
+      "date_to": "2026-12-31",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "stock-movements-purchase": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/stock-movements",
+    "query": {
+      "reason": "purchase",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "stock-summary": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/stock/summary",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "stock-record-422": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/stock-movements",
+    "query": {},
+    "body": {
+      "item_id": 910004,
+      "quantity_milli": 10000,
+      "reason": "opening",
+      "note": "supplier delivery",
+      "movement_date": "2026-02-02"
+    },
+    "expect": 422
+  },
+  "goods-receive": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/goods-ledger/receipts",
+    "query": {},
+    "body": {
+      "client_id": 910001,
+      "description": "Basmati rice sack",
+      "quantity_milli": 10000,
+      "entry_date": "2026-02-01",
+      "unit": "kg",
+      "ticket_ref": "T-1",
+      "note": "left at the counter"
+    },
+    "expect": 200
+  },
+  "goods-release": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/goods-ledger/910005/releases",
+    "query": {},
+    "body": {
+      "quantity_milli": 4000,
+      "entry_date": "2026-02-05",
+      "note": "collected"
+    },
+    "expect": 200
+  },
+  "goods-update": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/goods-ledger/910005",
+    "query": {},
+    "body": {
+      "ticket_ref": "T-9",
+      "note": "moved to the back"
+    },
+    "expect": 200
+  },
+  "goods-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/goods-ledger",
+    "query": {
+      "client_id": "910001",
+      "status": "held",
+      "q": "rice",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "goods-list-all": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/goods-ledger",
+    "query": {
+      "status": "all",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "goods-summary": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/goods-ledger/summary",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "goods-remove": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/goods-ledger/910007",
+    "query": {},
+    "body": null,
+    "expect": 204
+  },
+  "goods-release-409": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/goods-ledger/910005/releases",
+    "query": {},
+    "body": {
+      "quantity_milli": 9000
+    },
+    "expect": 409
+  },
+  "goods-update-409": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/goods-ledger/910005",
+    "query": {},
+    "body": {
+      "description": "Other goods"
+    },
+    "expect": 409
+  },
+  "goods-remove-409": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/goods-ledger/910005",
+    "query": {},
+    "body": null,
+    "expect": 409
+  },
+  "items-suggest-sku": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items/suggest-sku",
+    "query": {
+      "category": "Groceries",
+      "name": "Basmati rice 5 kg"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-overview": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/overview",
+    "query": {
+      "days": "30"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-payments": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/payments",
+    "query": {
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "accounts-payments-filtered": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/customer-accounts/payments",
+    "query": {
+      "method": "upi",
+      "q": "rav",
+      "date_from": "2026-02-01",
+      "date_to": "2026-02-28",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-create": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/price-lists",
+    "query": {},
+    "body": {
+      "name": "Wholesale",
+      "description": "Trade customers"
+    },
+    "expect": 200
+  },
+  "price-lists-update": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009",
+    "query": {},
+    "body": {
+      "name": "Wholesale trade",
+      "description": "Trade customers"
+    },
+    "expect": 200
+  },
+  "price-lists-get": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists/910009",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-items-dry-run": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "item_id": 910003,
+          "price_minor": 11000
+        }
+      ],
+      "dry_run": true
+    },
+    "expect": 200
+  },
+  "price-lists-items-422": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "item_id": 910003,
+          "price_minor": 11000
+        },
+        {
+          "sku": "NO-SUCH-SKU",
+          "price_minor": 100
+        }
+      ],
+      "dry_run": false
+    },
+    "expect": 422
+  },
+  "price-lists-items-commit": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {},
+    "body": {
+      "rows": [
+        {
+          "item_id": 910003,
+          "price_minor": 11000
+        }
+      ],
+      "dry_run": false
+    },
+    "expect": 200
+  },
+  "price-lists-items": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists/910009/items",
+    "query": {
+      "only_overridden": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "items-list-priced": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/items",
+    "query": {
+      "q": "rice",
+      "price_list_id": "910009",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-assign": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/price-list",
+    "query": {},
+    "body": {
+      "price_list_id": 910009
+    },
+    "expect": 200
+  },
+  "price-lists-assignments": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists/assignments",
+    "query": {
+      "price_list_id": "910009",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-delete-409": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/price-lists/910009",
+    "query": {},
+    "body": null,
+    "expect": 409
+  },
+  "price-lists-archive": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/price-lists/910009/archive",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-restore": {
+    "method": "POST",
+    "path": "/api/v1/organizations/910000/price-lists/910009/restore",
+    "query": {},
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/price-lists",
+    "query": {
+      "include_archived": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "price-lists-unassign": {
+    "method": "PUT",
+    "path": "/api/v1/organizations/910000/customer-accounts/910001/price-list",
+    "query": {},
+    "body": {
+      "price_list_id": null
+    },
+    "expect": 200
+  },
+  "price-lists-delete": {
+    "method": "DELETE",
+    "path": "/api/v1/organizations/910000/price-lists/910010",
+    "query": {},
+    "body": null,
+    "expect": 204
+  },
+  "sales-list": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales",
+    "query": {
+      "status": "unpaid",
+      "sort": "amount_desc",
+      "include_void": "false",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "sales-list-all": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales",
+    "query": {
+      "q": "ravi",
+      "date_from": "2026-02-01",
+      "date_to": "2026-02-28",
+      "include_void": "true",
+      "limit": "50",
+      "offset": "0"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "sales-summary": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales/summary",
+    "query": {
+      "date_from": "2026-02-01",
+      "date_to": "2026-02-28"
+    },
+    "body": null,
+    "expect": 200
+  },
+  "sales-detail": {
+    "method": "GET",
+    "path": "/api/v1/organizations/910000/sales/910011",
+    "query": {},
+    "body": null,
+    "expect": 200
+  }
+}

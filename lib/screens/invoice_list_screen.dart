@@ -524,94 +524,112 @@ class _H extends StatelessWidget {
           letterSpacing: 0.6));
 }
 
-class _InvoiceRow extends StatelessWidget {
+class _InvoiceRow extends StatefulWidget {
   final Document doc;
   final VoidCallback onTap;
   final String currencySymbol;
-  const _InvoiceRow({required this.doc, required this.onTap, required this.currencySymbol});
+  const _InvoiceRow({Key? key, required this.doc, required this.onTap, required this.currencySymbol}) : super(key: key);
+
+  @override
+  State<_InvoiceRow> createState() => _InvoiceRowState();
+}
+
+class _InvoiceRowState extends State<_InvoiceRow> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
+    final doc = widget.doc;
     final dateFmt = DateFormat('MMM d, yyyy');
-    final numFmt =
-        NumberFormat.currency(symbol: currencySymbol, decimalDigits: 2);
+    final numFmt = NumberFormat.currency(symbol: widget.currencySymbol, decimalDigits: 2);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.lg),
-      child: Row(children: [
-        Expanded(
-            flex: 2,
-            child: Text(dateFmt.format(doc.issueDate),
-                style: TextStyle(
-                    fontSize: 13.5, color: AppTheme.text))),
-        Expanded(
-          flex: 2,
-          // ONLY the invoice # is clickable — opens the detail / overview screen
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(4),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-                child: Text(
-                  doc.reference.isEmpty ? '—' : doc.reference,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.accent,
-                    decoration: TextDecoration.underline,
-                    decorationColor: AppTheme.accent,
+    final isOverdue = doc.status == DocumentStatus.overdue;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Container(
+          color: _hovered ? AppTheme.hover : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Row(children: [
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(dateFmt.format(doc.issueDate),
+                      style: TextStyle(fontSize: 13, color: AppTheme.text, fontWeight: FontWeight.w500)),
+                  if (doc.dueDate != null)
+                    Text('Due ${dateFmt.format(doc.dueDate!)}',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            color: isOverdue ? AppTheme.danger : AppTheme.muted)),
+                ],
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                  child: Text(
+                    doc.reference.isEmpty ? '—' : doc.reference,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.text,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-          Expanded(
-            flex: 3,
-            child: Text(doc.clientDisplayName,
-                style: TextStyle(fontSize: 13.5, color: AppTheme.text, fontWeight: FontWeight.w500),
-                overflow: TextOverflow.ellipsis),
-          ),
-          Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: StatusBadge(status: doc.status))),
-          Expanded(
-            flex: 2,
-            child: Text(
-              doc.dueDate != null ? dateFmt.format(doc.dueDate!) : '—',
-              style: TextStyle(
-                fontSize: 13,
-                color: _isDueRed(doc) ? AppTheme.danger : AppTheme.muted,
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    doc.clientDisplayName,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (doc.subject.isNotEmpty)
+                    Text(
+                      doc.subject,
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
               ),
             ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(numFmt.format(doc.total),
-                style: TextStyle(
-                    fontSize: 13.5, color: AppTheme.text, fontWeight: FontWeight.w500, fontFeatures: const [FontFeature.tabularFigures()])),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(numFmt.format(doc.balanceDue),
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  color: doc.balanceDue > 0 ? AppTheme.danger : AppTheme.success,
-                )),
-          ),
-        ]),
+            Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: StatusBadge(status: doc.status))),
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(numFmt.format(doc.total),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+                  if (doc.balanceDue > 0 && doc.balanceDue < doc.total)
+                    Text('Due: ${numFmt.format(doc.balanceDue)}',
+                        style: TextStyle(
+                            fontSize: 11.5, color: AppTheme.muted, fontFeatures: const [FontFeature.tabularFigures()])),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ),
     );
   }
-
-  bool _isDueRed(Document d) {
-    if (d.status == DocumentStatus.paid || d.status == DocumentStatus.voided) return false;
-    if (d.dueDate == null) return false;
-    return d.dueDate!.isBefore(DateTime.now());
-  }
 }
-
 class _InvoiceListTile extends StatelessWidget {
   final Document doc;
   final VoidCallback onTap;

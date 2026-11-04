@@ -50,6 +50,7 @@ EVENT_TYPES = frozenset({
     "letter.created", "letter.deleted",
     # documents & money
     "document.created", "document.updated", "document.status_changed", "document.pdf_generated",
+    "payment_application.created", "payment_application.updated", "payment_application.deleted", "payment_application.invoiced",
     "quote.converted_to_invoice", "quote.converted_to_project", "invoice.milestone_billed", "invoice.contract_billed",
     "payment.recorded", "payment.deleted", "retention.released", "document.voided",
     # authentication
@@ -61,6 +62,19 @@ EVENT_TYPES = frozenset({
     # operational baseline (Phase 13)
     "employee.pii_viewed", "org.exported", "org.deletion_requested", "org.deletion_cancelled", "org.purged",
     "backup.completed", "backup.failed",
+    # retail: price book, inventory, customer accounts, goods held for customers
+    "item.created", "item.updated", "item.archived", "item.restored", "item.deleted", "items.imported", "customers.imported",
+    "stock.adjusted", "stock.deducted", "stock.restored",
+    "account.sale_recorded", "account.payment_recorded", "account.return_recorded", "account.refund_recorded",
+    "account.opening_balance_set", "account.adjusted", "account.entry_voided", "account.credit_terms_set",
+    "goods.received", "goods.released", "goods.updated", "goods.deleted",
+    # retail: price lists (named lists that override item prices; a customer's default list)
+    "price_list.created", "price_list.updated", "price_list.archived", "price_list.restored", "price_list.deleted",
+    "price_list.items_updated", "price_list.customer_assigned",
+    # retail: a CSV export of one screen's data (kind, row count, filter keys only)
+    "data.exported",
+    # retail: daily cash close (closing a day locks its account entries; reopening lifts the lock)
+    "day.closed", "day.reopened",
 })
 
 
@@ -105,6 +119,8 @@ class Latest:
     table: str
 
 
+# Tables with an org_id column whose ``Latest`` id is resolved inside the organization (add a table here when it is org-owned).
+ORG_SCOPED_LATEST = frozenset({"items", "stock_movements", "account_entries", "goods_ledger_entries", "clients","day_closes"})
 _INSERT_TABLE = re.compile(r"^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)", re.I)
 _EVENT_SQL = (
     "INSERT INTO events (org_id, event_type, event_version, entity_type, entity_id, payload_json, actor_type, actor_id, "
@@ -136,7 +152,10 @@ def event_statement(
         raise ValueError(f"Unknown event type {event_type!r}: add it to events.EVENT_TYPES and ARCHITECTURE.md §10.2")
     actor = actor or current_actor()
     if isinstance(entity_id, Latest):
-        if subselect:
+        if subselect and org_id is not None and entity_id.table in ORG_SCOPED_LATEST:
+            # newest row of THIS organization, never another tenant's concurrent insert
+            entity_sql, entity_args = f"(SELECT MAX(id) FROM {entity_id.table} WHERE org_id = ?)", [org_id]
+        elif subselect:
             entity_sql, entity_args = f"(SELECT MAX(id) FROM {entity_id.table})", []
         else:
             entity_sql, entity_args = "?", [(ids_by_table or {}).get(entity_id.table)]
@@ -172,24 +191,25 @@ class UnitOfWork:
               payload: dict[str, Any] | None = None, only_if_last_step_changed: bool = False) -> None:
         """Queue an event. With ``only_if_last_step_changed`` the event is written only if the last queued step changed a row,
         so a compare-and-set update that lost a race leaves no event behind (works the same in transactional and plain mode).
-        Valid only for the first event of a unit of work."""
+        Valid only for the first event of a unit of work, or after other guarded events (a guarded event that follows a guarded one
+        fires exactly when the first did, because changes() then counts the first event's own insert)."""
         if event_type not in EVENT_TYPES:
             raise ValueError(f"Unknown event type {event_type!r}: add it to events.EVENT_TYPES and ARCHITECTURE.md §10.2")
-        if only_if_last_step_changed and (self._events or not self._steps):
-            raise ValueError("only_if_last_step_changed needs a step and must be the first event")
+        if only_if_last_step_changed and (not self._steps or any(not queued["guarded"] for queued in self._events)):
+            raise ValueError("only_if_last_step_changed needs a step and may only follow other guarded events")
         self._events.append({"event_type": event_type, "entity_type": entity_type, "entity_id": entity_id, "payload": payload,
                              "guarded": only_if_last_step_changed})
 
-    async def commit(self) -> list[ExecuteResult]:
+    async def commit(self, *, atomic: bool = False) -> list[ExecuteResult]:
         """Write every step, then every event. Returns one result per ``add()``ed step."""
         actor = current_actor()
-        if getattr(self.db, "transactional_batches", False):
+        if atomic or getattr(self.db, "transactional_batches", False):
             statements = [_bind(sql, args, subselect=True, last_id=None) for sql, args in self._steps]
             for ev in self._events:
                 fields = {k: v for k, v in ev.items() if k != "guarded"}
                 sql, args = event_statement(self.org_id, actor=actor, subselect=True, **fields)
                 statements.append((_only_if_rows_changed(sql) if ev.get("guarded") else sql, args))
-            results = await self.db.batch(statements)
+            results = await (self.db.atomic_batch(statements) if atomic else self.db.batch(statements))
             return list(results)[: len(self._steps)]
 
         results: list[ExecuteResult] = []

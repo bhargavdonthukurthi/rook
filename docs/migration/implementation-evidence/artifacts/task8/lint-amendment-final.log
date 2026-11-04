@@ -1,0 +1,9 @@
+$ eslint . --max-warnings 0
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/time-finance.spec.ts
+  73:7  error  'dialog' is never reassigned. Use 'const' instead  prefer-const
+
+✖ 1 problem (1 error, 0 warnings)
+  1 error and 0 warnings potentially fixable with the `--fix` option.
+
+[ELIFECYCLE] Command failed with exit code 1.

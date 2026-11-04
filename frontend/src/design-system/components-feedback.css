@@ -1,0 +1,189 @@
+/* feedback components (design-standard.md). Tokens only; no raw colours or sizes. */
+
+/* Dialog sizes: md keeps the base .dialog-content width (560). */
+.dialog-content.dialog-sm {
+  width: min(400px, calc(100vw - 32px));
+}
+.dialog-content.dialog-lg {
+  width: min(800px, calc(100vw - 32px));
+}
+.dialog-content.dialog-full {
+  width: calc(100vw - 32px);
+  height: calc(100dvh - 32px);
+  align-content: start;
+}
+
+/* Toast */
+.toaster {
+  position: fixed;
+  top: var(--space-16);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  display: grid;
+  gap: var(--space-8);
+  width: min(420px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-left-width: var(--space-4);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-overlay);
+  animation: toast-in var(--motion-overlay) ease-out;
+}
+.toast-success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+}
+.toast-info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+}
+.toast-warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+}
+.toast-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+.toast-icon {
+  width: var(--space-16);
+  height: var(--space-16);
+  margin-top: var(--space-2);
+}
+.toast-success .toast-icon {
+  color: var(--success-fg);
+}
+.toast-info .toast-icon {
+  color: var(--info-fg);
+}
+.toast-warning .toast-icon {
+  color: var(--warning-fg);
+}
+.toast-error .toast-icon {
+  color: var(--danger-fg);
+}
+.toast-body {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast-title {
+  font-weight: 600;
+}
+.toast-description {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.toast-action {
+  justify-self: start;
+  min-height: var(--control-sm);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.toast-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (pointer: coarse), (max-width: 599px) {
+  .toast-action {
+    min-height: var(--touch-target);
+  }
+}
+.toast-close {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  margin: calc(var(--space-4) * -1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.toast-close:hover {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.toast-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.toast-close svg {
+  width: var(--space-16);
+  height: var(--space-16);
+}
+@media (pointer: coarse), (max-width: 599px) {
+  .toast-close {
+    width: var(--touch-target);
+    height: var(--touch-target);
+    margin: calc(var(--space-16) * -1);
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--space-8) * -1));
+  }
+}
+
+/* Skeleton */
+.skeleton-block {
+  display: block;
+  min-height: var(--space-12);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-control);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.skeleton-circle {
+  border-radius: 50%;
+  aspect-ratio: 1;
+}
+.skeleton-line {
+  height: var(--space-12);
+}
+.skeleton-heading {
+  height: var(--space-16);
+}
+.skeleton-metric {
+  height: var(--space-32);
+}
+.skeleton-shape-body {
+  display: grid;
+  gap: var(--space-8);
+}
+.skeleton-row {
+  display: grid;
+  gap: var(--space-16);
+  align-items: center;
+  height: var(--row-height);
+  border-bottom: 1px solid var(--border);
+}
+.skeleton-stat,
+.skeleton-card {
+  padding: var(--space-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}

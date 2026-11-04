@@ -1,0 +1,13 @@
+$ vitest run src/features/employee-finance src/features/timesheets --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  7 passed (7)
+      Tests  63 passed (63)
+   Start at  11:18:19
+   Duration  24.43s (tests 70%, environment 17%, import 6%, setup 5%, transform 2%)
+
+    Isolate  7 workers spawned · ~692ms startup each (spawn + environment, per file)
+             at least ~4.15s faster with isolate: false — reuses workers across files instead of one per file
+

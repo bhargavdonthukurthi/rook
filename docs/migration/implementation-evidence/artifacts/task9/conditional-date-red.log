@@ -1,0 +1,35 @@
+$ vitest run src/features/letters/model.test.ts --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/letters/model.test.ts (5 tests | 1 failed) 48ms
+   × employment date validation applies only to the three source templates which display those fields 7ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/letters/model.test.ts > employment date validation applies only to the three source templates which display those fields
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/features/letters/model.test.ts:103:66
+    101|   const values={...letterDefaults("Org","2026-10-17"),employee_name:"A…
+    102|   for(const type of ["promotion","salaryRevision","warning","recommend…
+    103|     expect(letterFormSchema.safeParse({...values,type}).success).toBe(…
+       |                                                                  ^
+    104|   for(const type of ["experience","relieving","termination"] as const)
+    105|     expect(letterFormSchema.safeParse({...values,type}).success).toBe(…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 passed (5)
+   Start at  10:22:04
+   Duration  1.22s (environment 68%, setup 13%, transform 8%, import 6%, tests 4%)
+
+[ELIFECYCLE] Test failed. See above for more details.

@@ -485,3 +485,94 @@ async def test_flutter_client_payload_compatibility(world):
     reimb_list = (await world.request("GET", f"/api/v1/organizations/{org_id}/reimbursements", owner_id)).json()
     assert any(r["id"] == claim["id"] and r.get("employee_name") == "Ananya Sharma" for r in reimb_list)
 
+
+@pytest.mark.asyncio
+async def test_employee_ledger_currency_preservation_aed(world):
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+    # Create employee with AED compensation
+    emp_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees",
+        owner_id,
+        json={"name": "Hamad Al-Maktoum", "email": "hamad@example.ae", "joining_date": "2026-01-01", "salary": 15000.0},
+    )
+    assert emp_res.status_code == 200
+    emp_id = emp_res.json()["id"]
+
+    comp_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations",
+        owner_id,
+        json={"pay_type": "monthly_salary", "rate_minor": 1500000, "currency": "AED", "effective_from": "2026-01-01"},
+    )
+    assert comp_res.status_code == 200
+
+    # Disburse AED 1,680 advance
+    adv_res = await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees/{emp_id}/advances",
+        owner_id,
+        json={"advance_type": "SALARY", "amount_minor": 168000, "currency": "AED"},
+    )
+    assert adv_res.status_code == 200
+    adv_id = adv_res.json()["id"]
+    disb_res = await world.request("POST", f"/api/v1/organizations/{org_id}/advances/{adv_id}/disburse", owner_id)
+    assert disb_res.status_code == 200
+
+    # Fetch ledger
+    ledger_res = await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/ledger", owner_id)
+    assert ledger_res.status_code == 200
+    entries = ledger_res.json()
+    assert len(entries) >= 1
+    assert entries[0]["currency"] == "AED"
+
+
+@pytest.mark.asyncio
+async def test_payroll_net_pay_does_not_increase_employee_debt_receivable(world):
+    org_id = world.a.org_id
+    owner_id = world.a.owner_id
+    # Employee with AED 1,680 advances
+    emp = (await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees",
+        owner_id,
+        json={"name": "Zaid Khan", "email": "zaid@example.ae", "joining_date": "2026-01-01", "salary": 4150.0},
+    )).json()
+    emp_id = emp["id"]
+    await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations",
+        owner_id,
+        json={"pay_type": "monthly_salary", "rate_minor": 415000, "currency": "AED", "effective_from": "2026-01-01"},
+    )
+    adv = (await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/employees/{emp_id}/advances",
+        owner_id,
+        json={"advance_type": "SALARY", "amount_minor": 168000, "currency": "AED", "recovery_method": "DIRECT"},
+    )).json()
+    await world.request("POST", f"/api/v1/organizations/{org_id}/advances/{adv['id']}/disburse", owner_id, json={"disbursed_date": "2026-01-15"})
+
+    # Payroll run paying AED 4,150 net pay (without advance recovery)
+    run = (await world.request(
+        "POST",
+        f"/api/v1/organizations/{org_id}/payroll-runs",
+        owner_id,
+        json={"title": "Jan 2026", "period_start": "2026-01-01", "period_end": "2026-01-31", "pay_date": "2026-02-01", "currency": "AED"},
+    )).json()
+    await world.request("POST", f"/api/v1/organizations/{org_id}/payroll-runs/{run['id']}/calculate", owner_id)
+    await world.request("POST", f"/api/v1/organizations/{org_id}/payroll-runs/{run['id']}/approve", owner_id)
+    await world.request("POST", f"/api/v1/organizations/{org_id}/payroll-runs/{run['id']}/pay", owner_id, json={"paid_date": "2026-02-01"})
+
+    # Fetch ledger and financial summary
+    ledger = (await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/ledger", owner_id)).json()
+    summary = (await world.request("GET", f"/api/v1/organizations/{org_id}/employees/{emp_id}/financial-summary", owner_id)).json()
+
+    # Outstanding debt must remain AED 1,680 (168,000 minor), NOT 5,830!
+    assert summary["net_receivable_minor"] == 168000
+    latest_entry = ledger[0]  # Reverse chronological
+    assert latest_entry["balance_after_minor"] == 168000
+    assert latest_entry["entry_type"] == "PAYROLL_NET_PAY"
+    assert latest_entry["direction"] == "PAYOUT"
+

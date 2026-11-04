@@ -258,3 +258,318 @@ async def test_timesheets_summary_analytics(world):
     mem_s = (await world.request("GET", f"/api/v1/organizations/{world.a.org_id}/timesheets/summary", world.a.member_id)).json()
     assert mem_s["cost_amount"] is None
     assert mem_s["cost_amount_minor"] is None
+
+
+@pytest.mark.asyncio
+async def test_edit_timesheet_hours_with_id_payload(world):
+    """Editing hours for an existing timesheet (which sends the existing id) succeeds."""
+    post_res = await world.request("POST", f"/api/v1/organizations/{world.a.org_id}/timesheets", world.a.member_id, json={
+        "employee_id": world.a.employee_id,
+        "work_date": "2026-03-01",
+        "total_hours": 8.0,
+        "regular_hours": 8.0,
+        "is_billable": True,
+        "billing_category": "standard",
+        "notes": "Initial day hours",
+    })
+    assert post_res.status_code == 200, post_res.text
+    ts_id = post_res.json()["id"]
+
+    # PUT request with id in payload (as sent by Flutter frontend)
+    put_res = await world.request("PUT", f"/api/v1/organizations/{world.a.org_id}/timesheets/{ts_id}", world.a.member_id, json={
+        "id": ts_id,
+        "employee_id": world.a.employee_id,
+        "work_date": "2026-03-01",
+        "total_hours": 9.5,
+        "regular_hours": 8.0,
+        "overtime_hours": 1.5,
+        "is_billable": True,
+        "billing_category": "standard",
+        "notes": "Updated day hours",
+        "location": "Site A",
+        "meta_json": {},
+    })
+    assert put_res.status_code == 200, put_res.text
+    updated = put_res.json()
+    assert updated["id"] == ts_id
+    assert updated["total_hours"] == 9.5
+    assert updated["regular_hours"] == 8.0
+    assert updated["overtime_hours"] == 1.5
+    assert updated["notes"] == "Updated day hours"
+
+
+@pytest.mark.asyncio
+async def test_timesheet_monthly_salary_hourly_derivation(world):
+    """Employee with monthly_salary (e.g. AED 2,002.00) logging 48 regular hours
+
+    computes derived hourly cost (~AED 554.40), NOT bloated monthly multiplier AED 96,096.00!
+    """
+    org_id = world.a.org_id
+    admin_id = world.a.admin_id
+
+    # 1. Create employee
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", admin_id, json={
+        "name": "Rashid Al Mansoori",
+        "email": "rashid@example.com",
+        "joining_date": "2026-01-01",
+    })
+    assert emp_res.status_code == 200
+    emp_id = emp_res.json()["id"]
+
+    # 2. Assign monthly salary compensation of AED 2,002.00 (200,200 minor units)
+    # Standard: 40 hrs/week -> monthly hours = 40 * 52 / 12 = 173.33 hrs
+    # Hourly equivalent = round(200,200 / 173.3333) = 1,155 minor units (AED 11.55/hr)
+    comp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations", admin_id, json={
+        "pay_type": "monthly_salary",
+        "rate_minor": 200200,
+        "currency": "AED",
+        "standard_hours_per_day": 8.0,
+        "standard_hours_per_week": 40.0,
+        "effective_from": "2026-01-01",
+    })
+    assert comp_res.status_code == 200
+
+    # 3. Direct domain rate resolution test for 48 regular hours:
+    # Verifies resolve_timesheet_rates produces derived hourly cost amount ~AED 554.40, NOT AED 96,096.00!
+    rates = await domain.resolve_timesheet_rates(
+        world.db, org_id, emp_id, "2026-01-15",
+        total_hours=48.0, regular_hours=48.0, overtime_hours=0.0,
+    )
+    (
+        cost_rate_minor, pay_type, cost_ot_rate_minor,
+        bill_rate, bill_ot_rate,
+        reg, ot,
+        cost_amount_minor, billable_amount_minor
+    ) = rates
+
+    assert cost_rate_minor == 1155
+    assert pay_type == "monthly_salary"
+    assert cost_amount_minor == 55440  # 48 * 1,155 = AED 554.40
+    assert cost_amount_minor != 9609600  # NEVER 48 * 200,200 = AED 96,096.00!
+
+    # 4. API verification across a full 48-hour working week (6 daily timesheets of 8 hours)
+    total_cost_minor = 0
+    for day in range(1, 7):
+        ts_res = await world.request("POST", f"/api/v1/organizations/{org_id}/timesheets", admin_id, json={
+            "employee_id": emp_id,
+            "project_id": world.a.project_id,
+            "work_date": f"2026-01-1{day}",
+            "total_hours": 8.0,
+            "regular_hours": 8.0,
+            "overtime_hours": 0.0,
+            "is_billable": True,
+            "billing_rate_minor": 5000,
+        })
+        assert ts_res.status_code == 200
+        ts = ts_res.json()
+        assert ts["cost_rate_minor"] == 1155
+        assert ts["cost_rate"] == 11.55
+        assert ts["cost_pay_type"] == "monthly_salary"
+        assert ts["cost_amount_minor"] == 9240  # 8 * 1,155 = AED 92.40
+        assert ts["cost_amount"] == 92.40
+        total_cost_minor += ts["cost_amount_minor"]
+
+    # Total for 48 regular hours: AED 554.40 (55,440 minor), NOT AED 96,096.00!
+    assert total_cost_minor == 55440
+    assert total_cost_minor != 9609600
+
+
+@pytest.mark.asyncio
+async def test_timesheet_annual_salary_hourly_derivation(world):
+    """Employee with annual_salary ($52,000) logging hours gets derived hourly cost."""
+    org_id = world.a.org_id
+    admin_id = world.a.admin_id
+
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", admin_id, json={
+        "name": "Jane Consultant",
+        "joining_date": "2026-01-01",
+    })
+    emp_id = emp_res.json()["id"]
+
+    # Annual: $52,000 (5,200,000 minor). Standard: 40 hrs/week -> 2,080 annual hrs
+    # Hourly equivalent = 5,200,000 / 2,080 = 2,500 minor units ($25.00/hr)
+    await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations", admin_id, json={
+        "pay_type": "annual_salary",
+        "rate_minor": 5200000,
+        "currency": "USD",
+        "standard_hours_per_day": 8.0,
+        "standard_hours_per_week": 40.0,
+        "effective_from": "2026-01-01",
+    })
+
+    # Log 8 reg hours + 2 OT hours
+    # Reg: 8 * 2,500 = 20,000; OT: 2 * 3,750 = 7,500 -> Total = 27,500 minor ($275.00)
+    ts_res = await world.request("POST", f"/api/v1/organizations/{org_id}/timesheets", admin_id, json={
+        "employee_id": emp_id,
+        "project_id": world.a.project_id,
+        "work_date": "2026-01-16",
+        "total_hours": 10.0,
+        "regular_hours": 8.0,
+        "overtime_hours": 2.0,
+        "is_billable": False,
+    })
+    assert ts_res.status_code == 200
+    ts = ts_res.json()
+    assert ts["cost_rate_minor"] == 2500
+    assert ts["cost_overtime_rate_minor"] == 3750
+    assert ts["cost_amount_minor"] == 27500
+    assert ts["cost_amount"] == 275.00
+
+
+@pytest.mark.asyncio
+async def test_timesheet_daily_rate_hourly_derivation(world):
+    """Employee with daily pay_type (AED 200/day) logging hours gets derived hourly cost."""
+    org_id = world.a.org_id
+    admin_id = world.a.admin_id
+
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", admin_id, json={
+        "name": "Daily Worker",
+        "joining_date": "2026-01-01",
+    })
+    emp_id = emp_res.json()["id"]
+
+    # Daily: AED 200 (20,000 minor). Standard: 8 hrs/day -> 20,000 / 8 = 2,500 minor (AED 25.00/hr)
+    await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations", admin_id, json={
+        "pay_type": "daily",
+        "rate_minor": 20000,
+        "currency": "AED",
+        "standard_hours_per_day": 8.0,
+        "effective_from": "2026-01-01",
+    })
+
+    ts_res = await world.request("POST", f"/api/v1/organizations/{org_id}/timesheets", admin_id, json={
+        "employee_id": emp_id,
+        "project_id": world.a.project_id,
+        "work_date": "2026-01-17",
+        "total_hours": 8.0,
+        "regular_hours": 8.0,
+        "overtime_hours": 0.0,
+        "is_billable": False,
+    })
+    assert ts_res.status_code == 200
+    ts = ts_res.json()
+    assert ts["cost_rate_minor"] == 2500
+    assert ts["cost_amount_minor"] == 20000
+    assert ts["cost_amount"] == 200.00
+
+
+@pytest.mark.asyncio
+async def test_timesheet_edit_submitted_preserves_hourly_derivation(world):
+    """Editing submitted timesheet preserves hourly equivalent without double-conversion."""
+    org_id = world.a.org_id
+    admin_id = world.a.admin_id
+    member_id = world.a.member_id
+
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", admin_id, json={
+        "name": "Ahmed Worker",
+        "joining_date": "2026-01-01",
+    })
+    emp_id = emp_res.json()["id"]
+
+    await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations", admin_id, json={
+        "pay_type": "monthly_salary",
+        "rate_minor": 200200,
+        "currency": "AED",
+        "standard_hours_per_day": 8.0,
+        "standard_hours_per_week": 40.0,
+        "effective_from": "2026-01-01",
+    })
+
+    # Create draft timesheet
+    create_res = await world.request("POST", f"/api/v1/organizations/{org_id}/timesheets", member_id, json={
+        "employee_id": emp_id,
+        "project_id": world.a.project_id,
+        "work_date": "2026-01-18",
+        "total_hours": 8.0,
+        "regular_hours": 8.0,
+        "overtime_hours": 0.0,
+    })
+    ts_id = create_res.json()["id"]
+
+    # Submit timesheet
+    await world.request("POST", f"/api/v1/organizations/{org_id}/timesheets/status", member_id, json={
+        "timesheet_ids": [ts_id],
+        "status": "SUBMITTED",
+    })
+
+    # Member edits submitted timesheet (updates hours to 8 reg + 2 OT)
+    edit_res = await world.request("PUT", f"/api/v1/organizations/{org_id}/timesheets/{ts_id}", member_id, json={
+        "id": ts_id,
+        "employee_id": emp_id,
+        "project_id": world.a.project_id,
+        "work_date": "2026-01-18",
+        "total_hours": 10.0,
+        "regular_hours": 8.0,
+        "overtime_hours": 2.0,
+        "notes": "Updated log with overtime",
+    })
+    assert edit_res.status_code == 200
+
+    # View as admin to inspect cost fields
+    view_res = await world.request("GET", f"/api/v1/organizations/{org_id}/timesheets/{ts_id}", admin_id)
+    assert view_res.status_code == 200
+    ts = view_res.json()
+
+    # Must retain hourly rate (1,155) - NOT double-divided to 6 minor units!
+    assert ts["cost_rate_minor"] == 1155
+    # OT rate = 1,732 (1.5x) or 1,876 depending on multiplier
+    assert ts["cost_overtime_rate_minor"] in (1732, 1733, 1876)
+    expected_cost = round(8.0 * 1155 + 2.0 * ts["cost_overtime_rate_minor"])
+    assert ts["cost_amount_minor"] == expected_cost
+
+
+@pytest.mark.asyncio
+async def test_timesheet_legacy_saved_format_converted_on_edit(world):
+    """Simulate an older un-converted timesheet in the DB (cost_rate_minor = 200,200).
+
+    When edited, it must be upgraded to the hourly equivalent (1,155).
+    """
+    org_id = world.a.org_id
+    admin_id = world.a.admin_id
+    member_id = world.a.member_id
+
+    emp_res = await world.request("POST", f"/api/v1/organizations/{org_id}/employees", admin_id, json={
+        "name": "Legacy Worker",
+        "joining_date": "2026-01-01",
+    })
+    emp_id = emp_res.json()["id"]
+
+    await world.request("POST", f"/api/v1/organizations/{org_id}/employees/{emp_id}/compensations", admin_id, json={
+        "pay_type": "monthly_salary",
+        "rate_minor": 200200,
+        "currency": "AED",
+        "standard_hours_per_day": 8.0,
+        "standard_hours_per_week": 40.0,
+        "effective_from": "2026-01-01",
+    })
+
+    # Insert a timesheet directly into DB simulating the older bug: cost_rate_minor = 200200
+    res = await world.db.execute(
+        '''INSERT INTO timesheets (
+            org_id, employee_id, project_id, work_date, total_hours, regular_hours, overtime_hours,
+            cost_rate_minor, cost_pay_type, cost_overtime_rate_minor, cost_amount_minor, status
+        ) VALUES (?, ?, ?, '2026-01-19', 8.0, 8.0, 0.0, 200200, 'monthly_salary', 300300, 1601600, 'SUBMITTED')''',
+        [org_id, emp_id, world.a.project_id],
+    )
+    legacy_id = res.last_insert_id
+
+    # Member edits this submitted timesheet
+    edit_res = await world.request("PUT", f"/api/v1/organizations/{org_id}/timesheets/{legacy_id}", member_id, json={
+        "id": legacy_id,
+        "employee_id": emp_id,
+        "project_id": world.a.project_id,
+        "work_date": "2026-01-19",
+        "total_hours": 8.0,
+        "regular_hours": 8.0,
+        "overtime_hours": 0.0,
+        "notes": "Triggering edit recalculation",
+    })
+    assert edit_res.status_code == 200
+
+    # Read as admin: cost_rate_minor must be converted from bloated 200200 to hourly 1155
+    view_res = await world.request("GET", f"/api/v1/organizations/{org_id}/timesheets/{legacy_id}", admin_id)
+    assert view_res.status_code == 200
+    ts = view_res.json()
+    assert ts["cost_rate_minor"] == 1155
+    assert ts["cost_amount_minor"] == 8 * 1155  # 9,240 minor (AED 92.40), NOT 1,601,600!
+

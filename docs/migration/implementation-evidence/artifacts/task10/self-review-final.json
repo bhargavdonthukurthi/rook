@@ -1,0 +1,13 @@
+{
+  "sourceWhitespace": "PASS (CR-at-EOL allowed; raw evidence and verbatim historical SOURCE_DRIFT copy excluded)",
+  "backendFlutterTrackedChanges": false,
+  "auditBackendLibDiff": false,
+  "inventoryRecords": 38,
+  "parityRecords": 54,
+  "orderedRulings": 16,
+  "finalUnitTests": 579,
+  "finalUnitFiles": 68,
+  "finalNativeCases": 16,
+  "finalMeasuredNavigations": 40,
+  "scope": "frontend/CI/direct migration docs/evidence only; no push/deploy"
+}

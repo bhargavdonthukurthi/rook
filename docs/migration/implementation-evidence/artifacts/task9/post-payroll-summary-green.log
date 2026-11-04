@@ -1,0 +1,13 @@
+$ vitest run src/features/payroll/payroll.test.tsx src/features/employee-finance/finance.test.tsx --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  2 passed (2)
+      Tests  20 passed (20)
+   Start at  10:09:35
+   Duration  11.03s (tests 80%, environment 10%, import 6%, setup 2%, transform 2%)
+
+    Isolate  2 workers spawned · ~629ms startup each (spawn + environment, per file)
+             at least ~629ms faster with isolate: false — reuses workers across files instead of one per file
+

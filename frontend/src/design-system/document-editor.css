@@ -1,0 +1,1039 @@
+/* Document Editor: Modern High-Density Enterprise Layout with Crisp Surfaces */
+.document-editor-page {
+  --document-label-size: 0.8125rem;
+  color: var(--text-primary);
+  min-width: 0;
+}
+/* Block flow with sibling margins (not grid gap): the zero-height save-strip anchor adds no extra gap. */
+.document-editor-page > * + * {
+  margin-block-start: var(--space-24);
+}
+.document-editor-page > .document-editor-savestrip-anchor {
+  margin-block-start: 0;
+}
+
+/* Static command bar (design-standard section 9, decision 2); the save strip below follows it on scroll. */
+.document-editor-commandbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  min-height: 3.5rem;
+  padding: var(--space-8) var(--space-16);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.document-editor-command-title,
+.document-editor-command-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.document-editor-command-title h1 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.document-editor-command-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.document-editor-command-total {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-12);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.document-editor-total-label {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.document-editor-total-value {
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.document-editor-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  margin-inline: auto;
+}
+
+.document-paper-sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 16px);
+  box-shadow: 0 4px 24px -2px rgb(15 23 42 / 0.06);
+  padding: var(--space-32);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-28);
+  width: 100%;
+  min-width: 0;
+  transition: border-color var(--motion-normal);
+}
+
+@media (max-width: 48rem) {
+  .document-paper-sheet {
+    padding: var(--space-16);
+    gap: var(--space-20);
+    border-radius: var(--radius-control, 8px);
+  }
+}
+
+.document-editor-main-col {
+  min-width: 0;
+  width: 100%;
+}
+
+.document-editor-sidebar-col {
+  min-width: 0;
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .document-editor-sidebar-col {
+    position: sticky;
+    top: calc(var(--header-height) + 1rem);
+    align-self: start;
+  }
+}
+
+.document-editor-sidebar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  width: 100%;
+  min-width: 0;
+}
+
+.document-editor-top {
+  display: grid;
+  gap: var(--space-24);
+  min-width: 0;
+  background: transparent;
+  border-bottom: 0;
+}
+
+.document-editor-section,
+.document-editor-recipient,
+.document-editor-metadata,
+.document-editor-items,
+.document-editor-notes,
+.document-editor-bottom > section {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-24) var(--space-24);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+  transition: border-color var(--motion-normal);
+}
+
+.document-editor-section {
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+}
+
+.document-editor-section-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.document-editor-reference-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-12);
+}
+
+.document-editor-page .field-label {
+  font-size: var(--document-label-size);
+  font-weight: 500;
+}
+
+.document-editor-page .form-field {
+  gap: var(--space-4);
+}
+
+.document-editor-metadata input,
+.document-editor-metadata select {
+  min-height: var(--control-md);
+  font-size: var(--font-body);
+}
+
+.document-editor-recipient-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-12);
+  min-width: 0;
+  padding-block: var(--space-8);
+}
+
+.document-editor-recipient-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.document-editor-items {
+  padding-top: var(--space-24);
+  padding-bottom: var(--space-24);
+}
+
+.document-editor-items-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin-bottom: var(--space-16);
+  padding-bottom: var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+
+.document-editor-items-heading h3 {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.document-editor-items-heading p {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+
+.document-editor-mode-toggle {
+  display: inline-flex;
+  padding: var(--space-2);
+  gap: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.document-editor-mode-toggle button {
+  min-height: var(--control-sm);
+  padding: var(--space-4) var(--space-12);
+  border: 0;
+  border-radius: var(--radius-badge);
+  font-size: var(--document-label-size);
+}
+
+.document-editor-notes {
+  padding-top: var(--space-16);
+}
+
+.document-editor-notes textarea {
+  min-height: var(--space-64);
+  font-size: var(--font-body);
+}
+
+.document-editor-bottom {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-24);
+  min-width: 0;
+  background: transparent;
+  border-top: 0;
+}
+
+@media (min-width: 900px) {
+  .document-editor-bottom {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: var(--space-24);
+    align-items: start;
+  }
+}
+
+.document-editor-bottom > section[aria-label="Document totals"] {
+  background: var(--surface);
+}
+
+.document-editor-financials {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+  width: 100%;
+}
+
+.document-editor-delivery {
+  row-gap: var(--space-16);
+}
+
+@media (min-width: 900px) {
+  .document-editor-top:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 40rem) {
+  .document-editor-commandbar {
+    position: static;
+    gap: var(--space-8);
+    margin-inline: 0;
+  }
+  .document-editor-command-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .document-editor-command-total {
+    margin-right: auto;
+  }
+  .document-editor-section,
+  .document-editor-recipient,
+  .document-editor-metadata,
+  .document-editor-items,
+  .document-editor-notes,
+  .document-editor-bottom > section {
+    padding: var(--space-16) var(--space-16);
+  }
+}
+
+.document-editor-fields {
+  display: grid;
+  gap: var(--space-24);
+  min-width: 0;
+}
+
+.document-editor-recipient-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.document-editor-recipient-heading h3 {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.document-editor-client-picker {
+  width: min(16rem, 100%);
+  min-width: 0;
+}
+
+.document-editor-client-picker select {
+  min-height: var(--control-md);
+}
+
+.document-editor-dates {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.document-editor-term-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.document-editor-term-presets > p {
+  margin: 0;
+  font-size: var(--document-label-size);
+  font-weight: 500;
+}
+
+.document-editor-term-presets button,
+.document-editor-term-presets span {
+  height: var(--control-sm);
+  border-radius: var(--radius-badge);
+  font-size: var(--font-small);
+  padding: 0 var(--space-8);
+}
+
+.document-editor-mode-toggle button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+}
+
+.document-editor-mode-toggle button[aria-pressed="false"] {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.document-editor-status,
+.document-editor-status-select {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  transition: all var(--motion-normal);
+}
+
+.document-editor-status-select {
+  appearance: none;
+  padding-right: var(--space-32);
+  cursor: pointer;
+}
+
+.document-editor-status-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.document-editor-status-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+[data-status="draft"] {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border);
+}
+
+[data-status="issued"],
+[data-status="sent"] {
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+  border-color: color-mix(in srgb, var(--brand) 28%, transparent);
+}
+
+[data-status="approved"],
+[data-status="paid"] {
+  background: color-mix(in srgb, var(--success-fg) 12%, transparent);
+  color: var(--success-fg);
+  border-color: color-mix(in srgb, var(--success-fg) 28%, transparent);
+}
+
+[data-status="void"],
+[data-status="cancelled"] {
+  background: color-mix(in srgb, var(--danger-fg) 12%, transparent);
+  color: var(--danger-fg);
+  border-color: color-mix(in srgb, var(--danger-fg) 28%, transparent);
+}
+
+.document-editor-page .input:not([aria-invalid="true"]) {
+  border-color: var(--border);
+}
+
+.document-editor-page .input:not(:disabled):not([aria-invalid="true"]):hover {
+  border-color: var(--border-strong);
+}
+
+.document-editor-page .input:not(:disabled):focus-visible {
+  border-color: var(--focus-ring);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.document-editor-options {
+  min-width: 0;
+  align-self: start;
+  border-top: 1px solid var(--border);
+  margin-top: var(--space-8);
+}
+
+.document-editor-options > summary {
+  padding: var(--space-12) 0;
+  color: var(--text-secondary);
+  font-size: var(--document-label-size);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--motion-normal);
+}
+
+.document-editor-options > summary:hover {
+  color: var(--text-primary);
+}
+
+.document-editor-options-body {
+  display: grid;
+  gap: var(--space-16);
+  padding-top: var(--space-8);
+}
+
+@media (pointer: coarse) {
+  .document-editor-term-presets button,
+  .document-editor-mode-toggle button,
+  .document-editor-options > summary {
+    min-height: var(--touch-target);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .document-editor-page input,
+  .document-editor-page select,
+  .document-editor-page textarea,
+  .document-editor-page button {
+    transition: none;
+  }
+}
+
+/* Keep saved-recipient identity and actions inside narrow invoice/quote cards. */
+.document-editor-client-summary {
+  flex-wrap: wrap;
+}
+.document-editor-client-identity {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.document-editor-client-actions {
+  flex-shrink: 0;
+}
+/* Keep spreadsheet headings and inputs legible inside their existing scroll area. */
+@media (max-width: 40rem) {
+  .document-editor-standard-table {
+    min-inline-size: 46rem;
+  }
+}
+
+/* Restored document form: one compact template row; no inset paper canvas. */
+.document-editor-main-col {
+  display: grid;
+  gap: var(--space-24);
+}
+.document-editor-template-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-16);
+  padding: var(--space-16) var(--space-24);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.document-editor-template-controls > .form-field {
+  flex: 1 1 14rem;
+  max-inline-size: 22rem;
+  min-inline-size: 0;
+}
+
+/* Compact document controls: clear primary actions and progressive disclosure. */
+.document-editor-top {
+  align-items: start;
+}
+.document-editor-section,
+.document-editor-recipient,
+.document-editor-metadata,
+.document-editor-items,
+.document-editor-notes {
+  padding: var(--space-16);
+  box-shadow: none;
+}
+.document-editor-reference-grid {
+  align-items: start;
+}
+.document-editor-reference-grid > .form-field,
+.document-editor-currency-field > .form-field {
+  align-self: start;
+  align-content: start;
+}
+.document-editor-reference-grid .input,
+.document-editor-reference-grid select {
+  height: var(--control-lg);
+}
+.document-editor-currency-field {
+  max-inline-size: 12rem;
+  min-inline-size: 0;
+}
+.document-editor-term-presets {
+  display: grid;
+  gap: var(--space-8);
+  align-items: start;
+  max-inline-size: 18rem;
+}
+.document-editor-template-controls {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0 0 var(--space-16);
+  background: transparent;
+  align-items: end;
+}
+.document-editor-template-controls > .form-field {
+  flex: 0 1 22rem;
+}
+.document-editor-appearance {
+  min-inline-size: 0;
+}
+.document-editor-appearance > summary,
+.document-editor-add-details > summary {
+  display: list-item;
+  padding: var(--space-12);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--font-small);
+  border-radius: var(--radius-control);
+}
+.document-editor-appearance > summary:hover,
+.document-editor-add-details > summary:hover {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.document-editor-appearance > summary:focus-visible,
+.document-editor-add-details > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.document-editor-appearance-body {
+  display: grid;
+  gap: var(--space-16);
+  padding: var(--space-16) 0;
+}
+.document-editor-appearance[open] {
+  flex-basis: 100%;
+}
+.document-editor-appearance-body > .form-field {
+  max-inline-size: 28rem;
+}
+.document-editor-recipient-heading {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-16);
+}
+.document-editor-client-picker.document-editor-client-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-12);
+  inline-size: 100%;
+  max-inline-size: none;
+}
+.document-editor-client-search > p {
+  grid-column: 1 / -1;
+}
+.document-editor-client-overview {
+  padding-block: var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+.document-editor-recipient-fields {
+  padding: 0;
+}
+.document-editor-project-fields {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding-block: var(--space-12);
+  border-top: 1px solid var(--border);
+}
+.document-editor-add-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  padding: var(--space-8) 0;
+}
+.document-editor-save-receipt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-editor-save-receipt > svg {
+  inline-size: var(--space-16);
+  block-size: var(--space-16);
+}
+@media (max-width: 40rem) {
+  .document-editor-client-picker.document-editor-client-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .document-editor-template-controls > .form-field {
+    flex-basis: calc(100% - var(--touch-target) - var(--space-16));
+  }
+  .document-editor-appearance {
+    flex-basis: 100%;
+  }
+}
+@media (pointer: coarse) {
+  .document-editor-appearance > summary,
+  .document-editor-add-details > summary {
+    min-block-size: var(--touch-target);
+  }
+}
+
+/* Linear document editor: the entire content width is available for tables. */
+.document-editor-linear {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-inline-size: none;
+  inline-size: 100%;
+}
+.document-editor-linear-fields {
+  display: grid;
+  gap: var(--space-24);
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.document-editor-linear .document-editor-top {
+  grid-template-columns: minmax(0, 1fr);
+}
+.document-editor-linear .document-editor-metadata-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-16);
+  align-items: start;
+}
+.document-editor-linear
+  .document-editor-metadata-fields
+  > .document-editor-reference-grid,
+.document-editor-linear
+  .document-editor-metadata-fields
+  > .document-editor-dates,
+.document-editor-linear
+  .document-editor-metadata-fields
+  > .document-editor-reference-grid
+  > .document-editor-currency-field,
+.document-editor-linear
+  .document-editor-metadata-fields
+  > .document-editor-dates
+  > div:first-child {
+  display: contents;
+}
+.document-editor-linear .document-editor-metadata-fields .form-field {
+  min-inline-size: 0;
+  align-content: start;
+}
+.document-editor-linear
+  .document-editor-metadata-fields
+  .document-editor-term-presets {
+  margin: 0;
+  max-inline-size: none;
+}
+@media (min-width: 64rem) {
+  .document-editor-linear .document-editor-metadata-fields {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 30rem) {
+  .document-editor-linear .document-editor-metadata-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.document-editor-template-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  align-items: center;
+  min-inline-size: 0;
+}
+.document-editor-template-inline select {
+  max-inline-size: 100%;
+}
+@media (min-width: 64rem) {
+  .document-editor-linear
+    .document-editor-metadata-fields[data-kind="invoice"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Save strip: compact total + save actions that follow the reader once the command bar scrolls away.
+   A zero-height sticky anchor keeps the strip out of flow, so showing or hiding it never shifts content. */
+.document-editor-savestrip-anchor {
+  position: sticky;
+  top: var(--header-height);
+  z-index: var(--z-sticky);
+  block-size: 0;
+}
+.document-editor-savestrip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-8) var(--space-16);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.document-editor-savestrip-summary,
+.document-editor-savestrip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+/* Document status control and the reason it can be disabled. */
+.document-editor-status-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+}
+.document-editor-status-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.document-editor-status-chevron {
+  position: absolute;
+  inset-inline-end: var(--space-8);
+  inset-block: 0;
+  margin-block: auto;
+  inline-size: var(--space-16);
+  block-size: var(--space-16);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.document-editor-status-hint {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+.document-editor-page .document-editor-status-select.input {
+  inline-size: auto;
+  min-block-size: var(--control-sm);
+  padding: var(--space-2) var(--space-32) var(--space-2) var(--space-12);
+  border-color: var(--border);
+}
+
+/* Document design row: the template choice, customise, reset and the way to the template library share one row. */
+.document-editor-template-inline {
+  align-items: flex-end;
+}
+.document-editor-template-inline > .form-field {
+  flex: 0 1 18rem;
+  min-inline-size: 12rem;
+}
+.document-editor-template-controls > .document-editor-template-inline {
+  flex: 1 1 100%;
+}
+.document-editor-template-controls > .field-hint {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+/* Optional adjustments (retention, discount, shipping, ...). */
+.document-editor-extra-chip {
+  justify-content: center;
+}
+.document-editor-extra-panel {
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+
+/* Totals summary as a description list. */
+.document-editor-totals-box {
+  display: grid;
+  gap: var(--space-8);
+  inline-size: 100%;
+  max-inline-size: 24rem;
+  margin: 0 0 0 auto;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  font-size: var(--font-small);
+}
+.document-editor-totals-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin: 0;
+}
+.document-editor-totals-row dt {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.document-editor-totals-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.document-editor-totals-row[data-tone="danger"] dt,
+.document-editor-totals-row[data-tone="danger"] dd {
+  color: var(--danger-fg);
+}
+.document-editor-totals-row[data-tone="warning"] dt,
+.document-editor-totals-row[data-tone="warning"] dd {
+  color: var(--warning-fg);
+}
+.document-editor-totals-grand {
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.document-editor-totals-grand dt,
+.document-editor-totals-grand dd {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.document-editor-totals-grand dd {
+  color: var(--brand);
+  font-size: var(--font-form);
+}
+.document-editor-totals-payable {
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-control);
+  background: var(--success-bg);
+}
+.document-editor-totals-payable dt,
+.document-editor-totals-payable dd {
+  color: var(--success-fg);
+  font-weight: 700;
+}
+
+/* Saved client identity. */
+.document-editor-client-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: var(--space-32);
+  block-size: var(--space-32);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--brand-subtle);
+  color: var(--brand);
+  font-size: var(--font-small);
+  font-weight: 600;
+}
+.document-editor-client-picker.document-editor-client-search {
+  grid-template-columns: minmax(0, 1fr);
+  max-inline-size: 28rem;
+}
+
+/* Line items grid (documented exemption: design-standard section 7). */
+.document-editor-section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: var(--space-32);
+  block-size: var(--space-32);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--brand-subtle);
+  color: var(--brand);
+}
+.document-editor-section-icon svg {
+  inline-size: var(--space-16);
+  block-size: var(--space-16);
+}
+.document-editor-grid-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.document-editor-standard-table .document-editor-cell-input.input {
+  min-block-size: var(--control-sm);
+  padding: var(--space-4) var(--space-8);
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--font-small);
+}
+.document-editor-standard-table
+  .document-editor-cell-input.input:not(:disabled):not(
+    [aria-invalid="true"]
+  ):hover {
+  border-color: var(--border);
+}
+.document-editor-standard-table
+  .document-editor-cell-input.input:not(:disabled):not(
+    [aria-invalid="true"]
+  ):focus-visible {
+  border-color: var(--focus-ring);
+  background: var(--surface);
+}
+.document-editor-standard-table
+  .document-editor-cell-input.input[aria-invalid="true"] {
+  border-color: var(--danger-fg);
+}
+.document-editor-cell-number.input {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.document-editor-cell-error {
+  margin: var(--space-2) 0 0;
+  color: var(--danger-fg);
+  font-size: var(--font-small);
+  text-align: start;
+}
+.document-editor-col-actions {
+  inline-size: calc(var(--control-md) * 4 + var(--space-24));
+}
+.document-editor-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.document-editor-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+@media (max-width: 40rem) {
+  .document-editor-standard-table {
+    min-inline-size: 56rem;
+  }
+}
+
+/* PDF preview dialog. */
+.document-editor-preview-frame {
+  inline-size: 100%;
+  block-size: 70vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+/* The command-bar title is the page h1: same size token as every other page title. */
+.document-editor-command-title h1 {
+  margin: 0;
+  font-size: var(--font-h1);
+  line-height: var(--line-h1);
+  font-weight: 600;
+}

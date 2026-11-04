@@ -1,0 +1,396 @@
+/*
+ * Record sale / return / payment dialogs (customer-accounts). Tokens only: spacing, control heights, radii and colours
+ * come from the design system. Breakpoints follow the shell: 600 (sm) and 840 (md).
+ */
+
+.entry-form {
+  /* One control height for every input, select and button that sits in a row of the form. */
+  --entry-control: var(--control-lg);
+  display: grid;
+  gap: var(--space-24);
+  min-width: 0;
+}
+@media (pointer: coarse), (max-width: 599px) {
+  .entry-form {
+    --entry-control: var(--touch-target);
+  }
+}
+.entry-form .input:not(.textarea),
+.entry-customer-action,
+.line-remove {
+  min-height: var(--entry-control);
+}
+.line-remove {
+  width: var(--entry-control);
+}
+
+/* Labels share one height so a field with an action in its label row does not push its input down. */
+.entry-form .form-field:not(.checkbox-field) > .field-label,
+.entry-form .field-label-row .field-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: var(--control-xs);
+}
+.entry-form .field-label-row {
+  min-height: var(--control-xs);
+}
+.button.entry-paid-action {
+  color: var(--link);
+  white-space: nowrap;
+}
+.button.entry-paid-action:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+/* ---- Sections ---- */
+.entry-section {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+  align-content: start;
+}
+.entry-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  padding-block-end: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+.entry-section-title {
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+  font-weight: 600;
+}
+.entry-readonly {
+  display: flex;
+  align-items: center;
+  min-height: var(--entry-control);
+  padding-inline: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Fields in a row start at the same top edge; hints and errors grow downwards and never move a sibling. */
+.entry-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-16);
+}
+@media (min-width: 600px) {
+  .entry-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .entry-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.entry-customer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-8);
+}
+.entry-customer-field {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+@media (min-width: 600px) {
+  .entry-customer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* ---- Item lines ---- */
+.line-editor {
+  --line-columns: minmax(0, 1fr) calc(var(--space-64) + var(--space-32))
+    calc(var(--space-64) * 2.5) calc(var(--space-64) * 2 + var(--space-16))
+    var(--entry-control);
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.line-head,
+.line-row {
+  display: grid;
+  grid-template-columns: var(--line-columns);
+  column-gap: var(--space-8);
+}
+.line-head {
+  padding-block: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-weight: 600;
+}
+.line-num {
+  text-align: end;
+}
+.line-list {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.line-row {
+  align-items: start;
+  grid-template-areas: "item qty price amount remove";
+}
+.line-cell {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.line-item {
+  grid-area: item;
+}
+.line-qty {
+  grid-area: qty;
+}
+.line-price {
+  grid-area: price;
+}
+.line-amount {
+  grid-area: amount;
+}
+.line-remove {
+  grid-area: remove;
+}
+/* Per-field labels exist for the card layout; on a wide screen the header row labels the columns. */
+.line-label {
+  display: none;
+  font-weight: 500;
+}
+/* The amount reads as a value, not a field: same height as the inputs, right-aligned, tabular. */
+.line-amount-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: var(--entry-control);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.line-add {
+  justify-self: start;
+}
+.line-qty .money-input[data-currency-position="suffix"] .money-input-field {
+  padding-inline-end: var(--space-12);
+}
+
+@media (max-width: 839px) {
+  .line-editor {
+    --line-columns: minmax(0, 1fr) calc(var(--space-64) + var(--space-16))
+      calc(var(--space-64) * 2) calc(var(--space-64) * 1.75)
+      var(--entry-control);
+  }
+}
+@media (max-width: 599px) {
+  .line-head {
+    display: none;
+  }
+  .line-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "item item"
+      "qty price"
+      "amount remove";
+    align-items: end;
+    gap: var(--space-12) var(--space-8);
+    padding: var(--space-12);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+  .line-label {
+    display: block;
+  }
+  .line-amount-value {
+    justify-content: flex-start;
+  }
+  .line-remove {
+    justify-self: end;
+  }
+}
+
+/*
+ * Sales tax on: one more column (Tax %) between the price and the amount. Only a line editor with the data-tax attribute
+ * gets it, so a shop that does not charge tax keeps the layout above.
+ */
+.line-tax {
+  grid-area: tax;
+}
+.line-editor[data-tax] {
+  --line-columns: minmax(0, 1fr) calc(var(--space-64) + var(--space-32))
+    calc(var(--space-64) * 2.5) calc(var(--space-64) + var(--space-24))
+    calc(var(--space-64) * 2) var(--entry-control);
+}
+.line-editor[data-tax] .line-row {
+  grid-template-areas: "item qty price tax amount remove";
+}
+.line-tax .money-input[data-currency-position="suffix"] .money-input-field {
+  padding-inline-end: var(--space-24);
+}
+@media (max-width: 839px) {
+  .line-editor[data-tax] {
+    --line-columns: minmax(0, 1fr) calc(var(--space-64) + var(--space-16))
+      calc(var(--space-64) * 2) calc(var(--space-64) + var(--space-16))
+      calc(var(--space-64) * 1.5) var(--entry-control);
+  }
+}
+@media (max-width: 599px) {
+  .line-editor[data-tax] .line-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "item item"
+      "qty price"
+      "tax amount"
+      "remove remove";
+  }
+}
+
+/* ---- Payment + summary ---- */
+.entry-payment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-16);
+}
+@media (min-width: 840px) {
+  .entry-payment {
+    grid-template-columns: minmax(0, 1fr) calc(var(--space-64) * 4.5);
+  }
+}
+.entry-summary {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+.entry-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-control);
+}
+.entry-summary-row dt {
+  color: var(--text-secondary);
+}
+.entry-summary-row dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.entry-summary-row[data-emphasis="total"] dd {
+  font-weight: 600;
+}
+.entry-summary-row[data-emphasis="due"] {
+  margin-block-start: var(--space-4);
+  border-top: 1px solid var(--border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  font-weight: 600;
+}
+.entry-summary-row[data-emphasis="due"] dt,
+.entry-summary-row[data-emphasis="due"] dd {
+  color: var(--text-primary);
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+  font-weight: 600;
+}
+/* While something is still owed the balance is highlighted; the words "Balance due" carry it, not the colour alone. */
+.entry-summary-row[data-owing] {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+}
+.entry-summary-row[data-owing] dt,
+.entry-summary-row[data-owing] dd {
+  color: var(--warning-fg);
+}
+
+/* Payment and settlement text blocks in the other dialogs share the same rhythm. */
+.entry-form .field-hint {
+  overflow-wrap: anywhere;
+}
+
+/* Smaller dialogs (payment, opening balance, adjustment, refund) use the same rules with tighter spacing. */
+.entry-form-compact {
+  gap: var(--space-16);
+}
+
+/* Unit and stock under the quantity; the stock warning is words first, colour second. */
+.line-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.line-hint[data-warning] {
+  color: var(--warning-fg);
+  font-weight: 500;
+}
+@media (max-width: 599px) {
+  .line-hint {
+    text-align: start;
+  }
+}
+.entry-summary-note {
+  margin: 0;
+  padding: var(--space-4) var(--space-8);
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+
+/* Quick due dates under the date field. */
+.entry-due {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  align-content: start;
+}
+.entry-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+/* "Currently owes ..." above the amount in the payment dialog. */
+.entry-owes {
+  margin: 0;
+  font-weight: 600;
+}
+
+/*
+ * The sale and return dialogs are long: Save and Cancel stay pinned to the bottom of the dialog while the form scrolls,
+ * so a phone does not make the person scroll past every line to save. The dialog's own bottom padding moves into the
+ * footer so the pinned bar sits flush with the edge.
+ */
+.dialog-content.entry-dialog {
+  padding-block-end: 0;
+}
+.dialog-content.entry-dialog .dialog-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-inline: calc(var(--space-24) * -1);
+  padding: var(--space-12) var(--space-24);
+  border-top: 1px solid var(--border);
+  background: var(--surface-raised);
+}

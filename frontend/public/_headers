@@ -1,0 +1,14 @@
+# Global security and CORS headers for Cloudflare Pages
+/*
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), camera=(), microphone=()
+
+# Disable aggressive caching for index.html entry point
+/index.html
+  Cache-Control: no-cache, no-store, must-revalidate
+
+# Cache hashed Vite assets immutably
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

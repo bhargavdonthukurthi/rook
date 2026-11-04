@@ -1,0 +1,14 @@
+$ vitest run --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  43 passed (43)
+      Tests  430 passed (430)
+   Start at  12:57:06
+   Duration  129.99s (tests 57%, environment 25%, import 9%, setup 7%, transform 1%)
+
+Environment  jsdom was created 43 times · 30.99s total, 25% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

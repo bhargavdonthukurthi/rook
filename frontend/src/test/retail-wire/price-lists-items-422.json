@@ -1,0 +1,28 @@
+{
+  "detail": {
+    "dry_run": false,
+    "created": 1,
+    "updated": 0,
+    "removed": 0,
+    "unchanged": 0,
+    "errors": [
+      {
+        "index": 1,
+        "field": "sku",
+        "message": "Unknown SKU"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "action": "create",
+        "item_id": 5
+      },
+      {
+        "index": 1,
+        "action": "error",
+        "item_id": null
+      }
+    ]
+  }
+}

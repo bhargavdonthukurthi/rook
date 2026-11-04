@@ -1,0 +1,14 @@
+$ vitest run src/features/timesheets src/features/employee-finance --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  3 passed (3)
+      Tests  18 passed (18)
+   Start at  22:11:31
+   Duration  3.83s (environment 69%, setup 15%, transform 8%, import 5%, tests 2%)
+
+Environment  jsdom was created 3 times · 2.40s total, 69% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

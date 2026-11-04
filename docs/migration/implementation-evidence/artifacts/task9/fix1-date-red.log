@@ -1,0 +1,32 @@
+$ vitest run src/features/payroll/payroll.test.tsx --testNamePattern 'shared calendar dates' --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/payroll/payroll.test.tsx (9 tests | 1 failed | 8 skipped) 902ms
+   × payroll list run and payslip use shared calendar dates and override timestamp presentation 883ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/payroll/payroll.test.tsx > payroll list run and payslip use shared calendar dates and override timestamp presentation
+Error: expect(received).toBeVisible()
+
+received value must be an HTMLElement or an SVGElement.
+Received has type:  Null
+Received has value: null
+ ❯ src/features/payroll/payroll.test.tsx:381:65
+    379|   const {user,router}=await coreSetup("/org/21/payroll","owner",["empl…
+    380|   await screen.findByRole("link",{name:"October Payroll"});
+    381|   expect(document.querySelector('time[datetime="2026-10-01"]')).toBeVi…
+       |                                                                 ^
+    382|   expect(document.querySelector('time[datetime="2026-10-31"]')).toBeVi…
+    383|   await user.click(screen.getByRole("link",{name:"October Payroll"}));
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 8 skipped (9)
+   Start at  15:53:45
+   Duration  3.73s (environment 34%, tests 26%, import 21%, transform 12%, setup 7%)
+
+[ELIFECYCLE] Test failed. See above for more details.

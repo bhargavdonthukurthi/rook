@@ -1,0 +1,31 @@
+$ vitest run src/features/employees
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/employees/workforce.test.tsx (16 tests | 1 failed) 14576ms
+   × detailed create navigates to its committed identity without a stale unsaved prompt or duplicate save 5709ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/employees/workforce.test.tsx > detailed create navigates to its committed identity without a stale unsaved prompt or duplicate save
+TestingLibraryElementError: Unable to find role="heading" and name "Detailed worker"
+
+Ignored nodes: comments, script, style
+...
+
+Ignored nodes: comments, script, style
+...
+ ❯ waitForWrapper node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+ ❯ node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+ ❯ src/features/employees/workforce.test.tsx:591:792
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 26 passed (27)
+   Start at  12:34:30
+   Duration  18.63s (tests 70%, environment 17%, import 6%, transform 3%, setup 3%)
+
+[ELIFECYCLE] Test failed. See above for more details.

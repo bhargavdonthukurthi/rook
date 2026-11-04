@@ -1,0 +1,13 @@
+$ vitest run src/features/timesheets/timesheets.test.tsx src/features/documents/documents.test.tsx src/features/dashboard/dashboard.test.tsx -t 'Flutter|weekly delete close|failed full invoice' --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+
+ Test Files  3 passed (3)
+      Tests  4 passed | 41 skipped (45)
+   Start at  20:19:54
+   Duration  6.87s (tests 48%, environment 26%, import 16%, setup 6%, transform 5%)
+
+    Isolate  3 workers spawned · ~661ms startup each (spawn + environment, per file)
+             at least ~1.32s faster with isolate: false — reuses workers across files instead of one per file
+

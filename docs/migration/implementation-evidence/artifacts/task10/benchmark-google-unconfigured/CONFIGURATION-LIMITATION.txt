@@ -1,0 +1,1 @@
+Historical 40 rendered navigations: React optional Firebase public config was absent; Flutter Google was enabled. Not a feature-equivalent comparison or final-source performance claim. Retained for transparent history.

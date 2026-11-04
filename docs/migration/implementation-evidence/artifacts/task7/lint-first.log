@@ -1,0 +1,17 @@
+$ eslint . --max-warnings 0
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/workforce-server.mjs
+   62:5   error  'structuredClone' is not defined  no-undef
+   64:10  error  'structuredClone' is not defined  no-undef
+   70:12  error  'structuredClone' is not defined  no-undef
+  108:19  error  'URL' is not defined              no-undef
+  112:16  error  'Buffer' is not defined           no-undef
+  245:29  error  'Request' is not defined          no-undef
+  278:17  error  'Buffer' is not defined           no-undef
+
+/home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/src/features/employees/employees-page.tsx
+  210:11  error  A form label must be associated with a control  jsx-a11y/label-has-associated-control
+
+✖ 8 problems (8 errors, 0 warnings)
+
+[ELIFECYCLE] Command failed with exit code 1.

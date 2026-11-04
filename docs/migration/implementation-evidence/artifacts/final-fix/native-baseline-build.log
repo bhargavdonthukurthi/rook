@@ -1,0 +1,138 @@
+vite v8.3.4 building client environment for production...
+transforming...
+✓ 2465 modules transformed.
+rendering chunks...
+computing gzip size...
+dist-core/index.html                                               0.47 kB │ gzip:   0.30 kB
+dist-core/assets/inter-vietnamese-400-normal-DMkecbls.woff2        4.97 kB
+dist-core/assets/inter-vietnamese-600-normal-Cc8MFFhd.woff2        5.10 kB
+dist-core/assets/inter-vietnamese-700-normal-DlLaEgI2.woff2        5.10 kB
+dist-core/assets/inter-vietnamese-500-normal-DOriooB6.woff2        5.11 kB
+dist-core/assets/inter-greek-ext-400-normal-DGGRlc-M.woff2         5.26 kB
+dist-core/assets/inter-greek-ext-500-normal-C4iEst2y.woff2         5.42 kB
+dist-core/assets/inter-greek-ext-600-normal-DRtmH8MT.woff2         5.43 kB
+dist-core/assets/inter-greek-ext-700-normal-qfdV9bQt.woff2         5.44 kB
+dist-core/assets/inter-vietnamese-400-normal-Bbgyi5SW.woff         6.50 kB
+dist-core/assets/inter-vietnamese-500-normal-mJboJaSs.woff         6.59 kB
+dist-core/assets/inter-vietnamese-700-normal-BZaoP0fm.woff         6.63 kB
+dist-core/assets/inter-vietnamese-600-normal-BuLX-rYi.woff         6.64 kB
+dist-core/assets/inter-greek-ext-400-normal-KugGGMne.woff          7.06 kB
+dist-core/assets/inter-greek-ext-500-normal-2j5mBUwD.woff          7.19 kB
+dist-core/assets/inter-greek-ext-600-normal-B8X0CLgF.woff          7.21 kB
+dist-core/assets/inter-greek-ext-700-normal-BoQ6DsYi.woff          7.21 kB
+dist-core/assets/inter-cyrillic-400-normal-obahsSVq.woff2          7.71 kB
+dist-core/assets/inter-greek-400-normal-B4URO6DV.woff2             7.77 kB
+dist-core/assets/inter-cyrillic-500-normal-BasfLYem.woff2          7.90 kB
+dist-core/assets/inter-cyrillic-700-normal-CjBOestx.woff2          7.90 kB
+dist-core/assets/inter-greek-500-normal-BIZE56-Y.woff2             7.92 kB
+dist-core/assets/inter-greek-700-normal-C3JjAnD8.woff2             7.92 kB
+dist-core/assets/inter-greek-600-normal-plRanbMR.woff2             7.94 kB
+dist-core/assets/inter-cyrillic-600-normal-CWCymEST.woff2          7.97 kB
+dist-core/assets/inter-cyrillic-400-normal-HOLc17fK.woff           9.78 kB
+dist-core/assets/inter-cyrillic-700-normal-DrXBdSj3.woff           9.91 kB
+dist-core/assets/inter-greek-400-normal-q2sYcFCs.woff              9.92 kB
+dist-core/assets/inter-cyrillic-600-normal-4D_pXhcN.woff           9.93 kB
+dist-core/assets/inter-cyrillic-500-normal-CxZf_p3X.woff           9.94 kB
+dist-core/assets/inter-greek-500-normal-Xzm54t5V.woff              9.98 kB
+dist-core/assets/inter-greek-700-normal-BUv2fZ6O.woff              9.98 kB
+dist-core/assets/inter-greek-600-normal-BZpKdvQh.woff             10.03 kB
+dist-core/assets/inter-cyrillic-ext-400-normal-BQZuk6qB.woff2     10.23 kB
+dist-core/assets/inter-cyrillic-ext-500-normal-B0yAr1jD.woff2     10.43 kB
+dist-core/assets/inter-cyrillic-ext-600-normal-Dfes3d0z.woff2     10.48 kB
+dist-core/assets/inter-cyrillic-ext-700-normal-BjwYoWNd.woff2     10.49 kB
+dist-core/assets/inter-cyrillic-ext-400-normal-DQukG94-.woff      13.33 kB
+dist-core/assets/inter-cyrillic-ext-700-normal-LO58E6JB.woff      13.40 kB
+dist-core/assets/inter-cyrillic-ext-500-normal-BmqWE9Dz.woff      13.45 kB
+dist-core/assets/inter-cyrillic-ext-600-normal-Bcila6Z-.woff      13.46 kB
+dist-core/assets/inter-latin-400-normal-C38fXH4l.woff2            23.66 kB
+dist-core/assets/inter-latin-500-normal-Cerq10X2.woff2            24.27 kB
+dist-core/assets/inter-latin-700-normal-Yt3aPRUw.woff2            24.35 kB
+dist-core/assets/inter-latin-600-normal-LgqL8muc.woff2            24.45 kB
+dist-core/assets/inter-latin-400-normal-CyCys3Eg.woff             30.69 kB
+dist-core/assets/inter-latin-600-normal-CiBQ2DWP.woff             31.26 kB
+dist-core/assets/inter-latin-500-normal-BL9OpVg8.woff             31.28 kB
+dist-core/assets/inter-latin-700-normal-BLAVimhd.woff             31.32 kB
+dist-core/assets/inter-latin-ext-400-normal-C1nco2VV.woff2        35.00 kB
+dist-core/assets/inter-latin-ext-500-normal-CV4jyFjo.woff2        36.02 kB
+dist-core/assets/inter-latin-ext-700-normal-Ca8adRJv.woff2        36.24 kB
+dist-core/assets/inter-latin-ext-600-normal-D2bJ5OIk.woff2        36.26 kB
+dist-core/assets/inter-latin-ext-400-normal-77YHD8bZ.woff         47.56 kB
+dist-core/assets/inter-latin-ext-500-normal-BxGbmqWO.woff         48.49 kB
+dist-core/assets/inter-latin-ext-700-normal-TidjK2hL.woff         48.63 kB
+dist-core/assets/inter-latin-ext-600-normal-CIVaiw4L.woff         48.66 kB
+dist-core/assets/spreadsheet.worker-CSMLbP2r.js                  980.22 kB
+dist-core/assets/pdf.worker.min-CjEcRF4W.mjs                   1,264.34 kB
+dist-core/assets/stamper-page-C-Z8iT7E.css                         0.73 kB │ gzip:   0.35 kB
+dist-core/assets/index-CGlwpYZi.css                               31.86 kB │ gzip:   7.07 kB
+dist-core/assets/pdf.worker.min--Ao2iAXA.js                        0.06 kB │ gzip:   0.08 kB
+dist-core/assets/form-errors-BV5p9Oyr.js                           0.16 kB │ gzip:   0.15 kB
+dist-core/assets/payments-page-DT8U9rZ8.js                         0.20 kB │ gzip:   0.17 kB
+dist-core/assets/schemas-B5-rXjiI.js                               0.62 kB │ gzip:   0.31 kB
+dist-core/assets/table-url-BLOmoJtr.js                             0.67 kB │ gzip:   0.38 kB
+dist-core/assets/index.esm-Gyn9k6St.js                             0.69 kB │ gzip:   0.39 kB
+dist-core/assets/rolldown-runtime-hePW80VL.js                      0.71 kB │ gzip:   0.42 kB
+dist-core/assets/document-engine-BSy_zQUD.js                       0.71 kB │ gzip:   0.41 kB
+dist-core/assets/document-fonts-D4BDcJrs.js                        0.99 kB │ gzip:   0.57 kB
+dist-core/assets/text-shaping-BBJXIQJc.js                          1.04 kB │ gzip:   0.52 kB
+dist-core/assets/hooks-D9YS7zm6.js                                 1.11 kB │ gzip:   0.47 kB
+dist-core/assets/picker-page-B-tbuI2T.js                           1.18 kB │ gzip:   0.56 kB
+dist-core/assets/browser-text-shaper-PtRt8SLt.js                   1.22 kB │ gzip:   0.69 kB
+dist-core/assets/google-CGrqIOSW.js                                1.26 kB │ gzip:   0.77 kB
+dist-core/assets/branding-assets-CDGCd8eX.js                       1.31 kB │ gzip:   0.74 kB
+dist-core/assets/document-form-page-DZ2EYgPv.js                    1.52 kB │ gzip:   0.86 kB
+dist-core/assets/deleted-panel-CAc9Is92.js                         1.59 kB │ gzip:   0.83 kB
+dist-core/assets/presets-BIMiUGns.js                               1.66 kB │ gzip:   0.76 kB
+dist-core/assets/resource-schemas-IIA4U4pn.js                      1.97 kB │ gzip:   0.84 kB
+dist-core/assets/render-branded-BU_klcfF.js                        1.98 kB │ gzip:   1.05 kB
+dist-core/assets/clients-page-CT-2Ixu4.js                          2.08 kB │ gzip:   1.03 kB
+dist-core/assets/client-dialog-B5hFY95E.js                         2.09 kB │ gzip:   1.05 kB
+dist-core/assets/projects-page-CVAqIIk1.js                         2.38 kB │ gzip:   1.14 kB
+dist-core/assets/login-page-BHjcxJMn.js                            2.43 kB │ gzip:   1.26 kB
+dist-core/assets/payments-table-xXbworJP.js                        2.88 kB │ gzip:   1.32 kB
+dist-core/assets/schemas-CLkt46I4.js                               3.22 kB │ gzip:   1.21 kB
+dist-core/assets/custom-table-DhCgqneZ.js                          3.26 kB │ gzip:   1.38 kB
+dist-core/assets/import-engine-BVrqweIS.js                         3.28 kB │ gzip:   1.61 kB
+dist-core/assets/run-dialogs-DjEZl-fa.js                           3.28 kB │ gzip:   1.39 kB
+dist-core/assets/payroll-page-BFhw0_o-.js                          3.32 kB │ gzip:   1.52 kB
+dist-core/assets/zod-BBmyjbB3.js                                   3.34 kB │ gzip:   1.26 kB
+dist-core/assets/statement-BgwW7Z5s.js                             3.63 kB │ gzip:   1.57 kB
+dist-core/assets/documents-page-DgOO5Kxa.js                        3.66 kB │ gzip:   1.62 kB
+dist-core/assets/create-page-BA_kLGm0.js                           3.70 kB │ gzip:   1.50 kB
+dist-core/assets/hooks-lxWJ6wb7.js                                 4.06 kB │ gzip:   1.34 kB
+dist-core/assets/resource-hooks-2Y1p1XUd.js                        4.60 kB │ gzip:   1.38 kB
+dist-core/assets/pdf-CzQIUHCJ.js                                   4.92 kB │ gzip:   2.14 kB
+dist-core/assets/payslip-page-BS-uMNCm.js                          5.09 kB │ gzip:   2.20 kB
+dist-core/assets/model-ArA4130G.js                                 5.46 kB │ gzip:   2.17 kB
+dist-core/assets/employees-page-DvT3Dk4T.js                        5.51 kB │ gzip:   2.04 kB
+dist-core/assets/hooks-Cv2uZ8JT.js                                 5.71 kB │ gzip:   2.25 kB
+dist-core/assets/linked-invoice-page-BBY69YFe.js                   5.97 kB │ gzip:   2.33 kB
+dist-core/assets/run-page-DR8-ACYt.js                              6.72 kB │ gzip:   2.74 kB
+dist-core/assets/client-page-BoiUqZiH.js                           7.13 kB │ gzip:   2.74 kB
+dist-core/assets/document-actions-Bt8miK3z.js                      8.16 kB │ gzip:   2.82 kB
+dist-core/assets/document-page-dgX1duqw.js                         8.44 kB │ gzip:   3.29 kB
+dist-core/assets/model-_rw0Dr9Y.js                                 8.99 kB │ gzip:   3.73 kB
+dist-core/assets/team-page-Aw3MtPRx.js                             9.43 kB │ gzip:   3.23 kB
+dist-core/assets/dashboard-page-gv560O9t.js                        9.88 kB │ gzip:   3.45 kB
+dist-core/assets/model-Cb4eDMJP.js                                11.36 kB │ gzip:   3.85 kB
+dist-core/assets/hooks-CmcQhSrU.js                                12.16 kB │ gzip:   4.40 kB
+dist-core/assets/project-dialog-BgRDE2oA.js                       12.21 kB │ gzip:   3.84 kB
+dist-core/assets/documents-Dwflvb0P.js                            13.09 kB │ gzip:   4.49 kB
+dist-core/assets/letters-page-xiy3Lkaa.js                         13.89 kB │ gzip:   4.83 kB
+dist-core/assets/settings-page-CqBD6YNV.js                        21.87 kB │ gzip:   6.65 kB
+dist-core/assets/timesheets-page-Zq7I_XRK.js                      23.15 kB │ gzip:   8.08 kB
+dist-core/assets/project-page-BoKQNt1X.js                         29.36 kB │ gzip:   7.49 kB
+dist-core/assets/index.esm-xBW8AR7L.js                            30.66 kB │ gzip:   9.88 kB
+dist-core/assets/document-editor-BblZwoIj.js                      40.39 kB │ gzip:  12.46 kB
+dist-core/assets/employee-page-DJx87opY.js                        53.27 kB │ gzip:  14.33 kB
+dist-core/assets/index.esm-jzWuAxtI.js                           127.22 kB │ gzip:  36.21 kB
+dist-core/assets/pdf-Dmqr1R0V.js                                 430.24 kB │ gzip: 129.30 kB
+dist-core/assets/stamper-page-CxI6QwtK.js                        602.81 kB │ gzip: 251.61 kB
+dist-core/assets/index-DGlczrjC.js                               698.47 kB │ gzip: 216.43 kB
+dist-core/assets/renderer-DYzQqt-L.js                            722.83 kB │ gzip: 334.69 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 3.35s

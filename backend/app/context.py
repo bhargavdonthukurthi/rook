@@ -24,6 +24,48 @@ from .turso import TursoPipelineClient
 security = HTTPBearer(auto_error=False)
 
 
+import time
+
+_USER_CACHE: dict[int, tuple[dict[str, Any], float]] = {}
+_MEMBERSHIP_CACHE: dict[tuple[int, int], tuple[dict[str, Any] | None, float]] = {}
+AUTH_CACHE_TTL = 30.0  # seconds
+
+
+def clear_auth_cache() -> None:
+    _USER_CACHE.clear()
+    _MEMBERSHIP_CACHE.clear()
+
+
+async def get_cached_user(db: TursoPipelineClient, settings: Settings, user_id: int) -> dict[str, Any]:
+    if settings.environment.strip().lower() not in {"test"}:
+        now = time.monotonic()
+        cached = _USER_CACHE.get(user_id)
+        if cached is not None and now < cached[1]:
+            return dict(cached[0])
+    user = await domain.get_user(db, user_id)
+    if settings.environment.strip().lower() not in {"test"}:
+        _USER_CACHE[user_id] = (dict(user), time.monotonic() + AUTH_CACHE_TTL)
+    return user
+
+
+async def get_cached_membership(db: TursoPipelineClient, settings: Settings, user_id: int, org_id: int) -> dict[str, Any] | None:
+    if settings.environment.strip().lower() not in {"test"}:
+        now = time.monotonic()
+        key = (user_id, org_id)
+        cached = _MEMBERSHIP_CACHE.get(key)
+        if cached is not None and now < cached[1]:
+            return dict(cached[0]) if cached[0] is not None else None
+    row = await db.one(
+        "SELECT o.plan_id AS plan_id, m.role AS role FROM orgs o "
+        "LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ? "
+        "WHERE o.id = ? AND o.status = 'active'",
+        [user_id, org_id],
+    )
+    if settings.environment.strip().lower() not in {"test"}:
+        _MEMBERSHIP_CACHE[(user_id, org_id)] = (dict(row) if row else None, time.monotonic() + AUTH_CACHE_TTL)
+    return row
+
+
 def db_for(request: Request) -> TursoPipelineClient:
     return request.app.state.db
 
@@ -73,7 +115,8 @@ async def resolve_principal(
         actor = events.Actor(user_id=int(key["id"]), actor_type="agent", ip_address=ip_address, user_agent=user_agent,
                              correlation_id=correlation_id, role="member")
     else:
-        user = await domain.get_user(db, auth.decode_access_token(settings, token))
+        user_id = auth.decode_access_token(settings, token)
+        user = await get_cached_user(db, settings, user_id)
         principal = Principal("user", user)
         actor = events.Actor(user_id=int(user["id"]), actor_type="user", ip_address=ip_address, user_agent=user_agent,
                              correlation_id=correlation_id)
@@ -143,13 +186,9 @@ def org_context(
 
     async def dependency(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user)) -> OrgContext:
         db = db_for(request)
+        settings = settings_for(request)
+        row = await get_cached_membership(db, settings, user["id"], org_id)
         principal: Principal = request.state.principal
-        row = await db.one(
-            "SELECT o.plan_id AS plan_id, m.role AS role FROM orgs o "
-            "LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ? "
-            "WHERE o.id = ? AND o.status = 'active'",
-            [user["id"], org_id],
-        )
         if principal.kind == "agent":
             key = principal.key or {}
             if not row or int(key.get("org_id") or 0) != org_id:

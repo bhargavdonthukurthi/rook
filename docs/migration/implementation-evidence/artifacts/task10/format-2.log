@@ -1,0 +1,7 @@
+src/domain/legacy-draft.test.ts 160ms
+src/domain/legacy-draft.ts 69ms
+src/features/documents/document-editor.tsx 216ms
+src/features/documents/documents.test.tsx 187ms
+src/app/identity-flows.test.tsx 128ms
+e2e/integration.spec.ts 39ms
+scripts/benchmark-releases.mjs 95ms

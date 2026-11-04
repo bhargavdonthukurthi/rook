@@ -1,0 +1,26 @@
+import { z } from 'zod';
+import { idSchema } from './contracts';
+export const metadataSchema=z.unknown().default({}).transform(v=>{ if(typeof v==='string'){try{v=JSON.parse(v) as unknown;}catch{return {};}} return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}; });
+export const rowText=z.string().nullish().transform(v=>v??'');
+export const rowNumber=z.number().finite().nullish().transform(v=>v??0);
+export const minorSchema=z.number().int().safe().nullish();
+export const clientSchema=z.object({id:idSchema,name:z.string(),contact_name:rowText,email:rowText,phone:rowText,address:rowText,industry:rowText,website:rowText,notes:rowText,status:z.string().default('Active'),credit_days:z.number().int().nullish(),credit_limit_minor:z.number().int().nullish(),meta_json:metadataSchema,created_at:rowText,updated_at:rowText});
+export const projectSchema=z.object({id:idSchema,org_id:idSchema,client_id:idSchema.nullish(),name:z.string(),tagline:rowText,contract_value:rowNumber,contract_value_minor:minorSchema,status:z.string().default('Active'),start_date:z.string(),end_date:z.string().nullish(),meta_json:metadataSchema});
+export const milestoneSchema=z.object({id:idSchema,project_id:idSchema,title:rowText,billing_percentage:rowNumber,amount:rowNumber,amount_minor:minorSchema,status:z.string().default('Pending'),invoice_id:idSchema.nullish(),contract_id:idSchema.nullish(),meta_json:metadataSchema});
+export const expenseSchema=z.object({id:idSchema,project_id:idSchema,type:z.string().default('Labor'),description:rowText,amount:rowNumber,amount_minor:minorSchema,date_logged:z.string(),meta_json:metadataSchema});
+/** A read-only document projection; saved totals never come from draft preview math. */
+export const clientDocumentSchema=z.object({id:idSchema,kind:z.enum(['quote','invoice']),reference:rowText,project_id:idSchema.nullish(),project:rowText,status:z.string(),issue_date:z.string(),currency_code:rowText,currency:rowText,meta_json:metadataSchema,total:rowNumber,total_minor:minorSchema,balance_due:rowNumber,balance_due_minor:minorSchema,retention_amount:rowNumber,retention_amount_minor:minorSchema,retention_status:z.string().default('held')});
+export const taxSchema=z.object({id:idSchema,name:z.string(),percent:z.number().finite(),is_default:z.union([z.boolean(),z.literal(0),z.literal(1)]).transform(v=>v===true||v===1)});
+export const apiKeySchema=z.object({id:idSchema,name:z.string(),key_prefix:z.string(),scopes:z.array(z.string()),created_at:z.string().nullish(),last_used_at:z.string().nullish(),expires_at:z.string().nullish(),revoked_at:z.string().nullish()});
+export const createdKeySchema=apiKeySchema.extend({key:z.string().min(1)});
+export const scopeSchema=z.object({scope:z.string(),description:z.string()});
+export const notificationSchema=z.object({id:idSchema,kind:z.string(),title:z.string(),body:rowText,recipient:rowText,channel:z.string().default('email'),status:z.string(),created_at:z.string().nullish(),decided_at:z.string().nullish()});
+export const eventSchema=z.object({id:idSchema,event_type:z.string(),actor_name:z.string().nullish(),entity_type:z.string().nullish(),entity_id:idSchema.nullish(),ip_address:z.string().nullish(),created_at:z.string()});
+export type Client=z.infer<typeof clientSchema>;
+export type Project=z.infer<typeof projectSchema>;
+export type Milestone=z.infer<typeof milestoneSchema>;
+export type Expense=z.infer<typeof expenseSchema>;
+export type ClientDocument=z.infer<typeof clientDocumentSchema>;
+export type TaxRate=z.infer<typeof taxSchema>;
+export type ApiKeyInfo=z.infer<typeof apiKeySchema>;
+export type NotificationDraft=z.infer<typeof notificationSchema>;

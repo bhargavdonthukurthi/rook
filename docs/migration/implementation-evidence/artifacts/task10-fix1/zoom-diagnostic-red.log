@@ -1,0 +1,27 @@
+
+Running 1 test using 1 worker
+
+Zoom overflow diagnostic {"width":390,"scrollWidth":428,"offenders":[{"tag":"TH","className":"align-right","text":"Invoiced revenue ↕","right":991.015625,"width":298.890625},{"tag":"BUTTON","className":"sort-button","text":"Invoiced revenue ↕","right":967.015625,"width":250.890625},{"tag":"SPAN","className":"","text":" ↕","right":967.015625,"width":21.53125},{"tag":"TH","className":"align-right","text":"Logged cost ↕","right":1226.953125,"width":235.9375},{"tag":"BUTTON","className":"sort-button","text":"Logged cost ↕","right":1202.953125,"width":187.9375},{"tag":"SPAN","className":"","text":" ↕","right":1202.953125,"width":21.53125},{"tag":"TH","className":"align-right","text":"Profit ↕","right":1465.546875,"width":238.59375},{"tag":"BUTTON","className":"sort-button","text":"Profit ↕","right":1441.546875,"width":94},{"tag":"SPAN","className":"","text":" ↕","right":1441.546875,"width":21.53125},{"tag":"TH","className":"align-right","text":"Margin","right":1606.546875,"width":141},{"tag":"TBODY","className":"","text":"SiteActiveKWD 500.000KWD 123.456KWD 1.234KWD 122.22299%","right":1606.546875,"width":1538.546875},{"tag":"TR","className":"","text":"SiteActiveKWD 500.000KWD 123.456KWD 1.234KWD 122.22299%","right":1606.546875,"width":1538.546875},{"tag":"TD","className":"align-left","text":"Active","right":426.796875,"width":194.953125},{"tag":"SPAN","className":"status-badge tone-info","text":"Active","right":402.796875,"width":146.953125},{"tag":"TD","className":"align-right","text":"KWD 500.000","right":692.125,"width":265.328125},{"tag":"SPAN","className":"money-text ","text":"KWD 500.000","right":668.125,"width":190.59375},{"tag":"TD","className":"align-right","text":"KWD 123.456","right":991.015625,"width":298.890625},{"tag":"SPAN","className":"money-text ","text":"KWD 123.456","right":967.015625,"width":190.59375},{"tag":"TD","className":"align-right","text":"KWD 1.234","right":1226.953125,"width":235.9375},{"tag":"SPAN","className":"money-text ","text":"KWD 1.234","right":1202.953125,"width":154.28125},{"tag":"TD","className":"align-right","text":"KWD 122.222","right":1465.546875,"width":238.59375},{"tag":"SPAN","className":"money-text ","text":"KWD 122.222","right":1441.546875,"width":190.59375},{"tag":"TD","className":"align-right","text":"99%","right":1606.546875,"width":141},{"tag":"DIV","className":"pagination","text":"1–1 of 1Rows per page102050PreviousNext","right":392.046875,"width":324.046875},{"tag":"DIV","className":"page-actions","text":"Showing 1 of 1 projectsView all projects","right":394.046875,"width":328.046875}]}
+  ✘  1 [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation (9.2s)
+
+
+  1) [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      116 |   const zoomOverflow = await page.evaluate(() => ({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,offenders:[...document.querySelectorAll("main *")].filter(el=>el.getBoundingClientRect().right>innerWidth+1).map(el=>({tag:el.tagName,className:el.className,text:el.textContent?.slice(0,60),right:el.getBoundingClientRect().right,width:el.getBoundingClientRect().width})).slice(-25)}));
+      117 |   if(zoomOverflow.scrollWidth>zoomOverflow.width) console.log("Zoom overflow diagnostic",JSON.stringify(zoomOverflow));
+    > 118 |   expect(zoomOverflow.scrollWidth<=zoomOverflow.width).toBe(true);
+          |                                                        ^
+      119 |   expect(errors).toEqual([]);
+      120 | });
+      121 |
+        at /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/e2e/integration.spec.ts:118:56
+
+    Error Context: test-results/integration-configured-das-150d1-s-and-accessible-navigation-mobile-light/error-context.md
+
+  1 failed
+    [mobile-light] › e2e/integration.spec.ts:3:1 › configured dashboard, shared table/form/shell have deterministic visual baselines and accessible navigation 

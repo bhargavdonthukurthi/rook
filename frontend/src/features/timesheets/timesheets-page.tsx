@@ -1,0 +1,1143 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { z } from "zod";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DateText,
+  FilterBar,
+  FilterField,
+  FormDialog,
+  InlineAlert,
+  Input,
+  MoneyText,
+  RHFTextarea,
+  RowActions,
+  Select,
+  StatusBadge,
+  SummaryStrip,
+  SummaryTile,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  statusLabel,
+  useTabParam,
+  type RowActionItem,
+} from "../../design-system";
+import {
+  Banknote,
+  CalendarDays,
+  Clock,
+  Timer,
+  Users,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Send,
+  CheckCheck,
+  RotateCcw,
+  Briefcase,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { ListPage } from "../../layouts";
+import { useWorkspace } from "../../app/workspace-context";
+import { useAuth } from "../../auth/provider";
+import { canManage } from "../../auth/permissions";
+import { localCalendarDate } from "../../domain/dates";
+import { formatHours } from "../../domain/number-format";
+import { normalizeCurrency, sumMinor } from "../../domain/money";
+import { useEmployees } from "../employees/hooks";
+import type { Employee } from "../employees/model";
+import type { Project } from "../../api/resource-schemas";
+import { useProjects } from "../../api/resource-hooks";
+import { timesheetsApi } from "../../api/timesheets";
+import { safeMessage } from "../../api/errors";
+import { useOwnedAction } from "../employee-finance/hooks";
+import {
+  useTimesheets,
+  useTimesheetSummary,
+  timesheetResources,
+} from "./hooks";
+import {
+  weekDates,
+  shiftDate,
+  weeklyStatus,
+  formatDayHeading,
+  isRestDay,
+  standards,
+  sumHours,
+  type Timesheet,
+} from "./model";
+import { WeekDialog, Receipts } from "./week-dialog";
+import { executeWeek, type WeekReceipt } from "./workflow";
+import { MonthlyTimesheets } from "./monthly-page";
+import {
+  VIEW_PARAM,
+  WEEK_PARAM,
+  parseWeekParam,
+  patchParams,
+} from "./url-state";
+import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
+import "../../design-system/timesheets.css";
+
+type WeeklyRow = {
+  key: string;
+  employee_id: number;
+  employee_name: string;
+  project_id: number | null;
+  project_name: string;
+  entries: Timesheet[];
+};
+
+function WorkerName({ name }: { name: string }) {
+  const initials =
+    name
+      .split(/\s+/)
+      .map((w) => w[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join("")
+      .toUpperCase() || "W";
+  return (
+    <span className="timesheets-worker">
+      <span className="timesheets-avatar" aria-hidden="true">
+        {initials}
+      </span>
+      <span>{name}</span>
+    </span>
+  );
+}
+
+export default function TimesheetsPage() {
+  const { context } = useWorkspace();
+  return (
+    <TimesheetsWorkspace
+      key={`${context.sessionKey}:${context.generation}:${context.orgId}`}
+    />
+  );
+}
+
+export type WeeklyNavigation = {
+  week: string;
+  employee?: number;
+  project?: number;
+};
+const VIEWS = ["monthly", "weekly"] as const;
+type View = (typeof VIEWS)[number];
+
+function TimesheetsWorkspace() {
+  const { role, modules } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const linkedEmployee = Number(params.get("employee_id"));
+  const linkedProject = Number(params.get("project_id"));
+  const hasWeeklyLink = [linkedEmployee, linkedProject].some(
+    (id) => Number.isSafeInteger(id) && id > 0,
+  );
+  const defaultView: View =
+    canManage(role) && modules.includes("employees") && !hasWeeklyLink
+      ? "monthly"
+      : "weekly";
+  const [view, setView] = useTabParam(VIEWS, defaultView, VIEW_PARAM);
+  // A monthly "open this week" request is consumed once by the weekly view when it mounts.
+  const [navigation, setNavigation] = useState<WeeklyNavigation>();
+  const consumeNavigation = useCallback(() => setNavigation(undefined), []);
+  const openWeek = (request: WeeklyNavigation) => {
+    setNavigation(request);
+    // One params update: both the view and the week must change together.
+    setParams(
+      (current) =>
+        patchParams(current, {
+          [VIEW_PARAM]: defaultView === "weekly" ? null : "weekly",
+          [WEEK_PARAM]: request.week,
+        }),
+      { replace: true },
+    );
+  };
+  const viewSwitch = (
+    <TabsList label="Timesheet view">
+      <TabsTrigger value="monthly">Monthly review</TabsTrigger>
+      <TabsTrigger value="weekly">Weekly entry</TabsTrigger>
+    </TabsList>
+  );
+  // Only the active view is mounted, so there is one h1 and no hidden duplicate page.
+  return (
+    <Tabs value={view} onValueChange={(next) => setView(next as View)}>
+      {view === "monthly" ? (
+        <MonthlyTimesheets viewSwitch={viewSwitch} onEditWeek={openWeek} />
+      ) : (
+        <Timesheets
+          viewSwitch={viewSwitch}
+          navigation={navigation}
+          onNavigationConsumed={consumeNavigation}
+        />
+      )}
+    </Tabs>
+  );
+}
+
+function Timesheets({
+  viewSwitch,
+  navigation,
+  onNavigationConsumed,
+}: {
+  viewSwitch: ReactNode;
+  navigation?: WeeklyNavigation;
+  onNavigationConsumed: () => void;
+}) {
+  const [params, setParams] = useSearchParams();
+  const initialId = (key: string) => {
+    const id = Number(params.get(key));
+    return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
+  };
+  const { context, modules, role, organization } = useWorkspace();
+  const [deleteReceipts, setDeleteReceipts] = useState<WeekReceipt[]>([]);
+  const today = localCalendarDate(new Date());
+  const week = parseWeekParam(params.get(WEEK_PARAM), today);
+  const currentWeek = weekDates(today)[0]!;
+  const setWeek = (next: string) =>
+    setParams(
+      (current) =>
+        patchParams(current, {
+          [WEEK_PARAM]: weekDates(next)[0] === currentWeek ? null : weekDates(next)[0]!,
+        }),
+      { replace: true },
+    );
+  const [employee, setEmployee] = useState(
+      navigation
+        ? navigation.employee
+          ? String(navigation.employee)
+          : ""
+        : initialId("employee_id"),
+    ),
+    [project, setProject] = useState(initialId("project_id")),
+    [status, setStatus] = useState(""),
+    [notice, setNotice] = useState(""),
+    [editor, setEditor] = useState<{ employee?: number; project?: number } | undefined>(
+      navigation
+        ? { employee: navigation.employee, project: navigation.project }
+        : undefined,
+    ),
+    [selected, setSelected] = useState<{
+      entries: Timesheet[];
+      kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
+    }>();
+
+  useEffect(() => {
+    if (navigation) onNavigationConsumed();
+  }, [navigation, onNavigationConsumed]);
+
+  const filter = {
+    start_date: week,
+    end_date: weekDates(week)[6],
+    employee_id: employee ? Number(employee) : undefined,
+    project_id: project ? Number(project) : undefined,
+  };
+
+  const query = useTimesheets({ ...filter, status: status || undefined }),
+    summary = useTimesheetSummary(filter),
+    employees = useEmployees(modules.includes("employees")),
+    projects = useProjects(modules.includes("projects"));
+
+  const deleted = new Set(deleteReceipts.filter((r) => r.ok).map((r) => r.id));
+  const entries = (query.data ?? []).filter((r) => !deleted.has(r.id)),
+    groups = new Map<string, WeeklyRow>();
+
+  for (const e of entries) {
+    const key = `${e.employee_id}_${e.project_id ?? -1}`;
+    const row = groups.get(key) ?? {
+      key,
+      employee_id: e.employee_id,
+      employee_name:
+        e.employee_name ||
+        employees.data?.find((r) => r.id === e.employee_id)?.name ||
+        `Worker #${e.employee_id}`,
+      project_id: e.project_id ?? null,
+      project_name:
+        e.project_name ||
+        (e.project_id ? `Project #${e.project_id}` : "General / Overhead"),
+      entries: [],
+    };
+    row.entries.push(e);
+    groups.set(key, row);
+  }
+
+  const rows = [...groups.values()].sort(
+    (a, b) =>
+      a.employee_name
+        .toLowerCase()
+        .localeCompare(b.employee_name.toLowerCase()) ||
+      a.project_name.toLowerCase().localeCompare(b.project_name.toLowerCase()),
+  );
+  const workerRows = new Map<number, number>();
+  for (const row of rows)
+    workerRows.set(row.employee_id, (workerRows.get(row.employee_id) ?? 0) + 1);
+  /** Row actions are named after the worker; a worker with several project rows also gets the project. */
+  const rowSubject = (row: WeeklyRow) =>
+    (workerRows.get(row.employee_id) ?? 0) > 1
+      ? `${row.employee_name} – ${row.project_name}`
+      : row.employee_name;
+
+  const workerOptions = new Map<
+    number,
+    Pick<Employee, "id" | "name" | "active_compensation">
+  >((employees.data ?? []).map((e) => [e.id, e]));
+
+  for (const e of entries)
+    if (!workerOptions.has(e.employee_id))
+      workerOptions.set(e.employee_id, {
+        id: e.employee_id,
+        name: e.employee_name || `Worker #${e.employee_id}`,
+        active_compensation: null,
+      });
+
+  const projectOptions = new Map<number, Pick<Project, "id" | "name">>(
+    (projects.data ?? []).map((p) => [p.id, p]),
+  );
+
+  for (const e of entries)
+    if (e.project_id && !projectOptions.has(e.project_id))
+      projectOptions.set(e.project_id, {
+        id: e.project_id,
+        name: e.project_name || `Project #${e.project_id}`,
+      });
+
+  const currency = normalizeCurrency(organization.currency),
+    metrics = summary.data;
+  // Rest days follow the organization's working-day setting (the week editor uses the same helper).
+  const orgStandards = standards(organization.meta_json);
+  const dates = weekDates(week);
+  const weekEnd = dates[6]!;
+
+  const openStatus = (
+    kind: "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",
+    items = entries,
+  ) => setSelected({ kind, entries: items });
+
+  const draftEntries = entries.filter((e) =>
+    ["DRAFT", "REJECTED"].includes(e.status),
+  );
+  const submittedEntries = entries.filter((e) => e.status === "SUBMITTED");
+
+  const totals = [
+    {
+      key: "grand-total",
+      days: dates.map((date) =>
+        sumHours(
+          rows.flatMap((r) =>
+            r.entries.filter((e) => e.work_date === date).map((e) => e.total_hours),
+          ),
+        ),
+      ),
+      total: sumHours(rows.flatMap((r) => r.entries.map((e) => e.total_hours))),
+      billableMinor: sumMinor(
+        rows.flatMap((r) => r.entries.map((e) => e.billable_amount_minor)),
+      ),
+      billableHours: sumHours(
+        rows.flatMap((r) =>
+          r.entries.filter((e) => e.is_billable).map((e) => e.total_hours),
+        ),
+      ),
+    },
+  ];
+
+  return (
+    <ListPage
+      title="Workforce timesheets"
+      description="Weekly work hours, overtime and server-calculated billable values."
+      actions={
+        <>
+          {role !== "viewer" && (
+            <Button
+              onClick={() =>
+                setEditor({
+                  employee: employee ? Number(employee) : undefined,
+                  project: project ? Number(project) : undefined,
+                })
+              }
+            >
+              <Plus aria-hidden="true" />
+              Log Week Timesheet
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void query.refetch();
+              void summary.refetch();
+            }}
+          >
+            <RotateCcw aria-hidden="true" />
+            Refresh
+          </Button>
+        </>
+      }
+    >
+      {viewSwitch}
+      <TabsContent value="weekly" className="timesheets-view">
+        {metrics && (
+          <SummaryStrip>
+            <SummaryTile
+              label="Total Logged Hours"
+              icon={Clock}
+              tone="info"
+              value={formatHours(metrics.total_hours)}
+              scope={`${metrics.entries_count} recorded shifts`}
+            />
+            <SummaryTile
+              label="Regular / Overtime"
+              icon={Timer}
+              tone={metrics.overtime_hours > 0 ? "warning" : "success"}
+              value={`${formatHours(metrics.regular_hours)} / ${formatHours(metrics.overtime_hours)}`}
+              scope={`${metrics.overtime_hours > 0 ? "Overtime logged" : "No overtime"}`}
+            />
+            <SummaryTile
+              label="Billable Value"
+              icon={Banknote}
+              tone="success"
+              value={
+                <TimesheetMoney
+                  minor={metrics.billable_amount_minor}
+                  currency={currency}
+                />
+              }
+              scope={`${formatHours(metrics.billable_hours)} billable time`}
+            />
+            {canManage(role) && metrics.cost_amount_minor != null ? (
+              <SummaryTile
+                label="Direct Labor Cost"
+                icon={Banknote}
+                tone="neutral"
+                value={
+                  <TimesheetMoney
+                    minor={metrics.cost_amount_minor}
+                    currency={currency}
+                  />
+                }
+                scope="Compensation base cost"
+              />
+            ) : (
+              <SummaryTile
+                label="Active Workers"
+                icon={Users}
+                tone="neutral"
+                value={new Set(entries.map((entry) => entry.employee_id)).size}
+                scope="Workers with hours this week"
+              />
+            )}
+          </SummaryStrip>
+        )}
+
+        <div className="timesheets-toolbar">
+          <div className="timesheets-nav">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setWeek(shiftDate(week, -7))}
+              aria-label="Previous week"
+            >
+              <ChevronLeft aria-hidden="true" /> Prev
+            </Button>
+            <span className="timesheets-period">
+              <CalendarDays aria-hidden="true" />
+              <span>
+                <DateText value={week} /> – <DateText value={weekEnd} />
+              </span>
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setWeek(shiftDate(week, 7))}
+              aria-label="Next week"
+            >
+              Next <ChevronRight aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setWeek(today)}>
+              Current Week
+            </Button>
+          </div>
+          <FilterBar>
+            <FilterField label="Jump to date">
+              <Input
+                type="date"
+                value={week}
+                onChange={(e) => {
+                  if (e.target.value.length === 10) setWeek(e.target.value);
+                }}
+              />
+            </FilterField>
+            <FilterField label="Worker">
+              <Select
+                value={employee}
+                onChange={(e) => setEmployee(e.target.value)}
+              >
+                <option value="">All workers ({workerOptions.size})</option>
+                {[...workerOptions.values()].map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+            <FilterField label="Project">
+              <Select
+                value={project}
+                onChange={(e) => setProject(e.target.value)}
+              >
+                <option value="">All projects ({projectOptions.size})</option>
+                {[...projectOptions.values()].map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+            <FilterField label="Status">
+              <Select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                {TIMESHEET_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {statusLabel("timesheet", s)}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+          </FilterBar>
+        </div>
+
+        {role !== "viewer" &&
+          (draftEntries.length > 0 ||
+            (canManage(role) && submittedEntries.length > 0)) && (
+            <div
+              className="timesheets-attention"
+              role="region"
+              aria-label="Needs your attention"
+            >
+              <span className="timesheets-attention-text">
+                <strong>Needs your attention</strong>
+                <span>
+                  {canManage(role) && submittedEntries.length > 0 && (
+                    <>
+                      {submittedEntries.length} submitted{" "}
+                      {submittedEntries.length === 1 ? "entry" : "entries"} (
+                      {formatHours(
+                        sumHours(submittedEntries.map((e) => e.total_hours)),
+                      )}
+                      ) waiting for approval.{" "}
+                    </>
+                  )}
+                  {draftEntries.length > 0 && (
+                    <>
+                      {draftEntries.length} draft{" "}
+                      {draftEntries.length === 1 ? "entry is" : "entries are"}{" "}
+                      not submitted yet.
+                    </>
+                  )}
+                </span>
+              </span>
+              <div className="timesheets-actions">
+                {draftEntries.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openStatus("SUBMITTED", draftEntries)}
+                  >
+                    <Send aria-hidden="true" />
+                    Submit Drafts ({draftEntries.length})
+                  </Button>
+                )}
+                {canManage(role) && submittedEntries.length > 0 && (
+                  <Button
+                    size="sm"
+                    onClick={() => openStatus("APPROVED", submittedEntries)}
+                  >
+                    <CheckCheck aria-hidden="true" />
+                    Approve All ({submittedEntries.length})
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+        {!currency && (
+          <InlineAlert tone="error">
+            Timesheet currency is unavailable. Set a valid organization
+            currency to display monetary values.
+          </InlineAlert>
+        )}
+        {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
+        {summary.isError && (
+          <InlineAlert tone="error">{safeMessage(summary.error)}</InlineAlert>
+        )}
+        {employees.isError && (
+          <InlineAlert tone="error">
+            Worker roster: {safeMessage(employees.error)}
+          </InlineAlert>
+        )}
+        {projects.isError && (
+          <InlineAlert tone="error">
+            Projects: {safeMessage(projects.error)}
+          </InlineAlert>
+        )}
+        {!modules.includes("employees") && (
+          <InlineAlert>
+            The employee roster and compensation details require Employees.
+            Existing timesheet workers remain available; server workweek and
+            permission checks still apply.
+          </InlineAlert>
+        )}
+
+        {/* The weekly matrix scrolls sideways on narrow screens: seven day columns do not fit a card. */}
+        <div className="table-surface">
+        <DataTable
+          mode="client"
+          label="Weekly timesheets"
+          mobileCards={false}
+          data={rows}
+          getRowId={(r) => r.key}
+          loading={query.isPending}
+          error={query.isError ? safeMessage(query.error) : undefined}
+          onRetry={() => void query.refetch()}
+          isFiltered={!!(employee || project || status)}
+          onResetFilters={() => {
+            setEmployee("");
+            setProject("");
+            setStatus("");
+          }}
+          emptyTitle="No timesheets this week"
+          emptyDescription="Log hours for a worker to see them here."
+          columns={[
+            {
+              accessorKey: "employee_name",
+              header: "Worker",
+              cell: ({ row }) => <WorkerName name={row.original.employee_name} />,
+            },
+            {
+              accessorKey: "project_name",
+              header: "Project",
+              cell: ({ row }) => (
+                <span className="timesheets-project">
+                  <Briefcase aria-hidden="true" />
+                  <span>{row.original.project_name}</span>
+                </span>
+              ),
+            },
+            ...dates.map((date, i) => {
+              const rest = isRestDay(i, orgStandards);
+              return {
+                id: date,
+                header: formatDayHeading(date, i),
+                accessorFn: (r: WeeklyRow) =>
+                  r.entries.find((e) => e.work_date === date)?.total_hours ?? 0,
+                meta: { align: "right" as const },
+                cell: ({ row }: { row: { original: WeeklyRow } }) => {
+                  const e = row.original.entries.find(
+                    (e) => e.work_date === date,
+                  );
+                  if (!e || e.total_hours === 0) {
+                    return (
+                      <span
+                        className={rest ? "timesheets-rest-empty" : undefined}
+                      >
+                        <span aria-hidden="true">—</span>
+                        <span className="sr-only">
+                          {rest ? "No hours, rest day" : "No hours"}
+                        </span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
+                      className={
+                        e.overtime_hours > 0
+                          ? "timesheets-num timesheets-chip is-overtime"
+                          : "timesheets-num timesheets-chip"
+                      }
+                      title={`${formatHours(e.regular_hours)} regular + ${formatHours(e.overtime_hours)} overtime`}
+                    >
+                      {formatHours(e.total_hours)}
+                      {e.overtime_hours > 0 && (
+                        <span className="sr-only"> (includes overtime)</span>
+                      )}
+                    </span>
+                  );
+                },
+              };
+            }),
+            {
+              id: "total",
+              header: "Total",
+              accessorFn: (r) =>
+                sumHours(r.entries.map((e) => e.total_hours)),
+              meta: { align: "right" },
+              cell: ({ row }) => (
+                <strong className="timesheets-num">
+                  {formatHours(
+                    sumHours(row.original.entries.map((e) => e.total_hours)),
+                  )}
+                </strong>
+              ),
+            },
+            {
+              id: "billable",
+              header: "Billable Value",
+              cell: ({ row }) => {
+                const minor = sumMinor(
+                  row.original.entries.map((e) => e.billable_amount_minor),
+                );
+                const billableHours = sumHours(
+                  row.original.entries
+                    .filter((e) => e.is_billable)
+                    .map((e) => e.total_hours),
+                );
+                return (
+                  <span className="timesheets-num">
+                    <TimesheetMoney minor={minor} currency={currency} />{" "}
+                    <span className="field-hint">
+                      ({formatHours(billableHours)})
+                    </span>
+                  </span>
+                );
+              },
+            },
+            {
+              id: "status",
+              header: "Status",
+              cell: ({ row }) => (
+                <StatusBadge
+                  domain="timesheet"
+                  value={weeklyStatus(row.original.entries)}
+                />
+              ),
+            },
+            {
+              id: "actions",
+              header: "Actions",
+              cell: ({ row }) => {
+                const r = row.original,
+                  st = weeklyStatus(r.entries),
+                  locked = r.entries.some((e) => e.status === "LOCKED");
+                const canEdit =
+                  role !== "viewer" &&
+                  r.entries.some(
+                    (e) =>
+                      e.status !== "LOCKED" &&
+                      (canManage(role) ||
+                        ["DRAFT", "REJECTED"].includes(e.status)),
+                  );
+                const items: RowActionItem[] = [];
+                if (role !== "viewer" && ["DRAFT", "REJECTED"].includes(st))
+                  items.push({
+                    label: "Submit week",
+                    onSelect: () => openStatus("SUBMITTED", r.entries),
+                  });
+                if (canManage(role) && st === "SUBMITTED")
+                  items.push(
+                    {
+                      label: "Approve week",
+                      onSelect: () => openStatus("APPROVED", r.entries),
+                    },
+                    {
+                      label: "Reject week",
+                      destructive: true,
+                      onSelect: () => openStatus("REJECTED", r.entries),
+                    },
+                  );
+                if (canManage(role) && st === "APPROVED")
+                  items.push({
+                    label: "Lock week",
+                    onSelect: () => openStatus("LOCKED", r.entries),
+                  });
+                if (
+                  role !== "viewer" &&
+                  !locked &&
+                  (canManage(role) ||
+                    !r.entries.some((e) => e.status === "APPROVED"))
+                )
+                  items.push({
+                    label: "Delete week",
+                    destructive: true,
+                    icon: <Trash2 />,
+                    onSelect: () =>
+                      setSelected({ kind: "delete", entries: r.entries }),
+                  });
+                const quick:
+                  | { label: string; kind: "SUBMITTED" | "APPROVED" }
+                  | undefined =
+                  canManage(role) && st === "SUBMITTED"
+                    ? { label: "Approve", kind: "APPROVED" }
+                    : role !== "viewer" && ["DRAFT", "REJECTED"].includes(st)
+                      ? { label: "Submit", kind: "SUBMITTED" }
+                      : undefined;
+                return (
+                  <div className="timesheets-row-actions">
+                    {quick && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label={`${quick.label} ${rowSubject(r)}`}
+                        onClick={() => openStatus(quick.kind, r.entries)}
+                      >
+                        {quick.kind === "APPROVED" ? (
+                          <CheckCheck aria-hidden="true" />
+                        ) : (
+                          <Send aria-hidden="true" />
+                        )}
+                        {quick.label}
+                      </Button>
+                    )}
+                  <RowActions
+                    subject={rowSubject(r)}
+                    primary={
+                      canEdit
+                        ? {
+                            label: "Edit",
+                            icon: <Pencil />,
+                            onSelect: () =>
+                              setEditor({
+                                employee: r.employee_id,
+                                project: r.project_id ?? undefined,
+                              }),
+                          }
+                        : undefined
+                    }
+                    items={items}
+                  />
+                  </div>
+                );
+              },
+            },
+          ]}
+        />
+        </div>
+
+        {rows.length > 0 && (
+          <DataTable
+            mode="client"
+            variant="embedded"
+            label="Week totals"
+            mobileCards={false}
+            data={totals}
+            getRowId={(r) => r.key}
+            columns={[
+              {
+                id: "label",
+                header: "Week totals",
+                cell: () => <strong>All workers</strong>,
+              },
+              ...dates.map((date, i) => ({
+                id: date,
+                header: formatDayHeading(date, i),
+                meta: { align: "right" as const },
+                cell: ({ row }: { row: { original: (typeof totals)[number] } }) => (
+                  <span className="timesheets-num">
+                    {row.original.days[i]! > 0
+                      ? formatHours(row.original.days[i]!)
+                      : "—"}
+                  </span>
+                ),
+              })),
+              {
+                id: "total",
+                header: "Total",
+                meta: { align: "right" },
+                cell: ({ row }) => (
+                  <strong className="timesheets-num">
+                    {formatHours(row.original.total)}
+                  </strong>
+                ),
+              },
+              {
+                id: "billable",
+                header: "Billable Value",
+                cell: ({ row }) => (
+                  <span className="timesheets-num">
+                    <TimesheetMoney
+                      minor={row.original.billableMinor}
+                      currency={currency}
+                    />{" "}
+                    <span className="field-hint">
+                      ({formatHours(row.original.billableHours)})
+                    </span>
+                  </span>
+                ),
+              },
+            ]}
+          />
+        )}
+
+        {editor && (
+          <WeekDialog
+            key={`${context.orgId}:${week}`}
+            week={week}
+            employees={[...workerOptions.values()]}
+            projects={[...projectOptions.values()]}
+            initialEmployeeId={editor.employee}
+            initialProjectId={editor.project}
+            close={() => setEditor(undefined)}
+          />
+        )}
+
+        {deleteReceipts.length > 0 && (
+          <section aria-label="Weekly deletion receipts" className="timesheets-receipts">
+            <Receipts receipts={deleteReceipts} />
+            <p className="field-hint">
+              Confirmed deletions remain visible while this page is open. Reload
+              persisted rows before reviewing unfinished entries.
+            </p>
+          </section>
+        )}
+
+        {selected && (
+          <WeekAction
+            key={`${week}:${selected.kind}:${selected.entries.map((e) => e.id).join(",")}`}
+            selected={selected}
+            onReceipts={(results) =>
+              setDeleteReceipts((old) => {
+                const latest = new Map(
+                  old.map((receipt) => [receipt.operation.id, receipt]),
+                );
+                for (const receipt of results)
+                  latest.set(receipt.operation.id, receipt);
+                return [...latest.values()];
+              })
+            }
+            reload={async () => {
+              await query.refetch({ throwOnError: true });
+            }}
+            onUpdated={(count, nextStatus) =>
+              setNotice(updatedNotice(count, nextStatus))
+            }
+            close={() => setSelected(undefined)}
+          />
+        )}
+      </TabsContent>
+    </ListPage>
+  );
+}
+
+const reasonSchema = z.object({ reason: z.string() });
+
+type SelectedWeek = {
+  entries: Timesheet[];
+  kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
+};
+
+const verbOf = (kind: SelectedWeek["kind"]) =>
+  kind === "delete"
+    ? "delete"
+    : kind === "REJECTED"
+      ? "reject"
+      : kind === "LOCKED"
+        ? "lock"
+        : kind === "APPROVED"
+          ? "approve"
+          : "submit";
+const capitalize = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
+function WeekAction(props: {
+  selected: SelectedWeek;
+  close: () => void;
+  reload: () => Promise<void>;
+  onUpdated: (count: number, status: string) => void;
+  onReceipts: (receipts: WeekReceipt[]) => void;
+}) {
+  // Submit, approve and lock need no input: a plain confirmation that states the scope.
+  return props.selected.kind === "delete" ||
+    props.selected.kind === "REJECTED" ? (
+    <WeekFormAction {...props} />
+  ) : (
+    <WeekConfirm {...props} />
+  );
+}
+
+function WeekConfirm({
+  selected,
+  close,
+  onUpdated,
+}: {
+  selected: SelectedWeek;
+  close: () => void;
+  onUpdated: (count: number, status: string) => void;
+}) {
+  const { store } = useAuth(),
+    { context } = useWorkspace();
+  const action = useOwnedAction(
+    `${selected.kind}:${selected.entries.map((e) => e.id)}`,
+    timesheetResources,
+  );
+  const verb = verbOf(selected.kind);
+  const hours = sumHours(selected.entries.map((e) => e.total_hours));
+  return (
+    <ConfirmDialog
+      open
+      destructive={false}
+      title={`${capitalize(verb)} weekly entries`}
+      description={`${capitalize(verb)} ${entriesText(selected.entries.length, hours)}? Locked records and permissions are enforced by the server.`}
+      confirmLabel={`Confirm ${verb}`}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      onConfirm={async () => {
+        let failure: unknown;
+        await action.run(
+          async () => {
+            try {
+              return await timesheetsApi.status(store.api, context, {
+                timesheet_ids: selected.entries.map((e) => e.id),
+                status: selected.kind as Exclude<SelectedWeek["kind"], "delete">,
+                rejection_reason: "",
+              });
+            } catch (error) {
+              failure = error;
+              throw error;
+            }
+          },
+          (result) => onUpdated(result.updated, result.status),
+        );
+        // The dialog shows a thrown message under the buttons and stays open.
+        if (failure !== undefined) throw new Error(safeMessage(failure));
+      }}
+    />
+  );
+}
+
+function WeekFormAction({
+  selected,
+  close,
+  reload,
+  onUpdated,
+  onReceipts,
+}: {
+  selected: SelectedWeek;
+  close: () => void;
+  reload: () => Promise<void>;
+  onUpdated: (count: number, status: string) => void;
+  onReceipts: (receipts: WeekReceipt[]) => void;
+}) {
+  const { store } = useAuth(),
+    { context } = useWorkspace();
+  const action = useOwnedAction(
+      `${selected.kind}:${selected.entries.map((e) => e.id)}`,
+      timesheetResources,
+    ),
+    [receipts, setReceipts] = useState<WeekReceipt[]>([]),
+    [done, setDone] = useState(false),
+    [refreshed, setRefreshed] = useState(false);
+
+  const form = useForm({
+    resolver: zodResolver(reasonSchema),
+    defaultValues: { reason: "" },
+  });
+
+  const verb = verbOf(selected.kind);
+  const hours = sumHours(selected.entries.map((e) => e.total_hours));
+
+  return (
+    <FormDialog
+      open
+      title={`${capitalize(verb)} weekly entries`}
+      description={`${capitalize(verb)} ${entriesText(selected.entries.length, hours)}? Locked records and permissions are enforced by the server.`}
+      submitLabel={`Confirm ${verb}`}
+      cancelLabel="Close"
+      destructive={selected.kind === "delete"}
+      submitDisabled={done}
+      pending={action.pending}
+      error={action.error}
+      dirty={form.formState.isDirty && !done}
+      onOpenChange={(open) => {
+        if (!open && !action.pending) close();
+      }}
+      onSubmit={form.handleSubmit(async (v) => {
+        if (selected.kind === "REJECTED" && !v.reason.trim()) {
+          form.setError("reason", {
+            message: "Rejection reason is required.",
+          });
+          return;
+        }
+        await action.run(
+          async () => {
+            if (selected.kind === "delete") {
+              const result = await executeWeek(
+                selected.entries.map((e) => ({
+                  kind: "delete",
+                  id: e.id,
+                  label: `${e.work_date} / #${e.id}`,
+                })),
+                (op) => timesheetsApi.remove(store.api, context, op.id!),
+              );
+              if (action.current()) {
+                setReceipts(result);
+                onReceipts(result);
+                setDone(true);
+                try {
+                  await reload();
+                  if (action.current()) setRefreshed(true);
+                } catch (e) {
+                  if (action.current())
+                    action.setError(
+                      `Deletion receipts are retained. Persisted rows could not reload: ${safeMessage(e)}`,
+                    );
+                }
+              }
+            } else {
+              const result = await timesheetsApi.status(store.api, context, {
+                timesheet_ids: selected.entries.map((e) => e.id),
+                status: selected.kind,
+                rejection_reason: v.reason.trim(),
+              });
+              if (action.current()) {
+                action.setError("");
+                setDone(true);
+                return result;
+              }
+            }
+          },
+          (result) => {
+            if (selected.kind !== "delete" && result) {
+              onUpdated(result.updated, result.status);
+              close();
+            }
+          },
+        );
+      })}
+    >
+      {selected.kind === "REJECTED" && (
+        <RHFTextarea
+          control={form.control}
+          name="reason"
+          label="Rejection reason"
+        />
+      )}
+      <Receipts receipts={receipts} />
+      {done && selected.kind === "delete" && (
+        <p className="field-hint">
+          {refreshed
+            ? "Persisted timesheets have been refreshed. Close and review remaining entries before another delete."
+            : "Review the saved deletion receipts and reload persisted rows before another delete."}
+        </p>
+      )}
+    </FormDialog>
+  );
+}
+
+function TimesheetMoney({
+  minor,
+  currency,
+}: {
+  minor: number;
+  currency: string | null;
+}) {
+  return currency ? (
+    <MoneyText minor={minor} currency={currency} />
+  ) : (
+    <span>Currency unavailable</span>
+  );
+}

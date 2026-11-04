@@ -1,0 +1,35 @@
+$ vitest run src/features/dashboard --maxWorkers=1
+
+ RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
+
+ ❯ src/features/dashboard/dashboard.test.tsx (3 tests | 1 failed) 1525ms
+   × org landing mounts real dashboard, groups saved money and source monthly predicates, links actions and settings 1198ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/dashboard/dashboard.test.tsx > org landing mounts real dashboard, groups saved money and source monthly predicates, links actions and settings
+AssertionError: expected '/org/21/dashboard' to be '/org/21/settings/profile' // Object.is equality
+
+Expected: "/org/21/settings/profile"
+Received: "/org/21/dashboard"
+
+ ❯ src/features/dashboard/dashboard.test.tsx:123:42
+    121|   );
+    122|   await user.click(screen.getByRole("link", { name: "Edit Org Details"…
+    123|   expect(router.state.location.pathname).toBe("/org/21/settings/profil…
+       |                                          ^
+    124|   expect(
+    125|     await screen.findByRole("textbox", { name: "Company name" }),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 5 passed (6)
+   Start at  16:14:40
+   Duration  5.36s (environment 38%, tests 31%, import 14%, setup 8%, transform 7%)
+
+    Isolate  2 workers spawned · ~1.12s startup each (spawn + environment, per file)
+             at least ~1.12s faster with isolate: false — reuses workers across files instead of one per file
+
+[ELIFECYCLE] Test failed. See above for more details.

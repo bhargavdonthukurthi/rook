@@ -67,6 +67,7 @@ class PdfService {
       retentionReleaseDate: q.retentionReleaseDate,
       standardTableLabel: q.tableLabel,
       showSubtotal: q.showSubtotal,
+      hideTableHeaders: q.customTable?.hideHeaders == true,
       pageFormat: pageFormat,
       extraFields: extraFields,
     );
@@ -122,6 +123,7 @@ class PdfService {
       retentionReleaseDate: inv.retentionReleaseDate,
       standardTableLabel: inv.tableLabel,
       showSubtotal: showSubtotal ?? true,
+      hideTableHeaders: inv.customTable?.hideHeaders == true,
       pageFormat: pageFormat,
     );
   }
@@ -423,6 +425,7 @@ class PdfService {
     DateTime? retentionReleaseDate,
     String standardTableLabel = '',
     bool showSubtotal = true,
+    bool hideTableHeaders = false,
     String currency = '',
     PdfPageFormat? pageFormat,
   }) async {
@@ -445,8 +448,8 @@ class PdfService {
     // Per-org branding assets -- fetched from the org's uploaded URLs rather
     // than bundled with the app, so an unconfigured org degrades gracefully
     // instead of inheriting any other org's identity.
-    final logoImage = await _fetchBrandingImage(org.logoUrl);
-    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
+    final logoImage = await _fetchBrandingImage(org.logoUrl, fallbackAsset: 'assets/logo.png');
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl, fallbackAsset: 'assets/letterhead.jpeg');
     final brandColor = _parseBrandColor(org.brandColor);
 
     // Shared infrastructure font -- renders any org's Arabic name, not a
@@ -461,9 +464,12 @@ class PdfService {
     }
 
     // 'letterhead' only gets the full-bleed image treatment once the org has
-    // actually uploaded one -- otherwise it degrades to the same drawn
+    // actually uploaded one or has a bundled asset -- otherwise it degrades to the same drawn
     // header/footer as 'modern', rather than a blank page.
-    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final effectivePdfLayout = pdfLayout.trim().isNotEmpty
+        ? pdfLayout.trim()
+        : (org.defaultPdfTemplate.trim().isNotEmpty ? org.defaultPdfTemplate.trim() : 'letterhead');
+    final usingLetterheadImage = effectivePdfLayout == 'letterhead' && letterheadImage != null;
     final contactLine = _contactLine(org);
 
     final effectivePageFormat = pageFormat ??
@@ -670,6 +676,7 @@ class PdfService {
           discountValue: discountValue,
           discountIsPercent: discountIsPercent,
           discountAmount: discountAmount,
+          hideTableHeaders: hideTableHeaders,
           shippingCharges: shippingCharges,
           adjustment: adjustment,
           roundOff: roundOff,
@@ -789,17 +796,42 @@ class PdfService {
         .toList();
   }
 
-  static Future<pw.MemoryImage?> _fetchBrandingImage(String url) async {
-    if (url.isEmpty) return null;
-    try {
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode != 200) return null;
-      return pw.MemoryImage(response.bodyBytes);
-    } catch (e) {
-      // ignore: avoid_print
-      print('[PDF] Error loading branding asset $url: $e');
-      return null;
+  static Future<pw.MemoryImage?> _fetchBrandingImage(
+    String url, {
+    String? fallbackAsset,
+  }) async {
+    final trimmedUrl = url.trim();
+    if (trimmedUrl.isNotEmpty) {
+      if (trimmedUrl.startsWith('assets/')) {
+        try {
+          final data = await rootBundle.load(trimmedUrl);
+          return pw.MemoryImage(data.buffer.asUint8List());
+        } catch (e) {
+          // ignore: avoid_print
+          print('[PDF] Error loading branding asset $trimmedUrl: $e');
+        }
+      } else {
+        try {
+          final response = await http.get(Uri.parse(trimmedUrl));
+          if (response.statusCode == 200) {
+            return pw.MemoryImage(response.bodyBytes);
+          }
+        } catch (e) {
+          // ignore: avoid_print
+          print('[PDF] Error loading branding asset $trimmedUrl: $e');
+        }
+      }
     }
+    if (fallbackAsset != null && fallbackAsset.isNotEmpty) {
+      try {
+        final data = await rootBundle.load(fallbackAsset);
+        return pw.MemoryImage(data.buffer.asUint8List());
+      } catch (e) {
+        // ignore: avoid_print
+        print('[PDF] Error loading fallback asset $fallbackAsset: $e');
+      }
+    }
+    return null;
   }
 
   static PdfColor _parseBrandColor(String hex) {
@@ -836,10 +868,13 @@ class PdfService {
     final doc = pw.Document();
     final df = DateFormat.yMMMd();
 
-    final logoImage = await _fetchBrandingImage(org.logoUrl);
-    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
+    final logoImage = await _fetchBrandingImage(org.logoUrl, fallbackAsset: 'assets/logo.png');
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl, fallbackAsset: 'assets/letterhead.jpeg');
     final brandColor = _parseBrandColor(org.brandColor);
-    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final effectivePdfLayout = pdfLayout.trim().isNotEmpty
+        ? pdfLayout.trim()
+        : (org.defaultPdfTemplate.trim().isNotEmpty ? org.defaultPdfTemplate.trim() : 'letterhead');
+    final usingLetterheadImage = effectivePdfLayout == 'letterhead' && letterheadImage != null;
     final contactLine = _contactLine(org);
 
     doc.addPage(pw.MultiPage(
@@ -964,8 +999,11 @@ class PdfService {
     final fontNormal = pw.Font.helvetica();
     final fontBold = pw.Font.helveticaBold();
 
-    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl);
-    final usingLetterheadImage = pdfLayout == 'letterhead' && letterheadImage != null;
+    final letterheadImage = await _fetchBrandingImage(org.letterheadUrl, fallbackAsset: 'assets/letterhead.jpeg');
+    final effectivePdfLayout = pdfLayout.trim().isNotEmpty
+        ? pdfLayout.trim()
+        : (org.defaultPdfTemplate.trim().isNotEmpty ? org.defaultPdfTemplate.trim() : 'letterhead');
+    final usingLetterheadImage = effectivePdfLayout == 'letterhead' && letterheadImage != null;
 
     doc.addPage(pw.MultiPage(
       footer: (c) => usingLetterheadImage
@@ -1554,6 +1592,7 @@ class PdfService {
     double roundOff = 0,
     String standardTableLabel = '',
     bool showSubtotal = true,
+    bool hideTableHeaders = false,
   }) {
     final moneyNoSymbol = NumberFormat.currency(symbol: '', decimalDigits: money.decimalDigits);
     if (isCustomTable && customTable != null) {
@@ -1677,7 +1716,7 @@ class PdfService {
           if (header.contains('desc') || header.contains('scope') || header.contains('activity') || header.contains('details') || header.contains('job')) {
             return pw.Alignment.centerLeft;
           }
-          if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#') {
+          if (header == 's.n' || header == 's.n.' || header == 's. no' || header == 's.no' || header == 'sn' || header == 'no' || header == 'no.' || header == '#' || header == 'sl' || header == 'sl no' || header == 'sl.no' || header == 'sl.no.' || header == 'sl. no' || header == 'sl. no.' || header == 'sr' || header == 'sr no' || header == 'sr.no' || header == 'sr.no.' || header == 'sr. no' || header == 'sr. no.') {
             return pw.Alignment.center;
           }
           if (header == 'qty' || header == 'quantity' || header == 'no of vills' || header == 'no of villas' || header == 'no. of vills' || header == 'no. of villas') {
@@ -1814,8 +1853,10 @@ class PdfService {
                 style: pw.TextStyle(font: fontBold, fontSize: 11)));
             blockWidgets.add(pw.SizedBox(height: 6));
           }
-          blockWidgets.add(pw.Table(columnWidths: columnWidths,
-              children: [makeHeaderRow()]));
+          if (!currentTable.hideHeaders && !hideTableHeaders) {
+            blockWidgets.add(pw.Table(columnWidths: columnWidths,
+                children: [makeHeaderRow()]));
+          }
           String rawAt(int r, int c) => c < effectiveRows[r].length
               ? effectiveRows[r][c] : '';
           bool bannerAt(int r) => effectiveRows[r].length > 1 &&
@@ -1901,7 +1942,7 @@ class PdfService {
             columnWidths: columnWidths,
             defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
             children: [
-              makeHeaderRow(),
+              if (!currentTable.hideHeaders && !hideTableHeaders) makeHeaderRow(),
               for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++)
                 makeDataRow(rowIdx),
               ...summaryRows,
@@ -1909,8 +1950,9 @@ class PdfService {
           );
         } else {
           final segments = <pw.Widget>[];
-          var currentTableRows = <pw.TableRow>[makeHeaderRow()];
-          bool tableHeaderAdded = true;
+          final bool showHeaders = !currentTable.hideHeaders && !hideTableHeaders;
+          var currentTableRows = <pw.TableRow>[if (showHeaders) makeHeaderRow()];
+          bool tableHeaderAdded = showHeaders;
 
           for (int rowIdx = 0; rowIdx < effectiveRows.length; rowIdx++) {
             final isHeaderRow = effectiveRows[rowIdx].length > 1 && effectiveRows[rowIdx].sublist(1).every((c) => c == '<<');
@@ -2019,9 +2061,10 @@ class PdfService {
         },
         border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
         children: [
-          pw.TableRow(
-            children: [
-              for (final headerText in ['S.No', 'Scope of Job', 'Quantity', 'Rate per\nunit price', 'Total'])
+          if (!hideTableHeaders)
+            pw.TableRow(
+              children: [
+                for (final headerText in ['S.No', 'Scope of Job', 'Quantity', 'Rate per\nunit price', 'Total'])
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
                   alignment: pw.Alignment.center,
@@ -2091,10 +2134,11 @@ class PdfService {
         },
         border: pw.TableBorder.all(color: PdfColors.grey, width: 0.8),
         children: [
-          pw.TableRow(
-            decoration: const pw.BoxDecoration(color: PdfColors.black),
-            children: [
-              for (final headerText in ['#', 'Description', 'Qty', 'Rate', 'Amount'])
+          if (!hideTableHeaders)
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: PdfColors.black),
+              children: [
+                for (final headerText in ['#', 'Description', 'Qty', 'Rate', 'Amount'])
                 pw.Container(
                   padding: const pw.EdgeInsets.all(6),
                   alignment: pw.Alignment.center,

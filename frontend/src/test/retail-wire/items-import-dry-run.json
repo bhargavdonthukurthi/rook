@@ -1,0 +1,24 @@
+{
+  "dry_run": true,
+  "created": 2,
+  "updated": 1,
+  "skipped": 0,
+  "errors": [],
+  "results": [
+    {
+      "index": 0,
+      "action": "update",
+      "item_id": 5
+    },
+    {
+      "index": 1,
+      "action": "create",
+      "item_id": null
+    },
+    {
+      "index": 2,
+      "action": "create",
+      "item_id": null
+    }
+  ]
+}

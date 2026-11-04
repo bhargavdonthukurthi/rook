@@ -1,0 +1,97 @@
+import type { Organization } from "./contracts";
+import type { RequestContext } from "./client";
+import type { PdfDocumentSpec } from "../document-engine";
+import { readBrandingAsset } from "./branding-assets";
+import { pdfImageBytes } from "./pdf-image";
+import { loadDocumentFonts, loadArabicDocumentFont } from "./document-fonts";
+import { requiresShaping } from "../document-engine/text-shaping";
+/** Shared local HR documents use the same captured-org capabilities and byte-only engine boundary. */
+export async function renderBrandedPdf(
+  org: Organization,
+  input: PdfDocumentSpec,
+  layout: string,
+  context: RequestContext,
+  current: (c: RequestContext) => boolean,
+  signal?: AbortSignal,
+) {
+  const snapshot = structuredClone(org),
+    spec = structuredClone(input);
+  const check = () => {
+    if (
+      signal?.aborted ||
+      snapshot.id !== context.orgId ||
+      spec.orgId !== snapshot.id ||
+      !current(context)
+    )
+      throw new DOMException("Document owner changed.", "AbortError");
+  };
+  check();
+  spec.fonts = await loadDocumentFonts(signal);
+  const url =
+    layout === "letterhead" ? snapshot.letterhead_url : snapshot.logo_url;
+  const asset =
+    typeof url === "string" && url
+      ? await readBrandingAsset({ url, context, current, signal })
+      : null;
+  if (asset) {
+    if (layout === "letterhead") {
+      spec.branding.letterhead =
+        asset.type === "application/pdf"
+          ? {
+              format: "pdf",
+              bytes: new Uint8Array(await asset.arrayBuffer()),
+              pageIndex: 0,
+            }
+          : await pdfImageBytes(asset);
+    } else spec.branding.logo = await pdfImageBytes(asset);
+  }
+  check();
+  let shaper:
+    | Awaited<
+        ReturnType<
+          typeof import("../document-engine/browser-text-shaper").createBrowserTextShaper
+        >
+      >
+    | undefined;
+  try {
+    if (
+      requiresShaping(
+        JSON.stringify([
+          spec.title,
+          spec.reference,
+          spec.blocks,
+          spec.branding.name,
+          spec.branding.details,
+        ]),
+      )
+    ) {
+      const { createBrowserTextShaper } =
+        await import("../document-engine/browser-text-shaper");
+      shaper = await createBrowserTextShaper(
+        await loadArabicDocumentFont(signal),
+      );
+      spec.shaper = shaper;
+    }
+    const { renderPdf } = await import("../document-engine");
+    const blob = await renderPdf(spec);
+    check();
+    return blob;
+  } finally {
+    shaper?.dispose();
+  }
+}
+export async function saveLocalPdf(blob: Blob, filename: string) {
+  if (blob.type !== "application/pdf" || !blob.size)
+    throw Error("PDF is unavailable.");
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  try {
+    link.href = url;
+    link.download = filename.replace(/[^a-zA-Z0-9_.-]/g, "_");
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+}

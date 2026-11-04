@@ -25,6 +25,7 @@ __pycache__/
 .pytest_cache/
 backend/.env
 backend/.env.*
+!backend/.env.example
 backend/.venv/
 backend/.venv*/
 backend/**/__pycache__/
@@ -50,4 +51,11 @@ certs/
 *.crt
 *.key
 
+# Temporary web build output
+/web_out/
 
+rust_api/target/
+
+
+# Dependencies are installed per package (frontend/), never tracked
+node_modules/

@@ -1,0 +1,277 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import type { ColumnDef } from "@tanstack/react-table";
+import { Building2, FilePlus, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  FilterField,
+  ListHeader,
+  RowActions,
+  Select,
+  StatusBadge,
+  readTableState,
+  statusLabel,
+  writeTableState,
+  type FilterChip,
+  type RowActionItem,
+} from "../../design-system";
+import { ListPage } from "../../layouts";
+import { useClients, useResourceAction } from "../../api/resource-hooks";
+import { clientsApi } from "../../api/clients";
+import type { Client } from "../../api/resource-schemas";
+import { safeMessage } from "../../api/errors";
+import { useAuth } from "../../auth/provider";
+import {
+  canEditRecords,
+  canManage,
+  canReadBackOffice,
+} from "../../auth/permissions";
+import { useWorkspace } from "../../app/workspace-context";
+import { ClientDialog } from "./client-dialog";
+import { clientDisplayName, clientStatuses } from "./schemas";
+/** URL parameter that carries the status filter next to the shared `table.*` state. */
+const STATUS_PARAM = "status";
+function Unset() {
+  return (
+    <>
+      <span aria-hidden="true">{"—"}</span>
+      <span className="sr-only">Not set</span>
+    </>
+  );
+}
+export default function ClientsPage() {
+  const { store } = useAuth();
+  const { context, role, modules } = useWorkspace();
+  const query = useClients();
+  const failure = useRef("");
+  const action = useResourceAction((error) => {
+    failure.current = safeMessage(error);
+  });
+  const [params, setParams] = useSearchParams();
+  const [editing, setEditing] = useState<Client | "new" | null>(null);
+  const [deleting, setDeleting] = useState<Client | null>(null);
+  const base = `/org/${context.orgId}`;
+  const status = params.get(STATUS_PARAM) ?? "";
+  const clients = useMemo(() => query.data ?? [], [query.data]);
+  const rows = useMemo(
+    () => (status ? clients.filter((c) => c.status === status) : clients),
+    [clients, status],
+  );
+  const statusOptions = useMemo(() => {
+    const values: string[] = [...clientStatuses];
+    for (const c of clients)
+      if (!values.includes(c.status)) values.push(c.status);
+    if (status && !values.includes(status)) values.push(status);
+    return values;
+  }, [clients, status]);
+  // DataTable resets its search and our status in one click ("Clear filters"); both write the
+  // URL from this render's params, so the newest status is kept here and re-applied to each write.
+  const latestStatus = useRef(status);
+  useEffect(() => {
+    latestStatus.current = status;
+  }, [status]);
+  function withStatus(updated: URLSearchParams, value: string) {
+    if (value) updated.set(STATUS_PARAM, value);
+    else updated.delete(STATUS_PARAM);
+    return updated;
+  }
+  function changeStatus(next: string) {
+    latestStatus.current = next;
+    const updated = withStatus(new URLSearchParams(params), next);
+    // A different filter starts on the first page.
+    if (updated.has("table.page")) updated.set("table.page", "0");
+    setParams(updated, { replace: true });
+  }
+  const chips: FilterChip[] = status
+    ? [
+        {
+          id: STATUS_PARAM,
+          label: `Status: ${statusLabel("client", status)}`,
+          onRemove: () => changeStatus(""),
+        },
+      ]
+    : [];
+  const canEdit = canEditRecords(role);
+  const columns = useMemo<ColumnDef<Client>[]>(
+    () => [
+      {
+        id: "name",
+        accessorFn: clientDisplayName,
+        header: "Client",
+        // A cashier reads the list; a customer's record (documents, projects) is closed to them.
+        cell: ({ row }) =>
+          canReadBackOffice(role) ? (
+            <Link to={`${base}/clients/${row.original.id}`}>
+              {clientDisplayName(row.original)}
+            </Link>
+          ) : (
+            clientDisplayName(row.original)
+          ),
+      },
+      {
+        accessorKey: "contact_name",
+        header: "Contact",
+        cell: ({ getValue }) => getValue<string>() || <Unset />,
+      },
+      {
+        accessorKey: "email",
+        header: "Email",
+        cell: ({ getValue }) => getValue<string>() || <Unset />,
+      },
+      {
+        accessorKey: "phone",
+        header: "Phone",
+        cell: ({ getValue }) => getValue<string>() || <Unset />,
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => (
+          <StatusBadge domain="client" value={row.original.status} />
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableHiding: false,
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const client = row.original;
+          const items: RowActionItem[] = [];
+          if (canEdit && modules.includes("invoices"))
+            items.push({
+              label: "New invoice",
+              icon: <FilePlus />,
+              href: `${base}/invoices/new?clientId=${client.id}`,
+            });
+          // The walk-in customer is a system customer the server never deletes (409), so it gets no Delete action.
+          if (canManage(role) && client.meta_json.walk_in !== true)
+            items.push({
+              label: "Delete",
+              icon: <Trash2 />,
+              destructive: true,
+              // Open the confirmation after the modal kebab menu has fully closed; opening a
+              // dialog in the same tick leaves `pointer-events: none` on the body (Radix).
+              onSelect: () => window.setTimeout(() => setDeleting(client), 0),
+            });
+          if (!canEdit && items.length === 0) return null;
+          return (
+            <RowActions
+              subject={clientDisplayName(client)}
+              primary={
+                canEdit
+                  ? {
+                      label: "Edit",
+                      icon: <Pencil />,
+                      onSelect: () => setEditing(client),
+                    }
+                  : undefined
+              }
+              items={items}
+            />
+          );
+        },
+      },
+    ],
+    [base, role, modules, canEdit],
+  );
+  const addClient = canEdit ? (
+    <Button onClick={() => setEditing("new")}>
+      <Plus aria-hidden="true" />
+      Add client
+    </Button>
+  ) : undefined;
+  return (
+    <ListPage
+      title="Clients"
+      description="Manage client profiles, contact information, billing terms, and linked projects."
+      filters={
+        <ListHeader
+          icon={<Building2 />}
+          objectLabel="Clients"
+          title="All clients"
+          primaryAction={addClient}
+          chips={chips}
+          onClearChips={() => changeStatus("")}
+        />
+      }
+    >
+      <DataTable
+        mode="client"
+        label="Clients"
+        itemLabel={["client", "clients"]}
+        data={rows}
+        columns={columns}
+        getRowId={(r) => String(r.id)}
+        state={readTableState(params)}
+        onStateChange={(state) =>
+          setParams(
+            withStatus(writeTableState(params, state), latestStatus.current),
+            { replace: true },
+          )
+        }
+        filters={
+          <FilterField label="Status">
+            <Select
+              value={status}
+              onChange={(event) => changeStatus(event.target.value)}
+            >
+              <option value="">All statuses</option>
+              {statusOptions.map((value) => (
+                <option key={value} value={value}>
+                  {statusLabel("client", value)}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+        }
+        isFiltered={status !== ""}
+        onResetFilters={() => changeStatus("")}
+        resultCount
+        emptyTitle="No clients yet"
+        emptyDescription={
+          canEdit
+            ? "Add a client to link projects, quotes and invoices to them."
+            : "Clients will appear here when they are added."
+        }
+        emptyAction={addClient}
+        loading={query.isPending}
+        error={query.isError ? safeMessage(query.error) : undefined}
+        onRetry={() => void query.refetch()}
+      />
+      {editing && (
+        <ClientDialog
+          current={editing === "new" ? undefined : editing}
+          close={() => setEditing(null)}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          open
+          title="Delete client"
+          description={`Delete ${clientDisplayName(deleting)}? Linked records may prevent deletion.`}
+          confirmLabel="Confirm deletion"
+          onConfirm={async () => {
+            failure.current = "";
+            const deleted = await action.run(
+              () => clientsApi.remove(store.api, context, deleting.id),
+              ["clients"],
+              "Client deleted.",
+            );
+            // ConfirmDialog keeps itself open and shows this message.
+            if (!deleted)
+              throw new Error(
+                failure.current || "The client could not be deleted.",
+              );
+          }}
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null);
+          }}
+        />
+      )}
+    </ListPage>
+  );
+}
