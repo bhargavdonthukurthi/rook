@@ -1,0 +1,456 @@
+import type { FC } from "react";
+import type {
+  BrandConfig,
+  CompanyHeaderBlock,
+  DocumentTitleBlock,
+  DynamicTableBlock,
+  KeyValueGridBlock,
+  PartyCardBlock,
+  RichTextSectionBlock,
+  SignatureMatrixBlock,
+  TemplateBlock,
+  WaterfallTotalsBlock,
+} from "../types/template-schema";
+import {
+  calculateWaterfallTotals,
+  evaluateTableFormula,
+  numberToWords,
+} from "../formula-engine";
+
+export interface BlockRenderContext {
+  brand: BrandConfig;
+  sampleMode?: boolean;
+  onResizeColumn?: (tableId: string, colId: string, deltaPct: number) => void;
+}
+
+export const AtomicBlockRenderer: FC<{
+  block: TemplateBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  switch (block.type) {
+    case "company_header":
+      return <CompanyHeaderBlockView block={block} context={context} />;
+    case "document_title":
+      return <DocumentTitleBlockView block={block} context={context} />;
+    case "party_card":
+      return <PartyCardBlockView block={block} context={context} />;
+    case "key_value_grid":
+      return <KeyValueGridBlockView block={block} context={context} />;
+    case "rich_text_section":
+      return <RichTextSectionBlockView block={block} context={context} />;
+    case "dynamic_table":
+      return <DynamicTableBlockView block={block} context={context} />;
+    case "waterfall_totals":
+      return <WaterfallTotalsBlockView block={block} context={context} />;
+    case "signature_matrix":
+      return <SignatureMatrixBlockView block={block} context={context} />;
+    default:
+      return null;
+  }
+};
+
+/* 1. CompanyHeaderBlockView */
+export const CompanyHeaderBlockView: FC<{
+  block: CompanyHeaderBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  const { brand } = context;
+  const s = block.settings ?? {};
+  const showLogo = s.showLogo ?? brand.showLogo;
+  const showArabic = s.showArabicName ?? brand.showArabicName;
+  const showContact = s.showContactDetails ?? brand.showContactDetails;
+  const showTrn = s.showTrn ?? brand.showTrn;
+  const showCrn = s.showCrn ?? brand.showCrn;
+
+  const layout = brand.headerLayout ?? "bilingual_3col";
+
+  if (layout === "bilingual_3col") {
+    return (
+      <div className="doc-header-bilingual">
+        <div className="doc-header-en">
+          <div style={{ fontSize: "14px", fontWeight: 800 }}>AL ROOK TECHNICAL SERVICES LLC</div>
+          {brand.showTagline && (
+            <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
+              Electromechanical & Fit-Out Subcontractors
+            </div>
+          )}
+          {showContact && (
+            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
+              Dubai, United Arab Emirates • info@alrook.ae • +971 4 000 0000
+            </div>
+          )}
+          {showTrn && (
+            <div className="doc-trn-badge">
+              {brand.trnLabel || "TRN:"} 100293847500003
+            </div>
+          )}
+        </div>
+
+        <div className="doc-header-logo">
+          {showLogo ? (
+            <div className="doc-header-logo-placeholder">LOGO</div>
+          ) : null}
+        </div>
+
+        <div className="doc-header-ar">
+          {showArabic ? (
+            <>
+              <div style={{ fontSize: "14px", fontWeight: 800 }}>شركة الروك للخدمات الفنية ش.ذ.م.م</div>
+              {brand.showTagline && (
+                <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
+                  مقاولات كهروميكانيكية وتجهيزات
+                </div>
+              )}
+              {showCrn && (
+                <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
+                  {brand.crnLabel || "License / CRN:"} 765432 / دبي
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  // Split 2 col or Minimal
+  return (
+    <div className={layout === "minimal_left" ? "doc-header-minimal" : "doc-header-split"}>
+      <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+        {showLogo && <div className="doc-header-logo-placeholder">LOGO</div>}
+        <div>
+          <div style={{ fontSize: "14px", fontWeight: 800 }}>AL ROOK TECHNICAL SERVICES LLC</div>
+          {showContact && (
+            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "2px" }}>
+              Dubai, United Arab Emirates • info@alrook.ae
+            </div>
+          )}
+        </div>
+      </div>
+      {showTrn && (
+        <div className="doc-trn-badge">
+          {brand.trnLabel || "TRN:"} 100293847500003
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* 2. DocumentTitleBlockView */
+export const DocumentTitleBlockView: FC<{
+  block: DocumentTitleBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  return (
+    <div className="doc-title-container">
+      <div>
+        <div className="doc-title-text">{block.title}</div>
+        {block.subtitle && <div className="doc-subtitle-text">{block.subtitle}</div>}
+      </div>
+      {block.showReferenceBadge !== false && (
+        <div className="doc-ref-badge">
+          {block.referenceLabel ?? "Ref #:"} ROOK-2026-089
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* 3. PartyCardBlockView */
+export const PartyCardBlockView: FC<{
+  block: PartyCardBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  return (
+    <div className="party-card-container">
+      <div className="party-card-title">{block.title || "Billed To / Recipient"}</div>
+      <div className="party-card-name">
+        {block.customPartyName || "Arabtec Construction LLC"}
+      </div>
+      {block.showAddress !== false && (
+        <div style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
+          Plot 345, Business Bay, Dubai, UAE
+        </div>
+      )}
+      {block.showEmail !== false && (
+        <div style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
+          procurement@arabtec.ae
+        </div>
+      )}
+      {block.showTrn !== false && (
+        <div className="doc-trn-badge" style={{ marginTop: "4px" }}>
+          TRN: 100482910300003
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* 4. KeyValueGridBlockView */
+export const KeyValueGridBlockView: FC<{
+  block: KeyValueGridBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  const sampleMap: Record<string, string> = {
+    "{{doc.issue_date}}": "04 Nov 2026",
+    "{{doc.due_date}}": "04 Dec 2026",
+    "{{project.name}}": "Skyline Tower Hotel & Residences",
+    "{{project.plot_number}}": "Plot 421-B, Downtown",
+    "{{doc.valuation_period}}": "01 Oct 2026 - 31 Oct 2026",
+    "{{doc.contract_ref}}": "STH-SUB-ELEC-004",
+    "{{project.consultant}}": "KEO International Consultants",
+    "{{doc.reference}}": "ROOK-2026-089",
+  };
+
+  return (
+    <div className="kv-grid-container">
+      {block.pairs.map((pair, idx) => {
+        const val = sampleMap[pair.value] || pair.value;
+        return (
+          <div key={idx} className="kv-grid-row">
+            <div className="kv-grid-label">{pair.label}</div>
+            <div className="kv-grid-value">{val}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/* 5. RichTextSectionBlockView */
+export const RichTextSectionBlockView: FC<{
+  block: RichTextSectionBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  return (
+    <div className="rich-text-container">
+      {block.title && <div className="rich-text-title">{block.title}</div>}
+      <div
+        dangerouslySetInnerHTML={{
+          __html: block.contentHtml || "<p>No content specified.</p>",
+        }}
+      />
+    </div>
+  );
+};
+
+/* 6. DynamicTableBlockView */
+export const DynamicTableBlockView: FC<{
+  block: DynamicTableBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  const visibleCols = block.columns.filter((c) => c.visible);
+
+  // Sample data for progress valuation or standard BOQ
+  const sampleRows = block.isProgressValuation
+    ? [
+        {
+          item_number: "1.1",
+          description: "Supply and installation of main distribution board (MDB)",
+          uom: "Set",
+          contract_qty: 2,
+          rate: 45000,
+          previous_qty: 1,
+          current_qty: 1,
+        },
+        {
+          item_number: "1.2",
+          description: "Sub-main cables 4C x 70 sq.mm XLPE/SWA/PVC",
+          uom: "Mtr",
+          contract_qty: 650,
+          rate: 180,
+          previous_qty: 250,
+          current_qty: 300,
+        },
+        {
+          item_number: "2.1",
+          description: "Final circuit wiring for lighting fixtures in conduits",
+          uom: "Point",
+          contract_qty: 1200,
+          rate: 65,
+          previous_qty: 400,
+          current_qty: 500,
+        },
+      ]
+    : [
+        {
+          item_number: "1",
+          description: "Architectural acoustic ceiling installation",
+          uom: "SQM",
+          quantity: 450,
+          rate: 120,
+        },
+        {
+          item_number: "2",
+          description: "Fire-rated partition walls with insulation",
+          uom: "SQM",
+          quantity: 280,
+          rate: 195,
+        },
+        {
+          item_number: "3",
+          description: "Testing, balancing, and commissioning of HVAC diffusers",
+          uom: "Lot",
+          quantity: 1,
+          rate: 8500,
+        },
+      ];
+
+  const headerClass = `header-${block.headerStyle || "solid"}`;
+  const gridClass = `grid-${block.gridStyle || "bordered"}`;
+  const densityClass = `density-${block.density || "standard"}`;
+
+  return (
+    <div className="doc-table-container">
+      <table className={`doc-table ${gridClass} ${densityClass}`}>
+        <thead>
+          <tr>
+            {visibleCols.map((col) => (
+              <th
+                key={col.id}
+                className={headerClass}
+                style={{
+                  width: `${col.widthPct}%`,
+                  textAlign: col.align || "left",
+                }}
+              >
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {sampleRows.map((row, rowIdx) => (
+            <tr key={rowIdx}>
+              {visibleCols.map((col) => {
+                let cellVal: string | number = (row as Record<string, unknown>)[col.key] as string | number;
+                if (col.formula) {
+                  cellVal = evaluateTableFormula(col.formula, row);
+                  if (col.key === "work_done_pct") {
+                    cellVal = `${cellVal}%`;
+                  } else {
+                    cellVal = cellVal.toLocaleString("en-US", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    });
+                  }
+                } else if (typeof cellVal === "number" && col.key !== "item_number") {
+                  cellVal = cellVal.toLocaleString("en-US", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  });
+                }
+                return (
+                  <td
+                    key={col.id}
+                    style={{ textAlign: col.align || "left" }}
+                  >
+                    {cellVal ?? "—"}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+/* 7. WaterfallTotalsBlockView */
+export const WaterfallTotalsBlockView: FC<{
+  block: WaterfallTotalsBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  const visibleItems = block.items.filter((i) => i.visible);
+
+  // Sample calculated values for demonstration
+  const totals = calculateWaterfallTotals({
+    subtotal: 250000,
+    previouslyCertified: 100000,
+    advanceRecoveryPercent: 10,
+    retentionPercent: 10,
+    vatPercent: 5,
+    isProgressiveValuation: visibleItems.some((i) => i.kind === "previously_certified"),
+  });
+
+  const getAmount = (itemKind: string): number => {
+    switch (itemKind) {
+      case "previously_certified":
+        return totals.previouslyCertified;
+      case "advance_recovery":
+        return totals.advanceRecoveryAmount;
+      case "retention":
+        return totals.retentionAmount;
+      case "vat":
+        return totals.vatAmount;
+      case "grand_total":
+        return totals.grandTotal;
+      case "subtotal":
+      default:
+        return totals.subtotal;
+    }
+  };
+
+  return (
+    <div className="waterfall-totals-container">
+      {visibleItems.map((item) => {
+        const amt = getAmount(item.kind);
+        const isGrand = item.kind === "grand_total";
+        return (
+          <div
+            key={item.id}
+            className={`waterfall-item-row ${isGrand ? "is-grand-total" : ""}`}
+          >
+            <span>{item.label}</span>
+            <span>
+              {amt.toLocaleString("en-US", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}{" "}
+              {block.currency || "AED"}
+            </span>
+          </div>
+        );
+      })}
+
+      {block.showAmountInWords !== false && (
+        <div className="waterfall-amount-words">
+          Amount in words: {numberToWords(totals.grandTotal, block.currency || "AED")}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* 8. SignatureMatrixBlockView */
+export const SignatureMatrixBlockView: FC<{
+  block: SignatureMatrixBlock;
+  context: BlockRenderContext;
+}> = ({ block }) => {
+  const cols = block.columns;
+  const gridStyle = {
+    gridTemplateColumns: `repeat(${Math.min(cols.length, 4)}, 1fr)`,
+  };
+
+  return (
+    <div className="signature-matrix-container" style={gridStyle}>
+      {cols.map((col, idx) => (
+        <div key={idx} className="sig-col">
+          <div className="sig-col-label">{col.label}</div>
+          <div className="sig-col-line" />
+          <div style={{ fontWeight: 700, fontSize: "11px" }}>{col.name || "Authorized Person"}</div>
+          <div style={{ color: "var(--doc-muted-color)", fontSize: "10px" }}>
+            {col.designation || "Signatory"}
+          </div>
+          {col.date !== false && (
+            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "4px" }}>
+              Date: 04 Nov 2026
+            </div>
+          )}
+          {col.stamp && <div className="sig-stamp-box">Official Stamp</div>}
+        </div>
+      ))}
+    </div>
+  );
+};
