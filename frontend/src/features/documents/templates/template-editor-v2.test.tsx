@@ -1,13 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { useState } from "react";
-import { DocumentCanvas } from "./canvas/document-canvas";
-import { DndCanvasContainer } from "./dnd/dnd-canvas";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { server } from "../../../test/identity-fixtures";
 import {
-  createDefaultTemplateSchema,
-  templateLayoutSchemaValidator,
-} from "./types/template-schema";
-import { getPresetSchemaV2 } from "./template-migration";
+  libraryWith,
+  setViewport,
+  setupTemplates,
+  stubObjectUrls,
+  templateItem,
+  templateWorld,
+} from "../../../test/template-fixtures";
+import { renderDocumentPdf } from "../../../api/render-document-pdf";
+import { createDefaultTemplateSchema } from "./types/template-schema";
 import { valuesEqual, type TemplateValue } from "./template-value";
 import { numberToWords } from "./formula-engine";
 import { RichTextSectionBlockView } from "./canvas/atomic-blocks";
@@ -22,11 +25,48 @@ import {
   jsonBytes,
 } from "./template-model";
 
+vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));
+vi.mock("../../../api/branding-assets", () => ({
+  readBrandingAsset: vi.fn(async () => {
+    throw new Error("no asset");
+  }),
+}));
+
+const drawn = vi.mocked(renderDocumentPdf);
+const pdf = () => new Blob(["%PDF-1.7"], { type: "application/pdf" });
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+beforeEach(() => {
+  stubObjectUrls();
+  drawn.mockReset();
+  drawn.mockImplementation(async () => pdf());
+  setViewport(1200);
+});
+afterEach(() => {
+  server.resetHandlers();
+  cleanup();
+  setViewport(0);
+});
+afterAll(() => server.close());
+
+const EDITOR = "/org/21/documents/templates";
+const standard = templateItem("q1", "Standard quote", "quote", "classic_corporate");
+const site = templateItem("q2", "Site quote", "quote", "construction_subcontractor");
+const bill = templateItem("i1", "Standard invoice", "invoice", "classic_corporate");
+const items = [standard, site, bill];
+
+const worldWith = (list = items) => templateWorld(libraryWith(list));
+
+async function ready() {
+  await screen.findByRole("heading", { name: /^(Edit|View) template$/ });
+  await waitFor(() => expect(drawn).toHaveBeenCalled());
+}
+
 describe("Review Findings Fixes Verification", () => {
   it("Finding 2: valuesEqual detects changes to layoutSchemaV2 without discarding them", () => {
     const schema1 = createDefaultTemplateSchema("quote");
     const schema2 = structuredClone(schema1);
-    schema2.rows[0].visible = false; // modify row visibility
+    schema2.rows[0]!.visible = false; // modify row visibility
 
     const val1: TemplateValue = {
       config: {} as any,
@@ -86,7 +126,7 @@ describe("Review Findings Fixes Verification", () => {
       r.columns.some((c) => c.block.type === "dynamic_table"),
     );
     expect(tableRow).toBeDefined();
-    const tableBlock = tableRow!.columns[0].block as DynamicTableBlock;
+    const tableBlock = tableRow!.columns[0]!.block as DynamicTableBlock;
     const totalWidth = tableBlock.columns.reduce(
       (sum, col) => sum + col.widthPct,
       0,
@@ -118,7 +158,7 @@ describe("Review Findings Fixes Verification", () => {
 
     const moveDownBtns = screen.getAllByRole("button", { name: /move-col-down/i });
     expect(moveDownBtns.length).toBeGreaterThan(0);
-    fireEvent.click(moveDownBtns[0]);
+    fireEvent.click(moveDownBtns[0]!);
 
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -127,5 +167,37 @@ describe("Review Findings Fixes Verification", () => {
         ]),
       }),
     );
+  });
+
+  it("renders 3-pane Document Studio with page rail, canvas, and field drawer", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+    await ready();
+
+    // Switch to canvas mode
+    await user.click(screen.getByRole("button", { name: "Interactive Canvas" }));
+
+    // Check left thumbnail rail
+    expect(screen.getByRole("region", { name: "Document pages" })).toBeInTheDocument();
+    // Check center zoom controls
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
+    // Check right signers & fields drawer trigger
+    const signersBtn = screen.getByRole("button", { name: "Signers & Fields" });
+    expect(signersBtn).toBeInTheDocument();
+
+    // Test zoom controls
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByText("110%")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(screen.getByText("100%")).toBeInTheDocument();
+
+    // Open signers and fields drawer
+    await user.click(signersBtn);
+    expect(screen.getByRole("complementary", { name: "Signers and fields panel" })).toBeInTheDocument();
+    expect(screen.getByText("Signers and fields")).toBeInTheDocument();
+
+    // Close signers drawer
+    await user.click(screen.getByRole("button", { name: /close/i }));
+    expect(screen.queryByRole("complementary", { name: "Signers and fields panel" })).not.toBeInTheDocument();
   });
 });

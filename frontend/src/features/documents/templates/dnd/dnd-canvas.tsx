@@ -38,6 +38,7 @@ export interface DndCanvasContainerProps {
   selectedBlockId?: string | null;
   onSelectBlock: (blockId: string) => void;
   sampleMode?: boolean;
+  scale?: number;
 }
 
 const SortableRow: FC<{
@@ -209,6 +210,7 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   onChange,
   selectedBlockId,
   onSelectBlock,
+  scale = 1,
 }) => {
   const [addDrawerOpen, setAddDrawerOpen] = useState(false);
 
@@ -360,7 +362,15 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   };
 
   return (
-    <div style={{ maxWidth: "800px", margin: "0 auto", padding: "16px" }}>
+    <div
+      style={{
+        maxWidth: "800px",
+        margin: "0 auto",
+        padding: "16px",
+        transform: scale !== 1 ? `scale(${scale})` : undefined,
+        transformOrigin: "top center",
+      }}
+    >
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}

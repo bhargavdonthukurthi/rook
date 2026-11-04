@@ -48,6 +48,14 @@ import {
 import { TemplateSettingsPanel } from "./template-settings-panel";
 import { DocumentCanvas } from "./canvas/document-canvas";
 import { DndCanvasContainer } from "./dnd/dnd-canvas";
+import { PageThumbnailRail } from "./studio/page-thumbnail-rail";
+import { StudioToolbar, type StudioTool } from "./studio/studio-toolbar";
+import {
+  SignersFieldDrawer,
+  type SignerDef,
+  type StudioFieldType,
+} from "./studio/signers-field-drawer";
+import type { LayoutGridRow } from "./types/template-schema";
 import {
   valueOfStarter,
   valueOfTemplate,
@@ -56,6 +64,7 @@ import {
 } from "./template-value";
 import { MEDIUM_QUERY, WIDE_QUERY, useMediaQuery } from "./use-media-query";
 import "./templates.css";
+import "./studio/studio.css";
 
 /**
  * `/org/:id/documents/templates/:templateId`: the template editor. `:templateId` is one of the organization's own
@@ -126,6 +135,16 @@ function TemplateEditor({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState<"canvas" | "pdf">("pdf");
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [scale, setScale] = useState<number>(1);
+  const [activePage, setActivePage] = useState<number>(1);
+  const [showSignersDrawer, setShowSignersDrawer] = useState<boolean>(false);
+  const [selectedSignerId, setSelectedSignerId] = useState<string>("s1");
+  const [activeTool, setActiveTool] = useState<StudioTool>("select");
+  const [pageCount, setPageCount] = useState<number>(1);
+  const [signers, setSigners] = useState<SignerDef[]>([
+    { id: "s1", name: "Al Rook (Subcontractor)", role: "subcontractor" },
+    { id: "s2", name: "Arabtec (Main Contractor)", role: "main_contractor" },
+  ]);
   const failure = useRef("");
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
@@ -258,6 +277,89 @@ function TemplateEditor({
     );
     setProblem(error ?? "");
   }
+
+  const handleAddPage = () => {
+    setPageCount((prev) => prev + 1);
+    setActivePage((prev) => prev + 1);
+    if (value.layoutSchemaV2) {
+      const newRow: LayoutGridRow = {
+        id: `row_page_${Date.now()}`,
+        visible: true,
+        pageBreakBefore: true,
+        columns: [
+          {
+            id: `col_page_${Date.now()}`,
+            widthPct: 100,
+            block: {
+              type: "rich_text_section",
+              id: `sec_${Date.now()}`,
+              title: "New Page Section",
+              contentHtml: "<p>Add content here...</p>",
+            },
+          },
+        ],
+      };
+      setEdits((prev) => ({
+        ...prev,
+        value: {
+          ...value,
+          layoutSchemaV2: {
+            ...value.layoutSchemaV2!,
+            rows: [...value.layoutSchemaV2!.rows, newRow],
+          },
+        },
+      }));
+    }
+  };
+
+  const handleAddField = (fieldType: StudioFieldType, signerId: string) => {
+    if (!value.layoutSchemaV2) return;
+    const signer = signers.find((s) => s.id === signerId);
+    const newRow: LayoutGridRow = {
+      id: `row_${Date.now()}`,
+      visible: true,
+      columns: [
+        {
+          id: `col_${Date.now()}`,
+          widthPct: 100,
+          block: {
+            type: "signature_matrix",
+            id: `sig_${Date.now()}`,
+            columns: [
+              {
+                label: fieldType === "signature" ? "Signature" : fieldType,
+                name: signer?.name || "Signer",
+                date: fieldType === "date_signed",
+                stamp: true,
+              },
+            ],
+          },
+        },
+      ],
+    };
+    setEdits((prev) => ({
+      ...prev,
+      value: {
+        ...value,
+        layoutSchemaV2: {
+          ...value.layoutSchemaV2!,
+          rows: [...value.layoutSchemaV2!.rows, newRow],
+        },
+      },
+    }));
+  };
+
+  const handleAddSigner = () => {
+    const nextNum = signers.length + 1;
+    const nextId = `s${nextNum}`;
+    const newSigner: SignerDef = {
+      id: nextId,
+      name: `Signer ${nextNum}`,
+      role: "witness",
+    };
+    setSigners((prev) => [...prev, newSigner]);
+    setSelectedSignerId(nextId);
+  };
 
   const isDefault = !!item && library.defaultByKind[kind] === item.id;
   const status = dirty ? "Unsaved changes" : "All changes saved";
@@ -432,32 +534,72 @@ function TemplateEditor({
                   PDF Print Preview
                 </Button>
               </ButtonGroup>
+              {previewMode === "canvas" && (
+                <Button
+                  variant={showSignersDrawer ? "primary" : "secondary"}
+                  onClick={() => setShowSignersDrawer((prev) => !prev)}
+                >
+                  Signers & Fields
+                </Button>
+              )}
             </div>
 
             {previewMode === "canvas" && value.layoutSchemaV2 ? (
-              readOnly ? (
-                <DocumentCanvas
-                  schema={value.layoutSchemaV2}
-                  sampleMode={true}
-                  selectedBlockId={selectedBlockId}
-                  onSelectBlock={setSelectedBlockId}
+              <div className="studio-container">
+                <StudioToolbar
+                  scale={scale}
+                  onZoomChange={setScale}
+                  activeTool={activeTool}
+                  onToolSelect={setActiveTool}
+                  currentPage={activePage}
+                  totalPages={pageCount}
                 />
-              ) : (
-                <DndCanvasContainer
-                  schema={value.layoutSchemaV2}
-                  selectedBlockId={selectedBlockId}
-                  onSelectBlock={setSelectedBlockId}
-                  onChange={(nextSchema) => {
-                    setEdits((prev) => ({
-                      ...prev,
-                      value: {
-                        ...value,
-                        layoutSchemaV2: nextSchema,
-                      },
-                    }));
-                  }}
-                />
-              )
+                <div className="studio-canvas-layout">
+                  <PageThumbnailRail
+                    pageCount={pageCount}
+                    activePage={activePage}
+                    onSelectPage={setActivePage}
+                    onAddPage={handleAddPage}
+                  />
+                  <div className="studio-canvas-center">
+                    {readOnly ? (
+                      <DocumentCanvas
+                        schema={value.layoutSchemaV2}
+                        sampleMode={true}
+                        selectedBlockId={selectedBlockId}
+                        onSelectBlock={setSelectedBlockId}
+                        scale={scale}
+                      />
+                    ) : (
+                      <DndCanvasContainer
+                        schema={value.layoutSchemaV2}
+                        selectedBlockId={selectedBlockId}
+                        onSelectBlock={setSelectedBlockId}
+                        scale={scale}
+                        onChange={(nextSchema) => {
+                          setEdits((prev) => ({
+                            ...prev,
+                            value: {
+                              ...value,
+                              layoutSchemaV2: nextSchema,
+                            },
+                          }));
+                        }}
+                      />
+                    )}
+                  </div>
+                  {showSignersDrawer && (
+                    <SignersFieldDrawer
+                      signers={signers}
+                      selectedSignerId={selectedSignerId}
+                      onSelectSigner={setSelectedSignerId}
+                      onAddField={handleAddField}
+                      onAddSigner={handleAddSigner}
+                      onClose={() => setShowSignersDrawer(false)}
+                    />
+                  )}
+                </div>
+              </div>
             ) : (
               <PdfPreviewFrame preview={preview} />
             )}
