@@ -46,6 +46,12 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
     sampleMode,
   };
 
+  const watermarkUrl =
+    pageConfig.watermark?.url || pageConfig.backgroundWatermarkUrl;
+  const isWatermarkActive =
+    (pageConfig.watermark?.enabled ?? !!watermarkUrl) && !!watermarkUrl;
+  const watermarkOpacity = (pageConfig.watermark?.opacityPct ?? 6) / 100;
+
   return (
     <div
       className="canvas-a4-wrapper"
@@ -53,6 +59,15 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
       aria-label="Template preview (sample data)"
     >
       <div className="canvas-a4-sheet" style={sheetStyle}>
+        {isWatermarkActive && (
+          <div
+            className="doc-watermark-overlay"
+            style={{ opacity: watermarkOpacity }}
+            aria-hidden="true"
+          >
+            <img src={watermarkUrl} alt="" />
+          </div>
+        )}
         {rows
           .filter((row) => row.visible !== false)
           .map((row) => {

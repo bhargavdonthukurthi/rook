@@ -224,4 +224,23 @@ describe("DocumentCanvas & Atomic Blocks DOM Rendering", () => {
     ).toBeInTheDocument();
     expect(container.querySelector(".doc-bank-card")).toBeInTheDocument();
   });
+
+  it("renders watermark overlay when configured", () => {
+    const schema = createDefaultTemplateSchema("quote");
+    schema.pageConfig.watermark = {
+      enabled: true,
+      url: "https://example.com/logo.png",
+      opacityPct: 8,
+    };
+
+    const { container } = render(
+      <DocumentCanvas schema={schema} sampleMode={true} />,
+    );
+
+    const watermark = container.querySelector(".doc-watermark-overlay");
+    expect(watermark).toBeInTheDocument();
+    expect(watermark).toHaveStyle({ opacity: "0.08" });
+    const img = watermark?.querySelector("img");
+    expect(img).toHaveAttribute("src", "https://example.com/logo.png");
+  });
 });
