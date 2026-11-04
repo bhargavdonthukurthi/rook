@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { DocumentCanvas } from "./document-canvas";
 import {
   createDefaultTemplateSchema,
+  createCommercialTaxInvoiceSchema,
   type TemplateLayoutSchema,
 } from "../types/template-schema";
 import { getPresetSchemaV2 } from "../template-migration";
@@ -242,5 +243,54 @@ describe("DocumentCanvas & Atomic Blocks DOM Rendering", () => {
     expect(watermark).toHaveStyle({ opacity: "0.08" });
     const img = watermark?.querySelector("img");
     expect(img).toHaveAttribute("src", "https://example.com/logo.png");
+  });
+
+  it("renders payment details and financial totals breakdown matching INV-0009", () => {
+    const taxInvoiceSchema = createCommercialTaxInvoiceSchema();
+    const { container } = render(
+      <DocumentCanvas schema={taxInvoiceSchema} sampleMode={true} />,
+    );
+
+    // Verify Clean-Ruled Waterfall Totals Container
+    const waterfall = container.querySelector(".waterfall-totals-container.clean-ruled");
+    expect(waterfall).toBeInTheDocument();
+
+    // Verify Line Items in Waterfall Totals
+    expect(screen.getByText("Subtotal")).toBeInTheDocument();
+    expect(screen.getByText("AED 713.00")).toBeInTheDocument();
+
+    expect(screen.getByText("Discount (5%)")).toBeInTheDocument();
+    expect(screen.getByText("-AED 35.65")).toBeInTheDocument();
+
+    expect(screen.getByText("Tax (5%)")).toBeInTheDocument();
+    expect(screen.getByText("AED 33.87")).toBeInTheDocument();
+
+    expect(screen.getByText("Shipping Charges")).toBeInTheDocument();
+    expect(screen.getAllByText("AED 78.00").length).toBe(3); // Shipping, Adjustment, Round Off
+
+    expect(screen.getByText("Adjustment")).toBeInTheDocument();
+    expect(screen.getByText("Round Off")).toBeInTheDocument();
+
+    expect(screen.getByText("Gross Total")).toBeInTheDocument();
+    expect(screen.getByText("AED 945.22")).toBeInTheDocument();
+
+    expect(screen.getByText("Retention (5%) (Release: Nov 4, 2027)")).toBeInTheDocument();
+    expect(screen.getByText("-AED 47.26")).toBeInTheDocument();
+
+    // Verify Balance Due Now bold row
+    expect(screen.getByText("Balance Due Now")).toBeInTheDocument();
+    expect(screen.getByText("AED 897.96")).toBeInTheDocument();
+    const balanceRow = container.querySelector(".waterfall-item-row.is-balance-due");
+    expect(balanceRow).toBeInTheDocument();
+
+    // Verify Payment Terms Block
+    expect(screen.getByText("Payment Terms:")).toBeInTheDocument();
+    expect(screen.getByText("95% Progress payment due within 15 days.")).toBeInTheDocument();
+    expect(screen.getByText("5% Retention upon final inspection & handover.")).toBeInTheDocument();
+
+    // Verify Watermark NNT text
+    const watermark = container.querySelector(".doc-watermark-overlay");
+    expect(watermark).toBeInTheDocument();
+    expect(screen.getByText("NNT")).toBeInTheDocument();
   });
 });

@@ -31,8 +31,10 @@ export const TableColumnManager: FC<TableColumnManagerProps> = ({
     if (toIndex < 0 || toIndex >= columns.length) return;
     const next = [...columns];
     const [moved] = next.splice(fromIndex, 1);
-    next.splice(toIndex, 0, moved);
-    onChange({ columns: next });
+    if (moved) {
+      next.splice(toIndex, 0, moved);
+      onChange({ columns: next });
+    }
   };
 
   return (

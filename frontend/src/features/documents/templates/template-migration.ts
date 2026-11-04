@@ -1,13 +1,14 @@
 import type { DocumentTemplateConfig } from "../template-customization";
 import {
   createDefaultTemplateSchema,
+  createCommercialTaxInvoiceSchema,
   type DocumentKind,
   type TemplateLayoutSchema,
-  type LayoutGridRow,
+  type DocumentTitleBlock,
   type DynamicTableBlock,
   type WaterfallTotalsBlock,
+  type WaterfallItem,
   type SignatureMatrixBlock,
-  type DocumentTitleBlock,
   type RichTextSectionBlock,
 } from "./types/template-schema";
 
@@ -41,9 +42,10 @@ export function mapHeaderLayout(
  */
 export function migrateLegacyTemplateToV2(
   legacy?: Partial<DocumentTemplateConfig>,
-  kind: DocumentKind = "quote",
+  kind: DocumentKind | "invoice" = "quote",
 ): TemplateLayoutSchema {
-  const base = createDefaultTemplateSchema(kind);
+  const normalizedKind: DocumentKind = kind === "invoice" ? "tax_invoice" : kind;
+  const base = createDefaultTemplateSchema(normalizedKind);
   if (!legacy) return base;
 
   // 1. Brand Config
@@ -86,11 +88,11 @@ export function migrateLegacyTemplateToV2(
       if (block.type === "waterfall_totals") {
         const totals = block as WaterfallTotalsBlock;
         if (legacy.showRetention !== undefined) {
-          const retItem = totals.items.find((i) => i.kind === "retention");
+          const retItem = totals.items.find((i: WaterfallItem) => i.kind === "retention");
           if (retItem) retItem.visible = legacy.showRetention;
         }
         if (legacy.showTaxBreakdown !== undefined) {
-          const vatItem = totals.items.find((i) => i.kind === "vat");
+          const vatItem = totals.items.find((i: WaterfallItem) => i.kind === "vat");
           if (vatItem) vatItem.visible = legacy.showTaxBreakdown;
         }
       }
@@ -168,6 +170,14 @@ export const UAE_STARTER_PRESETS_V2: Record<string, StarterPresetV2> = {
     icon: "Receipt",
     kind: "tax_invoice",
     schema: createDefaultTemplateSchema("tax_invoice"),
+  },
+  commercial_tax_invoice: {
+    id: "commercial_tax_invoice",
+    name: "Standard Commercial Tax Invoice",
+    description: "Standard itemized invoice with Discount, 5% VAT, Shipping, Retention release date, and Balance Due Now.",
+    icon: "Receipt",
+    kind: "tax_invoice",
+    schema: createCommercialTaxInvoiceSchema(),
   },
   formal_offer_letter: {
     id: "formal_offer_letter",

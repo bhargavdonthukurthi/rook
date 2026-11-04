@@ -140,7 +140,6 @@ function TemplateEditor({
   const [showSignersDrawer, setShowSignersDrawer] = useState<boolean>(false);
   const [selectedSignerId, setSelectedSignerId] = useState<string>("s1");
   const [activeTool, setActiveTool] = useState<StudioTool>("select");
-  const [pageCount, setPageCount] = useState<number>(1);
   const [signers, setSigners] = useState<SignerDef[]>([
     { id: "s1", name: "Al Rook (Subcontractor)", role: "subcontractor" },
     { id: "s2", name: "Arabtec (Main Contractor)", role: "main_contractor" },
@@ -278,53 +277,71 @@ function TemplateEditor({
     setProblem(error ?? "");
   }
 
+  const pageCount = useMemo(() => {
+    if (!value.layoutSchemaV2?.rows) return 1;
+    const breakCount = value.layoutSchemaV2.rows.filter(
+      (r) => r.visible !== false && r.pageBreakBefore,
+    ).length;
+    return Math.max(1, breakCount + 1);
+  }, [value.layoutSchemaV2]);
+
+  const effectiveActivePage = Math.min(activePage, pageCount);
+
   const handleAddPage = () => {
-    setPageCount((prev) => prev + 1);
-    setActivePage((prev) => prev + 1);
-    if (value.layoutSchemaV2) {
-      const newRow: LayoutGridRow = {
-        id: `row_page_${Date.now()}`,
-        visible: true,
-        pageBreakBefore: true,
-        columns: [
-          {
-            id: `col_page_${Date.now()}`,
-            widthPct: 100,
-            block: {
-              type: "rich_text_section",
-              id: `sec_${Date.now()}`,
-              title: "New Page Section",
-              contentHtml: "<p>Add content here...</p>",
-            },
-          },
-        ],
-      };
-      setEdits((prev) => ({
-        ...prev,
-        value: {
-          ...value,
-          layoutSchemaV2: {
-            ...value.layoutSchemaV2!,
-            rows: [...value.layoutSchemaV2!.rows, newRow],
+    if (readOnly) return;
+    const current = edits.value ?? baseline;
+    if (!current?.layoutSchemaV2) return;
+    const ts = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const newRow: LayoutGridRow = {
+      id: `row_page_${ts}`,
+      visible: true,
+      pageBreakBefore: true,
+      columns: [
+        {
+          id: `col_page_${ts}`,
+          widthPct: 100,
+          block: {
+            type: "rich_text_section",
+            id: `sec_${ts}`,
+            title: "New Page Section",
+            contentHtml: "<p>Add content here...</p>",
           },
         },
-      }));
-    }
+      ],
+    };
+    setActivePage(pageCount + 1);
+    setEdits((prev) => {
+      const cur = prev.value ?? baseline;
+      if (!cur?.layoutSchemaV2) return prev;
+      return {
+        ...prev,
+        value: {
+          ...cur,
+          layoutSchemaV2: {
+            ...cur.layoutSchemaV2,
+            rows: [...cur.layoutSchemaV2.rows, newRow],
+          },
+        },
+      };
+    });
   };
 
   const handleAddField = (fieldType: StudioFieldType, signerId: string) => {
-    if (!value.layoutSchemaV2) return;
+    if (readOnly) return;
+    const current = edits.value ?? baseline;
+    if (!current?.layoutSchemaV2) return;
     const signer = signers.find((s) => s.id === signerId);
+    const ts = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newRow: LayoutGridRow = {
-      id: `row_${Date.now()}`,
+      id: `row_${ts}`,
       visible: true,
       columns: [
         {
-          id: `col_${Date.now()}`,
+          id: `col_${ts}`,
           widthPct: 100,
           block: {
             type: "signature_matrix",
-            id: `sig_${Date.now()}`,
+            id: `sig_${ts}`,
             columns: [
               {
                 label: fieldType === "signature" ? "Signature" : fieldType,
@@ -337,19 +354,24 @@ function TemplateEditor({
         },
       ],
     };
-    setEdits((prev) => ({
-      ...prev,
-      value: {
-        ...value,
-        layoutSchemaV2: {
-          ...value.layoutSchemaV2!,
-          rows: [...value.layoutSchemaV2!.rows, newRow],
+    setEdits((prev) => {
+      const cur = prev.value ?? baseline;
+      if (!cur?.layoutSchemaV2) return prev;
+      return {
+        ...prev,
+        value: {
+          ...cur,
+          layoutSchemaV2: {
+            ...cur.layoutSchemaV2,
+            rows: [...cur.layoutSchemaV2.rows, newRow],
+          },
         },
-      },
-    }));
+      };
+    });
   };
 
   const handleAddSigner = () => {
+    if (readOnly) return;
     const nextNum = signers.length + 1;
     const nextId = `s${nextNum}`;
     const newSigner: SignerDef = {
@@ -551,15 +573,15 @@ function TemplateEditor({
                   onZoomChange={setScale}
                   activeTool={activeTool}
                   onToolSelect={setActiveTool}
-                  currentPage={activePage}
+                  currentPage={effectiveActivePage}
                   totalPages={pageCount}
                 />
                 <div className="studio-canvas-layout">
                   <PageThumbnailRail
                     pageCount={pageCount}
-                    activePage={activePage}
+                    activePage={effectiveActivePage}
                     onSelectPage={setActivePage}
-                    onAddPage={handleAddPage}
+                    onAddPage={readOnly ? undefined : handleAddPage}
                   />
                   <div className="studio-canvas-center">
                     {readOnly ? (

@@ -11,7 +11,6 @@ import {
   Scissors,
   X,
 } from "lucide-react";
-import type { TemplateBlock } from "../types/template-schema";
 
 export type AddableBlockType =
   | "company_header"

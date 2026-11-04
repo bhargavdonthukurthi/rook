@@ -248,12 +248,12 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
 
   const handleSplitRow = (rowId: string) => {
     const updated = schema.rows.map((r) => {
-      if (r.id === rowId && r.columns.length === 1) {
+      if (r.id === rowId && r.columns.length === 1 && r.columns[0]) {
         const firstCol = r.columns[0];
         return {
           ...r,
           columns: [
-            { ...firstCol, widthPct: 55 },
+            { id: firstCol.id, widthPct: 55, block: firstCol.block },
             {
               id: `col_split_${Date.now()}`,
               widthPct: 45,
@@ -279,8 +279,10 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
       // If page break, add to last row or create an empty spacer row with pageBreakBefore
       if (schema.rows.length > 0) {
         const lastRow = schema.rows[schema.rows.length - 1];
-        lastRow.pageBreakBefore = true;
-        onChange({ ...schema, rows: [...schema.rows] });
+        if (lastRow) {
+          lastRow.pageBreakBefore = true;
+          onChange({ ...schema, rows: [...schema.rows] });
+        }
       }
       return;
     }
@@ -361,16 +363,38 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
     onChange({ ...schema, rows: [...schema.rows, newRow] });
   };
 
+  const watermarkUrl =
+    schema.pageConfig.watermark?.url || schema.pageConfig.backgroundWatermarkUrl;
+  const watermarkText = schema.pageConfig.watermark?.text;
+  const isWatermarkActive =
+    (schema.pageConfig.watermark?.enabled ?? (!!watermarkUrl || !!watermarkText)) &&
+    (!!watermarkUrl || !!watermarkText);
+  const watermarkOpacity = (schema.pageConfig.watermark?.opacityPct ?? 6) / 100;
+
   return (
     <div
       style={{
         maxWidth: "800px",
         margin: "0 auto",
         padding: "16px",
+        position: "relative",
         transform: scale !== 1 ? `scale(${scale})` : undefined,
         transformOrigin: "top center",
       }}
     >
+      {isWatermarkActive && (
+        <div
+          className="doc-watermark-overlay"
+          style={{ opacity: watermarkOpacity }}
+          aria-hidden="true"
+        >
+          {watermarkUrl ? (
+            <img src={watermarkUrl} alt="" />
+          ) : (
+            <div className="doc-watermark-text">{watermarkText}</div>
+          )}
+        </div>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}

@@ -19,6 +19,7 @@ function tokenize(expr: string): Token[] {
 
   while (i < s.length) {
     const ch = s[i];
+    if (!ch) break;
 
     if (/\s/.test(ch)) {
       i++;
@@ -27,7 +28,7 @@ function tokenize(expr: string): Token[] {
 
     if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(s[i + 1] ?? ""))) {
       let numStr = "";
-      while (i < s.length && (/[0-9]/.test(s[i]) || s[i] === ".")) {
+      while (i < s.length && s[i] && (/[0-9]/.test(s[i]!) || s[i] === ".")) {
         numStr += s[i];
         i++;
       }
@@ -37,7 +38,7 @@ function tokenize(expr: string): Token[] {
 
     if (/[a-zA-Z_]/.test(ch)) {
       let ident = "";
-      while (i < s.length && /[a-zA-Z0-9_]/.test(s[i])) {
+      while (i < s.length && s[i] && /[a-zA-Z0-9_]/.test(s[i]!)) {
         ident += s[i];
         i++;
       }
@@ -195,21 +196,36 @@ export function evaluateTableFormula(expression: string, rowScope: Scope): numbe
 
 export interface WaterfallCalculationOptions {
   subtotal: number;
+  discountPercent?: number;
+  discountAmount?: number;
+  taxPercent?: number;
+  taxAmount?: number;
+  shippingCharges?: number;
+  adjustment?: number;
+  roundOff?: number;
   previouslyCertified?: number;
   advanceRecoveryPercent?: number;
   retentionPercent?: number;
+  retentionAmount?: number;
   vatPercent?: number;
   isProgressiveValuation?: boolean;
 }
 
 export interface WaterfallCalculationResult {
   subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  shippingCharges: number;
+  adjustment: number;
+  roundOff: number;
+  grossTotal: number;
   previouslyCertified: number;
   currentClaim: number;
   advanceRecoveryAmount: number;
   retentionAmount: number;
   netTaxableAmount: number;
   vatAmount: number;
+  balanceDue: number;
   grandTotal: number;
 }
 
@@ -222,7 +238,29 @@ export function calculateWaterfallTotals(
 ): WaterfallCalculationResult {
   const subtotal = round2(options.subtotal || 0);
   const previouslyCertified = round2(options.previouslyCertified || 0);
-  const isProgressive = !!options.isProgressiveValuation;
+  const isProgressive =
+    !!options.isProgressiveValuation ||
+    previouslyCertified > 0 ||
+    (options.advanceRecoveryPercent ?? 0) > 0;
+
+  const discountAmount = round2(
+    options.discountAmount ??
+      (options.discountPercent ? subtotal * (options.discountPercent / 100) : 0),
+  );
+
+  const taxableBase = Math.max(0, subtotal - discountAmount);
+  const taxPct = options.taxPercent ?? (options.vatPercent ?? 5);
+  const taxAmount = round2(
+    options.taxAmount ?? (taxPct > 0 ? taxableBase * (taxPct / 100) : 0),
+  );
+
+  const shippingCharges = round2(options.shippingCharges ?? 0);
+  const adjustment = round2(options.adjustment ?? 0);
+  const roundOff = round2(options.roundOff ?? 0);
+
+  const grossTotal = round2(
+    subtotal - discountAmount + taxAmount + shippingCharges + adjustment + roundOff,
+  );
 
   const currentClaim = isProgressive
     ? Math.max(0, round2(subtotal - previouslyCertified))
@@ -232,25 +270,47 @@ export function calculateWaterfallTotals(
   const advanceRecoveryAmount = round2(currentClaim * (advPct / 100));
 
   const retPct = options.retentionPercent ?? 0;
-  const retentionAmount = round2(currentClaim * (retPct / 100));
+  const retentionAmount = round2(
+    options.retentionAmount ??
+      (isProgressive
+        ? currentClaim * (retPct / 100)
+        : retPct > 0
+          ? grossTotal * (retPct / 100)
+          : 0),
+  );
 
   const netTaxableAmount = round2(
     Math.max(0, currentClaim - advanceRecoveryAmount - retentionAmount),
   );
 
-  const vatPct = options.vatPercent ?? 5; // Default 5% UAE VAT
-  const vatAmount = round2(netTaxableAmount * (vatPct / 100));
+  const vatPct = options.vatPercent ?? (options.taxPercent ?? 5);
+  const vatAmount = round2(
+    isProgressive ? netTaxableAmount * (vatPct / 100) : taxAmount,
+  );
 
-  const grandTotal = round2(netTaxableAmount + vatAmount);
+  const progressiveGrand = round2(netTaxableAmount + vatAmount);
+  const balanceDue = round2(grossTotal - retentionAmount);
+  const grandTotal = isProgressive
+    ? progressiveGrand
+    : retentionAmount > 0
+      ? balanceDue
+      : grossTotal;
 
   return {
     subtotal,
+    discountAmount,
+    taxAmount,
+    shippingCharges,
+    adjustment,
+    roundOff,
+    grossTotal,
     previouslyCertified,
     currentClaim,
     advanceRecoveryAmount,
     retentionAmount,
     netTaxableAmount,
     vatAmount,
+    balanceDue,
     grandTotal,
   };
 }

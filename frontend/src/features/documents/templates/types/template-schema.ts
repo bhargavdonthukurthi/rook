@@ -18,12 +18,14 @@ export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export interface WatermarkConfig {
   enabled: boolean;
   url?: string;
+  text?: string;
   opacityPct: number;
 }
 
 export const watermarkConfigSchema = z.object({
   enabled: z.boolean().default(false),
   url: z.string().optional(),
+  text: z.string().optional(),
   opacityPct: z.number().min(0).max(100).default(6),
 });
 
@@ -274,16 +276,23 @@ const dynamicTableBlockSchema = z.object({
   showSubtotal: z.boolean().optional(),
   hasSectionHeaders: z.boolean().optional(),
   isProgressValuation: z.boolean().optional(),
-  sampleRows: z.array(z.record(z.any())).optional(),
+  sampleRows: z.array(z.record(z.string(), z.any())).optional(),
 });
 
 // 7. WaterfallTotalsBlock
 export type WaterfallItemKind =
   | "subtotal"
+  | "discount"
+  | "tax"
+  | "vat"
+  | "shipping"
+  | "adjustment"
+  | "round_off"
+  | "gross_total"
   | "advance_recovery"
   | "retention"
   | "previously_certified"
-  | "vat"
+  | "balance_due"
   | "grand_total"
   | "custom";
 
@@ -294,6 +303,7 @@ export interface WaterfallItem {
   visible: boolean;
   percent?: number;
   customValue?: number;
+  releaseDate?: string;
 }
 
 export interface WaterfallTotalsBlock {
@@ -302,6 +312,7 @@ export interface WaterfallTotalsBlock {
   items: WaterfallItem[];
   showAmountInWords?: boolean;
   currency?: string;
+  layoutStyle?: "boxed" | "clean_ruled";
 }
 
 const waterfallTotalsBlockSchema = z.object({
@@ -313,20 +324,29 @@ const waterfallTotalsBlockSchema = z.object({
       label: z.string(),
       kind: z.enum([
         "subtotal",
+        "discount",
+        "tax",
+        "vat",
+        "shipping",
+        "adjustment",
+        "round_off",
+        "gross_total",
         "advance_recovery",
         "retention",
         "previously_certified",
-        "vat",
+        "balance_due",
         "grand_total",
         "custom",
       ]),
       visible: z.boolean(),
       percent: z.number().optional(),
       customValue: z.number().optional(),
+      releaseDate: z.string().optional(),
     }),
   ),
   showAmountInWords: z.boolean().optional(),
   currency: z.string().optional(),
+  layoutStyle: z.enum(["boxed", "clean_ruled"]).optional(),
 });
 
 // 8. SignatureMatrixBlock
@@ -929,13 +949,15 @@ export function createDefaultTemplateSchema(
                   { id: "c_amt", label: "Total Done (AED)", header: "Total Done (AED)", key: "amount", widthPct: 10, align: "right", visible: true, formula: "cumulative_qty * rate" },
                 ]
               : [
-                  { id: "c_num", label: "#", header: "#", key: "item_number", widthPct: 5, align: "center", visible: true },
-                  { id: "c_desc", label: "Description", header: "Description", key: "description", widthPct: 45, align: "left", visible: true },
-                  { id: "c_uom", label: "UOM", header: "UOM", key: "uom", widthPct: 10, align: "center", visible: true },
-                  { id: "c_qty", label: "Qty", header: "Qty", key: "quantity", widthPct: 10, align: "right", visible: true },
-                  { id: "c_rate", label: "Rate (AED)", header: "Rate (AED)", key: "rate", widthPct: 15, align: "right", visible: true },
-                  { id: "c_amt", label: "Amount (AED)", header: "Amount (AED)", key: "amount", widthPct: 15, align: "right", visible: true, formula: "quantity * rate" },
+                  { id: "c_num", label: "S.No", header: "S.No", key: "sn", widthPct: 8, align: "center", visible: true },
+                  { id: "c_desc", label: "Scope of Job", header: "Scope of Job", key: "description", widthPct: 46, align: "left", visible: true },
+                  { id: "c_qty", label: "Quantity", header: "Quantity", key: "quantity", widthPct: 12, align: "right", visible: true },
+                  { id: "c_rate", label: "Rate per unit price", header: "Rate per unit price", key: "rate", widthPct: 17, align: "right", visible: true },
+                  { id: "c_amt", label: "Total", header: "Total", key: "amount", widthPct: 17, align: "right", visible: true, formula: "quantity * rate" },
                 ],
+            sampleRows: isIpc
+              ? undefined
+              : undefined,
           },
         },
       ],
@@ -963,7 +985,7 @@ export function createDefaultTemplateSchema(
           block: {
             type: "waterfall_totals",
             id: "waterfall_totals_1",
-            showAmountInWords: true,
+            showAmountInWords: isIpc,
             currency: "AED",
             items: isIpc
               ? [
@@ -1029,6 +1051,7 @@ export function createDefaultTemplateSchema(
       fontFamilyEn: "Inter",
       fontFamilyAr: "Cairo",
       baseFontSizePt: 10,
+      watermark: kind === "tax_invoice" ? { enabled: true, text: "NNT", opacityPct: 6 } : undefined,
     },
     brandConfig: {
       accentColor: "#0F172A",
@@ -1044,5 +1067,208 @@ export function createDefaultTemplateSchema(
       crnLabel: "License / CRN:",
     },
     rows,
+  };
+}
+
+/**
+ * Standard Commercial Breakdown Tax Invoice Preset (matching SoloHQ INV-0009).
+ * Features itemized Scope of Job table, Payment Terms, and right-aligned clean-ruled Waterfall Totals
+ * with Discount, Tax, Shipping Charges, Adjustment, Round Off, Gross Total, Retention, and Balance Due Now.
+ */
+export function createCommercialTaxInvoiceSchema(): TemplateLayoutSchema {
+  return {
+    version: 2,
+    kind: "tax_invoice",
+    pageConfig: {
+      size: "A4",
+      orientation: "portrait",
+      isPreprintedLetterhead: false,
+      marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
+      fontFamilyEn: "Inter",
+      fontFamilyAr: "Cairo",
+      baseFontSizePt: 10,
+      watermark: {
+        enabled: true,
+        text: "NNT",
+        opacityPct: 6,
+      },
+    },
+    brandConfig: {
+      accentColor: "#0F172A",
+      secondaryTintColor: "#F8FAFC",
+      headerLayout: "bilingual_3col",
+      showLogo: true,
+      showArabicName: true,
+      showTagline: false,
+      showContactDetails: true,
+      showTrn: true,
+      trnLabel: "TRN:",
+      showCrn: true,
+      crnLabel: "CRN:",
+    },
+    rows: [
+      {
+        id: "row_header",
+        visible: true,
+        columns: [
+          {
+            id: "col_header",
+            widthPct: 100,
+            block: {
+              type: "company_header",
+              id: "company_header_1",
+              settings: {
+                showLogo: true,
+                showArabicName: true,
+                showContactDetails: true,
+                showTrn: true,
+                showCrn: true,
+              },
+            },
+          },
+        ],
+      },
+      {
+        id: "row_title",
+        visible: true,
+        columns: [
+          {
+            id: "col_title",
+            widthPct: 100,
+            block: {
+              type: "document_title",
+              id: "doc_title_1",
+              title: "TAX INVOICE",
+              layoutStyle: "left_title_badge_right",
+              referenceLabel: "Ref:",
+              showReferenceBadge: true,
+            },
+          },
+        ],
+      },
+      {
+        id: "row_parties",
+        visible: true,
+        columns: [
+          {
+            id: "col_party",
+            widthPct: 55,
+            block: {
+              type: "party_card",
+              id: "party_card_1",
+              title: "Billed To / Recipient",
+              partyType: "client",
+              showAddress: true,
+              showEmail: true,
+              showPhone: true,
+              showTrn: true,
+            },
+          },
+          {
+            id: "col_meta",
+            widthPct: 45,
+            block: {
+              type: "key_value_grid",
+              id: "key_value_grid_1",
+              pairs: [
+                { label: "Date", value: "04 Nov 2026" },
+                { label: "Valid Until", value: "19 Nov 2026" },
+                { label: "Project", value: "Skyline Tower Hotel & Residences" },
+                { label: "Reference", value: "INV-0009" },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        id: "row_items_table",
+        visible: true,
+        columns: [
+          {
+            id: "col_items_table",
+            widthPct: 100,
+            block: {
+              type: "dynamic_table",
+              id: "items_table_1",
+              density: "standard",
+              gridStyle: "bordered",
+              headerStyle: "solid",
+              showSubtotal: false,
+              hasSectionHeaders: false,
+              columns: [
+                { id: "c_num", label: "S.No", header: "S.No", key: "sn", widthPct: 8, align: "center", visible: true },
+                { id: "c_desc", label: "Scope of Job", header: "Scope of Job", key: "description", widthPct: 46, align: "left", visible: true },
+                { id: "c_qty", label: "Quantity", header: "Quantity", key: "quantity", widthPct: 12, align: "right", visible: true },
+                { id: "c_rate", label: "Rate per unit price", header: "Rate per unit price", key: "rate", widthPct: 17, align: "right", visible: true },
+                { id: "c_amt", label: "Total", header: "Total", key: "amount", widthPct: 17, align: "right", visible: true, formula: "quantity * rate" },
+              ],
+              sampleRows: [
+                { sn: "1", description: "Test1", quantity: 1, rate: 23.0, total: 23.0, amount: 23.0 },
+                { sn: "2", description: "Test", quantity: 1, rate: 690.0, total: 690.0, amount: 690.0 },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        id: "row_totals",
+        visible: true,
+        columns: [
+          {
+            id: "col_terms",
+            widthPct: 55,
+            block: {
+              type: "payment_terms",
+              id: "payment_terms_1",
+              title: "Payment Terms:",
+              terms: [
+                "95% Progress payment due within 15 days.",
+                "5% Retention upon final inspection & handover.",
+              ],
+            },
+          },
+          {
+            id: "col_waterfall",
+            widthPct: 45,
+            block: {
+              type: "waterfall_totals",
+              id: "waterfall_totals_1",
+              showAmountInWords: false,
+              currency: "AED",
+              layoutStyle: "clean_ruled",
+              items: [
+                { id: "subtotal", label: "Subtotal", kind: "subtotal", visible: true, customValue: 713.0 },
+                { id: "discount", label: "Discount (5%)", kind: "discount", percent: 5, visible: true, customValue: 35.65 },
+                { id: "tax", label: "Tax (5%)", kind: "tax", percent: 5, visible: true, customValue: 33.87 },
+                { id: "shipping", label: "Shipping Charges", kind: "shipping", visible: true, customValue: 78.0 },
+                { id: "adjustment", label: "Adjustment", kind: "adjustment", visible: true, customValue: 78.0 },
+                { id: "round_off", label: "Round Off", kind: "round_off", visible: true, customValue: 78.0 },
+                { id: "gross_total", label: "Gross Total", kind: "gross_total", visible: true, customValue: 945.22 },
+                { id: "retention", label: "Retention (5%) (Release: Nov 4, 2027)", kind: "retention", percent: 5, releaseDate: "Nov 4, 2027", visible: true, customValue: 47.26 },
+                { id: "balance_due", label: "Balance Due Now", kind: "balance_due", visible: true, customValue: 897.96 },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        id: "row_signatures",
+        visible: true,
+        columns: [
+          {
+            id: "col_signatures",
+            widthPct: 100,
+            block: {
+              type: "signature_matrix",
+              id: "signature_matrix_1",
+              columns: [
+                { label: "Prepared By", name: "Operations / Sales", designation: "Commercial Dept", date: true, stamp: false },
+                { label: "Authorized Signatory", name: "General Manager", designation: "Executive Director", date: true, stamp: true },
+              ],
+            },
+          },
+        ],
+      },
+    ],
   };
 }

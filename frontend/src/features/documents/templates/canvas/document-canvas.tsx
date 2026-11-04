@@ -48,8 +48,10 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
 
   const watermarkUrl =
     pageConfig.watermark?.url || pageConfig.backgroundWatermarkUrl;
+  const watermarkText = pageConfig.watermark?.text;
   const isWatermarkActive =
-    (pageConfig.watermark?.enabled ?? !!watermarkUrl) && !!watermarkUrl;
+    (pageConfig.watermark?.enabled ?? (!!watermarkUrl || !!watermarkText)) &&
+    (!!watermarkUrl || !!watermarkText);
   const watermarkOpacity = (pageConfig.watermark?.opacityPct ?? 6) / 100;
 
   return (
@@ -65,7 +67,11 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
             style={{ opacity: watermarkOpacity }}
             aria-hidden="true"
           >
-            <img src={watermarkUrl} alt="" />
+            {watermarkUrl ? (
+              <img src={watermarkUrl} alt="" />
+            ) : (
+              <div className="doc-watermark-text">{watermarkText}</div>
+            )}
           </div>
         )}
         {rows

@@ -46,7 +46,7 @@ describe("Legacy Template Migration Adapter & UAE Starters", () => {
       r.columns.some((c) => c.block.type === "document_title"),
     );
     expect(titleRow).toBeDefined();
-    const titleBlock = titleRow!.columns[0].block;
+    const titleBlock = titleRow!.columns[0]!.block;
     if (titleBlock.type === "document_title") {
       expect(titleBlock.title).toBe("COMMERCIAL PROPOSAL");
     }
@@ -56,7 +56,7 @@ describe("Legacy Template Migration Adapter & UAE Starters", () => {
       r.columns.some((c) => c.block.type === "dynamic_table"),
     );
     expect(tableRow).toBeDefined();
-    const tableBlock = tableRow!.columns[0].block;
+    const tableBlock = tableRow!.columns[0]!.block;
     if (tableBlock.type === "dynamic_table") {
       expect(tableBlock.density).toBe("compact");
       expect(tableBlock.gridStyle).toBe("horizontal");
@@ -68,7 +68,7 @@ describe("Legacy Template Migration Adapter & UAE Starters", () => {
       r.columns.some((c) => c.block.type === "signature_matrix"),
     );
     expect(sigRow).toBeDefined();
-    const sigBlock = sigRow!.columns[0].block;
+    const sigBlock = sigRow!.columns[0]!.block;
     if (sigBlock.type === "signature_matrix") {
       const sigCol = sigBlock.columns.find((c) => c.name === "Ahmed Al Mansoori");
       expect(sigCol).toBeDefined();
@@ -116,7 +116,7 @@ describe("Legacy Template Migration Adapter & UAE Starters", () => {
       r.columns.some((c) => c.block.type === "dynamic_table"),
     );
     expect(tableRow).toBeDefined();
-    const tableBlock = tableRow!.columns[0].block;
+    const tableBlock = tableRow!.columns[0]!.block;
     if (tableBlock.type === "dynamic_table") {
       expect(tableBlock.isProgressValuation).toBe(true);
       expect(tableBlock.columns.length).toBeGreaterThanOrEqual(10);
