@@ -468,6 +468,8 @@
   font-size: 11px;
   line-height: 1.5;
   color: var(--doc-text-color);
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .payment-terms-title {
@@ -555,6 +557,7 @@
 
   .waterfall-totals-container,
   .signature-matrix-container,
+  .payment-terms-container,
   .doc-bank-card,
   .doc-table tr {
     break-inside: avoid !important;

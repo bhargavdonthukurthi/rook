@@ -307,59 +307,116 @@ export const DynamicTableBlockView: FC<{
   const visibleCols = block.columns.filter((c) => c.visible);
 
   // Sample data for progress valuation or standard BOQ
-  const sampleRows = block.isProgressValuation
-    ? [
-        {
-          item_number: "1.1",
-          description: "Supply and installation of main distribution board (MDB)",
-          uom: "Set",
-          contract_qty: 2,
-          rate: 45000,
-          previous_qty: 1,
-          current_qty: 1,
-        },
-        {
-          item_number: "1.2",
-          description: "Sub-main cables 4C x 70 sq.mm XLPE/SWA/PVC",
-          uom: "Mtr",
-          contract_qty: 650,
-          rate: 180,
-          previous_qty: 250,
-          current_qty: 300,
-        },
-        {
-          item_number: "2.1",
-          description: "Final circuit wiring for lighting fixtures in conduits",
-          uom: "Point",
-          contract_qty: 1200,
-          rate: 65,
-          previous_qty: 400,
-          current_qty: 500,
-        },
-      ]
-    : [
-        {
-          item_number: "1",
-          description: "Architectural acoustic ceiling installation",
-          uom: "SQM",
-          quantity: 450,
-          rate: 120,
-        },
-        {
-          item_number: "2",
-          description: "Fire-rated partition walls with insulation",
-          uom: "SQM",
-          quantity: 280,
-          rate: 195,
-        },
-        {
-          item_number: "3",
-          description: "Testing, balancing, and commissioning of HVAC diffusers",
-          uom: "Lot",
-          quantity: 1,
-          rate: 8500,
-        },
-      ];
+  const sampleRows =
+    block.sampleRows ??
+    (block.isProgressValuation
+      ? block.columns.some(
+          (c) =>
+            c.key === "certified_current_amount" ||
+            c.key === "contract_value",
+        )
+        ? [
+            {
+              sn: "1",
+              description: "MEASURED WORK AT SITE",
+              contract_value: 103932,
+              certified_amount: 52246,
+              previous: 0,
+              certified_current_amount: 52246,
+            },
+            {
+              sn: "2",
+              description: "NET CERTIFIED VALUE",
+              contract_value: 0,
+              certified_amount: 52246,
+              previous: 0,
+              certified_current_amount: 52246,
+            },
+            {
+              sn: "3",
+              description: "RETENTION LESS 10%",
+              contract_value: 0,
+              certified_amount: 5224.6,
+              previous: 0,
+              certified_current_amount: 5224.6,
+            },
+            {
+              sn: "4",
+              description: "NET CERTIFIED VALUE AFTER RETENTION",
+              contract_value: 0,
+              certified_amount: 47021.4,
+              previous: 0,
+              certified_current_amount: 47021.4,
+            },
+            {
+              sn: "5",
+              description: "VALUE ADDED TAX (VAT) 5%",
+              contract_value: 0,
+              certified_amount: 2351.07,
+              previous: 0,
+              certified_current_amount: 2351.07,
+            },
+            {
+              sn: "6",
+              description: "TOTAL AMOUNT CURRENT CERTIFICATE",
+              contract_value: 103932,
+              certified_amount: 49372.47,
+              previous: 0,
+              certified_current_amount: 49372.47,
+            },
+          ]
+        : [
+            {
+              item_number: "1.1",
+              description: "Supply and installation of main distribution board (MDB)",
+              uom: "Set",
+              contract_qty: 2,
+              rate: 45000,
+              previous_qty: 1,
+              current_qty: 1,
+            },
+            {
+              item_number: "1.2",
+              description: "Sub-main cables 4C x 70 sq.mm XLPE/SWA/PVC",
+              uom: "Mtr",
+              contract_qty: 650,
+              rate: 180,
+              previous_qty: 250,
+              current_qty: 300,
+            },
+            {
+              item_number: "2.1",
+              description: "Final circuit wiring for lighting fixtures in conduits",
+              uom: "Point",
+              contract_qty: 1200,
+              rate: 65,
+              previous_qty: 400,
+              current_qty: 500,
+            },
+          ]
+      : [
+          {
+            item_number: "1",
+            description: "Architectural acoustic ceiling installation",
+            uom: "SQM",
+            quantity: 450,
+            rate: 120,
+          },
+          {
+            item_number: "2",
+            description: "Fire-rated partition walls with insulation",
+            uom: "SQM",
+            quantity: 280,
+            rate: 195,
+          },
+          {
+            item_number: "3",
+            description: "Testing, balancing, and commissioning of HVAC diffusers",
+            uom: "Lot",
+            quantity: 1,
+            rate: 8500,
+          },
+        ]);
 
   const headerClass = `header-${block.headerStyle || "solid"}`;
   const gridClass = `grid-${block.gridStyle || "bordered"}`;
@@ -379,7 +436,7 @@ export const DynamicTableBlockView: FC<{
                   textAlign: col.align || "left",
                 }}
               >
-                {col.label}
+                {col.header || col.label}
               </th>
             ))}
           </tr>
@@ -399,7 +456,7 @@ export const DynamicTableBlockView: FC<{
                       maximumFractionDigits: 2,
                     });
                   }
-                } else if (typeof cellVal === "number" && col.key !== "item_number") {
+                } else if (typeof cellVal === "number" && col.key !== "item_number" && col.key !== "sn") {
                   cellVal = cellVal.toLocaleString("en-US", {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
@@ -548,9 +605,13 @@ export const BankDetailsBlockView: FC<{
   return (
     <div className="doc-bank-card">
       {block.title && <div className="bank-card-title">{block.title}</div>}
-      <div className="bank-intro-note">
-        Direct Transfer of funds can also be made to our account which is furnished below.
-      </div>
+      {(!block.title ||
+        block.title !==
+          "Direct Transfer of funds can also be made to our account which is furnished below.") && (
+        <div className="bank-intro-note">
+          Direct Transfer of funds can also be made to our account which is furnished below.
+        </div>
+      )}
       <div className="bank-grid">
         <span className="bank-label">Account Name:</span>
         <span className="bank-value">{block.accountName}</span>

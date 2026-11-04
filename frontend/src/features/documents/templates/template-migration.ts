@@ -177,6 +177,22 @@ export const UAE_STARTER_PRESETS_V2: Record<string, StarterPresetV2> = {
     kind: "offer_letter",
     schema: createDefaultTemplateSchema("offer_letter"),
   },
+  subcontract_agreement: {
+    id: "subcontract_agreement",
+    name: "Standard Subcontract Agreement",
+    description: "Subcontract Agreement with milestone scope, payment schedule, retention terms, and dual signatory matrix.",
+    icon: "FileCheck",
+    kind: "subcontract_agreement",
+    schema: createDefaultTemplateSchema("subcontract_agreement"),
+  },
+  completion_certificate: {
+    id: "completion_certificate",
+    name: "Handover & Job Completion Certificate",
+    description: "Official Handover & Job Completion Certificate with punch-list sign-off and 3-party verification matrix.",
+    icon: "Award",
+    kind: "completion_certificate",
+    schema: createDefaultTemplateSchema("completion_certificate"),
+  },
   clean_service_quote: {
     id: "clean_service_quote",
     name: "Clean Consulting Proposal",

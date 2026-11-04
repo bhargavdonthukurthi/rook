@@ -232,6 +232,7 @@ const richTextSectionBlockSchema = z.object({
 export interface TableColumnDef {
   id: string;
   label: string;
+  header?: string;
   key: string;
   widthPct: number;
   align: "left" | "center" | "right";
@@ -249,6 +250,7 @@ export interface DynamicTableBlock {
   showSubtotal?: boolean;
   hasSectionHeaders?: boolean;
   isProgressValuation?: boolean;
+  sampleRows?: Record<string, unknown>[];
 }
 
 const dynamicTableBlockSchema = z.object({
@@ -258,6 +260,7 @@ const dynamicTableBlockSchema = z.object({
     z.object({
       id: z.string(),
       label: z.string(),
+      header: z.string().optional(),
       key: z.string(),
       widthPct: z.number(),
       align: z.enum(["left", "center", "right"]),
@@ -271,6 +274,7 @@ const dynamicTableBlockSchema = z.object({
   showSubtotal: z.boolean().optional(),
   hasSectionHeaders: z.boolean().optional(),
   isProgressValuation: z.boolean().optional(),
+  sampleRows: z.array(z.record(z.any())).optional(),
 });
 
 // 7. WaterfallTotalsBlock
@@ -474,6 +478,9 @@ export function createDefaultTemplateSchema(
 ): TemplateLayoutSchema {
   const isIpc = kind === "ipc_payment_app";
   const isLetter = kind === "offer_letter" || kind === "noc_letter";
+  const isTaxInvoice = kind === "tax_invoice";
+  const isAgreement = kind === "subcontract_agreement";
+  const isCompletion = kind === "completion_certificate";
 
   const rows: LayoutGridRow[] = [
     // Row 1: Bilingual Header
@@ -512,22 +519,32 @@ export function createDefaultTemplateSchema(
             id: "doc_title_1",
             title: isIpc
               ? "INTERIM PAYMENT APPLICATION (IPC)"
-              : kind === "tax_invoice"
+              : isTaxInvoice
                 ? "TAX INVOICE"
-                : kind === "offer_letter"
-                  ? "FORMAL JOB OFFER LETTER"
-                  : kind === "noc_letter"
-                    ? "NO OBJECTION CERTIFICATE"
-                    : "QUOTATION / BILL OF QUANTITIES",
-            subtitle: isIpc ? "Subcontractor Valuation & Progress Claim" : undefined,
+                : isAgreement
+                  ? "SUBCONTRACT AGREEMENT"
+                  : isCompletion
+                    ? "HANDOVER & JOB COMPLETION CERTIFICATE"
+                    : kind === "offer_letter"
+                      ? "FORMAL JOB OFFER LETTER"
+                      : kind === "noc_letter"
+                        ? "NO OBJECTION CERTIFICATE"
+                        : "QUOTATION / BILL OF QUANTITIES",
+            subtitle: isIpc
+              ? "Subcontractor Valuation & Progress Claim"
+              : isAgreement
+                ? "Standard Subcontract Terms & Scope of Work"
+                : isCompletion
+                  ? "Final Inspection, Handover & Acceptance"
+                  : undefined,
             layoutStyle:
-              kind === "tax_invoice"
+              isTaxInvoice || isAgreement || isCompletion
                 ? "center_title_ref_left_date_right"
                 : "left_title_badge_right",
-            underline: kind === "tax_invoice",
+            underline: isTaxInvoice || isAgreement || isCompletion,
             referenceLabel: "Ref:",
             dateLabel: "Date:",
-            showReferenceBadge: kind !== "tax_invoice",
+            showReferenceBadge: !isTaxInvoice && !isAgreement && !isCompletion,
           },
         },
       ],
@@ -543,7 +560,14 @@ export function createDefaultTemplateSchema(
           block: {
             type: "party_card",
             id: "party_card_1",
-            title: isIpc ? "Main Contractor / Client Details" : "Billed To / Recipient",
+            title:
+              isIpc || isTaxInvoice
+                ? "Main Contractor / Client Details"
+                : isAgreement
+                  ? "Subcontractor / First Party Details"
+                  : isCompletion
+                    ? "Client / Main Contractor Details"
+                    : "Billed To / Recipient",
             partyType: "client",
             showAddress: true,
             showEmail: true,
@@ -566,12 +590,34 @@ export function createDefaultTemplateSchema(
                   { label: "Subcontract Ref", value: "{{doc.contract_ref}}" },
                   { label: "Consultant", value: "{{project.consultant}}" },
                 ]
-              : [
-                  { label: "Date", value: "{{doc.issue_date}}" },
-                  { label: "Valid Until", value: "{{doc.due_date}}" },
-                  { label: "Project", value: "{{project.name}}" },
-                  { label: "Reference", value: "{{doc.reference}}" },
-                ],
+              : isTaxInvoice
+                ? [
+                    { label: "Date", value: "{{doc.issue_date}}" },
+                    { label: "Valid Until", value: "{{doc.due_date}}" },
+                    { label: "Project", value: "{{project.name}}" },
+                    { label: "Reference", value: "{{doc.reference}}" },
+                    { label: "Subcontract Ref", value: "{{doc.contract_ref}}" },
+                  ]
+                : isAgreement
+                  ? [
+                      { label: "Agreement Date", value: "{{doc.issue_date}}" },
+                      { label: "Contract Ref", value: "{{doc.contract_ref}}" },
+                      { label: "Project", value: "{{project.name}}" },
+                      { label: "Plot / Location", value: "{{project.plot_number}}" },
+                    ]
+                  : isCompletion
+                    ? [
+                        { label: "Handover Date", value: "{{doc.issue_date}}" },
+                        { label: "Certificate No", value: "{{doc.reference}}" },
+                        { label: "Project", value: "{{project.name}}" },
+                        { label: "Subcontract Ref", value: "{{doc.contract_ref}}" },
+                      ]
+                    : [
+                        { label: "Date", value: "{{doc.issue_date}}" },
+                        { label: "Valid Until", value: "{{doc.due_date}}" },
+                        { label: "Project", value: "{{project.name}}" },
+                        { label: "Reference", value: "{{doc.reference}}" },
+                      ],
           },
         },
       ],
@@ -597,6 +643,259 @@ export function createDefaultTemplateSchema(
         },
       ],
     });
+  } else if (isTaxInvoice) {
+    // 6-column Subcontract Progress Table matching INV-2026-0006
+    rows.push({
+      id: "row_items_table",
+      visible: true,
+      columns: [
+        {
+          id: "col_items_table",
+          widthPct: 100,
+          block: {
+            type: "dynamic_table",
+            id: "items_table_1",
+            density: "standard",
+            gridStyle: "bordered",
+            headerStyle: "solid",
+            showSubtotal: false,
+            hasSectionHeaders: false,
+            isProgressValuation: true,
+            columns: [
+              { id: "c_sn", label: "S.N", header: "S.N", key: "sn", widthPct: 8, align: "center", visible: true },
+              { id: "c_desc", label: "DESCRIPTION", header: "DESCRIPTION", key: "description", widthPct: 40, align: "left", visible: true },
+              { id: "c_cval", label: "CONTRACT VALUE", header: "CONTRACT VALUE", key: "contract_value", widthPct: 13, align: "right", visible: true },
+              { id: "c_camt", label: "CERTIFIED AMOUNT", header: "CERTIFIED AMOUNT", key: "certified_amount", widthPct: 13, align: "right", visible: true },
+              { id: "c_prev", label: "PREVIOUS", header: "PREVIOUS", key: "previous", widthPct: 11, align: "right", visible: true },
+              { id: "c_curramt", label: "CERTIFIED CURRENT AMOUNT", header: "CERTIFIED CURRENT AMOUNT", key: "certified_current_amount", widthPct: 15, align: "right", visible: true },
+            ],
+            sampleRows: [
+              {
+                sn: "1",
+                description: "MEASURED WORK AT SITE",
+                contract_value: 103932,
+                contractValue: 103932,
+                certified_amount: 52246,
+                certifiedAmount: 52246,
+                previous: 0,
+                certified_current_amount: 52246,
+                certifiedCurrentAmount: 52246,
+              },
+              {
+                sn: "2",
+                description: "NET CERTIFIED VALUE",
+                contract_value: 0,
+                contractValue: 0,
+                certified_amount: 52246,
+                certifiedAmount: 52246,
+                previous: 0,
+                certified_current_amount: 52246,
+                certifiedCurrentAmount: 52246,
+              },
+              {
+                sn: "3",
+                description: "RETENTION LESS 10%",
+                contract_value: 0,
+                contractValue: 0,
+                certified_amount: 5224.6,
+                certifiedAmount: 5224.6,
+                previous: 0,
+                certified_current_amount: 5224.6,
+                certifiedCurrentAmount: 5224.6,
+              },
+              {
+                sn: "4",
+                description: "NET CERTIFIED VALUE AFTER RETENTION",
+                contract_value: 0,
+                contractValue: 0,
+                certified_amount: 47021.4,
+                certifiedAmount: 47021.4,
+                previous: 0,
+                certified_current_amount: 47021.4,
+                certifiedCurrentAmount: 47021.4,
+              },
+              {
+                sn: "5",
+                description: "VALUE ADDED TAX (VAT) 5%",
+                contract_value: 0,
+                contractValue: 0,
+                certified_amount: 2351.07,
+                certifiedAmount: 2351.07,
+                previous: 0,
+                certified_current_amount: 2351.07,
+                certifiedCurrentAmount: 2351.07,
+              },
+              {
+                sn: "6",
+                description: "TOTAL AMOUNT CURRENT CERTIFICATE",
+                contract_value: 103932,
+                contractValue: 103932,
+                certified_amount: 49372.47,
+                certifiedAmount: 49372.47,
+                previous: 0,
+                certified_current_amount: 49372.47,
+                certifiedCurrentAmount: 49372.47,
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    // Row: Payment Terms
+    rows.push({
+      id: "row_payment_terms",
+      visible: true,
+      columns: [
+        {
+          id: "col_payment_terms",
+          widthPct: 100,
+          block: {
+            type: "payment_terms",
+            id: "payment_terms_1",
+            title: "Payment Terms:",
+            terms: [
+              "90% Progress payment due within 30 days.",
+              "10% Retention upon final inspection & handover.",
+            ],
+          },
+        },
+      ],
+    });
+
+    // Row: Bank Details
+    rows.push({
+      id: "row_bank_details",
+      visible: true,
+      columns: [
+        {
+          id: "col_bank_details",
+          widthPct: 100,
+          block: {
+            type: "bank_details",
+            id: "bank_details_1",
+            title: "Direct Transfer of funds can also be made to our account which is furnished below.",
+            accountName: "NIKITH NOVA TECHNICAL SERVICES LLC",
+            accountNumber: "144622145200011",
+            iban: "AE62 0030 0144 6221 4920 001",
+            bankName: "Abu Dhabi Commercial Bank (ADCB)",
+            branch: "Al Jurf Branch, Ajman - UAE",
+            swiftCode: "ADCBAEAA",
+          },
+        },
+      ],
+    });
+  } else if (isAgreement) {
+    // Subcontract Agreement: Legal Scope & Milestone Payment Schedule
+    rows.push({
+      id: "row_agreement_scope",
+      visible: true,
+      columns: [
+        {
+          id: "col_agreement_scope",
+          widthPct: 100,
+          block: {
+            type: "rich_text_section",
+            id: "rich_text_agreement_scope",
+            title: "Articles of Agreement & General Scope",
+            contentHtml:
+              "<p>This Subcontract Agreement is entered into by and between the Main Contractor and Subcontractor for the execution of works described herein. The Subcontractor agrees to perform and complete the works in accordance with the project specifications, drawings, bill of quantities, and schedule of milestones outlined below.</p>",
+          },
+        },
+      ],
+    });
+
+    rows.push({
+      id: "row_items_table",
+      visible: true,
+      columns: [
+        {
+          id: "col_items_table",
+          widthPct: 100,
+          block: {
+            type: "dynamic_table",
+            id: "items_table_1",
+            density: "standard",
+            gridStyle: "bordered",
+            headerStyle: "solid",
+            showSubtotal: true,
+            hasSectionHeaders: false,
+            columns: [
+              { id: "c_sn", label: "Milestone", header: "Milestone", key: "item_number", widthPct: 15, align: "center", visible: true },
+              { id: "c_desc", label: "Deliverable / Scope Description", header: "Deliverable / Scope Description", key: "description", widthPct: 45, align: "left", visible: true },
+              { id: "c_due", label: "Target Completion", header: "Target Completion", key: "due_date", widthPct: 20, align: "center", visible: true },
+              { id: "c_val", label: "Milestone Value (AED)", header: "Milestone Value (AED)", key: "amount", widthPct: 20, align: "right", visible: true },
+            ],
+          },
+        },
+      ],
+    });
+
+    rows.push({
+      id: "row_agreement_terms",
+      visible: true,
+      columns: [
+        {
+          id: "col_agreement_terms",
+          widthPct: 100,
+          block: {
+            type: "payment_terms",
+            id: "payment_terms_agreement",
+            title: "Subcontract Special Conditions & Retention:",
+            terms: [
+              "10% Retention withheld from each progress payment until final defects liability period.",
+              "Defects Liability Period: 365 calendar days from issuance of Completion Certificate.",
+              "Liquidated damages for delayed milestones: AED 1,500 per calendar day.",
+            ],
+          },
+        },
+      ],
+    });
+  } else if (isCompletion) {
+    // Handover & Job Completion Certificate
+    rows.push({
+      id: "row_completion_statement",
+      visible: true,
+      columns: [
+        {
+          id: "col_completion_statement",
+          widthPct: 100,
+          block: {
+            type: "rich_text_section",
+            id: "rich_text_completion",
+            title: "Handover & Completion Statement",
+            contentHtml:
+              "<p>This is to certify that all works specified under the Subcontract Agreement have been fully inspected, tested, and commissioned to the satisfaction of the Supervising Consultant and Main Contractor. All snag/punch-list items have been completed satisfactorily, and the facility is formally handed over.</p>",
+          },
+        },
+      ],
+    });
+
+    rows.push({
+      id: "row_items_table",
+      visible: true,
+      columns: [
+        {
+          id: "col_items_table",
+          widthPct: 100,
+          block: {
+            type: "dynamic_table",
+            id: "items_table_1",
+            density: "standard",
+            gridStyle: "bordered",
+            headerStyle: "solid",
+            showSubtotal: false,
+            hasSectionHeaders: false,
+            columns: [
+              { id: "c_sn", label: "Item #", header: "Item #", key: "item_number", widthPct: 10, align: "center", visible: true },
+              { id: "c_scope", label: "Scope / System Handover", header: "Scope / System Handover", key: "description", widthPct: 45, align: "left", visible: true },
+              { id: "c_status", label: "Inspection Status", header: "Inspection Status", key: "status", widthPct: 20, align: "center", visible: true },
+              { id: "c_remarks", label: "Consultant Clearance", header: "Consultant Clearance", key: "remarks", widthPct: 25, align: "left", visible: true },
+            ],
+          },
+        },
+      ],
+    });
   } else {
     // BOQ or IPC dynamic table
     rows.push({
@@ -617,25 +916,25 @@ export function createDefaultTemplateSchema(
             isProgressValuation: isIpc,
             columns: isIpc
               ? [
-                  { id: "c_num", label: "#", key: "item_number", widthPct: 4, align: "center", visible: true },
-                  { id: "c_desc", label: "Description of Work", key: "description", widthPct: 22, align: "left", visible: true },
-                  { id: "c_uom", label: "UOM", key: "uom", widthPct: 6, align: "center", visible: true },
-                  { id: "c_cqty", label: "Contract Qty", key: "contract_qty", widthPct: 8, align: "right", visible: true },
-                  { id: "c_rate", label: "Rate (AED)", key: "rate", widthPct: 9, align: "right", visible: true },
-                  { id: "c_camt", label: "Contract Amt", key: "contract_amount", widthPct: 11, align: "right", visible: true, formula: "contract_qty * rate" },
-                  { id: "c_pqty", label: "Prev Qty", key: "previous_qty", widthPct: 8, align: "right", visible: true },
-                  { id: "c_iqty", label: "Curr Qty", key: "current_qty", widthPct: 8, align: "right", visible: true },
-                  { id: "c_totqty", label: "Cum Qty", key: "cumulative_qty", widthPct: 8, align: "right", visible: true, formula: "previous_qty + current_qty" },
-                  { id: "c_pct", label: "Work %", key: "work_done_pct", widthPct: 6, align: "right", visible: true, formula: "(cumulative_qty / contract_qty) * 100" },
-                  { id: "c_amt", label: "Total Done (AED)", key: "amount", widthPct: 10, align: "right", visible: true, formula: "cumulative_qty * rate" },
+                  { id: "c_num", label: "#", header: "#", key: "item_number", widthPct: 4, align: "center", visible: true },
+                  { id: "c_desc", label: "Description of Work", header: "Description of Work", key: "description", widthPct: 22, align: "left", visible: true },
+                  { id: "c_uom", label: "UOM", header: "UOM", key: "uom", widthPct: 6, align: "center", visible: true },
+                  { id: "c_cqty", label: "Contract Qty", header: "Contract Qty", key: "contract_qty", widthPct: 8, align: "right", visible: true },
+                  { id: "c_rate", label: "Rate (AED)", header: "Rate (AED)", key: "rate", widthPct: 9, align: "right", visible: true },
+                  { id: "c_camt", label: "Contract Amt", header: "Contract Amt", key: "contract_amount", widthPct: 11, align: "right", visible: true, formula: "contract_qty * rate" },
+                  { id: "c_pqty", label: "Prev Qty", header: "Prev Qty", key: "previous_qty", widthPct: 8, align: "right", visible: true },
+                  { id: "c_iqty", label: "Curr Qty", header: "Curr Qty", key: "current_qty", widthPct: 8, align: "right", visible: true },
+                  { id: "c_totqty", label: "Cum Qty", header: "Cum Qty", key: "cumulative_qty", widthPct: 8, align: "right", visible: true, formula: "previous_qty + current_qty" },
+                  { id: "c_pct", label: "Work %", header: "Work %", key: "work_done_pct", widthPct: 6, align: "right", visible: true, formula: "(cumulative_qty / contract_qty) * 100" },
+                  { id: "c_amt", label: "Total Done (AED)", header: "Total Done (AED)", key: "amount", widthPct: 10, align: "right", visible: true, formula: "cumulative_qty * rate" },
                 ]
               : [
-                  { id: "c_num", label: "#", key: "item_number", widthPct: 5, align: "center", visible: true },
-                  { id: "c_desc", label: "Description", key: "description", widthPct: 45, align: "left", visible: true },
-                  { id: "c_uom", label: "UOM", key: "uom", widthPct: 10, align: "center", visible: true },
-                  { id: "c_qty", label: "Qty", key: "quantity", widthPct: 10, align: "right", visible: true },
-                  { id: "c_rate", label: "Rate (AED)", key: "rate", widthPct: 15, align: "right", visible: true },
-                  { id: "c_amt", label: "Amount (AED)", key: "amount", widthPct: 15, align: "right", visible: true, formula: "quantity * rate" },
+                  { id: "c_num", label: "#", header: "#", key: "item_number", widthPct: 5, align: "center", visible: true },
+                  { id: "c_desc", label: "Description", header: "Description", key: "description", widthPct: 45, align: "left", visible: true },
+                  { id: "c_uom", label: "UOM", header: "UOM", key: "uom", widthPct: 10, align: "center", visible: true },
+                  { id: "c_qty", label: "Qty", header: "Qty", key: "quantity", widthPct: 10, align: "right", visible: true },
+                  { id: "c_rate", label: "Rate (AED)", header: "Rate (AED)", key: "rate", widthPct: 15, align: "right", visible: true },
+                  { id: "c_amt", label: "Amount (AED)", header: "Amount (AED)", key: "amount", widthPct: 15, align: "right", visible: true, formula: "quantity * rate" },
                 ],
           },
         },
@@ -699,16 +998,21 @@ export function createDefaultTemplateSchema(
         block: {
           type: "signature_matrix",
           id: "signature_matrix_1",
-          columns: isIpc
+          columns: isIpc || isCompletion
             ? [
-                { label: "Prepared By (Subcontractor)", name: "QS / Site Engineer", designation: "Commercial Dept", date: true, stamp: true },
-                { label: "Verified By (Main Contractor)", name: "Project Manager", designation: "Main Contractor PM", date: true, stamp: true },
-                { label: "Approved By (Consultant)", name: "Resident Engineer", designation: "Supervising Consultant", date: true, stamp: true },
+                { label: isCompletion ? "Executed By (Subcontractor)" : "Prepared By (Subcontractor)", name: "QS / Site Engineer", designation: "Commercial Dept", date: true, stamp: true },
+                { label: isCompletion ? "Certified By (Consultant)" : "Verified By (Main Contractor)", name: "Project Manager", designation: "Main Contractor PM", date: true, stamp: true },
+                { label: isCompletion ? "Accepted By (Main Contractor)" : "Approved By (Consultant)", name: "Resident Engineer", designation: "Supervising Consultant", date: true, stamp: true },
               ]
-            : [
-                { label: "Prepared By", name: "Sales / Project Engineer", designation: "Operations", date: true, stamp: false },
-                { label: "Authorized Signatory", name: "General Manager", designation: "Executive Director", date: true, stamp: true },
-              ],
+            : isAgreement
+              ? [
+                  { label: "First Party (Main Contractor)", name: "Managing Director", designation: "Main Contractor Representative", date: true, stamp: true },
+                  { label: "Second Party (Subcontractor)", name: "Authorized Signatory", designation: "Subcontractor Executive", date: true, stamp: true },
+                ]
+              : [
+                  { label: "Prepared By", name: "Sales / Project Engineer", designation: "Operations", date: true, stamp: false },
+                  { label: "Authorized Signatory", name: "General Manager", designation: "Executive Director", date: true, stamp: true },
+                ],
         },
       },
     ],

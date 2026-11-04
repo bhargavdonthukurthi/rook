@@ -4,7 +4,10 @@ import {
   UAE_STARTER_PRESETS_V2,
   getPresetSchemaV2,
 } from "./template-migration";
-import { templateLayoutSchemaValidator } from "./types/template-schema";
+import {
+  templateLayoutSchemaValidator,
+  type DynamicTableBlock,
+} from "./types/template-schema";
 import type { DocumentTemplateConfig } from "../template-customization";
 
 describe("Legacy Template Migration Adapter & UAE Starters", () => {
@@ -145,5 +148,36 @@ describe("Legacy Template Migration Adapter & UAE Starters", () => {
     );
     expect(hasRichText).toBe(true);
     expect(hasSig).toBe(true);
+  });
+
+  it("uae_tax_invoice preset contains the full 6-column progress valuation table, terms, and bank details matching INV-2026-0006", () => {
+    const schema = getPresetSchemaV2("uae_tax_invoice");
+    expect(schema.kind).toBe("tax_invoice");
+
+    const table = schema.rows
+      .flatMap((r) => r.columns.map((c) => c.block))
+      .find((b) => b.type === "dynamic_table") as DynamicTableBlock;
+
+    expect(table).toBeDefined();
+    expect(table.columns.map((c) => c.header)).toEqual([
+      "S.N",
+      "DESCRIPTION",
+      "CONTRACT VALUE",
+      "CERTIFIED AMOUNT",
+      "PREVIOUS",
+      "CERTIFIED CURRENT AMOUNT",
+    ]);
+    const widthSum = table.columns.reduce((sum, c) => sum + c.widthPct, 0);
+    expect(widthSum).toBe(100);
+
+    const terms = schema.rows
+      .flatMap((r) => r.columns.map((c) => c.block))
+      .find((b) => b.type === "payment_terms");
+    expect(terms).toBeDefined();
+
+    const bank = schema.rows
+      .flatMap((r) => r.columns.map((c) => c.block))
+      .find((b) => b.type === "bank_details");
+    expect(bank).toBeDefined();
   });
 });
