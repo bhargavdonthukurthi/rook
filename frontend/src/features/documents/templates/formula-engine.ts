@@ -335,7 +335,7 @@ export function numberToWords(amount: number, currency: string = "AED"): string 
     unitIdx++;
   }
 
-  const integerWords = parts.join(" ").trim();
+  const integerWords = parts.length > 0 ? parts.join(" ").trim() : "Zero";
   const curName = currency === "AED" ? "UAE Dirhams" : currency;
   const subName = currency === "AED" ? "Fils" : "Cents";
 

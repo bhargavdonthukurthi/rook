@@ -47,7 +47,7 @@ function normalised(value: TemplateValue): string {
         ? [...(config[key] as string[])].sort()
         : config[key],
     ]);
-  return JSON.stringify([entries, value.pdfLayout]);
+  return JSON.stringify([entries, value.pdfLayout, value.layoutSchemaV2]);
 }
 
 /** True when two designs would print the same page; key order and the order blocks were hidden in do not count. */

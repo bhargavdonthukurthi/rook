@@ -1,5 +1,5 @@
 import type { FC } from "react";
-import { Eye, EyeOff, GripVertical } from "lucide-react";
+import { Eye, EyeOff, GripVertical, ArrowUp, ArrowDown } from "lucide-react";
 import type { DynamicTableBlock, TableColumnDef } from "../types/template-schema";
 
 export interface TableColumnManagerProps {
@@ -60,6 +60,41 @@ export const TableColumnManager: FC<TableColumnManagerProps> = ({
               title="Drag to reorder"
             >
               <GripVertical size={16} />
+            </div>
+
+            <div style={{ display: "flex", gap: "2px" }}>
+              <button
+                type="button"
+                aria-label="move-col-up"
+                disabled={idx === 0}
+                onClick={() => moveColumn(idx, idx - 1)}
+                style={{
+                  border: "none",
+                  background: "none",
+                  cursor: idx === 0 ? "default" : "pointer",
+                  padding: "2px",
+                  color: idx === 0 ? "#CBD5E1" : "#64748B",
+                }}
+                title="Move column up"
+              >
+                <ArrowUp size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label="move-col-down"
+                disabled={idx === columns.length - 1}
+                onClick={() => moveColumn(idx, idx + 1)}
+                style={{
+                  border: "none",
+                  background: "none",
+                  cursor: idx === columns.length - 1 ? "default" : "pointer",
+                  padding: "2px",
+                  color: idx === columns.length - 1 ? "#CBD5E1" : "#64748B",
+                }}
+                title="Move column down"
+              >
+                <ArrowDown size={14} />
+              </button>
             </div>
 
             <input

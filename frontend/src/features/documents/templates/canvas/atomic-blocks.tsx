@@ -217,6 +217,19 @@ export const KeyValueGridBlockView: FC<{
   );
 };
 
+export function sanitizeHtml(html: string): string {
+  if (!html) return "<p>No content specified.</p>";
+  // Strip <script> tags and contents
+  let safe = html.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
+  // Strip iframe/object/embed
+  safe = safe.replace(/<(iframe|object|embed)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi, "");
+  // Strip inline event handlers like onerror=, onload=, onclick=
+  safe = safe.replace(/\s+on[a-zA-Z]+\s*=\s*(['"][^'"]*['"]|[^\s>]+)/gi, "");
+  // Strip javascript: urls in href/src
+  safe = safe.replace(/(href|src)\s*=\s*(['"])\s*javascript:[^'"]*\2/gi, '$1="#"');
+  return safe;
+}
+
 /* 5. RichTextSectionBlockView */
 export const RichTextSectionBlockView: FC<{
   block: RichTextSectionBlock;
@@ -227,7 +240,7 @@ export const RichTextSectionBlockView: FC<{
       {block.title && <div className="rich-text-title">{block.title}</div>}
       <div
         dangerouslySetInnerHTML={{
-          __html: block.contentHtml || "<p>No content specified.</p>",
+          __html: sanitizeHtml(block.contentHtml),
         }}
       />
     </div>

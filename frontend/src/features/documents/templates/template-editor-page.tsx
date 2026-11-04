@@ -47,6 +47,7 @@ import {
 } from "./template-model";
 import { TemplateSettingsPanel } from "./template-settings-panel";
 import { DocumentCanvas } from "./canvas/document-canvas";
+import { DndCanvasContainer } from "./dnd/dnd-canvas";
 import {
   valueOfStarter,
   valueOfTemplate,
@@ -434,12 +435,29 @@ function TemplateEditor({
             </div>
 
             {previewMode === "canvas" && value.layoutSchemaV2 ? (
-              <DocumentCanvas
-                schema={value.layoutSchemaV2}
-                sampleMode={true}
-                selectedBlockId={selectedBlockId}
-                onSelectBlock={setSelectedBlockId}
-              />
+              readOnly ? (
+                <DocumentCanvas
+                  schema={value.layoutSchemaV2}
+                  sampleMode={true}
+                  selectedBlockId={selectedBlockId}
+                  onSelectBlock={setSelectedBlockId}
+                />
+              ) : (
+                <DndCanvasContainer
+                  schema={value.layoutSchemaV2}
+                  selectedBlockId={selectedBlockId}
+                  onSelectBlock={setSelectedBlockId}
+                  onChange={(nextSchema) => {
+                    setEdits((prev) => ({
+                      ...prev,
+                      value: {
+                        ...value,
+                        layoutSchemaV2: nextSchema,
+                      },
+                    }));
+                  }}
+                />
+              )
             ) : (
               <PdfPreviewFrame preview={preview} />
             )}

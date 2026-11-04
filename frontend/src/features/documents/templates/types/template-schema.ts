@@ -529,7 +529,7 @@ export function createDefaultTemplateSchema(
             columns: isIpc
               ? [
                   { id: "c_num", label: "#", key: "item_number", widthPct: 4, align: "center", visible: true },
-                  { id: "c_desc", label: "Description of Work", key: "description", widthPct: 24, align: "left", visible: true },
+                  { id: "c_desc", label: "Description of Work", key: "description", widthPct: 22, align: "left", visible: true },
                   { id: "c_uom", label: "UOM", key: "uom", widthPct: 6, align: "center", visible: true },
                   { id: "c_cqty", label: "Contract Qty", key: "contract_qty", widthPct: 8, align: "right", visible: true },
                   { id: "c_rate", label: "Rate (AED)", key: "rate", widthPct: 9, align: "right", visible: true },

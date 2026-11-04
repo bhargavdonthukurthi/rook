@@ -15,6 +15,8 @@ import {
 import { pdfLayoutLabels } from "./pdf-layouts";
 import { SectionList } from "./section-list";
 import { getPresetSchemaV2 } from "./template-migration";
+import { TableColumnManager } from "./dnd/table-column-manager";
+import type { DynamicTableBlock } from "./types/template-schema";
 import {
   DENSITY_OPTIONS,
   GRID_STYLE_OPTIONS,
@@ -340,6 +342,31 @@ export function TemplateSettingsPanel({
             ))}
           </Select>
         </FormField>
+        {(() => {
+          if (!value.layoutSchemaV2) return null;
+          const tableBlock = value.layoutSchemaV2.rows
+            .flatMap((r) => r.columns.map((c) => c.block))
+            .find((b) => b.type === "dynamic_table") as DynamicTableBlock | undefined;
+          if (!tableBlock) return null;
+          return (
+            <div style={{ marginTop: "16px" }}>
+              <TableColumnManager
+                block={tableBlock}
+                onChange={(patch) => {
+                  const updatedSchema = structuredClone(value.layoutSchemaV2!);
+                  for (const r of updatedSchema.rows) {
+                    for (const c of r.columns) {
+                      if (c.block.type === "dynamic_table" && c.block.id === tableBlock.id) {
+                        c.block = { ...c.block, ...patch };
+                      }
+                    }
+                  }
+                  onChange({ ...value, layoutSchemaV2: updatedSchema });
+                }}
+              />
+            </div>
+          );
+        })()}
       </Section>
 
       <Section title="Totals" readOnly={readOnly}>

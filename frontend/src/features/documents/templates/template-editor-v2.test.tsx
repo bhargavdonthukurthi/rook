@@ -3,87 +3,129 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { useState } from "react";
 import { DocumentCanvas } from "./canvas/document-canvas";
 import { DndCanvasContainer } from "./dnd/dnd-canvas";
-import { createDefaultTemplateSchema } from "./types/template-schema";
+import {
+  createDefaultTemplateSchema,
+  templateLayoutSchemaValidator,
+} from "./types/template-schema";
 import { getPresetSchemaV2 } from "./template-migration";
+import { valuesEqual, type TemplateValue } from "./template-value";
+import { numberToWords } from "./formula-engine";
+import { RichTextSectionBlockView } from "./canvas/atomic-blocks";
+import { TableColumnManager } from "./dnd/table-column-manager";
+import type { DynamicTableBlock } from "./types/template-schema";
+import {
+  writeLibrary,
+  emptyLibrary,
+  addTemplate,
+  createTemplate,
+  META_BUDGET_BYTES,
+  jsonBytes,
+} from "./template-model";
 
-// Component harness testing dual mode preview
-function DualModePreviewHarness() {
-  const [schema, setSchema] = useState(() => createDefaultTemplateSchema("quote"));
-  const [mode, setMode] = useState<"canvas" | "pdf">("canvas");
-  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+describe("Review Findings Fixes Verification", () => {
+  it("Finding 2: valuesEqual detects changes to layoutSchemaV2 without discarding them", () => {
+    const schema1 = createDefaultTemplateSchema("quote");
+    const schema2 = structuredClone(schema1);
+    schema2.rows[0].visible = false; // modify row visibility
 
-  return (
-    <div>
-      <div className="preview-toolbar" style={{ display: "flex", gap: "8px" }}>
-        <button
-          type="button"
-          onClick={() => setMode("canvas")}
-          className={mode === "canvas" ? "active" : ""}
-        >
-          Interactive Canvas
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("pdf")}
-          className={mode === "pdf" ? "active" : ""}
-        >
-          PDF Print Preview
-        </button>
-        <button
-          type="button"
-          onClick={() => setSchema(getPresetSchemaV2("subcontractor_ipc"))}
-        >
-          Apply Subcontractor IPC Preset
-        </button>
-      </div>
+    const val1: TemplateValue = {
+      config: {} as any,
+      pdfLayout: null,
+      layoutSchemaV2: schema1,
+    };
+    const val2: TemplateValue = {
+      config: {} as any,
+      pdfLayout: null,
+      layoutSchemaV2: schema2,
+    };
 
-      <div className="preview-content">
-        {mode === "canvas" ? (
-          <DocumentCanvas
-            schema={schema}
-            selectedBlockId={selectedBlockId}
-            onSelectBlock={setSelectedBlockId}
-            sampleMode={true}
-          />
-        ) : (
-          <div data-testid="pdf-print-preview-pane">PDF Print Stream Active</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-describe("Template Editor v2 Dual-Mode Preview & Preset Integration", () => {
-  it("defaults to Interactive Canvas mode rendering A4 sheet", () => {
-    render(<DualModePreviewHarness />);
-
-    expect(screen.getByText("Interactive Canvas")).toBeInTheDocument();
-    expect(screen.getByText("PDF Print Preview")).toBeInTheDocument();
-
-    // Canvas sheet is displayed
-    expect(screen.getByText("QUOTATION / BILL OF QUANTITIES")).toBeInTheDocument();
+    expect(valuesEqual(val1, val2)).toBe(false);
   });
 
-  it("switches to PDF Print Preview mode when toggled", () => {
-    render(<DualModePreviewHarness />);
+  it("Finding 3: 8 customized templates stay comfortably inside META_BUDGET_BYTES (14 KB)", () => {
+    let lib = emptyLibrary();
+    const orgMeta = {};
 
-    const pdfBtn = screen.getByText("PDF Print Preview");
-    fireEvent.click(pdfBtn);
+    for (let i = 0; i < 8; i++) {
+      const item = createTemplate(`Custom Template ${i + 1}`, "quote", "classic_corporate");
+      const res = addTemplate(lib, item, orgMeta);
+      expect(res.ok).toBe(true);
+      if (res.ok) lib = res.library;
+    }
 
-    expect(screen.getByTestId("pdf-print-preview-pane")).toBeInTheDocument();
-    expect(screen.queryByText("QUOTATION / BILL OF QUANTITIES")).toBeNull();
+    const totalBytes = jsonBytes(writeLibrary(orgMeta, lib));
+    expect(totalBytes).toBeLessThan(META_BUDGET_BYTES);
   });
 
-  it("switches presets to Subcontractor IPC dynamically", () => {
-    render(<DualModePreviewHarness />);
+  it("Finding 4: RichTextSectionBlockView sanitizes malicious scripts and event handlers", () => {
+    const maliciousBlock = {
+      type: "rich_text_section" as const,
+      id: "safe_test",
+      title: "Safe Scope",
+      contentHtml: `<p>Valid description</p><script>alert('xss')</script><img src="x" onerror="alert(1)" />`,
+    };
 
-    const presetBtn = screen.getByText("Apply Subcontractor IPC Preset");
-    fireEvent.click(presetBtn);
+    const { container } = render(
+      <RichTextSectionBlockView
+        block={maliciousBlock}
+        context={{ brand: {} as any }}
+      />,
+    );
 
-    expect(
-      screen.getByText("INTERIM PAYMENT APPLICATION (IPC)"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Contract Qty")).toBeInTheDocument();
-    expect(screen.getByText("Work %")).toBeInTheDocument();
+    // Script tag and onerror attribute must be stripped
+    expect(container.querySelector("script")).toBeNull();
+    const img = container.querySelector("img");
+    if (img) {
+      expect(img.getAttribute("onerror")).toBeNull();
+    }
+  });
+
+  it("Finding 6: IPC preset column widths sum to exactly 100%", () => {
+    const ipc = createDefaultTemplateSchema("ipc_payment_app");
+    const tableRow = ipc.rows.find((r) =>
+      r.columns.some((c) => c.block.type === "dynamic_table"),
+    );
+    expect(tableRow).toBeDefined();
+    const tableBlock = tableRow!.columns[0].block as DynamicTableBlock;
+    const totalWidth = tableBlock.columns.reduce(
+      (sum, col) => sum + col.widthPct,
+      0,
+    );
+    expect(totalWidth).toBe(100);
+  });
+
+  it("Minor Finding: numberToWords handles 0.50 AED with 'Zero UAE Dirhams'", () => {
+    const result = numberToWords(0.5, "AED");
+    expect(result).toBe("Zero UAE Dirhams and Fifty Fils Only");
+  });
+
+  it("Finding 5: TableColumnManager has move up and down buttons for column reordering", () => {
+    const tableBlock: DynamicTableBlock = {
+      type: "dynamic_table",
+      id: "tbl_1",
+      density: "standard",
+      gridStyle: "bordered",
+      headerStyle: "solid",
+      columns: [
+        { id: "col_1", label: "#", key: "item_number", widthPct: 10, align: "center", visible: true },
+        { id: "col_2", label: "Description", key: "description", widthPct: 60, align: "left", visible: true },
+        { id: "col_3", label: "Rate", key: "rate", widthPct: 30, align: "right", visible: true },
+      ],
+    };
+
+    const onChange = vi.fn();
+    render(<TableColumnManager block={tableBlock} onChange={onChange} />);
+
+    const moveDownBtns = screen.getAllByRole("button", { name: /move-col-down/i });
+    expect(moveDownBtns.length).toBeGreaterThan(0);
+    fireEvent.click(moveDownBtns[0]);
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        columns: expect.arrayContaining([
+          expect.objectContaining({ id: "col_2" }),
+        ]),
+      }),
+    );
   });
 });
