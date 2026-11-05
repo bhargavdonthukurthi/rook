@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rook.document content (schema 1.0)",
+  "description": "The editable body of a general document: page settings, input definitions and a tree of nodes. Identity (document id, organization, version) lives in the envelope that carries this object (working copy, revision, template), never inside it. Organization data is never embedded here; fields only reference values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "schemaVersion", "title", "language", "direction", "digits", "page", "inputs", "body"],
+  "properties": {
+    "schema": { "const": "rook.document" },
+    "schemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "language": { "$ref": "common.schema.json#/$defs/language" },
+    "direction": { "$ref": "common.schema.json#/$defs/direction" },
+    "digits": { "enum": ["latin", "arabic-indic"] },
+    "page": { "$ref": "#/$defs/page" },
+    "inputs": { "type": "array", "maxItems": 60, "items": { "$ref": "#/$defs/inputDef" } },
+    "body": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/block" } }
+  },
+  "$defs": {
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "orientation", "marginsMm", "presentation"],
+      "properties": {
+        "size": { "enum": ["A4", "Letter"] },
+        "orientation": { "enum": ["portrait", "landscape"] },
+        "marginsMm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["top", "right", "bottom", "left"],
+          "properties": {
+            "top": { "type": "integer", "minimum": 5, "maximum": 60 },
+            "right": { "type": "integer", "minimum": 5, "maximum": 60 },
+            "bottom": { "type": "integer", "minimum": 5, "maximum": 60 },
+            "left": { "type": "integer", "minimum": 5, "maximum": 60 }
+          }
+        },
+        "presentation": { "enum": ["clean", "formal", "letterhead"], "description": "Presentation is separate from wording (SPEC). The letterhead image itself comes from the organization branding snapshot." },
+        "letterheadSafeMm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["top", "bottom"],
+          "properties": {
+            "top": { "type": "integer", "minimum": 0, "maximum": 120 },
+            "bottom": { "type": "integer", "minimum": 0, "maximum": 120 }
+          }
+        }
+      }
+    },
+    "valueRef": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "id"],
+          "properties": { "kind": { "const": "input" }, "id": { "$ref": "common.schema.json#/$defs/inputKey" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "path"],
+          "properties": {
+            "kind": { "const": "source" },
+            "path": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$", "description": "alias.field. The alias is the id of a record input (or the implicit organization alias); the field must exist in the field catalog for that alias's entity." }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "id"],
+          "description": "A column of the current row inside a repeating table row.",
+          "properties": { "kind": { "const": "item" }, "id": { "$ref": "common.schema.json#/$defs/inputKey" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "id"],
+          "properties": { "kind": { "const": "system" }, "id": { "enum": ["today", "issue_date", "reference"] } }
+        }
+      ]
+    },
+    "operand": {
+      "oneOf": [
+        { "$ref": "#/$defs/valueRef" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "value"],
+          "properties": { "kind": { "const": "literal" }, "value": { "$ref": "common.schema.json#/$defs/scalar" } }
+        }
+      ]
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "left", "right"],
+          "properties": {
+            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte"] },
+            "left": { "$ref": "#/$defs/operand" },
+            "right": { "$ref": "#/$defs/operand" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "left", "right"],
+          "properties": {
+            "op": { "const": "in" },
+            "left": { "$ref": "#/$defs/operand" },
+            "right": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "common.schema.json#/$defs/scalar" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "operand"],
+          "properties": {
+            "op": { "enum": ["empty", "notEmpty"] },
+            "operand": { "$ref": "#/$defs/operand" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "args"],
+          "properties": {
+            "op": { "enum": ["and", "or"] },
+            "args": { "type": "array", "minItems": 2, "maxItems": 10, "items": { "$ref": "#/$defs/condition" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "arg"],
+          "properties": { "op": { "const": "not" }, "arg": { "$ref": "#/$defs/condition" } }
+        }
+      ]
+    },
+    "format": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["as"], "properties": { "as": { "const": "text" } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["as"],
+          "properties": { "as": { "const": "date" }, "style": { "enum": ["long", "short", "iso"] } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["as"],
+          "properties": { "as": { "const": "number" }, "decimals": { "type": "integer", "minimum": 0, "maximum": 4 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["as", "currency"],
+          "properties": { "as": { "const": "currency" }, "currency": { "$ref": "common.schema.json#/$defs/currencyCode" } }
+        }
+      ]
+    },
+    "inputDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "label", "required"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/inputKey" },
+        "type": { "enum": ["text", "multiline", "date", "number", "currency", "dropdown", "checkbox", "record", "collection"] },
+        "label": { "$ref": "common.schema.json#/$defs/localizedText" },
+        "help": { "$ref": "common.schema.json#/$defs/localizedText" },
+        "required": { "type": "boolean" },
+        "default": { "$ref": "common.schema.json#/$defs/scalar" },
+        "options": {
+          "type": "array", "minItems": 1, "maxItems": 50,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["value", "label"],
+            "properties": { "value": { "type": "string", "maxLength": 100 }, "label": { "$ref": "common.schema.json#/$defs/localizedText" } }
+          }
+        },
+        "recordType": { "$ref": "common.schema.json#/$defs/recordType" },
+        "columns": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "type", "label"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/inputKey" },
+              "type": { "enum": ["text", "date", "number", "currency"] },
+              "label": { "$ref": "common.schema.json#/$defs/localizedText" }
+            }
+          }
+        },
+        "maxItems": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "decimals": { "type": "integer", "minimum": 0, "maximum": 6, "description": "number inputs: digits after the decimal point in the stored string (default 0). Stored values are normalized to exactly this scale (interfaces.md section 5, Decimals)." },
+        "currency": { "$ref": "common.schema.json#/$defs/currencyCode", "description": "currency inputs: the ISO 4217 code whose exponent sets the scale; absent means the organization currency." },
+        "classification": { "$ref": "common.schema.json#/$defs/classification", "description": "Declared sensitivity of values typed into this input. It can raise the document label, never lower it." }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "record" } } }, "then": { "required": ["recordType"] } },
+        { "if": { "properties": { "type": { "const": "dropdown" } } }, "then": { "required": ["options"] } },
+        { "if": { "properties": { "type": { "const": "collection" } } }, "then": { "required": ["columns", "maxItems"] } }
+      ]
+    },
+    "inline": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "text"],
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string", "maxLength": 20000 },
+            "marks": { "type": "array", "uniqueItems": true, "items": { "enum": ["bold", "italic", "underline"] } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "ref"],
+          "properties": {
+            "type": { "const": "field" },
+            "ref": { "$ref": "#/$defs/valueRef" },
+            "format": { "$ref": "#/$defs/format" },
+            "onMissing": { "enum": ["error", "blank"], "description": "error (default) blocks preview and issue until a value exists; blank prints nothing. There is no silent placeholder text." }
+          }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "hardBreak" } } }
+      ]
+    },
+    "block": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "content"],
+          "properties": {
+            "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "type": { "const": "paragraph" },
+            "dir": { "enum": ["auto", "ltr", "rtl"] },
+            "align": { "enum": ["start", "center", "end", "justify"] },
+            "content": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/inline" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "level", "content"],
+          "properties": {
+            "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "type": { "const": "heading" },
+            "level": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "dir": { "enum": ["auto", "ltr", "rtl"] },
+            "align": { "enum": ["start", "center", "end", "justify"] },
+            "content": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/inline" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "ordered", "items"],
+          "properties": {
+            "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "type": { "const": "list" },
+            "ordered": { "type": "boolean" },
+            "items": {
+              "type": "array", "minItems": 1, "maxItems": 100,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["id", "content"],
+                "properties": {
+                  "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+                  "dir": { "enum": ["auto", "ltr", "rtl"] },
+                  "content": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/inline" } }
+                }
+              }
+            }
+          }
+        },
+        { "$ref": "#/$defs/table" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "assetId", "widthMm", "alt"],
+          "properties": {
+            "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "type": { "const": "image" },
+            "assetId": { "$ref": "common.schema.json#/$defs/astId" },
+            "widthMm": { "type": "integer", "minimum": 5, "maximum": 190 },
+            "align": { "enum": ["start", "center", "end"] },
+            "alt": { "$ref": "common.schema.json#/$defs/localizedText" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type"],
+          "properties": { "id": { "$ref": "common.schema.json#/$defs/nodeId" }, "type": { "const": "pageBreak" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "role", "label", "widthMm", "heightMm"],
+          "properties": {
+            "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "type": { "const": "signature" },
+            "role": { "$ref": "common.schema.json#/$defs/roleKey", "description": "Stable signing role. The render page emits one anchor per signature node, keyed by this role." },
+            "label": { "$ref": "common.schema.json#/$defs/localizedText" },
+            "widthMm": { "type": "integer", "minimum": 20, "maximum": 120 },
+            "heightMm": { "type": "integer", "minimum": 8, "maximum": 60 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "condition", "body"],
+          "properties": {
+            "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "type": { "const": "section" },
+            "condition": { "$ref": "#/$defs/condition" },
+            "body": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/block" } }
+          }
+        }
+      ]
+    },
+    "table": {
+      "type": "object", "additionalProperties": false, "required": ["id", "type", "columns", "rows"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+        "type": { "const": "table" },
+        "dir": { "enum": ["auto", "ltr", "rtl"] },
+        "columns": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["widthPct"],
+            "properties": { "widthPct": { "type": "integer", "minimum": 5, "maximum": 100 } }
+          }
+        },
+        "rows": {
+          "type": "array", "minItems": 1, "maxItems": 100,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "cells"],
+            "properties": {
+              "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+              "header": { "type": "boolean" },
+              "repeat": {
+                "type": "object", "additionalProperties": false, "required": ["over", "as"],
+                "properties": {
+                  "over": { "$ref": "#/$defs/valueRef", "description": "Must reference a collection input. The row is printed once per item; an empty collection prints no rows." },
+                  "as": { "const": "item" }
+                }
+              },
+              "cells": {
+                "type": "array", "minItems": 1, "maxItems": 8,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["content"],
+                  "properties": {
+                    "dir": { "enum": ["auto", "ltr", "rtl"] },
+                    "align": { "enum": ["start", "center", "end"] },
+                    "content": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/inline" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

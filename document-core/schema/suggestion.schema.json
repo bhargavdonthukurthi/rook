@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rook Documents - AI suggestion and patch (contract 1.0)",
+  "description": "A suggestion is a revision-bound patch to the working copy that a human previews, accepts, rejects or undoes. A patch may only replace the inline content of paragraphs, headings, list items and table cells whose node ids are listed in scope.nodeIds. The replacement must keep exactly the same field nodes (same refs and formats) as the original, so field ids and financial facts are protected. A patch cannot touch inputs, conditions, signature, image, section or repeat structure. Malformed, out-of-scope or stale patches are rejected before they are stored.",
+  "$defs": {
+    "op": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "nodeId", "content"],
+          "properties": {
+            "op": { "const": "replaceInline" },
+            "nodeId": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "cellIndex": { "type": "integer", "minimum": 0, "maximum": 7, "description": "Required when nodeId is a table row; selects the cell." },
+            "content": { "type": "array", "maxItems": 200, "items": { "$ref": "document-content.schema.json#/$defs/inline" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "afterNodeId", "block"],
+          "properties": {
+            "op": { "const": "insertParagraph" },
+            "afterNodeId": { "$ref": "common.schema.json#/$defs/nodeId" },
+            "block": {
+              "type": "object", "additionalProperties": false, "required": ["id", "type", "content"],
+              "properties": {
+                "id": { "$ref": "common.schema.json#/$defs/nodeId" },
+                "type": { "const": "paragraph" },
+                "dir": { "enum": ["auto", "ltr", "rtl"] },
+                "content": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/plainInline" }, "description": "Text and line breaks only: an AI-inserted paragraph can never introduce a field." }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "plainInline": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "text"],
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string", "maxLength": 20000 },
+            "marks": { "type": "array", "uniqueItems": true, "items": { "enum": ["bold", "italic", "underline"] } }
+          }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "hardBreak" } } }
+      ]
+    },
+    "suggestion": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "schemaVersion", "suggestionId", "documentId", "orgId", "baseContentHash", "baseVersion", "kind", "scope", "ops", "sourceRefs", "provider", "status", "createdAt", "expiresAt"],
+      "properties": {
+        "schema": { "const": "rook.suggestion" },
+        "schemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
+        "suggestionId": { "$ref": "common.schema.json#/$defs/sugId" },
+        "documentId": { "$ref": "common.schema.json#/$defs/docId" },
+        "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
+        "baseVersion": { "type": "integer", "minimum": 1, "description": "Working copy version the suggestion was made against." },
+        "baseContentHash": { "$ref": "common.schema.json#/$defs/sha256", "description": "Canonical hash of the content the suggestion was made against. Applying to any other content returns stale_suggestion." },
+        "kind": { "enum": ["find", "draft", "rewrite", "translate", "fields", "summarize", "check", "message"] },
+        "scope": {
+          "type": "object", "additionalProperties": false, "required": ["nodeIds"],
+          "properties": { "nodeIds": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/nodeId" } } }
+        },
+        "ops": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/op" }, "description": "Patch operations. Present and non-empty for draft, rewrite and translate; empty for the kinds that only report (find, summarize, check, fields, message)." },
+        "findings": {
+          "type": "array", "minItems": 1, "maxItems": 50,
+          "description": "What the reporting kinds return instead of a patch: a short text per finding, optionally tied to a node. Never applied to the document.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["text"],
+            "properties": { "nodeId": { "$ref": "common.schema.json#/$defs/nodeId" }, "text": { "type": "string", "minLength": 1, "maxLength": 500 } }
+          }
+        },
+        "warnings": {
+          "type": "array", "maxItems": 5, "uniqueItems": true, "items": { "enum": ["numbers_changed"] },
+          "description": "numbers_changed: a replacement changed digits or amounts in literal text (field nodes are protected, typed numbers are not); the preview highlights it."
+        },
+        "applied": {
+          "type": "object", "additionalProperties": false, "required": ["appliedVersion", "appliedContentHash", "inverse"],
+          "description": "Recorded on apply so undo is possible: the working copy version and content hash after applying, and the pre-image as inverse operations. Undo is valid only while the content still hashes to appliedContentHash.",
+          "properties": {
+            "appliedVersion": { "type": "integer", "minimum": 2 },
+            "appliedContentHash": { "$ref": "common.schema.json#/$defs/sha256" },
+            "inverse": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/op" } }
+          }
+        },
+        "sourceRefs": {
+          "type": "array", "maxItems": 20,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["kind", "ref"],
+            "properties": { "kind": { "enum": ["node", "catalog_field", "content_item"] }, "ref": { "type": "string", "maxLength": 100 } }
+          }
+        },
+        "provider": {
+          "type": "object", "additionalProperties": false, "required": ["name", "model"],
+          "properties": { "name": { "type": "string", "maxLength": 40 }, "model": { "type": "string", "maxLength": 80 } }
+        },
+        "usage": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "inputTokens": { "type": "integer", "minimum": 0 }, "outputTokens": { "type": "integer", "minimum": 0 } }
+        },
+        "status": { "enum": ["proposed", "applied", "rejected", "expired", "undone"] },
+        "appliedAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "createdAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "applied" } } }, "then": { "required": ["appliedAt", "applied"] } },
+        {
+          "if": { "properties": { "kind": { "enum": ["draft", "rewrite", "translate"] } } },
+          "then": { "properties": { "ops": { "minItems": 1 }, "findings": false } },
+          "else": { "properties": { "ops": { "maxItems": 0 } }, "required": ["findings"] }
+        }
+      ]
+    }
+  }
+}

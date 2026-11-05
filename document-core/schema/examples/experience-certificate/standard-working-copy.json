@@ -1,0 +1,82 @@
+{
+  "schema": "rook.working-copy",
+  "schemaVersion": "1.0",
+  "documentId": "doc_7djv0z7gyx6wc9p2khhec912ya",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "version": 3,
+  "updatedAt": "2026-10-08T07:39:00.000Z",
+  "content": {
+    "schema": "rook.document",
+    "schemaVersion": "1.0",
+    "title": "Formal business letter",
+    "language": "en",
+    "direction": "ltr",
+    "digits": "latin",
+    "page": {
+      "size": "A4",
+      "orientation": "portrait",
+      "marginsMm": {
+        "top": 25,
+        "right": 20,
+        "bottom": 25,
+        "left": 20
+      },
+      "presentation": "clean"
+    },
+    "inputs": [
+      {
+        "id": "subject_line",
+        "type": "text",
+        "required": true,
+        "label": {
+          "en": "Subject",
+          "ar": "الموضوع"
+        }
+      }
+    ],
+    "body": [
+      {
+        "id": "n_dspc16q7qx",
+        "type": "heading",
+        "level": 1,
+        "dir": "ltr",
+        "align": "start",
+        "content": [
+          {
+            "type": "field",
+            "ref": {
+              "kind": "input",
+              "id": "subject_line"
+            }
+          }
+        ]
+      },
+      {
+        "id": "n_6csv2zj0xc",
+        "type": "paragraph",
+        "dir": "ltr",
+        "align": "justify",
+        "content": [
+          {
+            "type": "text",
+            "text": "We write to confirm the arrangements discussed with "
+          },
+          {
+            "type": "field",
+            "ref": {
+              "kind": "source",
+              "path": "organization.name"
+            }
+          },
+          {
+            "type": "text",
+            "text": " and look forward to your reply."
+          }
+        ]
+      }
+    ]
+  },
+  "inputValues": {
+    "subject_line": "Confirmation of arrangements"
+  }
+}

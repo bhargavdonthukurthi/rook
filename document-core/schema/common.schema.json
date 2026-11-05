@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rook Documents - shared definitions (contract 1.0)",
+  "description": "Identifier, time, hash, localization and classification primitives shared by every document-engine schema. Opaque IDs are a lowercase prefix, an underscore and 26 lowercase Crockford base32 characters (16 random bytes). They never contain names, titles or database integers.",
+  "$defs": {
+    "orgId": { "type": "string", "pattern": "^org_[0-9a-hjkmnp-tv-z]{26}$" },
+    "docId": { "type": "string", "pattern": "^doc_[0-9a-hjkmnp-tv-z]{26}$" },
+    "revId": { "type": "string", "pattern": "^rev_[0-9a-hjkmnp-tv-z]{26}$" },
+    "tplId": { "type": "string", "pattern": "^tpl_[0-9a-hjkmnp-tv-z]{26}$" },
+    "tplvId": { "type": "string", "pattern": "^tplv_[0-9a-hjkmnp-tv-z]{26}$" },
+    "cntId": { "type": "string", "pattern": "^cnt_[0-9a-hjkmnp-tv-z]{26}$" },
+    "cntvId": { "type": "string", "pattern": "^cntv_[0-9a-hjkmnp-tv-z]{26}$" },
+    "artId": { "type": "string", "pattern": "^art_[0-9a-hjkmnp-tv-z]{26}$" },
+    "jobId": { "type": "string", "pattern": "^job_[0-9a-hjkmnp-tv-z]{26}$" },
+    "aprId": { "type": "string", "pattern": "^apr_[0-9a-hjkmnp-tv-z]{26}$" },
+    "grtId": { "type": "string", "pattern": "^grt_[0-9a-hjkmnp-tv-z]{26}$" },
+    "dlvId": { "type": "string", "pattern": "^dlv_[0-9a-hjkmnp-tv-z]{26}$" },
+    "sigId": { "type": "string", "pattern": "^sig_[0-9a-hjkmnp-tv-z]{26}$" },
+    "sugId": { "type": "string", "pattern": "^sug_[0-9a-hjkmnp-tv-z]{26}$" },
+    "astId": { "type": "string", "pattern": "^ast_[0-9a-hjkmnp-tv-z]{26}$" },
+    "sesId": { "type": "string", "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$" },
+    "nodeId": { "type": "string", "pattern": "^n_[0-9a-hjkmnp-tv-z]{10}$" },
+    "requestId": { "type": "string", "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$" },
+    "instanceNonce": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{26}$", "description": "128 random bits chosen by the editor window at load (dedicated-page fallback only)." },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "description": "RFC 3339 UTC, always with a Z suffix and millisecond precision."
+    },
+    "isoDate": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "A calendar date with no time zone, as printed on a document."
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "schemaMinor": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "MAJOR.MINOR of a data schema. Minor changes are additive; a major change needs a registered migration." },
+    "semver": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "inputKey": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$" },
+    "roleKey": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+    "language": { "enum": ["en", "ar"] },
+    "direction": { "enum": ["ltr", "rtl"] },
+    "classification": { "enum": ["standard", "confidential", "restricted"] },
+    "restrictedReason": { "enum": ["pii_source", "declared", "import"], "description": "Why a document is Restricted. When several causes apply the strictest is recorded; strictest first: pii_source, then declared, then import (D01 section 5). AI eligibility does not depend on the reason: any Restricted document gets no AI (DR-15)." },
+    "scalar": { "type": ["string", "integer", "boolean", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991, "description": "I-JSON profile for hashed data: no floating point numbers. Decimal quantities and money are strings such as \"2.50\", produced by the resolver with the field's decimals (currency fields use the currency's exponent). Integers are limited to +/-9007199254740991." },
+    "boundedScalar": { "type": ["string", "integer", "boolean", "null"], "minimum": -9007199254740991, "maximum": 9007199254740991, "maxLength": 20000, "description": "A scalar typed by a user: strings are limited to 20,000 characters." },
+    "text": { "type": "string", "maxLength": 500 },
+    "localizedText": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "en": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "ar": { "type": "string", "minLength": 1, "maxLength": 500 }
+      },
+      "anyOf": [{ "required": ["en"] }, { "required": ["ar"] }]
+    },
+    "currencyCode": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "mimeImage": { "enum": ["image/png", "image/jpeg", "image/webp"] },
+    "recordType": { "enum": ["employee", "client", "project"] },
+    "capability": { "enum": ["employee_pii"], "description": "Source capabilities a revision can require. Only employee_pii exists in v1 (D01: no delegated HR role)." }
+  }
+}

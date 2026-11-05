@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rook Documents - editor bridge messages (protocol rook.bridge, version 1)",
+  "description": "The only channel between the Flutter host and the isolated editor page. The editor holds no credentials and cannot call the API. The host accepts a message only when event.origin equals the configured editor origin exactly, event.source is the editor window it opened, the envelope validates, the sessionId and documentId match the live session, the id has not been seen, and the type is one of the host-handled types below. The host performs each operation itself, scoped to that one document; it never forwards a URL, header or method chosen by the editor. Size limits: 1 MiB per message, 8 MiB for assetResponse. Rate limits: at most 10 change messages per second per session.",
+  "$defs": {
+    "msgId": { "type": "string", "pattern": "^msg_[0-9a-hjkmnp-tv-z]{26}$" },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version", "id", "type", "sessionId", "documentId", "payload"],
+      "properties": {
+        "instanceNonce": { "$ref": "common.schema.json#/$defs/instanceNonce", "description": "Present on every editor-to-host message when the session transport is window; the host rejects a mismatch. Absent for iframe sessions." },
+        "protocol": { "const": "rook.bridge" },
+        "version": { "const": 1 },
+        "id": { "$ref": "#/$defs/msgId" },
+        "inReplyTo": { "$ref": "#/$defs/msgId" },
+        "type": { "type": "string" },
+        "sessionId": { "$ref": "common.schema.json#/$defs/sesId" },
+        "documentId": { "$ref": "common.schema.json#/$defs/docId" },
+        "payload": { "type": "object" }
+      }
+    },
+    "catalogItem": {
+      "type": "object", "additionalProperties": false, "required": ["id", "type", "label"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
+        "type": { "enum": ["text", "date", "number", "currency", "collection"] },
+        "label": { "$ref": "common.schema.json#/$defs/localizedText" },
+        "classification": { "$ref": "common.schema.json#/$defs/classification" }
+      }
+    },
+    "message": {
+      "oneOf": [
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "handoff" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["code"],
+                  "properties": { "code": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$" } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "required": ["instanceNonce"],
+              "properties": {
+                "type": { "const": "handoffAck" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["code"],
+                  "properties": { "code": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{32}$" } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "ready" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["editorVersion", "coreBuild", "protocolVersions"],
+                  "properties": {
+                    "editorVersion": { "$ref": "common.schema.json#/$defs/semver" },
+                    "coreBuild": { "$ref": "render.schema.json#/$defs/coreBuild" },
+                    "protocolVersions": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "init" },
+                "payload": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["mode", "version", "content", "inputValues", "permissions", "catalog", "theme", "locale"],
+                  "properties": {
+                    "mode": { "enum": ["edit", "preview", "readonly"] },
+                    "version": { "type": "integer", "minimum": 1 },
+                    "content": { "$ref": "document-content.schema.json" },
+                    "inputValues": { "$ref": "envelope.schema.json#/$defs/inputValues" },
+                    "permissions": {
+                      "type": "object", "additionalProperties": false, "required": ["canEdit", "canPreview", "canUseAssistant"],
+                      "properties": { "canEdit": { "type": "boolean" }, "canPreview": { "type": "boolean" }, "canUseAssistant": { "type": "boolean" } }
+                    },
+                    "catalog": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/catalogItem" } },
+                    "theme": {
+                      "type": "object", "additionalProperties": false, "required": ["accent", "dark", "reducedMotion"],
+                      "properties": {
+                        "accent": { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
+                        "dark": { "type": "boolean" },
+                        "reducedMotion": { "type": "boolean" }
+                      }
+                    },
+                    "locale": { "$ref": "common.schema.json#/$defs/language" }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "change" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["seq", "baseVersion", "content", "contentHash"],
+                  "properties": {
+                    "seq": { "type": "integer", "minimum": 1 },
+                    "baseVersion": { "type": "integer", "minimum": 1 },
+                    "content": { "$ref": "document-content.schema.json" },
+                    "contentHash": { "$ref": "common.schema.json#/$defs/sha256" }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "saveAck" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["seq", "version", "contentHash", "updatedAt"],
+                  "properties": {
+                    "seq": { "type": "integer", "minimum": 1 },
+                    "version": { "type": "integer", "minimum": 2 },
+                    "contentHash": { "$ref": "common.schema.json#/$defs/sha256" },
+                    "updatedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "saveRejected" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["seq", "code"],
+                  "properties": {
+                    "seq": { "type": "integer", "minimum": 1 },
+                    "code": { "enum": ["version_conflict", "invalid_content", "forbidden", "too_large", "rate_limited", "session_expired"] },
+                    "currentVersion": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "previewRequest" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["baseVersion"],
+                  "properties": { "baseVersion": { "type": "integer", "minimum": 1 } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "previewResult" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["status"],
+                  "properties": {
+                    "status": { "enum": ["queued", "ready", "error"] },
+                    "jobId": { "$ref": "common.schema.json#/$defs/jobId" },
+                    "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+                    "code": { "enum": ["missing_value", "access_revoked", "render_failed", "version_conflict", "forbidden"] }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "assetRequest" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["assetId"],
+                  "properties": { "assetId": { "$ref": "common.schema.json#/$defs/astId" } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "assetResponse" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["assetId", "mime", "sha256", "dataBase64"],
+                  "properties": {
+                    "assetId": { "$ref": "common.schema.json#/$defs/astId" },
+                    "mime": { "$ref": "common.schema.json#/$defs/mimeImage" },
+                    "sha256": { "$ref": "common.schema.json#/$defs/sha256" },
+                    "dataBase64": { "type": "string", "maxLength": 7500000, "description": "The bytes themselves. Never a URL, so the editor needs no network access and no signed link." }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "fieldQuery" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["query"],
+                  "properties": { "query": { "type": "string", "maxLength": 80 }, "alias": { "$ref": "common.schema.json#/$defs/inputKey" } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "fieldResult" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["items"],
+                  "properties": { "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/catalogItem" } } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/envelope" },
+            {
+              "properties": {
+                "type": { "const": "error" },
+                "payload": {
+                  "type": "object", "additionalProperties": false, "required": ["code", "message"],
+                  "properties": {
+                    "code": { "enum": ["unknown_message", "invalid_message", "unsupported_protocol", "unsupported_schema_version", "invalid_content", "internal"] },
+                    "message": { "type": "string", "maxLength": 300 }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

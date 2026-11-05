@@ -1,0 +1,55 @@
+{
+  "schema": "rook.suggestion",
+  "schemaVersion": "1.0",
+  "suggestionId": "sug_69ezr5ecs08edt3pjv4qxv75s9",
+  "documentId": "doc_7djv0z7gyx6wc9p2khhec912ya",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "baseVersion": 3,
+  "baseContentHash": "737c7eca6d56d5bffb13ba7d90252b35733c0b92c547812acf33acc43a7ea517",
+  "kind": "rewrite",
+  "scope": {
+    "nodeIds": [
+      "n_6csv2zj0xc"
+    ]
+  },
+  "ops": [
+    {
+      "op": "replaceInline",
+      "nodeId": "n_6csv2zj0xc",
+      "content": [
+        {
+          "type": "text",
+          "text": "Further to our discussion with "
+        },
+        {
+          "type": "field",
+          "ref": {
+            "kind": "source",
+            "path": "organization.name"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", we confirm the arrangements and look forward to your reply."
+        }
+      ]
+    }
+  ],
+  "sourceRefs": [
+    {
+      "kind": "node",
+      "ref": "n_6csv2zj0xc"
+    }
+  ],
+  "provider": {
+    "name": "openai",
+    "model": "deploy-configured"
+  },
+  "usage": {
+    "inputTokens": 410,
+    "outputTokens": 38
+  },
+  "status": "proposed",
+  "createdAt": "2026-10-08T07:40:00.000Z",
+  "expiresAt": "2026-10-08T07:55:00.000Z"
+}

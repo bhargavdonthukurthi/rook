@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rook Documents - render request, readiness signal and artifact manifest (contract 1.0)",
+  "description": "A sealed revision plus a pinned document-core build plus render settings produce one immutable artifact. Coordinates are PDF points (1/72 inch) with the origin at the bottom-left corner of the unrotated page box, y increasing upwards. Rendered pages always have rotation 0 and a crop box equal to the media box; imported originals carry their real rotation and crop box (D24 defines the transform).",
+  "$defs": {
+    "coreBuild": {
+      "type": "object", "additionalProperties": false, "required": ["version", "sha256"],
+      "properties": {
+        "version": { "$ref": "common.schema.json#/$defs/semver" },
+        "sha256": { "$ref": "common.schema.json#/$defs/sha256", "description": "Digest of the single bundled document-core build used for editing AND rendering." }
+      }
+    },
+    "settings": {
+      "type": "object", "additionalProperties": false, "required": ["pageSize", "orientation", "presentation", "digits", "mark"],
+      "properties": {
+        "pageSize": { "enum": ["A4", "Letter"] },
+        "orientation": { "enum": ["portrait", "landscape"] },
+        "presentation": { "enum": ["clean", "formal", "letterhead"] },
+        "digits": { "enum": ["latin", "arabic-indic"] },
+        "mark": { "enum": ["preview", "issued"], "description": "preview prints a 'Preview / not issued' mark and no reference; issued prints the reference (D01 section 3)." }
+      }
+    },
+    "renderRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["revisionId", "coreBuild", "settings"],
+      "properties": {
+        "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+        "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
+        "coreBuild": { "$ref": "#/$defs/coreBuild", "description": "Always explicit in a stored request or job. The API route accepts a request without it and fills in the build the revision was authored with (if still supported) or the newest supported build before the canonicalKey is computed." },
+        "settings": { "$ref": "#/$defs/settings" }
+      }
+    },
+    "renderSignal": {
+      "type": "object", "additionalProperties": false, "required": ["status"],
+      "description": "Published by the render page as window.__rookRender. The renderer waits for status ready or error; it never prints on a timer. ready means document.fonts.ready resolved, every image decoded and the layout was unchanged for two consecutive frames.",
+      "properties": {
+        "status": { "enum": ["loading", "ready", "error"] },
+        "pageCount": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "anchors": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/anchor" } },
+        "fontsLoaded": { "type": "array", "items": { "type": "string", "maxLength": 100 } },
+        "errors": {
+          "type": "array", "maxItems": 20,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["code", "message"],
+            "properties": {
+              "code": { "enum": ["missing_value", "missing_asset", "font_unavailable", "unsupported_schema_version", "invalid_content", "layout_overflow", "access_revoked"] },
+              "message": { "type": "string", "maxLength": 300 },
+              "nodeId": { "$ref": "common.schema.json#/$defs/nodeId" }
+            },
+            "allOf": [{ "if": { "properties": { "code": { "const": "access_revoked" } } }, "then": { "properties": { "nodeId": false } } }]
+          }
+        }
+      }
+    },
+    "anchor": {
+      "type": "object", "additionalProperties": false, "required": ["role", "nodeId", "page", "rect"],
+      "properties": {
+        "role": { "$ref": "common.schema.json#/$defs/roleKey" },
+        "nodeId": { "$ref": "common.schema.json#/$defs/nodeId" },
+        "page": { "type": "integer", "minimum": 0, "description": "Zero-based page index." },
+        "rect": {
+          "type": "object", "additionalProperties": false, "required": ["x", "y", "w", "h"],
+          "properties": {
+            "x": { "type": "number", "minimum": 0 }, "y": { "type": "number", "minimum": 0 },
+            "w": { "type": "number", "exclusiveMinimum": 0 }, "h": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      }
+    },
+    "artifactManifest": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "schema", "schemaVersion", "artifactId", "documentId", "revisionId", "orgId", "kind", "state", "createdAt", "coreBuild",
+        "browser", "fonts", "settings", "contentSchemaVersion", "contentHash", "resolvedHash", "classification", "pages", "anchors",
+        "pdf", "storageKey"
+      ],
+      "properties": {
+        "schema": { "const": "rook.artifact-manifest" },
+        "schemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
+        "artifactId": { "$ref": "common.schema.json#/$defs/artId" },
+        "documentId": { "$ref": "common.schema.json#/$defs/docId" },
+        "revisionId": { "$ref": "common.schema.json#/$defs/revId" },
+        "orgId": { "$ref": "common.schema.json#/$defs/orgId" },
+        "kind": { "enum": ["rendered_pdf", "signed_pdf", "signing_evidence", "import_original", "overlay_pdf"] },
+        "state": { "enum": ["pending", "uploaded", "committed", "quarantined", "failed"] },
+        "createdAt": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "coreBuild": { "$ref": "#/$defs/coreBuild" },
+        "browser": {
+          "type": "object", "additionalProperties": false, "required": ["name", "version"],
+          "properties": { "name": { "const": "chromium" }, "version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){1,3}$" } }
+        },
+        "fonts": {
+          "type": "array", "minItems": 1, "maxItems": 20,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["family", "sha256", "license"],
+            "properties": {
+              "family": { "type": "string", "maxLength": 100 },
+              "sha256": { "$ref": "common.schema.json#/$defs/sha256" },
+              "license": { "type": "string", "maxLength": 40 }
+            }
+          }
+        },
+        "settings": { "$ref": "#/$defs/settings" },
+        "contentSchemaVersion": { "$ref": "common.schema.json#/$defs/schemaMinor" },
+        "contentHash": { "$ref": "common.schema.json#/$defs/sha256" },
+        "resolvedHash": { "$ref": "common.schema.json#/$defs/sha256" },
+        "classification": { "$ref": "common.schema.json#/$defs/classification", "description": "Inherited from the revision when the artifact is created and never lowered afterwards (D01)." },
+        "pages": {
+          "type": "array", "minItems": 1, "maxItems": 100,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["index", "widthPt", "heightPt", "rotation"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "widthPt": { "type": "number", "exclusiveMinimum": 0 },
+              "heightPt": { "type": "number", "exclusiveMinimum": 0 },
+              "rotation": { "enum": [0, 90, 180, 270] }
+            }
+          }
+        },
+        "anchors": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/anchor" } },
+        "pdf": {
+          "type": "object", "additionalProperties": false, "required": ["sha256", "bytes"],
+          "properties": { "sha256": { "$ref": "common.schema.json#/$defs/sha256" }, "bytes": { "type": "integer", "minimum": 1, "maximum": 20971520 } }
+        },
+        "issued": {
+          "type": "object", "additionalProperties": false, "required": ["reference", "issueDate"],
+          "description": "Present exactly when settings.mark is issued: what the issued PDF printed. issueDate is the UTC calendar date of the issue start (decision DR-14).",
+          "properties": {
+            "reference": { "type": "string", "pattern": "^[A-Z]{2,6}-[0-9]{4,8}$" },
+            "issueDate": { "$ref": "common.schema.json#/$defs/isoDate" }
+          }
+        },
+        "storageKey": {
+          "type": "string",
+          "pattern": "^org/[0-9a-hjkmnp-tv-z]{26}/documents/[0-9a-hjkmnp-tv-z]{26}/revisions/[0-9a-hjkmnp-tv-z]{26}/artifacts/[0-9a-hjkmnp-tv-z]{26}$",
+          "description": "The random parts of the org, document, revision and artifact ids, in that order. No names, titles or integers. Written once with put-if-absent, never overwritten."
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "settings": { "properties": { "mark": { "const": "issued" } } } } }, "then": { "required": ["issued"] }, "else": { "properties": { "issued": false } } }
+      ]
+    }
+  }
+}

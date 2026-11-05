@@ -6,14 +6,28 @@
   "dependencies": [
     "D01"
   ],
-  "status": "todo",
-  "owner": null,
-  "branch": null,
-  "worktree": null,
+  "status": "review",
+  "owner": "Claude (Claude Code) \u2014 user-assigned D02 developer",
+  "branch": "claude/doc-D02-contracts",
+  "worktree": "C:/Users/bdonthukurthi/Documents/Git/rook-d02-contracts",
   "pr": null,
   "blocked_reason": null,
-  "updated_at": null,
-  "evidence": [],
-  "reservations": [],
+  "updated_at": "2026-10-08T14:51:24.269293+00:00",
+  "evidence": [
+    "Human assigned D02 in this chat; D01 done and integrated at 242b143; claim checkpoint 81807b2.",
+    "Three independent read-only reviews by fresh agents: round 1 (455066a) R1..R19, round 2 (a31f9a4) N1..N14, round 3 (626ca86) M1..M18, all CHANGES REQUESTED. The author verified several findings against the repo (R1, R2, R10, N3, N8, N10, M1, M5).",
+    "Round 4 amendment (this commit): M1 contentHash carrier; M2 issue crash-recovery order, resume rules, orphan artifact handling; M3 and M4 AI eligibility (coordinator decided the strict reading, DR-15) and window reload; M5, M6, M7, M8, M9, M10, M11, M12, M14, M15 schemas and prose; decimal rule with vectors and a reference implementation; strict JSON loading (duplicate keys, NaN, true is not 1).",
+    "python document-core/schema/validate_examples.py: 14 example files valid, 16 bridge messages, 25 API examples, cross-file rules hold; --self-test: 140 broken-data variants all rejected, each semantic case matched to the rule it targets and re-hashed after tampering; python document-core/schema/mutation_check.py: 57 of 57 rule weakenings caught (script committed, runs on a temporary copy).",
+    "python3 docs/document-engine/test_board.py: 4 passed. No path outside docs/document-engine/ and document-core/schema/ changed.",
+    "NOT done: a standard JSON Schema validator cross-check has never been run; nothing rendered or run in a browser/provider/model; accepted conditions in interfaces.md section 16; decision requests DR-1..DR-13 await the coordinator (DR-14 UTC dates and DR-15 strict AI were decided on 2026-10-08).",
+    "PR not opened; coordinator pushes, names an independent reviewer for round 4 and integrates."
+  ],
+  "reservations": [
+    "docs/document-engine/contracts/interfaces.md",
+    "docs/document-engine/contracts/dependency-license-ledger.md",
+    "docs/document-engine/contracts/processor-checklist.md",
+    "document-core/schema/",
+    "docs/document-engine/tasks/D02.md"
+  ],
   "integrated_commit": null
 }

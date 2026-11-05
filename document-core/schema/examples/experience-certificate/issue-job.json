@@ -1,0 +1,40 @@
+{
+  "schema": "rook.job",
+  "schemaVersion": "1.0",
+  "jobId": "job_p885252ak2pgzsnjabbcvtya4n",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "kind": "render_pdf",
+  "status": "succeeded",
+  "canonicalKey": "db523c45454a8f5c2b8555294e8c729689339fa07fe22408497a35a3fe33669a",
+  "requestedBy": {
+    "actorType": "user",
+    "userId": 3
+  },
+  "input": {
+    "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+    "renderRequest": {
+      "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+      "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+      "coreBuild": {
+        "version": "1.0.0",
+        "sha256": "a795cd1d73014a71c511cce3b007bf5dd1a931af9cc48830a9da746e2d64989b"
+      },
+      "settings": {
+        "pageSize": "A4",
+        "orientation": "portrait",
+        "presentation": "letterhead",
+        "digits": "latin",
+        "mark": "issued"
+      }
+    },
+    "issueAttempt": 2
+  },
+  "attempts": 1,
+  "maxAttempts": 3,
+  "cancelRequested": false,
+  "output": {
+    "artifactId": "art_0nsx8p6sp6dcpzqtdf8mn16241"
+  },
+  "createdAt": "2026-10-08T07:50:00.000Z",
+  "finishedAt": "2026-10-08T07:50:12.000Z"
+}

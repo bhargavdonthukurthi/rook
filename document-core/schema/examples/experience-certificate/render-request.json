@@ -1,0 +1,15 @@
+{
+  "revisionId": "rev_2s08akj47kpv91bsb9tayc1m8s",
+  "orgId": "org_5jeebd8akxf6pf1wk4az612229",
+  "coreBuild": {
+    "version": "1.0.0",
+    "sha256": "a795cd1d73014a71c511cce3b007bf5dd1a931af9cc48830a9da746e2d64989b"
+  },
+  "settings": {
+    "pageSize": "A4",
+    "orientation": "portrait",
+    "presentation": "letterhead",
+    "digits": "latin",
+    "mark": "preview"
+  }
+}

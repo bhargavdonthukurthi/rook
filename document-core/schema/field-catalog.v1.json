@@ -1,0 +1,858 @@
+{
+  "schema": "rook.field-catalog",
+  "schemaVersion": "1.0",
+  "catalogVersion": 1,
+  "labelReview": "machine_draft",
+  "fields": [
+    {
+      "id": "organization.name",
+      "entity": "organization",
+      "field": "name",
+      "type": "text",
+      "label": {
+        "en": "Company name",
+        "ar": "اسم الشركة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.name_arabic",
+      "entity": "organization",
+      "field": "name_arabic",
+      "type": "text",
+      "label": {
+        "en": "Company name (Arabic)",
+        "ar": "اسم الشركة بالعربية"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "name_arabic",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.address",
+      "entity": "organization",
+      "field": "address",
+      "type": "text",
+      "label": {
+        "en": "Company address",
+        "ar": "عنوان الشركة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "address",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.phone",
+      "entity": "organization",
+      "field": "phone",
+      "type": "text",
+      "label": {
+        "en": "Company phone",
+        "ar": "هاتف الشركة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "phone",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.email",
+      "entity": "organization",
+      "field": "email",
+      "type": "text",
+      "label": {
+        "en": "Company email",
+        "ar": "البريد الإلكتروني للشركة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "email",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.website",
+      "entity": "organization",
+      "field": "website",
+      "type": "text",
+      "label": {
+        "en": "Company website",
+        "ar": "الموقع الإلكتروني للشركة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "website",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.tax_id",
+      "entity": "organization",
+      "field": "tax_id",
+      "type": "text",
+      "label": {
+        "en": "Tax ID",
+        "ar": "الرقم الضريبي"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "tax_id",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "organization.registration_number",
+      "entity": "organization",
+      "field": "registration_number",
+      "type": "text",
+      "label": {
+        "en": "Registration number",
+        "ar": "رقم السجل التجاري"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "orgs",
+        "column": "registration_number",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.name",
+      "entity": "employee",
+      "field": "name",
+      "type": "text",
+      "label": {
+        "en": "Full name",
+        "ar": "الاسم الكامل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.first_name",
+      "entity": "employee",
+      "field": "first_name",
+      "type": "text",
+      "label": {
+        "en": "First name",
+        "ar": "الاسم الأول"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "first_name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.last_name",
+      "entity": "employee",
+      "field": "last_name",
+      "type": "text",
+      "label": {
+        "en": "Last name",
+        "ar": "اسم العائلة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "last_name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.preferred_name",
+      "entity": "employee",
+      "field": "preferred_name",
+      "type": "text",
+      "label": {
+        "en": "Preferred name",
+        "ar": "الاسم المفضل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "preferred_name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.email",
+      "entity": "employee",
+      "field": "email",
+      "type": "text",
+      "label": {
+        "en": "Work email",
+        "ar": "البريد الإلكتروني للعمل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "email",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.phone",
+      "entity": "employee",
+      "field": "phone",
+      "type": "text",
+      "label": {
+        "en": "Phone",
+        "ar": "الهاتف"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "phone",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.role",
+      "entity": "employee",
+      "field": "role",
+      "type": "text",
+      "label": {
+        "en": "Job title",
+        "ar": "المسمى الوظيفي"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "role",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.department",
+      "entity": "employee",
+      "field": "department",
+      "type": "text",
+      "label": {
+        "en": "Department",
+        "ar": "القسم"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "department",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.joining_date",
+      "entity": "employee",
+      "field": "joining_date",
+      "type": "date",
+      "label": {
+        "en": "Joining date",
+        "ar": "تاريخ الالتحاق"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "joining_date",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.leaving_date",
+      "entity": "employee",
+      "field": "leaving_date",
+      "type": "date",
+      "label": {
+        "en": "Leaving date",
+        "ar": "تاريخ انتهاء الخدمة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "leaving_date",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.status",
+      "entity": "employee",
+      "field": "status",
+      "type": "text",
+      "label": {
+        "en": "Employment status",
+        "ar": "حالة التوظيف"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "status",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.nationality",
+      "entity": "employee",
+      "field": "nationality",
+      "type": "text",
+      "label": {
+        "en": "Nationality",
+        "ar": "الجنسية"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "nationality",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.employee_code",
+      "entity": "employee",
+      "field": "employee_code",
+      "type": "text",
+      "label": {
+        "en": "Employee code",
+        "ar": "الرقم الوظيفي"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "employee_code",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.employment_type",
+      "entity": "employee",
+      "field": "employment_type",
+      "type": "text",
+      "label": {
+        "en": "Employment type",
+        "ar": "نوع التوظيف"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "employment_type",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.work_location",
+      "entity": "employee",
+      "field": "work_location",
+      "type": "text",
+      "label": {
+        "en": "Work location",
+        "ar": "موقع العمل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "work_location",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.personal_email",
+      "entity": "employee",
+      "field": "personal_email",
+      "type": "text",
+      "label": {
+        "en": "Personal email",
+        "ar": "البريد الإلكتروني الشخصي"
+      },
+      "classification": "confidential",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "personal_email",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.alternate_phone",
+      "entity": "employee",
+      "field": "alternate_phone",
+      "type": "text",
+      "label": {
+        "en": "Alternate phone",
+        "ar": "هاتف بديل"
+      },
+      "classification": "confidential",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "alternate_phone",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.address",
+      "entity": "employee",
+      "field": "address",
+      "type": "text",
+      "label": {
+        "en": "Home address",
+        "ar": "عنوان السكن"
+      },
+      "classification": "confidential",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "address",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.passport_expiry",
+      "entity": "employee",
+      "field": "passport_expiry",
+      "type": "date",
+      "label": {
+        "en": "Passport expiry date",
+        "ar": "تاريخ انتهاء جواز السفر"
+      },
+      "classification": "confidential",
+      "requiredCapability": null,
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "passport_expiry",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "employee.salary",
+      "entity": "employee",
+      "field": "salary",
+      "type": "currency",
+      "label": {
+        "en": "Salary",
+        "ar": "الراتب"
+      },
+      "classification": "restricted",
+      "restrictedReason": "pii_source",
+      "requiredCapability": "employee_pii",
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "salary",
+        "resolver": "pii_vault"
+      }
+    },
+    {
+      "id": "employee.national_id",
+      "entity": "employee",
+      "field": "national_id",
+      "type": "text",
+      "label": {
+        "en": "National ID",
+        "ar": "رقم الهوية"
+      },
+      "classification": "restricted",
+      "restrictedReason": "pii_source",
+      "requiredCapability": "employee_pii",
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "national_id",
+        "resolver": "pii_vault"
+      }
+    },
+    {
+      "id": "employee.passport_number",
+      "entity": "employee",
+      "field": "passport_number",
+      "type": "text",
+      "label": {
+        "en": "Passport number",
+        "ar": "رقم جواز السفر"
+      },
+      "classification": "restricted",
+      "restrictedReason": "pii_source",
+      "requiredCapability": "employee_pii",
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "passport_number",
+        "resolver": "pii_vault"
+      }
+    },
+    {
+      "id": "employee.date_of_birth",
+      "entity": "employee",
+      "field": "date_of_birth",
+      "type": "date",
+      "label": {
+        "en": "Date of birth",
+        "ar": "تاريخ الميلاد"
+      },
+      "classification": "restricted",
+      "restrictedReason": "pii_source",
+      "requiredCapability": "employee_pii",
+      "module": "employees",
+      "source": {
+        "table": "employees",
+        "column": "date_of_birth",
+        "resolver": "pii_vault"
+      }
+    },
+    {
+      "id": "client.name",
+      "entity": "client",
+      "field": "name",
+      "type": "text",
+      "label": {
+        "en": "Client name",
+        "ar": "اسم العميل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "client.contact_name",
+      "entity": "client",
+      "field": "contact_name",
+      "type": "text",
+      "label": {
+        "en": "Contact person",
+        "ar": "الشخص المسؤول"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "contact_name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "client.email",
+      "entity": "client",
+      "field": "email",
+      "type": "text",
+      "label": {
+        "en": "Client email",
+        "ar": "البريد الإلكتروني للعميل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "email",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "client.phone",
+      "entity": "client",
+      "field": "phone",
+      "type": "text",
+      "label": {
+        "en": "Client phone",
+        "ar": "هاتف العميل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "phone",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "client.address",
+      "entity": "client",
+      "field": "address",
+      "type": "text",
+      "label": {
+        "en": "Client address",
+        "ar": "عنوان العميل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "address",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "client.industry",
+      "entity": "client",
+      "field": "industry",
+      "type": "text",
+      "label": {
+        "en": "Industry",
+        "ar": "القطاع"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "industry",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "client.website",
+      "entity": "client",
+      "field": "website",
+      "type": "text",
+      "label": {
+        "en": "Client website",
+        "ar": "الموقع الإلكتروني للعميل"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "clients",
+      "source": {
+        "table": "clients",
+        "column": "website",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "project.name",
+      "entity": "project",
+      "field": "name",
+      "type": "text",
+      "label": {
+        "en": "Project name",
+        "ar": "اسم المشروع"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "projects",
+      "source": {
+        "table": "projects",
+        "column": "name",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "project.tagline",
+      "entity": "project",
+      "field": "tagline",
+      "type": "text",
+      "label": {
+        "en": "Project description",
+        "ar": "وصف المشروع"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "projects",
+      "source": {
+        "table": "projects",
+        "column": "tagline",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "project.status",
+      "entity": "project",
+      "field": "status",
+      "type": "text",
+      "label": {
+        "en": "Project status",
+        "ar": "حالة المشروع"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "projects",
+      "source": {
+        "table": "projects",
+        "column": "status",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "project.start_date",
+      "entity": "project",
+      "field": "start_date",
+      "type": "date",
+      "label": {
+        "en": "Start date",
+        "ar": "تاريخ البدء"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "projects",
+      "source": {
+        "table": "projects",
+        "column": "start_date",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "project.end_date",
+      "entity": "project",
+      "field": "end_date",
+      "type": "date",
+      "label": {
+        "en": "End date",
+        "ar": "تاريخ الانتهاء"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": "projects",
+      "source": {
+        "table": "projects",
+        "column": "end_date",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "project.contract_value",
+      "entity": "project",
+      "field": "contract_value",
+      "type": "currency",
+      "label": {
+        "en": "Contract value",
+        "ar": "قيمة العقد"
+      },
+      "classification": "confidential",
+      "requiredCapability": null,
+      "module": "projects",
+      "source": {
+        "table": "projects",
+        "column": "contract_value_minor",
+        "resolver": "direct"
+      }
+    },
+    {
+      "id": "system.today",
+      "entity": "system",
+      "field": "today",
+      "type": "date",
+      "label": {
+        "en": "Date the revision was sealed",
+        "ar": "تاريخ إعداد المراجعة"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "computed",
+        "column": "today",
+        "resolver": "computed"
+      }
+    },
+    {
+      "id": "system.issue_date",
+      "entity": "system",
+      "field": "issue_date",
+      "type": "date",
+      "label": {
+        "en": "Issue date",
+        "ar": "تاريخ الإصدار"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "computed",
+        "column": "issue_date",
+        "resolver": "computed"
+      }
+    },
+    {
+      "id": "system.reference",
+      "entity": "system",
+      "field": "reference",
+      "type": "text",
+      "label": {
+        "en": "Document reference",
+        "ar": "رقم المستند"
+      },
+      "classification": "standard",
+      "requiredCapability": null,
+      "module": null,
+      "source": {
+        "table": "computed",
+        "column": "reference",
+        "resolver": "computed"
+      }
+    }
+  ]
+}
