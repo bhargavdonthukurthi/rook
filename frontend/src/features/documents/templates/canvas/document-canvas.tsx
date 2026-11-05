@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- document canvas renders user-facing document styles, CSS variables, and custom document markup (design-standard §7) */
 import type { CSSProperties, FC } from "react";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { AtomicBlockRenderer, type BlockRenderContext } from "./atomic-blocks";
@@ -90,8 +91,16 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
                       style={{ width: `${col.widthPct}%` }}
                     >
                       <div
+                        role="button"
+                        tabIndex={0}
                         className={`doc-block-wrapper ${isSelected ? "is-selected" : ""}`}
                         onClick={() => onSelectBlock?.(col.block.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectBlock?.(col.block.id);
+                          }
+                        }}
                         data-block-id={col.block.id}
                         data-block-type={col.block.type}
                       >

@@ -1,4 +1,6 @@
 import type { FC } from "react";
+import { Button } from "../../../../design-system";
+import "../studio/studio.css";
 import {
   Building2,
   Heading,
@@ -101,94 +103,45 @@ export const AddBlockDrawer: FC<AddBlockDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: "360px",
-        backgroundColor: "#FFFFFF",
-        boxShadow: "-4px 0 24px rgba(0,0,0,0.15)",
-        zIndex: 1000,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "16px 20px",
-          borderBottom: "1px solid #E2E8F0",
-        }}
-      >
-        <div style={{ fontWeight: 700, fontSize: "15px" }}>+ Add Section / Block</div>
-        <button
+    <div className="add-block-drawer">
+      <div className="add-block-header">
+        <div className="add-block-title">+ Add Section / Block</div>
+        <Button
+          type="button"
+          className="add-block-close-btn"
           onClick={onClose}
-          style={{
-            border: "none",
-            background: "none",
-            cursor: "pointer",
-            color: "#64748B",
-          }}
+          aria-label="Close"
         >
           <X size={18} />
-        </button>
+        </Button>
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", padding: "16px" }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div className="add-block-body">
+        <div className="add-block-list">
           {BLOCK_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             return (
-              <button
+              <Button
                 key={opt.type}
+                type="button"
+                className="add-block-item"
                 onClick={() => {
                   onAddBlock(opt.type);
                   onClose();
                 }}
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: "12px",
-                  padding: "12px",
-                  borderRadius: "6px",
-                  border: "1px solid #E2E8F0",
-                  backgroundColor: "#FFFFFF",
-                  textAlign: "left",
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = "#3B82F6";
-                  e.currentTarget.style.backgroundColor = "#F8FAFC";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "#E2E8F0";
-                  e.currentTarget.style.backgroundColor = "#FFFFFF";
-                }}
               >
-                <div
-                  style={{
-                    padding: "8px",
-                    borderRadius: "6px",
-                    backgroundColor: "#F1F5F9",
-                    color: "#0F172A",
-                  }}
-                >
+                <div className="add-block-icon">
                   <Icon size={18} />
                 </div>
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: "13px", color: "#0F172A" }}>
+                  <div className="add-block-item-title">
                     {opt.title}
                   </div>
-                  <div style={{ fontSize: "11px", color: "#64748B", marginTop: "2px" }}>
+                  <div className="add-block-item-desc">
                     {opt.description}
                   </div>
                 </div>
-              </button>
+              </Button>
             );
           })}
         </div>

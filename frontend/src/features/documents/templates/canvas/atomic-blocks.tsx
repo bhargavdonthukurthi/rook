@@ -1,4 +1,6 @@
+/* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type FC } from "react";
+import { formatNumber } from "../../../../domain/number-format";
 import type {
   BankDetailsBlock,
   BrandConfig,
@@ -452,13 +454,13 @@ export const DynamicTableBlockView: FC<{
                   if (col.key === "work_done_pct") {
                     cellVal = `${cellVal}%`;
                   } else {
-                    cellVal = cellVal.toLocaleString("en-US", {
+                    cellVal = formatNumber(Number(cellVal), {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     });
                   }
                 } else if (typeof cellVal === "number" && col.key !== "item_number" && col.key !== "sn") {
-                  cellVal = cellVal.toLocaleString("en-US", {
+                  cellVal = formatNumber(cellVal, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   });
@@ -583,7 +585,7 @@ export const WaterfallTotalsBlockView: FC<{
           item.kind === "balance_due" ||
           item.label.toLowerCase().includes("balance due");
 
-        const formattedAmt = `${isNegative ? "-" : ""}${curr} ${Math.abs(val).toLocaleString("en-US", {
+        const formattedAmt = `${isNegative ? "-" : ""}${curr} ${formatNumber(Math.abs(val), {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         })}`;

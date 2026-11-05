@@ -1,4 +1,5 @@
 import type { FC } from "react";
+import { Button } from "../../../../design-system";
 import "./studio.css";
 
 export type StudioTool = "select" | "draw" | "text" | "sign";
@@ -45,7 +46,7 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
       </div>
 
       <div className="studio-toolbar-group studio-tool-actions">
-        <button
+        <Button
           type="button"
           className={`studio-tool-btn ${activeTool === "select" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("select")}
@@ -54,8 +55,8 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           title="Select"
         >
           Select
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className={`studio-tool-btn ${activeTool === "draw" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("draw")}
@@ -64,8 +65,8 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           title="Draw annotations"
         >
           Draw
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className={`studio-tool-btn ${activeTool === "text" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("text")}
@@ -74,8 +75,8 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           title="Add text field"
         >
           Add Text
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className={`studio-tool-btn ${activeTool === "sign" ? "is-active" : ""}`}
           onClick={() => onToolSelect?.("sign")}
@@ -84,11 +85,11 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           title="Place signature"
         >
           Sign
-        </button>
+        </Button>
       </div>
 
       <div className="studio-toolbar-group studio-zoom-group">
-        <button
+        <Button
           type="button"
           className="studio-zoom-btn"
           onClick={zoomOut}
@@ -97,8 +98,8 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           disabled={scale <= 0.5}
         >
           −
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className="studio-zoom-fit-btn"
           onClick={zoomFit}
@@ -106,11 +107,11 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           title="Reset to 100%"
         >
           Fit
-        </button>
+        </Button>
         <span className="studio-zoom-pct" aria-live="polite">
           {pctLabel}
         </span>
-        <button
+        <Button
           type="button"
           className="studio-zoom-btn"
           onClick={zoomIn}
@@ -119,7 +120,7 @@ export const StudioToolbar: FC<StudioToolbarProps> = ({
           disabled={scale >= 2.0}
         >
           +
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 import type { DocumentTemplateConfig } from "../template-customization";
 import {
   createDefaultTemplateSchema,

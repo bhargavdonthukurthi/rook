@@ -1,4 +1,5 @@
 import type { FC } from "react";
+import { Button } from "../../../../design-system";
 import "./studio.css";
 
 export interface PageThumbnailRailProps {
@@ -56,7 +57,7 @@ export const PageThumbnailRail: FC<PageThumbnailRailProps> = ({
       </div>
 
       {onAddPage && (
-        <button
+        <Button
           type="button"
           className="studio-add-page-btn"
           onClick={onAddPage}
@@ -64,7 +65,7 @@ export const PageThumbnailRail: FC<PageThumbnailRailProps> = ({
         >
           <span className="studio-add-icon">+</span>
           <span className="studio-add-text">Add Page</span>
-        </button>
+        </Button>
       )}
     </aside>
   );

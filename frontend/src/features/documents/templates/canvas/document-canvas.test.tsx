@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- the tests type and compare user-chosen document colours (user data, not theme colours) */
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { DocumentCanvas } from "./document-canvas";

@@ -260,6 +260,7 @@ export function TemplateSettingsPanel({
                   config: {
                     ...config,
                     headerLayout: "modern",
+                    // eslint-disable-next-line local/feature-policy -- user document preset accent colour (design-standard §7)
                     accentColor: "#0284C7",
                   },
                 });

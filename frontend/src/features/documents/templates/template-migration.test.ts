@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 import { describe, expect, it } from "vitest";
 import {
   migrateLegacyTemplateToV2,

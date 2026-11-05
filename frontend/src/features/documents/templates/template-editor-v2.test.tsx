@@ -13,7 +13,7 @@ import { renderDocumentPdf } from "../../../api/render-document-pdf";
 import { createDefaultTemplateSchema } from "./types/template-schema";
 import { valuesEqual, type TemplateValue } from "./template-value";
 import { numberToWords } from "./formula-engine";
-import { RichTextSectionBlockView } from "./canvas/atomic-blocks";
+import { RichTextSectionBlockView, type BlockRenderContext } from "./canvas/atomic-blocks";
 import { TableColumnManager } from "./dnd/table-column-manager";
 import type { DynamicTableBlock } from "./types/template-schema";
 import {
@@ -69,12 +69,12 @@ describe("Review Findings Fixes Verification", () => {
     schema2.rows[0]!.visible = false; // modify row visibility
 
     const val1: TemplateValue = {
-      config: {} as any,
+      config: {} as TemplateValue["config"],
       pdfLayout: null,
       layoutSchemaV2: schema1,
     };
     const val2: TemplateValue = {
-      config: {} as any,
+      config: {} as TemplateValue["config"],
       pdfLayout: null,
       layoutSchemaV2: schema2,
     };
@@ -108,7 +108,7 @@ describe("Review Findings Fixes Verification", () => {
     const { container } = render(
       <RichTextSectionBlockView
         block={maliciousBlock}
-        context={{ brand: {} as any }}
+        context={{ brand: {} as BlockRenderContext["brand"] }}
       />,
     );
 

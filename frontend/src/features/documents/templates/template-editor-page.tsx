@@ -530,18 +530,7 @@ function TemplateEditor({
         )}
         {showInlinePreview && (
           <div className="tpl-editor-preview">
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "8px 12px",
-                backgroundColor: "#F8FAFC",
-                borderBottom: "1px solid #E2E8F0",
-                marginBottom: "8px",
-                borderRadius: "4px",
-              }}
-            >
+            <div className="tpl-preview-mode-bar">
               <ButtonGroup label="Preview Mode">
                 <Button
                   variant={previewMode === "canvas" ? "primary" : "secondary"}

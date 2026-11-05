@@ -1,4 +1,5 @@
-import type { FC, ReactNode } from "react";
+import type { ChangeEvent, FC, ReactNode } from "react";
+import { Button, Select } from "../../../../design-system";
 import {
   PenTool,
   Type,
@@ -117,7 +118,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
       {/* Header */}
       <div className="signers-drawer-header">
         <h2 className="signers-drawer-title">Signers and fields</h2>
-        <button
+        <Button
           type="button"
           className="signers-drawer-close-btn"
           onClick={() => onClose?.()}
@@ -125,7 +126,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
           title="Close drawer"
         >
           <X size={16} aria-hidden="true" />
-        </button>
+        </Button>
       </div>
 
       <div className="signers-drawer-content">
@@ -135,7 +136,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             <label htmlFor="studio-signer-select" className="signers-section-label">
               Signer
             </label>
-            <button
+            <Button
               type="button"
               className="signers-add-signer-btn"
               onClick={() => onAddSigner?.()}
@@ -143,14 +144,16 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             >
               <Plus size={13} aria-hidden="true" />
               <span>Add/Edit Signers</span>
-            </button>
+            </Button>
           </div>
-          <select
+          <Select
             id="studio-signer-select"
             aria-label="Signer"
             className="signers-dropdown"
             value={selectedSignerId}
-            onChange={(e) => onSelectSigner(e.target.value)}
+            onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+              onSelectSigner(e.target.value)
+            }
           >
             {signers.length > 0 ? (
               signers.map((s) => (
@@ -163,7 +166,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                 No signers available
               </option>
             )}
-          </select>
+          </Select>
         </div>
 
         {/* Field Groups */}
@@ -173,7 +176,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             <div className="signers-group-title">Signature Fields</div>
             <div className="signers-group-grid">
               {SIGNATURE_FIELDS.map((field) => (
-                <button
+                <Button
                   key={field.type}
                   type="button"
                   className="studio-field-token-btn"
@@ -181,7 +184,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                 >
                   <span className="studio-field-icon-wrap">{field.icon}</span>
                   <span className="studio-field-name">{field.label}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -191,7 +194,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             <div className="signers-group-title">Auto-fill Fields</div>
             <div className="signers-group-grid">
               {AUTOFILL_FIELDS.map((field) => (
-                <button
+                <Button
                   key={field.type}
                   type="button"
                   className="studio-field-token-btn"
@@ -199,7 +202,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                 >
                   <span className="studio-field-icon-wrap">{field.icon}</span>
                   <span className="studio-field-name">{field.label}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -209,7 +212,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             <div className="signers-group-title">Standard Fields</div>
             <div className="signers-group-grid">
               {STANDARD_FIELDS.map((field) => (
-                <button
+                <Button
                   key={field.type}
                   type="button"
                   className="studio-field-token-btn"
@@ -217,7 +220,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                 >
                   <span className="studio-field-icon-wrap">{field.icon}</span>
                   <span className="studio-field-name">{field.label}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>

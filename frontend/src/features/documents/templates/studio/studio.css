@@ -107,6 +107,259 @@
   color: #0F172A;
 }
 
+/* Add block drawer */
+.add-block-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  background-color: var(--surface);
+  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.15);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
+
+.add-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.add-block-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.add-block-close-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.add-block-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.add-block-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.add-block-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  width: 100%;
+}
+
+.add-block-item:hover {
+  border-color: var(--brand);
+  background-color: var(--surface-subtle);
+}
+
+.add-block-icon {
+  padding: 8px;
+  border-radius: var(--radius-control);
+  background-color: var(--surface-subtle);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.add-block-item-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.add-block-item-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+/* Table column manager */
+.table-col-mgr {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.table-col-mgr-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.table-col-mgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.table-col-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+}
+
+.table-col-item.is-hidden {
+  background-color: var(--surface-subtle);
+  opacity: 0.6;
+}
+
+.table-col-drag {
+  cursor: grab;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+}
+
+.table-col-arrows {
+  display: flex;
+  gap: 2px;
+}
+
+.table-col-arrow-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 2px;
+  color: var(--text-secondary);
+}
+
+.table-col-arrow-btn:disabled {
+  cursor: default;
+  color: var(--border-strong);
+}
+
+.table-col-label-input {
+  flex: 1;
+  font-size: 12px;
+}
+
+.table-col-pct-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.table-col-pct-input {
+  width: 48px;
+  font-size: 11px;
+  text-align: right;
+}
+
+.table-col-pct-unit {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.table-col-vis-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 4px;
+  color: var(--brand);
+}
+
+.table-col-vis-btn.is-hidden {
+  color: var(--text-secondary);
+}
+
+/* Dnd Canvas row styles */
+.dnd-row-item {
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background-color: var(--surface);
+  position: relative;
+}
+
+.dnd-row-item.is-hidden {
+  background-color: var(--surface-subtle);
+  opacity: 0.5;
+}
+
+.dnd-row-pagebreak {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px;
+  background-color: var(--surface-subtle);
+  color: var(--brand);
+  font-size: 10px;
+  font-weight: 700;
+  border-bottom: 1px dashed var(--border-strong);
+}
+
+.dnd-row-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  background-color: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.dnd-row-tool-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 4px;
+  color: var(--text-secondary);
+}
+
+.dnd-row-tool-btn.is-active {
+  color: var(--brand);
+}
+
+.dnd-row-tool-btn.is-danger {
+  color: var(--danger, #dc2626);
+}
+
+.dnd-row-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.dnd-add-section-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius-control);
+  border: 1px dashed var(--brand);
+  background-color: var(--surface-subtle);
+  color: var(--brand);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .studio-add-icon {
   font-size: 16px;
   font-weight: bold;

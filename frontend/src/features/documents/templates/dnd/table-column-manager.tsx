@@ -1,5 +1,7 @@
-import type { FC } from "react";
+import type { ChangeEvent, FC } from "react";
 import { Eye, EyeOff, GripVertical, ArrowUp, ArrowDown } from "lucide-react";
+import { Button, Input } from "../../../../design-system";
+import "../studio/studio.css";
 import type { DynamicTableBlock, TableColumnDef } from "../types/template-schema";
 
 export interface TableColumnManagerProps {
@@ -38,116 +40,78 @@ export const TableColumnManager: FC<TableColumnManagerProps> = ({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-      <div style={{ fontWeight: 700, fontSize: "13px", color: "#0F172A" }}>
+    <div className="table-col-mgr">
+      <div className="table-col-mgr-title">
         Table Columns ({columns.length})
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <div className="table-col-mgr-list">
         {columns.map((col, idx) => (
           <div
             key={col.id}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              padding: "6px 8px",
-              borderRadius: "4px",
-              border: "1px solid #E2E8F0",
-              backgroundColor: col.visible ? "#FFFFFF" : "#F8FAFC",
-              opacity: col.visible ? 1 : 0.6,
-            }}
+            className={`table-col-item ${col.visible ? "" : "is-hidden"}`}
           >
             <div
-              style={{ cursor: "grab", color: "#94A3B8" }}
+              className="table-col-drag"
               title="Drag to reorder"
             >
               <GripVertical size={16} />
             </div>
 
-            <div style={{ display: "flex", gap: "2px" }}>
-              <button
+            <div className="table-col-arrows">
+              <Button
                 type="button"
                 aria-label="move-col-up"
                 disabled={idx === 0}
                 onClick={() => moveColumn(idx, idx - 1)}
-                style={{
-                  border: "none",
-                  background: "none",
-                  cursor: idx === 0 ? "default" : "pointer",
-                  padding: "2px",
-                  color: idx === 0 ? "#CBD5E1" : "#64748B",
-                }}
+                className="table-col-arrow-btn"
                 title="Move column up"
               >
                 <ArrowUp size={14} />
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 aria-label="move-col-down"
                 disabled={idx === columns.length - 1}
                 onClick={() => moveColumn(idx, idx + 1)}
-                style={{
-                  border: "none",
-                  background: "none",
-                  cursor: idx === columns.length - 1 ? "default" : "pointer",
-                  padding: "2px",
-                  color: idx === columns.length - 1 ? "#CBD5E1" : "#64748B",
-                }}
+                className="table-col-arrow-btn"
                 title="Move column down"
               >
                 <ArrowDown size={14} />
-              </button>
+              </Button>
             </div>
 
-            <input
+            <Input
               type="text"
               value={col.label}
-              onChange={(e) => updateColumn(col.id, { label: e.target.value })}
-              style={{
-                flex: 1,
-                fontSize: "12px",
-                border: "1px solid #CBD5E1",
-                borderRadius: "3px",
-                padding: "2px 6px",
-              }}
+              onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                updateColumn(col.id, { label: e.target.value })
+              }
+              className="table-col-label-input"
             />
 
-            <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-              <input
+            <div className="table-col-pct-wrap">
+              <Input
                 type="number"
                 value={col.widthPct}
                 min={2}
                 max={100}
-                onChange={(e) =>
+                onChange={(e: ChangeEvent<HTMLInputElement>) =>
                   updateColumn(col.id, { widthPct: Number(e.target.value) })
                 }
-                style={{
-                  width: "45px",
-                  fontSize: "11px",
-                  border: "1px solid #CBD5E1",
-                  borderRadius: "3px",
-                  padding: "2px 4px",
-                  textAlign: "right",
-                }}
+                className="table-col-pct-input"
               />
-              <span style={{ fontSize: "10px", color: "#64748B" }}>%</span>
+              <span className="table-col-pct-unit">%</span>
             </div>
 
-            <button
+            <Button
               type="button"
               aria-label="toggle-col-vis"
               onClick={() => toggleVisibility(col.id)}
-              style={{
-                border: "none",
-                background: "none",
-                cursor: "pointer",
-                padding: "4px",
-                color: col.visible ? "#2563EB" : "#94A3B8",
-              }}
+              className={`table-col-vis-btn ${col.visible ? "" : "is-hidden"}`}
               title={col.visible ? "Hide column" : "Show column"}
             >
               {col.visible ? <Eye size={16} /> : <EyeOff size={16} />}
-            </button>
+            </Button>
           </div>
         ))}
       </div>
