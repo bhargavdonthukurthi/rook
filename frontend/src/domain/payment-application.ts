@@ -16,6 +16,7 @@ export interface PaymentApplicationLine {
   previous_amount_minor: number;
   current_amount_minor: number;
   cumulative_amount_minor: number;
+  scope_type?: "base" | "additional";
 }
 
 export interface PaymentApplicationSummary {
@@ -140,5 +141,197 @@ export function computePaymentApplicationSummary(
     overall_current_minor: overallCurrent,
     tax_amount_minor: taxAmount,
     total_amount_minor: totalAmount,
+  };
+}
+
+export interface NextApplicationDraft {
+  application_number: number;
+  reference: string;
+  issue_date: string;
+  lines: PaymentApplicationLine[];
+  client_name: string;
+  client_address?: string;
+  attention?: string;
+  project_id: number;
+  project_name: string;
+  contract_id?: number | null;
+  currency: string;
+  retention_percent: number;
+  tax_percent: number;
+  payment_terms?: string;
+  bank_details?: string;
+  subject: string;
+}
+
+/**
+ * Recalculates total amount and previous/current/cumulative amounts
+ * when quantity and/or unit price change.
+ */
+export function updateLineQuantityPrice(
+  line: PaymentApplicationLine,
+  quantity: number,
+  unitPriceMinor: number,
+): PaymentApplicationLine {
+  const totalAmountMinor = Math.round(quantity * unitPriceMinor);
+  const prevPct = line.previous_progress_percent || 0;
+  const currPct = line.current_progress_percent || 0;
+  const overallPct = prevPct + currPct;
+  const previousAmountMinor = Math.round(totalAmountMinor * (prevPct / 100.0));
+  const currentAmountMinor = Math.round(totalAmountMinor * (currPct / 100.0));
+  const cumulativeAmountMinor = previousAmountMinor + currentAmountMinor;
+
+  return {
+    ...line,
+    quantity,
+    unit_price_minor: unitPriceMinor,
+    total_amount_minor: totalAmountMinor,
+    previous_amount_minor: previousAmountMinor,
+    current_amount_minor: currentAmountMinor,
+    cumulative_amount_minor: cumulativeAmountMinor,
+    overall_progress_percent: overallPct,
+  };
+}
+
+/**
+ * Recalculates amounts based on existing progress percentages when the
+ * scheduled total amount is edited directly (e.g. lump sum or lot items).
+ */
+export function updateLineScheduledTotal(
+  line: PaymentApplicationLine,
+  totalAmountMinor: number,
+): PaymentApplicationLine {
+  const total = Math.max(0, Math.round(totalAmountMinor) || 0);
+  const prevPct = line.previous_progress_percent || 0;
+  const currPct = line.current_progress_percent || 0;
+  const overallPct = prevPct + currPct;
+  const previousAmountMinor = Math.round(total * (prevPct / 100.0));
+  const currentAmountMinor = Math.round(total * (currPct / 100.0));
+  const cumulativeAmountMinor = previousAmountMinor + currentAmountMinor;
+
+  return {
+    ...line,
+    total_amount_minor: total,
+    previous_amount_minor: previousAmountMinor,
+    current_amount_minor: currentAmountMinor,
+    cumulative_amount_minor: cumulativeAmountMinor,
+    overall_progress_percent: overallPct,
+  };
+}
+
+/**
+ * Recalculates baseline amount and cumulative amounts when previous progress percent changes.
+ */
+export function updateLinePreviousPercent(
+  line: PaymentApplicationLine,
+  previousPercent: number,
+): PaymentApplicationLine {
+  const prevPct = Math.max(0, Number(previousPercent) || 0);
+  const overallPct = prevPct + (line.current_progress_percent || 0);
+  const previousAmountMinor = Math.round(line.total_amount_minor * (prevPct / 100.0));
+  const cumulativeAmountMinor = previousAmountMinor + (line.current_amount_minor || 0);
+
+  return {
+    ...line,
+    previous_progress_percent: prevPct,
+    overall_progress_percent: overallPct,
+    previous_amount_minor: previousAmountMinor,
+    cumulative_amount_minor: cumulativeAmountMinor,
+  };
+}
+
+/**
+ * Recalculates current amount and cumulative amounts given a new current progress percentage.
+ * Alias for computeLineProgress.
+ */
+export function updateLineCurrentPercent(
+  line: PaymentApplicationLine,
+  currentPercent: number,
+): PaymentApplicationLine {
+  return computeLineProgress(line, currentPercent);
+}
+
+/**
+ * Recalculates current progress percent and cumulative amounts when current amount is entered directly.
+ */
+export function updateLineCurrentAmount(
+  line: PaymentApplicationLine,
+  currentAmountMinor: number,
+): PaymentApplicationLine {
+  const currentAmt = Math.round(Number(currentAmountMinor) || 0);
+  const currentPct =
+    line.total_amount_minor > 0
+      ? Math.round((currentAmt / line.total_amount_minor) * 100)
+      : 0;
+  const overallPct = (line.previous_progress_percent || 0) + currentPct;
+  const cumulativeAmountMinor = (line.previous_amount_minor || 0) + currentAmt;
+
+  return {
+    ...line,
+    current_progress_percent: currentPct,
+    overall_progress_percent: overallPct,
+    current_amount_minor: currentAmt,
+    cumulative_amount_minor: cumulativeAmountMinor,
+  };
+}
+
+/**
+ * Increments reference code by finding numeric suffix after last '-', '/', or space.
+ * If no numeric suffix is found, falls back to appending '-002'.
+ */
+export function incrementReference(ref: string): string {
+  const trimmed = (ref || "").trim();
+  const match = trimmed.match(/^(.*[-/\s])(\d+)$/);
+  if (match && match[1] !== undefined && match[2] !== undefined) {
+    const prefix = match[1];
+    const numStr = match[2];
+    const nextNum = parseInt(numStr, 10) + 1;
+    const padded = String(nextNum).padStart(numStr.length, "0");
+    return `${prefix}${padded}`;
+  }
+  return trimmed ? `${trimmed}-002` : "APP-002";
+}
+
+/**
+ * Creates the next continuous application draft from a previously certified/invoiced application.
+ * Rolls the previous cumulative progress and amounts into the new previous baseline,
+ * zeroes current progress and amounts, and increments application number and reference.
+ */
+export function createNextApplicationDraft(
+  previous: PaymentApplicationRecord,
+  nextIssueDate?: string,
+): NextApplicationDraft {
+  const nextAppNum = (previous.application_number || 0) + 1;
+  const nextRef = incrementReference(
+    previous.reference || `APP-${String(nextAppNum).padStart(3, "0")}`,
+  );
+  const issueDate = nextIssueDate || new Date().toISOString().slice(0, 10);
+
+  const lines: PaymentApplicationLine[] = (previous.lines || []).map((line) => ({
+    ...line,
+    previous_progress_percent: line.overall_progress_percent,
+    previous_amount_minor: line.cumulative_amount_minor,
+    current_progress_percent: 0,
+    current_amount_minor: 0,
+    overall_progress_percent: line.overall_progress_percent,
+    cumulative_amount_minor: line.cumulative_amount_minor,
+  }));
+
+  return {
+    application_number: nextAppNum,
+    reference: nextRef,
+    issue_date: issueDate,
+    lines,
+    client_name: previous.client_name,
+    client_address: previous.client_address,
+    attention: previous.attention,
+    project_id: previous.project_id,
+    project_name: previous.project_name,
+    contract_id: previous.contract_id,
+    currency: previous.currency,
+    retention_percent: previous.retention_percent,
+    tax_percent: previous.tax_percent,
+    payment_terms: previous.payment_terms,
+    bank_details: previous.bank_details,
+    subject: previous.subject,
   };
 }
