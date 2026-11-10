@@ -4,6 +4,10 @@ import type {
   LinePayload,
   PaymentMethod,
 } from "../../api/accounts";
+import {
+  allocateBillDiscount,
+  calculateLineDiscount,
+} from "../../domain/discount-math";
 import { formatQuantity, fromMilli, toMilli } from "../../domain/quantity";
 import {
   effectiveRateMilli,
@@ -102,6 +106,10 @@ export type DraftLine = {
   tax_rate_milli?: number | null;
   /** The picked item's own tax rate in thousandths of a percent: the line's rate while the field is blank. Not sent. */
   item_tax_rate_milli?: number | null;
+  /** Line-level discount (% or flat minor). */
+  discount_value?: number | null;
+  discount_is_percent?: boolean;
+  hsn_code?: string;
 };
 export const emptyLine = (): DraftLine => ({
   description: "",
@@ -109,6 +117,9 @@ export const emptyLine = (): DraftLine => ({
   unit_price_minor: null,
   item_id: null,
   picked_name: "",
+  discount_value: null,
+  discount_is_percent: true,
+  hsn_code: "",
 });
 /** A line with something typed in it: the counter flow adds the next row only after a complete one. */
 export function lineIsComplete(line: DraftLine): boolean {
@@ -134,12 +145,44 @@ export function linesTotal(lines: readonly DraftLine[]): number | null {
 export function linePayloads(
   lines: readonly DraftLine[],
   tax: TaxContext | null = null,
+  billDiscountMinor = 0,
 ): LinePayload[] {
-  return lines.map((line) => {
+  const grossList = lines.map(
+    (l) => lineAmountMinor(l.quantity_milli, l.unit_price_minor) ?? 0,
+  );
+  const lineDiscs = lines.map((l, i) =>
+    l.discount_value
+      ? calculateLineDiscount(
+          grossList[i]!,
+          l.discount_value,
+          l.discount_is_percent ?? true,
+        )
+      : 0,
+  );
+  const nets = grossList.map((g, i) => Math.max(0, g - lineDiscs[i]!));
+  const allocatedBill = allocateBillDiscount(nets, billDiscountMinor);
+
+  return lines.map((line, index) => {
+    const qty = fromMilli(line.quantity_milli ?? DEFAULT_QUANTITY_MILLI);
+    const gross = grossList[index]!;
+    const netAfterAllDiscounts = Math.max(
+      0,
+      nets[index]! - (allocatedBill[index] ?? 0),
+    );
+    const effectiveUnitPrice =
+      gross > 0 && netAfterAllDiscounts < gross && qty > 0
+        ? Math.round(netAfterAllDiscounts / qty)
+        : line.unit_price_minor ?? 0;
+
+    let description = line.description.trim();
+    if (line.hsn_code && !description.includes(`[HSN ${line.hsn_code}]`)) {
+      description = `${description} [HSN ${line.hsn_code}]`;
+    }
+
     const payload: LinePayload = {
-      description: line.description.trim(),
-      quantity: fromMilli(line.quantity_milli ?? DEFAULT_QUANTITY_MILLI),
-      unit_price_minor: line.unit_price_minor ?? 0,
+      description,
+      quantity: qty,
+      unit_price_minor: effectiveUnitPrice,
     };
     if (line.item_id !== null) payload.item_id = line.item_id;
     if (tax) payload.tax_rate = rateOfMilli(lineRateMilli(line, tax));
@@ -191,6 +234,8 @@ export function entryTaxView(entry: TaxFields): EntryTaxView | null {
 
 /** What an entry comes to as the server will see it. Without tax `subtotal_minor` and `total_minor` are the plain sum. */
 export type EntryTotals = {
+  gross_minor: number;
+  discount_minor: number;
   subtotal_minor: number;
   tax_minor: number;
   total_minor: number;
@@ -218,17 +263,54 @@ export function entryTotals(
     lines: readonly DraftLine[];
     amount_minor: number | null;
     tax_rate_milli?: number | null;
+    bill_discount_value?: number | null;
+    bill_discount_is_percent?: boolean;
   },
   tax?: TaxContext | null,
 ): EntryTotals | null {
-  const amounts: number[] = [];
+  const grossAmounts: number[] = [];
+  const lineDiscounts: number[] = [];
   if (value.mode === "lines") {
     for (const line of value.lines) {
-      const amount = lineAmountMinor(line.quantity_milli, line.unit_price_minor);
+      const amount = lineAmountMinor(
+        line.quantity_milli,
+        line.unit_price_minor,
+      );
       if (amount === null) return null;
-      amounts.push(amount);
+      grossAmounts.push(amount);
+      const disc = line.discount_value
+        ? calculateLineDiscount(
+            amount,
+            line.discount_value,
+            line.discount_is_percent ?? true,
+          )
+        : 0;
+      lineDiscounts.push(disc);
     }
-  } else amounts.push(value.amount_minor ?? 0);
+  } else {
+    const amount = value.amount_minor ?? 0;
+    grossAmounts.push(amount);
+    lineDiscounts.push(0);
+  }
+
+  const nets = grossAmounts.map(
+    (g, i) => Math.max(0, g - (lineDiscounts[i] ?? 0)),
+  );
+  const totalNet = nets.reduce((sum, n) => sum + n, 0);
+  const billDisc = value.bill_discount_value
+    ? calculateLineDiscount(
+        totalNet,
+        value.bill_discount_value,
+        value.bill_discount_is_percent ?? true,
+      )
+    : 0;
+  const allocatedBillDiscounts = allocateBillDiscount(nets, billDisc);
+  const taxableAmounts = nets.map(
+    (net, i) => Math.max(0, net - (allocatedBillDiscounts[i] ?? 0)),
+  );
+  const totalDiscount = lineDiscounts.reduce((a, b) => a + b, 0) + billDisc;
+  const totalGross = grossAmounts.reduce((a, b) => a + b, 0);
+
   const rates = tax
     ? value.mode === "lines"
       ? value.lines.map((line) => lineRateMilli(line, tax))
@@ -239,16 +321,19 @@ export function entryTotals(
             tax.defaultRateMilli,
           ),
         ]
-    : amounts.map(() => 0);
+    : taxableAmounts.map(() => 0);
+
   try {
     const preview = previewTax(
-      amounts.map((amount_minor, index) => ({
+      taxableAmounts.map((amount_minor, index) => ({
         amount_minor,
         rate_milli: rates[index] ?? 0,
       })),
       tax?.inclusive ?? false,
     );
     return {
+      gross_minor: totalGross,
+      discount_minor: totalDiscount,
       subtotal_minor: preview.subtotal_minor,
       tax_minor: preview.tax_minor,
       total_minor: preview.total_minor,

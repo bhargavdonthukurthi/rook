@@ -200,16 +200,28 @@ function PaymentSection({
   /** The organization charges sales tax: the summary shows the subtotal and the tax, and the total includes it. */
   tax: TaxContext | null;
 }) {
-  const [mode, lines, amount, paidNow, rate] = useWatch({
+  const [mode, lines, amount, paidNow, rate, method, billDiscount] = useWatch({
     control,
-    name: ["mode", "lines", "amount_minor", "paid_now_minor", "tax_rate_milli"],
+    name: [
+      "mode",
+      "lines",
+      "amount_minor",
+      "paid_now_minor",
+      "tax_rate_milli",
+      "method",
+      "bill_discount_value",
+    ],
   });
+  const [showDiscount, setShowDiscount] = useState(
+    billDiscount !== null && billDiscount !== undefined && billDiscount > 0,
+  );
   const totals = entryTotals(
     {
       mode: mode ?? "lines",
       lines: lines ?? [],
       amount_minor: amount ?? null,
       tax_rate_milli: rate ?? null,
+      bill_discount_value: billDiscount ?? null,
     },
     tax,
   );
@@ -251,15 +263,79 @@ function PaymentSection({
             options={methodOptions}
           />
         )}
+        {paid > 0 && method !== "cash" && (
+          <RHFField
+            control={control}
+            name="payment_reference"
+            label="UTR / Reference #"
+            inputProps={{ placeholder: "e.g. UTR / Auth / Cheque #" }}
+            hint="Optional transaction reference"
+          />
+        )}
       </div>
+      {!showDiscount ? (
+        <div className="pt-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setShowDiscount(true)}
+          >
+            + Add discount
+          </Button>
+        </div>
+      ) : (
+        <div className="entry-grid entry-grid-2 pt-2">
+          <RHFField
+            control={control}
+            name="bill_discount_value"
+            label="Discount %"
+            inputProps={{
+              type: "number",
+              min: 0,
+              max: 100,
+              placeholder: "e.g. 10",
+              onChange: (e) => {
+                const val =
+                  e.target.value === "" ? null : Number(e.target.value);
+                setValue("bill_discount_value", val, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+              },
+            }}
+            hint="Percentage discount on entire sale"
+          />
+        </div>
+      )}
       <EntrySummary
         label="Sale summary"
         currency={currency}
         unavailable={totals === null}
         rows={[
           ...(tax && totals
-            ? taxSummaryRows(totals, tax, "Sale total")
+            ? [
+                ...(totals.discount_minor > 0
+                  ? [
+                      { label: "Gross subtotal", minor: totals.gross_minor },
+                      {
+                        label: `Discount${billDiscount ? ` (${billDiscount}%)` : ""}`,
+                        minor: totals.discount_minor,
+                      },
+                    ]
+                  : []),
+                ...taxSummaryRows(totals, tax, "Sale total"),
+              ]
             : [
+                ...(totals && totals.discount_minor > 0
+                  ? [
+                      { label: "Subtotal", minor: totals.gross_minor },
+                      {
+                        label: `Discount${billDiscount ? ` (${billDiscount}%)` : ""}`,
+                        minor: totals.discount_minor,
+                      },
+                    ]
+                  : []),
                 {
                   label: "Sale total",
                   minor: total ?? 0,
