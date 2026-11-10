@@ -179,6 +179,11 @@ export function cashSaleReceiptPdfSpec(
   const isInterstate =
     isGst &&
     isInterstateGst(org.tax?.registrationNumber, buyerGstin);
+  const isIndianGst =
+    isGst &&
+    (currency === "INR" ||
+      isInterstate ||
+      Boolean(buyerGstin && buyerGstin.trim()));
 
   if (sale.lines.length > 0)
     blocks.push({
@@ -240,7 +245,7 @@ export function cashSaleReceiptPdfSpec(
       currency,
     });
 
-    if (isGst && taxView.breakdown.length > 0) {
+    if (isIndianGst && taxView.breakdown.length > 0) {
       for (const row of taxView.breakdown) {
         const split = splitGstTax(row.tax_minor, isInterstate);
         if (isInterstate) {

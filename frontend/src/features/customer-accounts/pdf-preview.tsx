@@ -166,7 +166,6 @@ export function PdfPreviewDialog({
         data={preview.url}
         type="application/pdf"
         className="document-preview"
-        title={`${preview.title} PDF`}
       >
         <iframe
           title={`${preview.title} PDF`}

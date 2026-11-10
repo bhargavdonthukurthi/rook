@@ -309,7 +309,7 @@ export function salePayload(
   const billDisc = totals?.discount_minor ?? 0;
   if (value.mode === "lines") payload.lines = linePayloads(value.lines, tax, billDisc);
   else {
-    payload.amount_minor = totals?.total_minor ?? (value.amount_minor ?? 0);
+    payload.amount_minor = Math.max(0, (value.amount_minor ?? 0) - billDisc);
     if (tax)
       payload.tax_rate = rateOfMilli(
         effectiveRateMilli(value.tax_rate_milli, null, tax.defaultRateMilli),

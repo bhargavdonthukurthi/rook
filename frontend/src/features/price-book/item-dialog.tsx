@@ -340,25 +340,27 @@ export function ItemDialog({
           />
         )}
         <div className="space-y-1">
-          <RHFCombobox
+          <RHFField
             control={form.control}
             name="tax_rate"
             label={itemFieldLabels.tax_rate}
-            options={GST_SLAB_OPTIONS}
             hint={
               gstBreakdownText(taxRate) ??
-              "Select standard GST slab or type custom rate (e.g. 18)."
+              "Tax % or GST slab (e.g. 0, 5, 12, 18, 28)."
             }
-            emptyText="Type custom tax rate %"
-            onCreate={(query) => {
-              const cleaned = query.replace(/[^0-9.]/g, "");
-              if (cleaned)
-                form.setValue("tax_rate", cleaned, {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
+            inputProps={{
+              inputMode: "decimal",
+              placeholder: "e.g. 18",
+              list: "gst-slabs-list",
             }}
           />
+          <datalist id="gst-slabs-list">
+            <option value="0">0% GST (Exempt)</option>
+            <option value="5">5% GST (2.5% CGST + 2.5% SGST)</option>
+            <option value="12">12% GST (6% CGST + 6% SGST)</option>
+            <option value="18">18% GST (9% CGST + 9% SGST)</option>
+            <option value="28">28% GST (14% CGST + 14% SGST)</option>
+          </datalist>
         </div>
         <RHFField
           control={form.control}

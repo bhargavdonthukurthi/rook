@@ -68,7 +68,7 @@ export const itemFieldLabels: Record<keyof ItemForm, string> = {
   category: "Category",
   price_minor: "Price",
   cost_price_minor: "Cost price",
-  tax_rate: "GST / Tax rate (%)",
+  tax_rate: "Tax rate (%)",
   hsn_code: "HSN / SAC Code",
   track_stock: "Track stock",
   reorder_level_milli: "Reorder level",
