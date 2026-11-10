@@ -71,6 +71,9 @@ export const lineSchema = z.object({
   on_hand_milli: z.number().int().nullable().optional(),
   tax_rate_milli: taxRateField,
   item_tax_rate_milli: z.number().int().nullable().optional(),
+  discount_value: z.number().nullable().optional(),
+  discount_is_percent: z.boolean().optional(),
+  hsn_code: z.string().optional(),
 });
 
 /** Itemised lines or a single total; checked together so each message lands on the right field. */
@@ -177,11 +180,18 @@ export function entryTotal(
     lines: DraftLine[];
     amount_minor: number | null;
     tax_rate_milli?: number | null;
+    bill_discount_value?: number | null;
+    bill_discount_is_percent?: boolean;
   },
   tax?: TaxContext | null,
 ): number | null {
-  // While the organization charges tax the total is what is owed: the tax is part of it when prices exclude it.
-  if (tax) return entryTotals(value, tax)?.total_minor ?? null;
+  // While the organization charges tax or discount is applied the total is what is owed.
+  if (
+    tax ||
+    (value.bill_discount_value && value.bill_discount_value > 0) ||
+    value.lines.some((l) => (l.discount_value ?? 0) > 0)
+  )
+    return entryTotals(value, tax)?.total_minor ?? null;
   return value.mode === "lines"
     ? linesTotal(value.lines)
     : (value.amount_minor ?? 0);
@@ -208,6 +218,9 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
       tax_rate_milli: taxRateField,
       paid_now_minor: z.number().int().safe().nullable(),
       method: z.string(),
+      bill_discount_value: z.number().nullable().optional(),
+      bill_discount_is_percent: z.boolean().optional(),
+      payment_reference: z.string().optional(),
     })
     .superRefine((value, ctx) => {
       if (needsClient && !value.client_id)
@@ -271,6 +284,9 @@ export function saleDefaults(today: string, dueDate: string): SaleForm {
     amount_minor: null,
     paid_now_minor: null,
     method: "cash",
+    bill_discount_value: null,
+    bill_discount_is_percent: true,
+    payment_reference: "",
   };
 }
 
@@ -282,12 +298,18 @@ export function salePayload(
   const tax = options.tax ?? null;
   const payload: SalePayload = { entry_date: value.entry_date };
   if (value.due_date) payload.due_date = value.due_date;
-  if (value.note.trim()) payload.note = value.note.trim();
+  let note = value.note.trim();
+  if (value.payment_reference?.trim()) {
+    note = [note, `Ref: ${value.payment_reference.trim()}`].filter(Boolean).join(" · ");
+  }
+  if (note) payload.note = note;
   if (value.reference_no.trim())
     payload.reference_no = value.reference_no.trim();
-  if (value.mode === "lines") payload.lines = linePayloads(value.lines, tax);
+  const totals = entryTotals(value, tax);
+  const billDisc = totals?.discount_minor ?? 0;
+  if (value.mode === "lines") payload.lines = linePayloads(value.lines, tax, billDisc);
   else {
-    payload.amount_minor = value.amount_minor ?? 0;
+    payload.amount_minor = Math.max(0, (value.amount_minor ?? 0) - billDisc);
     if (tax)
       payload.tax_rate = rateOfMilli(
         effectiveRateMilli(value.tax_rate_milli, null, tax.defaultRateMilli),

@@ -41,7 +41,12 @@ import {
   itemPayload,
   type ItemForm,
 } from "./schemas";
-import { categoryOptions, normalizeUnit, unitOptions } from "./item-options";
+import {
+  categoryOptions,
+  gstBreakdownText,
+  normalizeUnit,
+  unitOptions,
+} from "./item-options";
 import { ItemPricesByList } from "./item-price-lists";
 
 const formFields = [...itemFormFields] as Path<ItemForm>[];
@@ -89,6 +94,7 @@ export function ItemDialog({
   const trackStock = form.watch("track_stock");
   const unit = form.watch("unit");
   const category = form.watch("category");
+  const taxRate = form.watch("tax_rate");
   const [generating, setGenerating] = useState(false);
   const toast = useOptionalToast();
   const stock = useResourceAction();
@@ -332,12 +338,35 @@ export function ItemDialog({
             hint="Optional. Only owners, admins and members see cost."
           />
         )}
+        <div className="space-y-1">
+          <RHFField
+            control={form.control}
+            name="tax_rate"
+            label={itemFieldLabels.tax_rate}
+            hint={
+              gstBreakdownText(taxRate) ??
+              "Tax % or GST slab (e.g. 0, 5, 12, 18, 28)."
+            }
+            inputProps={{
+              inputMode: "decimal",
+              placeholder: "e.g. 18",
+              list: "gst-slabs-list",
+            }}
+          />
+          <datalist id="gst-slabs-list">
+            <option value="0">0% GST (Exempt)</option>
+            <option value="5">5% GST (2.5% CGST + 2.5% SGST)</option>
+            <option value="12">12% GST (6% CGST + 6% SGST)</option>
+            <option value="18">18% GST (9% CGST + 9% SGST)</option>
+            <option value="28">28% GST (14% CGST + 14% SGST)</option>
+          </datalist>
+        </div>
         <RHFField
           control={form.control}
-          name="tax_rate"
-          label={itemFieldLabels.tax_rate}
-          hint="Optional and informational."
-          inputProps={{ inputMode: "decimal" }}
+          name="hsn_code"
+          label={itemFieldLabels.hsn_code}
+          hint="HSN or SAC code for GST invoice lines (e.g. 8471, 9983)."
+          inputProps={{ placeholder: "e.g. 8471" }}
         />
         <div className="sm:col-span-2">
           <RHFCheckbox

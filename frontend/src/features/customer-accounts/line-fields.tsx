@@ -192,6 +192,10 @@ const LineRow = memo(function LineRow({
             set("unit_price_minor", item.price_minor);
             set("unit", item.unit);
             set("on_hand_milli", item.stock_on_hand_milli);
+            const itemHsn = item.hsn_code;
+            if (itemHsn) {
+              set("hsn_code", String(itemHsn));
+            }
             if (taxOn) {
               // The item's own rate fills the Tax % field (editable); an item without one leaves it to the default.
               const rate = rateMilliOf(item.tax_rate);

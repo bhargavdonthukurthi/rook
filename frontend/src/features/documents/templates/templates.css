@@ -111,6 +111,16 @@
 .tpl-editor-preview {
   min-width: 0;
 }
+.tpl-preview-mode-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-8) var(--space-12);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-8);
+  border-radius: var(--radius-control);
+}
 .tpl-editor-grid[data-wide] .tpl-editor-preview {
   position: sticky;
   top: calc(var(--header-height) + var(--space-16));

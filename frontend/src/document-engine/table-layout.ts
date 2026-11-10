@@ -31,7 +31,6 @@ export function isSerialHeader(header: string, index: number): boolean {
     clean === "sr" ||
     clean === "srno" ||
     clean === "no" ||
-    clean === "item" ||
     clean === "itemno"
   );
 }

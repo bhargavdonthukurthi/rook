@@ -1,4 +1,6 @@
+/* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type FC } from "react";
+import { formatNumber } from "../../../../domain/number-format";
 import type {
   BankDetailsBlock,
   BrandConfig,
@@ -11,6 +13,7 @@ import type {
   RichTextSectionBlock,
   SignatureMatrixBlock,
   TemplateBlock,
+  WaterfallItem,
   WaterfallTotalsBlock,
 } from "../types/template-schema";
 import {
@@ -451,13 +454,13 @@ export const DynamicTableBlockView: FC<{
                   if (col.key === "work_done_pct") {
                     cellVal = `${cellVal}%`;
                   } else {
-                    cellVal = cellVal.toLocaleString("en-US", {
+                    cellVal = formatNumber(Number(cellVal), {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     });
                   }
                 } else if (typeof cellVal === "number" && col.key !== "item_number" && col.key !== "sn") {
-                  cellVal = cellVal.toLocaleString("en-US", {
+                  cellVal = formatNumber(cellVal, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   });
@@ -486,59 +489,129 @@ export const WaterfallTotalsBlockView: FC<{
 }> = ({ block }) => {
   const visibleItems = block.items.filter((i) => i.visible);
 
-  // Sample calculated values for demonstration
-  const totals = calculateWaterfallTotals({
-    subtotal: 250000,
-    previouslyCertified: 100000,
-    advanceRecoveryPercent: 10,
-    retentionPercent: 10,
-    vatPercent: 5,
-    isProgressiveValuation: visibleItems.some((i) => i.kind === "previously_certified"),
-  });
+  const hasInvoiceItems = visibleItems.some(
+    (i) =>
+      i.kind === "discount" ||
+      i.kind === "tax" ||
+      i.kind === "shipping" ||
+      i.kind === "adjustment" ||
+      i.kind === "round_off" ||
+      i.kind === "gross_total" ||
+      i.kind === "balance_due",
+  );
 
-  const getAmount = (itemKind: string): number => {
-    switch (itemKind) {
-      case "previously_certified":
-        return totals.previouslyCertified;
-      case "advance_recovery":
-        return totals.advanceRecoveryAmount;
-      case "retention":
-        return totals.retentionAmount;
-      case "vat":
-        return totals.vatAmount;
-      case "grand_total":
-        return totals.grandTotal;
+  const isIpc = visibleItems.some((i) => i.kind === "previously_certified");
+
+  // Sample calculated values matching SoloHQ INV-0009 production invoice or IPC
+  const totals = calculateWaterfallTotals(
+    hasInvoiceItems
+      ? {
+          subtotal: 713,
+          discountPercent: 5,
+          taxPercent: 5,
+          shippingCharges: 78,
+          adjustment: 78,
+          roundOff: 78,
+          retentionPercent: 5,
+        }
+      : isIpc
+        ? {
+            subtotal: 250000,
+            previouslyCertified: 100000,
+            advanceRecoveryPercent: 10,
+            retentionPercent: 10,
+            vatPercent: 5,
+            isProgressiveValuation: true,
+          }
+        : {
+            subtotal: 10000,
+            vatPercent: 5,
+          },
+  );
+
+  const curr = block.currency || "AED";
+
+  const getAmount = (item: WaterfallItem): { val: number; isNegative: boolean } => {
+    if (typeof item.customValue === "number") {
+      const isNeg =
+        item.kind === "discount" ||
+        item.kind === "retention" ||
+        item.kind === "advance_recovery" ||
+        item.kind === "previously_certified";
+      return { val: item.customValue, isNegative: isNeg };
+    }
+
+    switch (item.kind) {
       case "subtotal":
+        return { val: totals.subtotal, isNegative: false };
+      case "discount":
+        return { val: totals.discountAmount, isNegative: true };
+      case "tax":
+        return { val: totals.taxAmount, isNegative: false };
+      case "shipping":
+        return { val: totals.shippingCharges, isNegative: false };
+      case "adjustment":
+        return { val: totals.adjustment, isNegative: false };
+      case "round_off":
+        return { val: totals.roundOff, isNegative: false };
+      case "gross_total":
+        return { val: totals.grossTotal, isNegative: false };
+      case "previously_certified":
+        return { val: totals.previouslyCertified, isNegative: true };
+      case "advance_recovery":
+        return { val: totals.advanceRecoveryAmount, isNegative: true };
+      case "retention":
+        return { val: totals.retentionAmount, isNegative: true };
+      case "vat":
+        return { val: totals.vatAmount, isNegative: false };
+      case "balance_due":
+        return { val: totals.balanceDue, isNegative: false };
+      case "grand_total":
       default:
-        return totals.subtotal;
+        return { val: totals.grandTotal, isNegative: false };
     }
   };
 
+  const isCleanRuled = block.layoutStyle === "clean_ruled" || hasInvoiceItems;
+
   return (
-    <div className="waterfall-totals-container">
+    <div
+      className={`waterfall-totals-container ${isCleanRuled ? "clean-ruled" : ""}`}
+    >
       {visibleItems.map((item) => {
-        const amt = getAmount(item.kind);
-        const isGrand = item.kind === "grand_total";
+        const { val, isNegative } = getAmount(item);
+        const isGrand =
+          item.kind === "grand_total" ||
+          item.kind === "balance_due" ||
+          item.label.toLowerCase().includes("balance due");
+
+        const formattedAmt = `${isNegative ? "-" : ""}${curr} ${formatNumber(Math.abs(val), {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`;
+
+        const releaseText =
+          item.releaseDate && !item.label.includes(item.releaseDate)
+            ? ` (Release: ${item.releaseDate})`
+            : "";
+
         return (
           <div
             key={item.id}
-            className={`waterfall-item-row ${isGrand ? "is-grand-total" : ""}`}
+            className={`waterfall-item-row ${isGrand ? "is-balance-due is-grand-total" : ""}`}
           >
-            <span>{item.label}</span>
-            <span>
-              {amt.toLocaleString("en-US", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{" "}
-              {block.currency || "AED"}
+            <span className="waterfall-item-label">
+              {item.label}
+              {releaseText}
             </span>
+            <span className="waterfall-item-value">{formattedAmt}</span>
           </div>
         );
       })}
 
       {block.showAmountInWords !== false && (
         <div className="waterfall-amount-words">
-          Amount in words: {numberToWords(totals.grandTotal, block.currency || "AED")}
+          Amount in words: {numberToWords(totals.grandTotal, curr)}
         </div>
       )}
     </div>
@@ -573,6 +646,7 @@ export const SignatureMatrixBlockView: FC<{
               aria-label={`Signature slot for ${col.name || col.label}`}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
                   setActiveSlotIdx(idx);
                 }
               }}

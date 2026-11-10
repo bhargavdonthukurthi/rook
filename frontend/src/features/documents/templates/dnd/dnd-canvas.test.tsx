@@ -37,12 +37,12 @@ describe("Drag-and-Drop 2D Engine & Column Resizing", () => {
 
     const toggleBtns = screen.getAllByRole("button", { name: /toggle-visibility/i });
     expect(toggleBtns.length).toBeGreaterThan(0);
-    fireEvent.click(toggleBtns[0]);
+    fireEvent.click(toggleBtns[0]!);
     expect(onChange).toHaveBeenCalledTimes(1);
 
     const deleteBtns = screen.getAllByRole("button", { name: /delete-row/i });
     expect(deleteBtns.length).toBeGreaterThan(0);
-    fireEvent.click(deleteBtns[0]);
+    fireEvent.click(deleteBtns[0]!);
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
@@ -85,7 +85,7 @@ describe("Drag-and-Drop 2D Engine & Column Resizing", () => {
 
     // Toggle visibility of col_1
     const hideBtn = screen.getAllByRole("button", { name: /toggle-col-vis/i })[0];
-    fireEvent.click(hideBtn);
+    if (hideBtn) fireEvent.click(hideBtn);
 
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({

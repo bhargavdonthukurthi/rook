@@ -1,5 +1,8 @@
+/* eslint-disable local/feature-policy -- the tests type and compare user-chosen document colours (user data, not theme colours) */
 import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { chooseOption } from "../../../../test/select";
 import { SignersFieldDrawer } from "./signers-field-drawer";
 import { SignatureMatrixBlockView, type BlockRenderContext } from "../canvas/atomic-blocks";
 import type { SignatureMatrixBlock } from "../types/template-schema";
@@ -37,7 +40,8 @@ describe("SignersFieldDrawer", () => {
     expect(onAddField).toHaveBeenCalledWith("date_signed", "s1");
   });
 
-  it("calls onSelectSigner when a different signer is chosen", () => {
+  it("calls onSelectSigner when a different signer is chosen", async () => {
+    const user = userEvent.setup();
     const onSelect = vi.fn();
     render(
       <SignersFieldDrawer
@@ -52,7 +56,7 @@ describe("SignersFieldDrawer", () => {
     );
 
     const select = screen.getByRole("combobox", { name: /signer/i });
-    fireEvent.change(select, { target: { value: "s2" } });
+    await chooseOption(user, select, "Olivia Brown");
     expect(onSelect).toHaveBeenCalledWith("s2");
   });
 

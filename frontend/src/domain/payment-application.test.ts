@@ -2,7 +2,14 @@ import { describe, it, expect } from "vitest";
 import {
   computeLineProgress,
   computePaymentApplicationSummary,
+  updateLineQuantityPrice,
+  updateLineScheduledTotal,
+  updateLinePreviousPercent,
+  updateLineCurrentPercent,
+  updateLineCurrentAmount,
+  createNextApplicationDraft,
   type PaymentApplicationLine,
+  type PaymentApplicationRecord,
 } from "./payment-application";
 
 describe("Payment Application Domain Calculations", () => {
@@ -130,5 +137,239 @@ describe("Payment Application Domain Calculations", () => {
 
     // TOTAL AMOUNT: 49,372.47 AED (4,937,247 fils)
     expect(summary.total_amount_minor).toBe(4937247);
+  });
+});
+
+describe("Payment Application Domain Extensions", () => {
+  it("recalculates total, previous amount, and current amount when quantity and unit price change", () => {
+    const line: PaymentApplicationLine = {
+      item_number: "1",
+      description: "HVAC Ductwork",
+      quantity: 10,
+      unit_of_measure: "M",
+      unit_price_minor: 10000, // 100.00
+      total_amount_minor: 100000, // 1,000.00
+      previous_progress_percent: 20,
+      current_progress_percent: 30,
+      overall_progress_percent: 50,
+      previous_amount_minor: 20000,
+      current_amount_minor: 30000,
+      cumulative_amount_minor: 50000,
+      scope_type: "base",
+    };
+
+    // Update quantity from 10 to 20 -> total becomes 2,000.00
+    const updated = updateLineQuantityPrice(line, 20, 10000);
+    expect(updated.total_amount_minor).toBe(200000);
+    expect(updated.previous_amount_minor).toBe(40000); // 20% of 2,000
+    expect(updated.current_amount_minor).toBe(60000); // 30% of 2,000
+    expect(updated.cumulative_amount_minor).toBe(100000); // 50% of 2,000
+  });
+
+  it("updates scheduled total directly and recalculates amounts", () => {
+    const line: PaymentApplicationLine = {
+      item_number: "1",
+      description: "Lump Sum Prelims",
+      quantity: 1,
+      unit_of_measure: "LOT",
+      unit_price_minor: 50000,
+      total_amount_minor: 50000,
+      previous_progress_percent: 25,
+      current_progress_percent: 25,
+      overall_progress_percent: 50,
+      previous_amount_minor: 12500,
+      current_amount_minor: 12500,
+      cumulative_amount_minor: 25000,
+    };
+
+    const updated = updateLineScheduledTotal(line, 100000);
+    expect(updated.total_amount_minor).toBe(100000);
+    expect(updated.previous_amount_minor).toBe(25000);
+    expect(updated.current_amount_minor).toBe(25000);
+    expect(updated.cumulative_amount_minor).toBe(50000);
+    expect(updated.overall_progress_percent).toBe(50);
+  });
+
+  it("updates previous percent and recalculates baseline amounts", () => {
+    const line: PaymentApplicationLine = {
+      item_number: "1",
+      description: "HVAC",
+      quantity: 1,
+      unit_of_measure: "LOT",
+      unit_price_minor: 100000,
+      total_amount_minor: 100000,
+      previous_progress_percent: 10,
+      current_progress_percent: 20,
+      overall_progress_percent: 30,
+      previous_amount_minor: 10000,
+      current_amount_minor: 20000,
+      cumulative_amount_minor: 30000,
+    };
+
+    const updated = updateLinePreviousPercent(line, 30);
+    expect(updated.previous_progress_percent).toBe(30);
+    expect(updated.overall_progress_percent).toBe(50);
+    expect(updated.previous_amount_minor).toBe(30000);
+    expect(updated.current_amount_minor).toBe(20000);
+    expect(updated.cumulative_amount_minor).toBe(50000);
+  });
+
+  it("updates current percent using updateLineCurrentPercent alias", () => {
+    const line: PaymentApplicationLine = {
+      item_number: "1",
+      description: "HVAC",
+      quantity: 1,
+      unit_of_measure: "LOT",
+      unit_price_minor: 100000,
+      total_amount_minor: 100000,
+      previous_progress_percent: 10,
+      current_progress_percent: 0,
+      overall_progress_percent: 10,
+      previous_amount_minor: 10000,
+      current_amount_minor: 0,
+      cumulative_amount_minor: 10000,
+    };
+
+    const updated = updateLineCurrentPercent(line, 40);
+    expect(updated.current_progress_percent).toBe(40);
+    expect(updated.overall_progress_percent).toBe(50);
+    expect(updated.current_amount_minor).toBe(40000);
+    expect(updated.cumulative_amount_minor).toBe(50000);
+  });
+
+  it("updates current percentage when entering current amount directly", () => {
+    const line: PaymentApplicationLine = {
+      item_number: "1",
+      description: "Tile Installation",
+      quantity: 1,
+      unit_of_measure: "LOT",
+      unit_price_minor: 100000, // 1,000.00
+      total_amount_minor: 100000,
+      previous_progress_percent: 10,
+      current_progress_percent: 0,
+      overall_progress_percent: 10,
+      previous_amount_minor: 10000,
+      current_amount_minor: 0,
+      cumulative_amount_minor: 10000,
+    };
+
+    // User claims 250.00 (25000 minor)
+    const updated = updateLineCurrentAmount(line, 25000);
+    expect(updated.current_progress_percent).toBe(25);
+    expect(updated.overall_progress_percent).toBe(35);
+    expect(updated.current_amount_minor).toBe(25000);
+    expect(updated.cumulative_amount_minor).toBe(35000);
+  });
+
+  it("creates next continuous application rolling cumulative into previous baseline", () => {
+    const prevApp: PaymentApplicationRecord = {
+      id: 1,
+      org_id: 1,
+      project_id: 10,
+      application_number: 1,
+      reference: "APP-2026-001",
+      issue_date: "2026-11-01",
+      subject: "Fitout Claim",
+      client_name: "M.A.G International",
+      project_name: "Tower Fitout",
+      retention_percent: 10,
+      tax_percent: 5,
+      contract_total_minor: 100000,
+      contract_total: 1000,
+      previous_work_minor: 0,
+      previous_work: 0,
+      current_work_minor: 40000,
+      current_work: 400,
+      cumulative_work_minor: 40000,
+      cumulative_work: 400,
+      retention_amount_minor: 4000,
+      retention_amount: 40,
+      overall_current_minor: 36000,
+      overall_current: 360,
+      tax_amount_minor: 1800,
+      tax_amount: 18,
+      total_amount_minor: 37800,
+      total_amount: 378,
+      currency: "AED",
+      status: "invoiced",
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-01T00:00:00Z",
+      lines: [
+        {
+          item_number: "1",
+          description: "Masonry Work",
+          quantity: 1,
+          unit_of_measure: "LOT",
+          unit_price_minor: 100000,
+          total_amount_minor: 100000,
+          previous_progress_percent: 0,
+          current_progress_percent: 40,
+          overall_progress_percent: 40,
+          previous_amount_minor: 0,
+          current_amount_minor: 40000,
+          cumulative_amount_minor: 40000,
+          scope_type: "base",
+        },
+      ],
+    };
+
+    const nextDraft = createNextApplicationDraft(prevApp, "2026-12-01");
+    expect(nextDraft.application_number).toBe(2);
+    expect(nextDraft.reference).toBe("APP-2026-002");
+    expect(nextDraft.issue_date).toBe("2026-12-01");
+    const firstLine = nextDraft.lines[0]!;
+    expect(firstLine.previous_progress_percent).toBe(40);
+    expect(firstLine.previous_amount_minor).toBe(40000);
+    expect(firstLine.current_progress_percent).toBe(0);
+    expect(firstLine.current_amount_minor).toBe(0);
+    expect(firstLine.overall_progress_percent).toBe(40);
+    expect(firstLine.cumulative_amount_minor).toBe(40000);
+    expect(firstLine.scope_type).toBe("base");
+  });
+
+  it("handles reference increment patterns including slash, space, and fallback", () => {
+    const baseRecord: PaymentApplicationRecord = {
+      id: 2,
+      org_id: 1,
+      project_id: 10,
+      application_number: 5,
+      reference: "PA/2026/05",
+      issue_date: "2026-11-01",
+      subject: "Test",
+      client_name: "Client",
+      project_name: "Project",
+      retention_percent: 10,
+      tax_percent: 5,
+      contract_total_minor: 10000,
+      contract_total: 100,
+      previous_work_minor: 0,
+      previous_work: 0,
+      current_work_minor: 0,
+      current_work: 0,
+      cumulative_work_minor: 0,
+      cumulative_work: 0,
+      retention_amount_minor: 0,
+      retention_amount: 0,
+      overall_current_minor: 0,
+      overall_current: 0,
+      tax_amount_minor: 0,
+      tax_amount: 0,
+      total_amount_minor: 0,
+      total_amount: 0,
+      currency: "AED",
+      status: "certified",
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-01T00:00:00Z",
+      lines: [],
+    };
+
+    const draftSlash = createNextApplicationDraft({ ...baseRecord, reference: "PA/2026/05" });
+    expect(draftSlash.reference).toBe("PA/2026/06");
+
+    const draftSpace = createNextApplicationDraft({ ...baseRecord, reference: "APP 9" });
+    expect(draftSpace.reference).toBe("APP 10");
+
+    const draftNoSuffix = createNextApplicationDraft({ ...baseRecord, reference: "CLAIM" });
+    expect(draftNoSuffix.reference).toBe("CLAIM-002");
   });
 });

@@ -22,6 +22,7 @@ import {
   serveSales,
   type SalesServe,
 } from "../../test/sales-fixtures";
+import { cashSale, cashSalePayment } from "../../test/account-fixtures";
 import type { Role } from "../../api/contracts";
 import { chooseOption } from "../../test/select";
 import { duplicateLandmarks } from "../../test/landmarks";
@@ -499,6 +500,40 @@ test("New sale opens the Record sale dialog", async () => {
   const { user } = await setup();
   await user.click(await screen.findByRole("button", { name: "New sale" }));
   expect(await screen.findByRole("dialog", { name: "Record sale" })).toBeVisible();
+});
+
+test("recording a cash sale from New sale offers a Print receipt toast", async () => {
+  const accounts = `${base}/organizations/21/customer-accounts`;
+  server.use(
+    http.post(`${accounts}/4/sales`, () =>
+      HttpResponse.json(
+        { sale: { ...cashSale, client_id: 4 }, payment: cashSalePayment },
+        { status: 201 },
+      ),
+    ),
+    http.get(`${base}/organizations/21/clients`, () =>
+      HttpResponse.json([
+        { id: 4, name: "Short Client", phone: "+919876543210" },
+      ]),
+    ),
+    http.get(`${accounts}/customers`, () =>
+      HttpResponse.json({
+        data: [{ client_id: 4, name: "Short Client", phone: "+919876543210" }],
+      }),
+    ),
+  );
+  const { user } = await setup();
+  await user.click(await screen.findByRole("button", { name: "New sale" }));
+  const dialog = await screen.findByRole("dialog", { name: "Record sale" });
+  await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
+  await user.click(await screen.findByRole("option", { name: /Short Client/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Single total" }));
+  await user.type(within(dialog).getByLabelText(/^Sale total/), "5");
+  await user.click(within(dialog).getByRole("button", { name: "Paid in full" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  const toast = await screen.findByText("Cash sale recorded.", { selector: "strong" });
+  expect(toast).toBeVisible();
+  expect(screen.getByRole("button", { name: "Print receipt" })).toBeVisible();
 });
 
 test("?new=sale opens the dialog on arrival and then clears the parameter", async () => {

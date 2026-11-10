@@ -260,6 +260,7 @@ export function TemplateSettingsPanel({
                   config: {
                     ...config,
                     headerLayout: "modern",
+                    // eslint-disable-next-line local/feature-policy -- user document preset accent colour (design-standard §7)
                     accentColor: "#0284C7",
                   },
                 });
@@ -313,7 +314,7 @@ export function TemplateSettingsPanel({
               <Select
                 value={
                   titleBlock.layoutStyle ??
-                  (kind === "tax_invoice"
+                  (kind === "invoice"
                     ? "center_title_ref_left_date_right"
                     : "left_title_badge_right")
                 }
@@ -348,14 +349,14 @@ export function TemplateSettingsPanel({
               checked={
                 titleBlock.underline ??
                 (titleBlock.layoutStyle === "center_title_ref_left_date_right" ||
-                  (!titleBlock.layoutStyle && kind === "tax_invoice"))
+                  (!titleBlock.layoutStyle && kind === "invoice"))
               }
               disabled={readOnly}
               onChange={(checked) => updateTitleBlock({ underline: checked })}
               hint="Underlines the document title, standard for UAE Tax Invoices."
             />
             {(titleBlock.layoutStyle === "center_title_ref_left_date_right" ||
-              (!titleBlock.layoutStyle && kind === "tax_invoice")) && (
+              (!titleBlock.layoutStyle && kind === "invoice")) && (
               <FormField label="Date label" hint="Printed before the document date.">
                 <Input
                   type="text"

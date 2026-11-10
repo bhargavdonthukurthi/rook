@@ -47,6 +47,15 @@
   object-fit: contain;
 }
 
+.doc-watermark-overlay .doc-watermark-text {
+  font-size: 80px;
+  font-weight: 900;
+  color: #DC2626;
+  letter-spacing: 0.15em;
+  transform: rotate(-25deg);
+  user-select: none;
+}
+
 /* 2D Row & Column Grid */
 .doc-row {
   display: flex;
@@ -396,6 +405,8 @@
 /* 7. Waterfall Totals (45% right aligned, locked) */
 .waterfall-totals-container {
   width: 100%;
+  max-width: 320px;
+  margin-left: auto;
   border: 1px solid var(--doc-border-color);
   border-radius: 4px;
   background: #FFFFFF;
@@ -404,12 +415,26 @@
   page-break-inside: avoid;
 }
 
+.waterfall-totals-container.clean-ruled {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 .waterfall-item-row {
   display: flex;
   justify-content: space-between;
   padding: 5px 10px;
   font-size: 11px;
   border-bottom: 1px solid var(--doc-border-color);
+}
+
+.waterfall-totals-container.clean-ruled .waterfall-item-row {
+  border-bottom: none;
+  padding: 2.5px 0;
+  font-size: 10.5px;
+  color: #1E293B;
 }
 
 .waterfall-item-row:last-child {
@@ -422,6 +447,18 @@
   font-size: 12px;
   color: var(--doc-accent-color);
   border-top: 2px solid var(--doc-accent-color);
+}
+
+.waterfall-totals-container.clean-ruled .waterfall-item-row.is-balance-due,
+.waterfall-totals-container.clean-ruled .waterfall-item-row.is-grand-total {
+  border-top: 1px solid #0F172A;
+  border-bottom: 2px solid #0F172A;
+  padding: 5px 0;
+  margin-top: 4px;
+  font-weight: 800;
+  font-size: 12px;
+  color: #0F172A;
+  background: transparent;
 }
 
 .waterfall-amount-words {
@@ -591,7 +628,11 @@
     display: none !important;
   }
 
+  .sig-bounding-box,
+  .sig-bounding-box.active-signature-box,
   .active-signature-box {
+    border: none !important;
+    background: transparent !important;
     outline: none !important;
     box-shadow: none !important;
   }

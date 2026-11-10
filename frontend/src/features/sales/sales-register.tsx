@@ -308,6 +308,11 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
         if (hasReceipt(sale))
           items.push(
             {
+              label: "Receipt (Thermal 80mm)",
+              icon: <Printer />,
+              onSelect: () => void receipt.show(sale.id, "thermal_80mm"),
+            },
+            {
               label: "Receipt (A5)",
               icon: <Printer />,
               onSelect: () => void receipt.show(sale.id, "a5"),

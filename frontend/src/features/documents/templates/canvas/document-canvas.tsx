@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- document canvas renders user-facing document styles, CSS variables, and custom document markup (design-standard §7) */
 import type { CSSProperties, FC } from "react";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { AtomicBlockRenderer, type BlockRenderContext } from "./atomic-blocks";
@@ -48,8 +49,10 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
 
   const watermarkUrl =
     pageConfig.watermark?.url || pageConfig.backgroundWatermarkUrl;
+  const watermarkText = pageConfig.watermark?.text;
   const isWatermarkActive =
-    (pageConfig.watermark?.enabled ?? !!watermarkUrl) && !!watermarkUrl;
+    (pageConfig.watermark?.enabled ?? (!!watermarkUrl || !!watermarkText)) &&
+    (!!watermarkUrl || !!watermarkText);
   const watermarkOpacity = (pageConfig.watermark?.opacityPct ?? 6) / 100;
 
   return (
@@ -65,7 +68,11 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
             style={{ opacity: watermarkOpacity }}
             aria-hidden="true"
           >
-            <img src={watermarkUrl} alt="" />
+            {watermarkUrl ? (
+              <img src={watermarkUrl} alt="" />
+            ) : (
+              <div className="doc-watermark-text">{watermarkText}</div>
+            )}
           </div>
         )}
         {rows
@@ -84,8 +91,16 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
                       style={{ width: `${col.widthPct}%` }}
                     >
                       <div
+                        role="button"
+                        tabIndex={0}
                         className={`doc-block-wrapper ${isSelected ? "is-selected" : ""}`}
                         onClick={() => onSelectBlock?.(col.block.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectBlock?.(col.block.id);
+                          }
+                        }}
                         data-block-id={col.block.id}
                         data-block-type={col.block.type}
                       >

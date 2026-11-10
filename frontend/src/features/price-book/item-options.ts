@@ -51,3 +51,22 @@ export function categoryOptions(
     if (value && !values.includes(value)) values.push(value);
   return values.map((value) => ({ value, label: value }));
 }
+
+/** Standard Indian GST slab options for item config. */
+export const GST_SLAB_OPTIONS: ComboboxOption[] = [
+  { value: "", label: "No tax / 0% Exempt" },
+  { value: "0", label: "0% GST (Exempt)" },
+  { value: "5", label: "5% GST (CGST 2.5% + SGST 2.5% / IGST 5%)" },
+  { value: "12", label: "12% GST (CGST 6% + SGST 6% / IGST 12%)" },
+  { value: "18", label: "18% GST (CGST 9% + SGST 9% / IGST 18%)" },
+  { value: "28", label: "28% GST (CGST 14% + SGST 14% / IGST 28%)" },
+];
+
+/** Formats a dynamic CGST/SGST/IGST breakdown hint for a given rate. */
+export function gstBreakdownText(rateValue: string | number | null | undefined): string | null {
+  if (!rateValue && rateValue !== 0) return null;
+  const num = typeof rateValue === "number" ? rateValue : parseFloat(String(rateValue).trim());
+  if (isNaN(num) || num <= 0) return null;
+  const half = (num / 2).toString().replace(/\.0$/, "");
+  return `Local sale: ${half}% CGST + ${half}% SGST · Inter-state: ${num}% IGST`;
+}

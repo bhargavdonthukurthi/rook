@@ -1,6 +1,7 @@
 import type { AccountEntry } from "../../api/accounts";
 import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
 import { customTable } from "../../domain/custom-table";
+import { isInterstateGst, splitGstTax } from "../../domain/discount-math";
 import { formatTaxRate } from "../../domain/sales-tax";
 import {
   entryTaxView,
@@ -11,17 +12,21 @@ import {
 import { pdfAmount, taxRegistrationLine, type PdfOrg } from "./statement-pdf";
 
 /**
- * Receipt page sizes in PDF points. The document engine does take a custom `page.width`/`page.height`, so a thermal
- * roll width is possible, but a roll has no fixed height and the engine paginates against one, so receipts are A5 (the
- * default) or A4 for now. A thermal layout needs the content height measured first; that is a follow-up.
+ * Receipt page sizes in PDF points. Thermal 80mm roll width is 226.77 pt (80mm).
  */
 export const receiptPages = {
+  thermal_80mm: { width: 226.77, height: 600, margin: 12 },
   a5: { width: 419.53, height: 595.28, margin: 30 },
   a4: { width: 595.28, height: 841.89, margin: 40 },
 } as const;
 export type ReceiptSize = keyof typeof receiptPages;
 
-type Customer = { name: string; phone?: string };
+type Customer = {
+  name: string;
+  phone?: string;
+  tax_id?: string;
+  gstin?: string;
+};
 
 function header(
   org: PdfOrg,
@@ -34,6 +39,7 @@ function header(
   const registration = entryTaxView(entry)
     ? taxRegistrationLine(org.tax)
     : null;
+  const buyerGstin = customer.gstin || customer.tax_id;
   return {
     spec: {
       orgId: org.id,
@@ -56,6 +62,9 @@ function header(
       { type: "text", text: customer.name, bold: true, size: 13 },
       ...(customer.phone
         ? [{ type: "text" as const, text: customer.phone, size: 9 }]
+        : []),
+      ...(buyerGstin
+        ? [{ type: "text" as const, text: `Buyer GSTIN: ${buyerGstin}`, size: 9 }]
         : []),
     ],
   };
@@ -149,33 +158,63 @@ export function cashSaleReceiptPdfSpec(
   currency: string,
   size: ReceiptSize = "a5",
 ): PdfDocumentSpec {
+  const taxView = entryTaxView(sale);
+  const docTitle = taxView
+    ? taxView.taxMinor > 0
+      ? "TAX INVOICE"
+      : "BILL OF SUPPLY"
+    : "CASH SALE RECEIPT";
   const { spec, blocks } = header(
     org,
-    "CASH SALE RECEIPT",
+    docTitle,
     sale,
     customer,
     "SOLD TO:",
   );
-  const taxView = entryTaxView(sale);
   const taxName = org.tax?.label || "Tax";
+  const isGst =
+    org.tax?.label?.trim().toUpperCase() === "GST" ||
+    taxName.trim().toUpperCase() === "GST";
+  const buyerGstin = customer.gstin || customer.tax_id;
+  const isInterstate =
+    isGst &&
+    isInterstateGst(org.tax?.registrationNumber, buyerGstin);
+  const isIndianGst =
+    isGst &&
+    (currency === "INR" ||
+      isInterstate ||
+      Boolean(buyerGstin && buyerGstin.trim()));
+
   if (sale.lines.length > 0)
     blocks.push({
       type: "table",
       currency,
       table: customTable({
-        headers: taxView
-          ? [
-              "ITEM",
-              "QTY",
-              taxView.inclusive ? "RATE (INCL. TAX)" : "RATE",
-              "TAX %",
-              "AMOUNT",
-            ]
-          : ["ITEM", "QTY", "RATE", "AMOUNT"],
-        rows: sale.lines.map((line) =>
-          taxView
+        headers:
+          size === "thermal_80mm" || !taxView
+            ? ["ITEM", "QTY", "RATE", "AMOUNT"]
+            : [
+                "ITEM",
+                "QTY",
+                taxView.inclusive ? "RATE (INCL. TAX)" : "RATE",
+                "TAX %",
+                "AMOUNT",
+              ],
+        columnWidths: size === "thermal_80mm" ? [85, 25, 45, 47] : undefined,
+        rows: sale.lines.map((line) => {
+          const lineRecord = line as unknown as Record<string, unknown>;
+          const metaRecord =
+            lineRecord.meta_json && typeof lineRecord.meta_json === "object"
+              ? (lineRecord.meta_json as Record<string, unknown>)
+              : null;
+          const hsn =
+            (typeof lineRecord.hsn_code === "string" && lineRecord.hsn_code) ||
+            (typeof metaRecord?.hsn_code === "string" && metaRecord.hsn_code) ||
+            "";
+          const desc = hsn ? `${line.description} [HSN ${hsn}]` : line.description;
+          return taxView && size !== "thermal_80mm"
             ? [
-                line.description,
+                desc,
                 quantityLabel(line.quantity),
                 pdfAmount(line.unit_price_minor, currency),
                 typeof line.tax_rate === "number"
@@ -184,44 +223,74 @@ export function cashSaleReceiptPdfSpec(
                 pdfAmount(line.amount_minor, currency),
               ]
             : [
-                line.description,
+                desc,
                 quantityLabel(line.quantity),
                 pdfAmount(line.unit_price_minor, currency),
                 pdfAmount(line.amount_minor, currency),
-              ],
-        ),
+              ];
+        }),
         showSubtotal: false,
         showTotal: false,
-        fontSize: 8,
-        cellPadding: 4,
+        fontSize: size === "thermal_80mm" ? 6.5 : 8,
+        cellPadding: size === "thermal_80mm" ? 1.5 : 4,
       }),
     });
   else if (sale.note) blocks.push({ type: "text", text: sale.note, size: 9 });
   // With tax: Subtotal, the tax of each rate, then the total (which is what was owed, tax included).
-  if (taxView)
-    blocks.push(
-      {
-        type: "money",
-        label: "SUBTOTAL",
-        minor: taxView.subtotalMinor,
-        currency,
-      },
-      ...(taxView.breakdown.length > 0
-        ? taxView.breakdown.map((row) => ({
-            type: "money" as const,
-            label: `${taxName.toUpperCase()} ${formatTaxRate(row.rate)}${taxView.inclusive ? " (INCLUDED)" : ""}`,
-            minor: row.tax_minor,
+  if (taxView) {
+    blocks.push({
+      type: "money",
+      label: "SUBTOTAL",
+      minor: taxView.subtotalMinor,
+      currency,
+    });
+
+    if (isIndianGst && taxView.breakdown.length > 0) {
+      for (const row of taxView.breakdown) {
+        const split = splitGstTax(row.tax_minor, isInterstate);
+        if (isInterstate) {
+          blocks.push({
+            type: "money",
+            label: `IGST ${formatTaxRate(row.rate)}${taxView.inclusive ? " (INCLUDED)" : ""}`,
+            minor: split.igstMinor,
             currency,
-          }))
-        : [
+          });
+        } else {
+          const halfRate = row.rate / 2;
+          blocks.push(
             {
-              type: "money" as const,
-              label: taxName.toUpperCase(),
-              minor: taxView.taxMinor,
+              type: "money",
+              label: `CGST ${formatTaxRate(halfRate)}${taxView.inclusive ? " (INCLUDED)" : ""}`,
+              minor: split.cgstMinor,
               currency,
             },
-          ]),
-    );
+            {
+              type: "money",
+              label: `SGST ${formatTaxRate(halfRate)}${taxView.inclusive ? " (INCLUDED)" : ""}`,
+              minor: split.sgstMinor,
+              currency,
+            },
+          );
+        }
+      }
+    } else if (taxView.breakdown.length > 0) {
+      for (const row of taxView.breakdown) {
+        blocks.push({
+          type: "money",
+          label: `${taxName.toUpperCase()} ${formatTaxRate(row.rate)}${taxView.inclusive ? " (INCLUDED)" : ""}`,
+          minor: row.tax_minor,
+          currency,
+        });
+      }
+    } else {
+      blocks.push({
+        type: "money",
+        label: taxName.toUpperCase(),
+        minor: taxView.taxMinor,
+        currency,
+      });
+    }
+  }
   blocks.push(
     {
       type: "money",

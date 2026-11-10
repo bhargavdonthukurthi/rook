@@ -1,6 +1,7 @@
 /* Item picker dropdown (price-book/item-picker.tsx). Tokens only. The list itself is the shared .combobox-popup. */
 .combobox-popup.item-picker-popup {
   max-width: min(calc(var(--space-64) * 8), calc(100vw - var(--space-16)));
+  z-index: 60;
 }
 .combobox-option.item-option {
   grid-template-columns: minmax(0, 1fr) auto;

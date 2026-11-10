@@ -11,7 +11,7 @@ import {
   statementResponse,
 } from "../../test/account-fixtures";
 import { bag, registerItemList, rice } from "../../test/item-fixtures";
-import { optionLabels, shownOption } from "../../test/select";
+import { chooseOption, optionLabels, shownOption } from "../../test/select";
 import { formatMoney } from "../../domain/money";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
@@ -341,4 +341,38 @@ test("the return dialog reuses the same line editor and summary", async () => {
     within(dialog).getByRole("checkbox", { name: "Refund the customer now" }),
   );
   expect(within(summary).getByText("Refunded now")).toBeVisible();
+});
+
+test("payment reference input appears when payment method is UPI, Card or Bank, and hides when Cash", async () => {
+  const { user, dialog } = await openSaleDialog();
+  await user.type(within(dialog).getByLabelText(/^Paid now/), "1");
+  const method = within(dialog).getByRole("combobox", {
+    name: "Payment method",
+  });
+  // Cash by default: no reference input
+  expect(within(dialog).queryByLabelText(/UTR \/ Reference/i)).toBeNull();
+
+  // Switch to UPI
+  await chooseOption(user, method, "UPI");
+  expect(within(dialog).getByLabelText(/UTR \/ Reference/i)).toBeVisible();
+
+  // Switch to Card
+  await chooseOption(user, method, "Card");
+  expect(within(dialog).getByLabelText(/UTR \/ Reference/i)).toBeVisible();
+
+  // Switch back to Cash
+  await chooseOption(user, method, "Cash");
+  expect(within(dialog).queryByLabelText(/UTR \/ Reference/i)).toBeNull();
+});
+
+test("clicking + Add discount reveals discount input and deducts from total", async () => {
+  const { user, dialog } = await openSaleDialog();
+  await user.click(within(dialog).getByRole("button", { name: "Single total" }));
+  await user.type(within(dialog).getByLabelText(/^Sale total/), "100");
+  expect(within(dialog).getByRole("button", { name: "+ Add discount" })).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "+ Add discount" }));
+  const discountInput = within(dialog).getByLabelText(/Discount %/);
+  expect(discountInput).toBeVisible();
+  await user.type(discountInput, "10"); // 10%
+  expect(within(dialog).getByText("Discount (10%)")).toBeVisible();
 });

@@ -8,7 +8,11 @@ import { useSalesSummary } from "../../api/sales";
 import { useWorkspace } from "../../app/workspace-context";
 import { canUseCounter } from "../../auth/permissions";
 import { today as shopToday } from "../../domain/dates";
-import { SaleDialog, useSalesTax } from "../customer-accounts/public";
+import {
+  SaleDialog,
+  useReceiptOffer,
+  useSalesTax,
+} from "../customer-accounts/public";
 import {
   FROM_PARAM,
   RANGE_PARAM,
@@ -39,6 +43,7 @@ export default function SalesPage() {
   const canEdit = canUseCounter(role);
   const currency = organization.currency;
   const taxEnabled = useSalesTax() !== null;
+  const receipts = useReceiptOffer();
   const base = `/org/${context.orgId}`;
   const [params, setParams] = useSearchParams();
   const [saleOpen, setSaleOpen] = useState(false);
@@ -144,7 +149,14 @@ export default function SalesPage() {
       <SalesRegister
         onNewSale={canEdit ? () => setSaleOpen(true) : undefined}
       />
-      {saleOpen && <SaleDialog close={() => setSaleOpen(false)} />}
+      {saleOpen && (
+        <SaleDialog
+          close={() => setSaleOpen(false)}
+          quiet
+          onRecorded={(result, name) => receipts.announceSale(result, name)}
+        />
+      )}
+      {receipts.view}
     </ListPage>
   );
 }

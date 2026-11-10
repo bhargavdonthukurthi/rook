@@ -32,6 +32,10 @@ export type PickedItem = {
   stock_on_hand_milli: number | null;
   /** The item's own sales tax rate (a percent), or null/absent when it has none. */
   tax_rate?: number | null;
+  /** Indian GST HSN or SAC code if configured on the item. */
+  hsn_code?: string | null;
+  /** Custom metadata from the item catalog. */
+  meta_json?: Record<string, unknown> | null;
 };
 
 /** Extra attributes for the text field (data-* hooks, validation state, placeholder, key handling). */
@@ -70,6 +74,8 @@ const BARCODE_LIKE = /^(?=.*\d)[A-Za-z0-9-]{4,}$/;
 const LIST_NAMES_LIMIT = 200;
 
 function toPicked(item: Item): PickedItem {
+  const meta = (item.meta_json && typeof item.meta_json === "object") ? item.meta_json : null;
+  const hsn = meta && typeof meta.hsn_code === "string" ? meta.hsn_code : null;
   return {
     id: item.id,
     name: item.name,
@@ -82,6 +88,8 @@ function toPicked(item: Item): PickedItem {
     track_stock: item.track_stock,
     stock_on_hand_milli: item.stock_on_hand_milli,
     tax_rate: item.tax_rate,
+    hsn_code: hsn,
+    meta_json: meta,
   };
 }
 
@@ -135,6 +143,7 @@ function PriceBookPicker({
   // Results belong to the settled text; while the user is still typing they are stale for Enter.
   const fresh = settled === text;
   const results = search.data?.data ?? [];
+  const isSearching = open && text !== "" && (search.isPending || !fresh);
   const showList = open && text !== "" && results.length > 0;
   const noMatch =
     open && text !== "" && fresh && search.isSuccess && results.length === 0;
@@ -282,11 +291,13 @@ function PriceBookPicker({
         onKeyDown={handleKeyDown}
       />
       <div className="sr-only" role="status" aria-live="polite">
-        {notice ||
-          (noMatch ? "No match, will be added as typed" : "") ||
-          (showList
-            ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
-            : "")}
+        {isSearching
+          ? "Searching items..."
+          : notice ||
+            (noMatch ? "No match, will be added as typed" : "") ||
+            (showList
+              ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
+              : "")}
       </div>
       {(notice || noMatch) && (
         <p className="field-hint">

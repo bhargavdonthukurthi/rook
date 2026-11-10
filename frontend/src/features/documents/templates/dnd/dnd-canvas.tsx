@@ -30,6 +30,8 @@ import type {
 } from "../types/template-schema";
 import { AtomicBlockRenderer } from "../canvas/atomic-blocks";
 import { AddBlockDrawer, type AddableBlockType } from "./add-block-drawer";
+import { Button } from "../../../../design-system";
+import "../studio/studio.css";
 import "../canvas/templates-v2-print.css";
 
 export interface DndCanvasContainerProps {
@@ -38,6 +40,7 @@ export interface DndCanvasContainerProps {
   selectedBlockId?: string | null;
   onSelectBlock: (blockId: string) => void;
   sampleMode?: boolean;
+  scale?: number;
 }
 
 const SortableRow: FC<{
@@ -64,120 +67,71 @@ const SortableRow: FC<{
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.4 : row.visible ? 1 : 0.5,
-    marginBottom: "12px",
-    border: "1px solid #E2E8F0",
-    borderRadius: "6px",
-    backgroundColor: row.visible ? "#FFFFFF" : "#F8FAFC",
-    position: "relative" as const,
   };
 
   return (
-    <div ref={setNodeRef} style={style} className="dnd-row-container">
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`dnd-row-item ${row.visible ? "" : "is-hidden"}`}
+    >
       {row.pageBreakBefore && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "4px",
-            backgroundColor: "#EFF6FF",
-            color: "#2563EB",
-            fontSize: "10px",
-            fontWeight: 700,
-            borderBottom: "1px dashed #BFDBFE",
-            borderTopLeftRadius: "6px",
-            borderTopRightRadius: "6px",
-          }}
-        >
+        <div className="dnd-row-pagebreak">
           <Scissors size={12} />
           <span>--- Page Break Before This Section ---</span>
         </div>
       )}
 
       {/* Row Toolbar */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "4px 8px",
-          backgroundColor: "#F8FAFC",
-          borderBottom: "1px solid #F1F5F9",
-          borderTopLeftRadius: row.pageBreakBefore ? 0 : "6px",
-          borderTopRightRadius: row.pageBreakBefore ? 0 : "6px",
-        }}
-      >
+      <div className="dnd-row-toolbar">
         <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <button
+          <Button
+            type="button"
             {...attributes}
             {...listeners}
-            className="row-drag-handle"
-            style={{
-              border: "none",
-              background: "none",
-              cursor: "grab",
-              padding: "4px",
-              color: "#64748B",
-            }}
+            className="row-drag-handle dnd-row-tool-btn"
             title="Drag to reorder section"
+            aria-label="Drag to reorder section"
           >
             <GripVertical size={16} />
-          </button>
-          <span style={{ fontSize: "11px", fontWeight: 600, color: "#64748B" }}>
+          </Button>
+          <span className="dnd-row-tag">
             {row.columns.map((c) => c.block.type).join(" + ")}
           </span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
           {row.columns.length === 1 && (
-            <button
+            <Button
               type="button"
               onClick={() => onSplitRow(row.id)}
-              style={{
-                border: "none",
-                background: "none",
-                cursor: "pointer",
-                padding: "4px",
-                color: "#64748B",
-              }}
+              className="dnd-row-tool-btn"
               title="Split into 2 columns (55% / 45%)"
+              aria-label="Split row"
             >
               <Columns size={14} />
-            </button>
+            </Button>
           )}
 
-          <button
+          <Button
             type="button"
             aria-label="toggle-visibility"
             onClick={() => onToggleVisibility(row.id)}
-            style={{
-              border: "none",
-              background: "none",
-              cursor: "pointer",
-              padding: "4px",
-              color: row.visible ? "#2563EB" : "#94A3B8",
-            }}
+            className={`dnd-row-tool-btn ${row.visible ? "is-active" : ""}`}
             title={row.visible ? "Hide section" : "Show section"}
           >
             {row.visible ? <Eye size={15} /> : <EyeOff size={15} />}
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
             aria-label="delete-row"
             onClick={() => onDeleteRow(row.id)}
-            style={{
-              border: "none",
-              background: "none",
-              cursor: "pointer",
-              padding: "4px",
-              color: "#EF4444",
-            }}
+            className="dnd-row-tool-btn is-danger"
             title="Delete section"
           >
             <Trash2 size={15} />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -188,8 +142,16 @@ const SortableRow: FC<{
           return (
             <div
               key={col.id}
+              role="button"
+              tabIndex={0}
               style={{ width: `${col.widthPct}%`, position: "relative" }}
               onClick={() => onSelectBlock(col.block.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectBlock(col.block.id);
+                }
+              }}
               className={`doc-block-wrapper ${isSelected ? "is-selected" : ""}`}
             >
               <AtomicBlockRenderer
@@ -209,6 +171,7 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   onChange,
   selectedBlockId,
   onSelectBlock,
+  scale = 1,
 }) => {
   const [addDrawerOpen, setAddDrawerOpen] = useState(false);
 
@@ -246,12 +209,12 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
 
   const handleSplitRow = (rowId: string) => {
     const updated = schema.rows.map((r) => {
-      if (r.id === rowId && r.columns.length === 1) {
+      if (r.id === rowId && r.columns.length === 1 && r.columns[0]) {
         const firstCol = r.columns[0];
         return {
           ...r,
           columns: [
-            { ...firstCol, widthPct: 55 },
+            { id: firstCol.id, widthPct: 55, block: firstCol.block },
             {
               id: `col_split_${Date.now()}`,
               widthPct: 45,
@@ -276,9 +239,11 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
     if (blockType === "page_break") {
       // If page break, add to last row or create an empty spacer row with pageBreakBefore
       if (schema.rows.length > 0) {
-        const lastRow = schema.rows[schema.rows.length - 1];
-        lastRow.pageBreakBefore = true;
-        onChange({ ...schema, rows: [...schema.rows] });
+        const lastIndex = schema.rows.length - 1;
+        const updated = schema.rows.map((row, idx) =>
+          idx === lastIndex ? { ...row, pageBreakBefore: true } : row,
+        );
+        onChange({ ...schema, rows: updated });
       }
       return;
     }
@@ -359,8 +324,38 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
     onChange({ ...schema, rows: [...schema.rows, newRow] });
   };
 
+  const watermarkUrl =
+    schema.pageConfig.watermark?.url || schema.pageConfig.backgroundWatermarkUrl;
+  const watermarkText = schema.pageConfig.watermark?.text;
+  const isWatermarkActive =
+    (schema.pageConfig.watermark?.enabled ?? (!!watermarkUrl || !!watermarkText)) &&
+    (!!watermarkUrl || !!watermarkText);
+  const watermarkOpacity = (schema.pageConfig.watermark?.opacityPct ?? 6) / 100;
+
   return (
-    <div style={{ maxWidth: "800px", margin: "0 auto", padding: "16px" }}>
+    <div
+      style={{
+        maxWidth: "800px",
+        margin: "0 auto",
+        padding: "16px",
+        position: "relative",
+        transform: scale !== 1 ? `scale(${scale})` : undefined,
+        transformOrigin: "top center",
+      }}
+    >
+      {isWatermarkActive && (
+        <div
+          className="doc-watermark-overlay"
+          style={{ opacity: watermarkOpacity }}
+          aria-hidden="true"
+        >
+          {watermarkUrl ? (
+            <img src={watermarkUrl} alt="" />
+          ) : (
+            <div className="doc-watermark-text">{watermarkText}</div>
+          )}
+        </div>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -386,26 +381,14 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
       </DndContext>
 
       <div style={{ marginTop: "16px", textAlign: "center" }}>
-        <button
+        <Button
           type="button"
           onClick={() => setAddDrawerOpen(true)}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "8px",
-            padding: "8px 16px",
-            borderRadius: "6px",
-            border: "1px dashed #3B82F6",
-            backgroundColor: "#EFF6FF",
-            color: "#2563EB",
-            fontWeight: 600,
-            fontSize: "13px",
-            cursor: "pointer",
-          }}
+          className="dnd-add-section-btn"
         >
           <Plus size={16} />
           <span>+ Add Section / Block</span>
-        </button>
+        </Button>
       </div>
 
       <AddBlockDrawer
