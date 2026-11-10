@@ -38,9 +38,9 @@ export function receiptFor(input: {
   size: ReceiptSize;
 }): { spec: PdfDocumentSpec; meta: PdfPreviewMeta } {
   const { org, organizationName, currency, customer, entry, size } = input;
-  const cash = entry.entry_type === "SALE" && input.linkedPayment !== undefined;
-  const paid = cash ? (input.linkedPayment as AccountEntry) : entry;
-  const spec = cash
+  const isSale = entry.entry_type === "SALE";
+  const paid = input.linkedPayment ?? null;
+  const spec = isSale
     ? cashSaleReceiptPdfSpec(org, customer, entry, paid, currency, size)
     : paymentReceiptPdfSpec(
         org,
@@ -53,11 +53,16 @@ export function receiptFor(input: {
   return {
     spec,
     meta: {
-      title:
-        entry.entry_type === "SALE" ? "Cash sale receipt" : "Payment receipt",
+      title: isSale
+        ? paid
+          ? "Cash sale receipt"
+          : "Tax invoice / Sale receipt"
+        : "Payment receipt",
       description: `${entry.reference_no} for ${customer.name}.`,
       filename: `receipt-${entry.reference_no || entry.id}.pdf`,
-      shareText: `Receipt ${entry.reference_no} from ${organizationName}: ${formatMoney(paid.amount_minor, currency)} received on ${paid.entry_date}${paid.method ? ` (${methodLabel(paid.method)})` : ""}. Thank you, ${customer.name}.`,
+      shareText: paid
+        ? `Receipt ${entry.reference_no} from ${organizationName}: ${formatMoney(paid.amount_minor, currency)} received on ${paid.entry_date}${paid.method ? ` (${methodLabel(paid.method)})` : ""}. Thank you, ${customer.name}.`
+        : `Sale ${entry.reference_no} from ${organizationName}: ${formatMoney(entry.amount_minor, currency)} for ${customer.name}.`,
       phone: customer.phone,
     },
   };
@@ -111,12 +116,10 @@ export function useReceiptOffer() {
         title: payment ? "Cash sale recorded." : "Sale recorded.",
         description: [sale.reference_no, name].filter(Boolean).join(" · "),
         duration: 10_000,
-        action: payment
-          ? {
-              label: "Print receipt",
-              onSelect: () => void open(sale, payment, { name, phone }, []),
-            }
-          : undefined,
+        action: {
+          label: payment ? "Print receipt" : "Print invoice",
+          onSelect: () => void open(sale, payment ?? undefined, { name, phone }, []),
+        },
       });
     },
     announcePayment(

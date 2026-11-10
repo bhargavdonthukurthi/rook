@@ -28,6 +28,12 @@ type Customer = {
   gstin?: string;
 };
 
+function extractTag(note: string | null | undefined, tag: string): string | null {
+  if (!note) return null;
+  const match = note.match(new RegExp(`${tag}:\\s*([^·\\n]+)`));
+  return match?.[1]?.trim() ?? null;
+}
+
 function header(
   org: PdfOrg,
   title: string,
@@ -40,6 +46,8 @@ function header(
     ? taxRegistrationLine(org.tax)
     : null;
   const buyerGstin = customer.gstin || customer.tax_id;
+  const outlet = extractTag(entry.note, "Outlet");
+  const salesperson = extractTag(entry.note, "Salesperson");
   return {
     spec: {
       orgId: org.id,
@@ -58,6 +66,8 @@ function header(
     },
     blocks: [
       { type: "text", text: `Date: ${entry.entry_date}` },
+      ...(outlet ? [{ type: "text" as const, text: `Outlet: ${outlet}`, size: 9 }] : []),
+      ...(salesperson ? [{ type: "text" as const, text: `Served by: ${salesperson}`, size: 9 }] : []),
       { type: "text", text: partyLabel, bold: true },
       { type: "text", text: customer.name, bold: true, size: 13 },
       ...(customer.phone
@@ -149,21 +159,24 @@ export function paymentReceiptPdfSpec(
   return { ...spec, blocks, page: receiptPages[size] };
 }
 
-/** Receipt for a cash sale: what was sold, the total and what was paid on the spot. */
+/** Receipt for a cash or credit sale: what was sold, the tax, the total and what was paid (or left on account). */
 export function cashSaleReceiptPdfSpec(
   org: PdfOrg,
   customer: Customer,
   sale: AccountEntry,
-  payment: AccountEntry,
+  payment: AccountEntry | null | undefined,
   currency: string,
   size: ReceiptSize = "a5",
 ): PdfDocumentSpec {
   const taxView = entryTaxView(sale);
+  const isPaid = Boolean(payment && payment.amount_minor > 0);
   const docTitle = taxView
     ? taxView.taxMinor > 0
       ? "TAX INVOICE"
       : "BILL OF SUPPLY"
-    : "CASH SALE RECEIPT";
+    : isPaid
+      ? "CASH SALE RECEIPT"
+      : "SALE INVOICE";
   const { spec, blocks } = header(
     org,
     docTitle,
@@ -291,27 +304,37 @@ export function cashSaleReceiptPdfSpec(
       });
     }
   }
-  blocks.push(
-    {
-      type: "money",
-      label: "SALE TOTAL",
-      minor: sale.amount_minor,
-      currency,
-    },
-    {
+  blocks.push({
+    type: "money",
+    label: "SALE TOTAL",
+    minor: sale.amount_minor,
+    currency,
+  });
+
+  if (isPaid && payment) {
+    blocks.push({
       type: "money",
       label: `PAID${payment.method ? ` (${methodLabel(payment.method).toUpperCase()})` : ""}`,
       minor: payment.amount_minor,
       currency,
       boxed: true,
-    },
-  );
-  if (payment.amount_minor < sale.amount_minor)
-    blocks.push({
-      type: "text",
-      text: `Left on account for this sale: ${pdfAmount(sale.amount_minor - payment.amount_minor, currency)}`,
-      size: 9,
     });
-  blocks.push(...balanceLine(payment, currency));
+    if (payment.amount_minor < sale.amount_minor)
+      blocks.push({
+        type: "text",
+        text: `Left on account for this sale: ${pdfAmount(sale.amount_minor - payment.amount_minor, currency)}`,
+        size: 9,
+      });
+    blocks.push(...balanceLine(payment, currency));
+  } else {
+    blocks.push({
+      type: "money",
+      label: "BALANCE DUE / ON ACCOUNT",
+      minor: sale.amount_minor,
+      currency,
+      boxed: true,
+    });
+    blocks.push(...balanceLine(sale, currency));
+  }
   return { ...spec, blocks, page: receiptPages[size] };
 }

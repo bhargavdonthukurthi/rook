@@ -131,6 +131,21 @@ export function SalesTaxSection() {
             </Link>
             {registration ? ` (currently ${registration}).` : " (not set yet)."}
           </p>
+          {(form.watch("label")?.trim().toUpperCase() === "GST" ||
+            organization.currency === "INR") && (
+            <div className="p-3 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+              <span className="font-semibold text-foreground">
+                Indian GST Compliance Active:
+              </span>
+              <span>
+                • Intra-state sales automatically split equally into CGST & SGST.
+              </span>
+              <span>• Inter-state sales apply full IGST.</span>
+              <span>
+                • Invoices & receipts print buyer/seller GSTIN, HSN codes, and tax breakdown.
+              </span>
+            </div>
+          )}
           <p className="settings-muted">
             Changing this does not change past sales.
           </p>

@@ -13,6 +13,7 @@ import {
   FormDialog,
   FormErrorSummary,
   InlineAlert,
+  Input,
   RHFField,
   RHFMoneyInput,
   RHFSelect,
@@ -200,7 +201,16 @@ function PaymentSection({
   /** The organization charges sales tax: the summary shows the subtotal and the tax, and the total includes it. */
   tax: TaxContext | null;
 }) {
-  const [mode, lines, amount, paidNow, rate, method, billDiscount] = useWatch({
+  const [
+    mode,
+    lines,
+    amount,
+    paidNow,
+    rate,
+    method,
+    billDiscount,
+    billDiscIsPercent,
+  ] = useWatch({
     control,
     name: [
       "mode",
@@ -210,11 +220,17 @@ function PaymentSection({
       "tax_rate_milli",
       "method",
       "bill_discount_value",
+      "bill_discount_is_percent",
     ],
   });
   const [showDiscount, setShowDiscount] = useState(
     billDiscount !== null && billDiscount !== undefined && billDiscount > 0,
   );
+  const isGst = tax?.label?.trim().toUpperCase() === "GST";
+  const isIndianGst = isGst && currency === "INR";
+  const [isInterstate, setIsInterstate] = useState(false);
+  const isPercent = billDiscIsPercent !== false;
+
   const totals = entryTotals(
     {
       mode: mode ?? "lines",
@@ -222,6 +238,7 @@ function PaymentSection({
       amount_minor: amount ?? null,
       tax_rate_milli: rate ?? null,
       bill_discount_value: billDiscount ?? null,
+      bill_discount_is_percent: isPercent,
     },
     tax,
   );
@@ -274,30 +291,131 @@ function PaymentSection({
         )}
       </div>
       {!showDiscount ? (
-        <div className="pt-2">
+        <div className="pt-2 flex items-center gap-2">
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => setShowDiscount(true)}
+            onClick={() => {
+              setShowDiscount(true);
+              setValue("bill_discount_is_percent", true, { shouldDirty: true });
+            }}
           >
             + Add discount
           </Button>
+          {isIndianGst && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setIsInterstate((prev) => !prev)}
+            >
+              GST Regime: {isInterstate ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="entry-grid entry-grid-2 pt-2">
-          <RHFField
-            control={control}
-            name="bill_discount_value"
-            label="Discount %"
-            inputProps={{
-              type: "number",
-              min: 0,
-              max: 100,
-              placeholder: "e.g. 10",
-            }}
-            hint="Percentage discount on entire sale"
-          />
+        <div className="pt-2">
+          <div className="entry-grid entry-grid-2">
+            <div className="form-field">
+              <div className="field-label-row flex items-center justify-between">
+                <label htmlFor="bill-discount-input" className="field-label">
+                  {isPercent ? "Discount %" : "Discount amount"}
+                </label>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant={isPercent ? "secondary" : "ghost"}
+                    size="xs"
+                    onClick={() => {
+                      setValue("bill_discount_is_percent", true, { shouldDirty: true });
+                    }}
+                  >
+                    %
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={!isPercent ? "secondary" : "ghost"}
+                    size="xs"
+                    onClick={() => {
+                      setValue("bill_discount_is_percent", false, { shouldDirty: true });
+                    }}
+                  >
+                    {currency}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      setShowDiscount(false);
+                      setValue("bill_discount_value", null, { shouldDirty: true });
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+              <Controller
+                control={control}
+                name="bill_discount_value"
+                render={({ field }) => (
+                  <Input
+                    id="bill-discount-input"
+                    aria-label={isPercent ? "Discount %" : "Discount amount"}
+                    type="number"
+                    min={0}
+                    max={isPercent ? 100 : undefined}
+                    step="any"
+                    placeholder={isPercent ? "e.g. 10" : "e.g. 50"}
+                    value={
+                      field.value !== null && field.value !== undefined
+                        ? String(field.value)
+                        : ""
+                    }
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      const num = raw === "" ? null : Math.max(0, Number(raw));
+                      field.onChange(num);
+                    }}
+                  />
+                )}
+              />
+              <p className="line-hint">
+                {isPercent
+                  ? "Percentage discount applied to entire sale"
+                  : `Flat ${currency} discount applied to entire sale`}
+              </p>
+            </div>
+            {isIndianGst && (
+              <div className="form-field">
+                <span className="field-label">GST Tax Regime</span>
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant={!isInterstate ? "secondary" : "ghost"}
+                    size="xs"
+                    onClick={() => setIsInterstate(false)}
+                  >
+                    Intra-State (CGST + SGST)
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={isInterstate ? "secondary" : "ghost"}
+                    size="xs"
+                    onClick={() => setIsInterstate(true)}
+                  >
+                    Inter-State (IGST)
+                  </Button>
+                </div>
+                <p className="line-hint">
+                  {!isInterstate
+                    ? "Splits equally into Central GST (CGST) and State GST (SGST)"
+                    : "Applies Integrated GST (IGST) for interstate transactions"}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       )}
       <EntrySummary
@@ -311,19 +429,22 @@ function PaymentSection({
                   ? [
                       { label: "Gross subtotal", minor: totals.gross_minor },
                       {
-                        label: `Discount${billDiscount ? ` (${billDiscount}%)` : ""}`,
+                        label: `Discount${billDiscount ? ` (${billDiscount}${isPercent ? "%" : ""})` : ""}`,
                         minor: totals.discount_minor,
                       },
                     ]
                   : []),
-                ...taxSummaryRows(totals, tax, "Sale total"),
+                ...taxSummaryRows(totals, tax, "Sale total", {
+                  isIndianGst,
+                  isInterstate,
+                }),
               ]
             : [
                 ...(totals && totals.discount_minor > 0
                   ? [
                       { label: "Subtotal", minor: totals.gross_minor },
                       {
-                        label: `Discount${billDiscount ? ` (${billDiscount}%)` : ""}`,
+                        label: `Discount${billDiscount ? ` (${billDiscount}${isPercent ? "%" : ""})` : ""}`,
                         minor: totals.discount_minor,
                       },
                     ]
@@ -602,6 +723,33 @@ export function SaleDialog({
               hint="Leave empty to number it automatically."
               inputProps={{ placeholder: "Automatic" }}
             />
+          </div>
+          <div className="entry-grid entry-grid-2 pt-2">
+            <RHFField
+              control={form.control}
+              name="outlet"
+              label="Outlet / Counter"
+              hint="Store location or counter where the sale took place"
+              inputProps={{
+                placeholder: "e.g. Outlet 1, Outlet 2, Main Store",
+                list: "outlets-suggestions",
+              }}
+            />
+            <RHFField
+              control={form.control}
+              name="salesperson"
+              label="Salesperson / Attendant"
+              hint="Staff member who assisted the customer"
+              inputProps={{ placeholder: "e.g. Staff name" }}
+            />
+            <datalist id="outlets-suggestions">
+              <option value="Main Store" />
+              <option value="Outlet 1" />
+              <option value="Outlet 2" />
+              <option value="Downtown Branch" />
+              <option value="Counter 1" />
+              <option value="Counter 2" />
+            </datalist>
           </div>
         </EntrySection>
 

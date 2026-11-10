@@ -32,11 +32,12 @@ export function useSaleReceipt() {
   const [pending, setPending] = useState(false);
 
   async function showSale(sale: SaleDetail, size: ReceiptSize) {
-    const payment = paymentEntry(sale);
-    if (!hasReceipt(sale) || !payment || payment.status !== "active") {
-      setError("This sale has no receipt: no money was taken when it was recorded.");
+    if (!hasReceipt(sale)) {
+      setError("This sale is void and has no receipt.");
       return;
     }
+    const payment = paymentEntry(sale);
+    const hasPayment = payment && payment.status === "active" && payment.amount_minor > 0;
     const client = clients.data?.find((c) => c.id === sale.client_id);
     const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
@@ -65,6 +66,7 @@ export function useSaleReceipt() {
         : typeof clientMeta?.gstin === "string"
           ? clientMeta.gstin
           : "";
+    const isTax = Boolean(sale.tax);
     await pdf.show(
       cashSaleReceiptPdfSpec(
         org,
@@ -74,15 +76,17 @@ export function useSaleReceipt() {
           tax_id: clientTaxId,
         },
         saleEntry(sale),
-        payment,
+        hasPayment ? payment : null,
         currency,
         size,
       ),
       {
-        title: "Cash sale receipt",
+        title: hasPayment ? "Cash sale receipt" : isTax ? "Tax invoice" : "Sale invoice",
         description: `${sale.reference_no} for ${name}.`,
-        filename: `receipt-${sale.reference_no || sale.id}.pdf`,
-        shareText: `Receipt ${sale.reference_no} from ${organization.name}: ${formatMoney(payment.amount_minor, currency)} received on ${payment.entry_date}${payment.method ? ` (${methodLabel(payment.method)})` : ""}. Thank you, ${name}.`,
+        filename: `${isTax ? "tax-invoice" : "receipt"}-${sale.reference_no || sale.id}.pdf`,
+        shareText: hasPayment
+          ? `Receipt ${sale.reference_no} from ${organization.name}: ${formatMoney(payment.amount_minor, currency)} received on ${payment.entry_date}${payment.method ? ` (${methodLabel(payment.method)})` : ""}. Thank you, ${name}.`
+          : `Invoice ${sale.reference_no} from ${organization.name}: ${formatMoney(sale.amount_minor, currency)} for ${name}. Thank you.`,
         phone,
       },
     );
