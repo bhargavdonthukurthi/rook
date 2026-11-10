@@ -162,11 +162,18 @@ export function PdfPreviewDialog({
           WhatsApp or any other app.
         </InlineAlert>
       )}
-      <iframe
-        title={`${preview.title} PDF`}
-        src={preview.url}
+      <object
+        data={preview.url}
+        type="application/pdf"
         className="document-preview"
-      />
+        title={`${preview.title} PDF`}
+      >
+        <iframe
+          title={`${preview.title} PDF`}
+          src={preview.url}
+          className="document-preview"
+        />
+      </object>
     </Dialog>
   );
 }

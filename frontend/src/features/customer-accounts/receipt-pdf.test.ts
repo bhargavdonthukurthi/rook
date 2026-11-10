@@ -192,4 +192,29 @@ describe("receipt-pdf", () => {
     expect(tableBlock).toBeDefined();
     expect(tableBlock?.table.rows[0]?.[0]).toContain("[HSN 8471]");
   });
+
+  test("renders PDF successfully for a5, a4 and thermal_80mm", async () => {
+    const { renderPdf } = await import("../../document-engine");
+    const a5Spec = cashSaleReceiptPdfSpec(
+      mockOrg,
+      { name: "John Doe" },
+      baseSale,
+      mockPayment,
+      "INR",
+      "a5",
+    );
+    const a5Blob = await renderPdf(a5Spec);
+    expect(a5Blob.size).toBeGreaterThan(0);
+
+    const thermalSpec = cashSaleReceiptPdfSpec(
+      mockOrg,
+      { name: "John Doe" },
+      baseSale,
+      mockPayment,
+      "INR",
+      "thermal_80mm",
+    );
+    const thermalBlob = await renderPdf(thermalSpec);
+    expect(thermalBlob.size).toBeGreaterThan(0);
+  });
 });

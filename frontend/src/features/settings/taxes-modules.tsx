@@ -434,14 +434,17 @@ export function ModulesSection() {
       });
   });
   const [change, setChange] = useState<ModuleChange | null>(null);
+  const [optimisticModules, setOptimisticModules] = useState<string[] | null>(null);
+  const activeModules = optimisticModules ?? modules;
   const manage = canManage(role);
   const isOn = (id: string) =>
-    modules.includes(id) || CORE_MODULES.includes(id);
+    activeModules.includes(id) || CORE_MODULES.includes(id);
 
   async function save(enabled_modules: string[], rowId?: string) {
     saving.current = rowId;
     setRuleNotice(null);
-    return action.run(
+    setOptimisticModules(enabled_modules);
+    const success = await action.run(
       () =>
         organizationsApi.updateModules(store.api, context, {
           enabled_modules: [...new Set([...enabled_modules, ...CORE_MODULES])],
@@ -449,6 +452,10 @@ export function ModulesSection() {
       ["modules"],
       "Modules updated.",
     );
+    if (!success) {
+      setOptimisticModules(null);
+    }
+    return success;
   }
 
   /** Hiding modules is confirmed first (data stays); turning modules on needs no confirmation. */
@@ -486,7 +493,7 @@ export function ModulesSection() {
       if (!manage || action.pending || isCore) return;
       if (isEnabled) {
         // Modules other enabled modules depend on stay on until the dependents are turned off.
-        const dependents = enabledDependents(id, modules);
+        const dependents = enabledDependents(id, activeModules);
         if (dependents.length > 0) {
           setRuleNotice({
             tone: "warning",
@@ -500,15 +507,16 @@ export function ModulesSection() {
           kind: "hide",
           id,
           label,
-          enabled: modules.filter((m) => m !== id),
+          enabled: activeModules.filter((m) => m !== id),
         });
         return;
       }
       // Turning a module on also turns on the modules it needs.
-      const next = withRequirements([...modules, id]);
+      const next = withRequirements([...activeModules, id]);
+      setOptimisticModules(next);
       // Requirements are chained (Sales -> Customer accounts -> Clients): name everything that was added.
       const added = next.filter(
-        (need) => need !== id && !modules.includes(need),
+        (need) => need !== id && !activeModules.includes(need),
       );
       void save(next, id).then((saved) => {
         if (saved && added.length > 0)
@@ -532,7 +540,7 @@ export function ModulesSection() {
               .filter(Boolean)
               .join(" ")
           }
-          disabled={!manage || action.pending || isCore}
+          disabled={!manage || isCore}
           onClick={toggle}
           className={cn("settings-module-row", isEnabled && "is-enabled")}
         >

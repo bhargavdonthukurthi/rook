@@ -185,15 +185,17 @@ export function cashSaleReceiptPdfSpec(
       type: "table",
       currency,
       table: customTable({
-        headers: taxView
-          ? [
-              "ITEM",
-              "QTY",
-              taxView.inclusive ? "RATE (INCL. TAX)" : "RATE",
-              "TAX %",
-              "AMOUNT",
-            ]
-          : ["ITEM", "QTY", "RATE", "AMOUNT"],
+        headers:
+          size === "thermal_80mm" || !taxView
+            ? ["ITEM", "QTY", "RATE", "AMOUNT"]
+            : [
+                "ITEM",
+                "QTY",
+                taxView.inclusive ? "RATE (INCL. TAX)" : "RATE",
+                "TAX %",
+                "AMOUNT",
+              ],
+        columnWidths: size === "thermal_80mm" ? [85, 25, 45, 47] : undefined,
         rows: sale.lines.map((line) => {
           const lineRecord = line as unknown as Record<string, unknown>;
           const metaRecord =
@@ -205,7 +207,7 @@ export function cashSaleReceiptPdfSpec(
             (typeof metaRecord?.hsn_code === "string" && metaRecord.hsn_code) ||
             "";
           const desc = hsn ? `${line.description} [HSN ${hsn}]` : line.description;
-          return taxView
+          return taxView && size !== "thermal_80mm"
             ? [
                 desc,
                 quantityLabel(line.quantity),
@@ -224,8 +226,8 @@ export function cashSaleReceiptPdfSpec(
         }),
         showSubtotal: false,
         showTotal: false,
-        fontSize: size === "thermal_80mm" ? 7 : 8,
-        cellPadding: size === "thermal_80mm" ? 2 : 4,
+        fontSize: size === "thermal_80mm" ? 6.5 : 8,
+        cellPadding: size === "thermal_80mm" ? 1.5 : 4,
       }),
     });
   else if (sale.note) blocks.push({ type: "text", text: sale.note, size: 9 });
