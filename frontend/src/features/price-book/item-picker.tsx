@@ -135,6 +135,7 @@ function PriceBookPicker({
   // Results belong to the settled text; while the user is still typing they are stale for Enter.
   const fresh = settled === text;
   const results = search.data?.data ?? [];
+  const isSearching = open && text !== "" && (search.isPending || !fresh);
   const showList = open && text !== "" && results.length > 0;
   const noMatch =
     open && text !== "" && fresh && search.isSuccess && results.length === 0;
@@ -282,11 +283,13 @@ function PriceBookPicker({
         onKeyDown={handleKeyDown}
       />
       <div className="sr-only" role="status" aria-live="polite">
-        {notice ||
-          (noMatch ? "No match, will be added as typed" : "") ||
-          (showList
-            ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
-            : "")}
+        {isSearching
+          ? "Searching items..."
+          : notice ||
+            (noMatch ? "No match, will be added as typed" : "") ||
+            (showList
+              ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
+              : "")}
       </div>
       {(notice || noMatch) && (
         <p className="field-hint">

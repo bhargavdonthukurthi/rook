@@ -4,6 +4,8 @@ import {
   categoryOptions,
   normalizeUnit,
   unitOptions,
+  GST_SLAB_OPTIONS,
+  gstBreakdownText,
 } from "./item-options";
 import { advanceSku, planSkus, skuPrefix } from "./sku-model";
 
@@ -103,5 +105,27 @@ describe("sku model", () => {
     expect(
       planSkus(["Dairy", "Beverages", "Dairy products", "", "Dairy"], suggestions),
     ).toEqual(["DAI-0007", "BEV-0003", "DAI-0008", "ITM-0001", "DAI-0009"]);
+  });
+});
+
+describe("GST slabs and dynamic breakdown", () => {
+  test("contains standard Indian GST slabs (0%, 5%, 12%, 18%, 28%)", () => {
+    const values = GST_SLAB_OPTIONS.map((o) => o.value);
+    expect(values).toContain("0");
+    expect(values).toContain("5");
+    expect(values).toContain("12");
+    expect(values).toContain("18");
+    expect(values).toContain("28");
+  });
+
+  test("calculates dynamic CGST, SGST and IGST split correctly", () => {
+    expect(gstBreakdownText("18")).toBe(
+      "Local sale: 9% CGST + 9% SGST · Inter-state: 18% IGST",
+    );
+    expect(gstBreakdownText(5)).toBe(
+      "Local sale: 2.5% CGST + 2.5% SGST · Inter-state: 5% IGST",
+    );
+    expect(gstBreakdownText("0")).toBeNull();
+    expect(gstBreakdownText("")).toBeNull();
   });
 });

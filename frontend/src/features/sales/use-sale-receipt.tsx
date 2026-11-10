@@ -58,7 +58,15 @@ export function useSaleReceipt() {
     await pdf.show(
       cashSaleReceiptPdfSpec(
         org,
-        { name, phone, tax_id: client?.tax_id ?? "" },
+        {
+          name,
+          phone,
+          tax_id:
+            (client as any)?.tax_id ??
+            ((client?.meta_json as any)?.tax_id ||
+              (client?.meta_json as any)?.gstin ||
+              ""),
+        },
         saleEntry(sale),
         payment,
         currency,

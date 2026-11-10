@@ -37,6 +37,7 @@ export const itemFormSchema = z.object({
     "The cost cannot be negative",
   ),
   tax_rate: taxText,
+  hsn_code: z.string().trim().max(20, "Use 20 characters or fewer").optional(),
   track_stock: z.boolean(),
   reorder_level_milli: minor.refine(
     (value) => value === null || value >= 0,
@@ -54,6 +55,7 @@ export const itemFormFields = [
   "price_minor",
   "cost_price_minor",
   "tax_rate",
+  "hsn_code",
   "track_stock",
   "reorder_level_milli",
 ] as const satisfies readonly (keyof ItemForm)[];
@@ -66,12 +68,14 @@ export const itemFieldLabels: Record<keyof ItemForm, string> = {
   category: "Category",
   price_minor: "Price",
   cost_price_minor: "Cost price",
-  tax_rate: "Tax rate (%)",
+  tax_rate: "GST / Tax rate (%)",
+  hsn_code: "HSN / SAC Code",
   track_stock: "Track stock",
   reorder_level_milli: "Reorder level",
 };
 
 export function itemFormDefaults(current?: Item): ItemForm {
+  const meta = (current?.meta_json ?? {}) as Record<string, unknown>;
   return {
     name: current?.name ?? "",
     sku: current?.sku ?? "",
@@ -84,6 +88,7 @@ export function itemFormDefaults(current?: Item): ItemForm {
       current?.tax_rate === null || current?.tax_rate === undefined
         ? ""
         : String(current.tax_rate),
+    hsn_code: typeof meta.hsn_code === "string" ? meta.hsn_code : "",
     track_stock: current?.track_stock ?? false,
     reorder_level_milli: current?.reorder_level_milli ?? null,
   };
@@ -105,6 +110,12 @@ export function itemPayload(
   const cost = canSeeCost
     ? values.cost_price_minor
     : (current?.cost_price_minor ?? undefined);
+  const meta: Record<string, unknown> = { ...(current?.meta_json ?? {}) };
+  if (values.hsn_code && values.hsn_code.trim()) {
+    meta.hsn_code = values.hsn_code.trim();
+  } else {
+    delete meta.hsn_code;
+  }
   return {
     name: values.name.trim(),
     sku: values.sku.trim() || null,
@@ -116,6 +127,6 @@ export function itemPayload(
     tax_rate: tax ? Number(tax) : null,
     track_stock: values.track_stock,
     reorder_level_milli: values.track_stock ? values.reorder_level_milli : null,
-    meta_json: current?.meta_json ?? {},
+    meta_json: meta,
   };
 }

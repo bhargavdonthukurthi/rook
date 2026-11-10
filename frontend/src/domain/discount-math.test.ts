@@ -37,7 +37,7 @@ describe("discount-math", () => {
       // Line 2: 400/1000 * 100 = 40
       const allocated = allocateBillDiscount([600, 400], 100);
       expect(allocated).toEqual([60, 40]);
-      expect(allocated[0] + allocated[1]).toBe(100);
+      expect(allocated[0]! + allocated[1]!).toBe(100);
     });
 
     test("handles odd division rounding and matches total bill discount", () => {

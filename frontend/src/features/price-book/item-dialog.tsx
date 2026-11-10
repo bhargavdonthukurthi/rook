@@ -41,7 +41,13 @@ import {
   itemPayload,
   type ItemForm,
 } from "./schemas";
-import { categoryOptions, normalizeUnit, unitOptions } from "./item-options";
+import {
+  categoryOptions,
+  gstBreakdownText,
+  GST_SLAB_OPTIONS,
+  normalizeUnit,
+  unitOptions,
+} from "./item-options";
 import { ItemPricesByList } from "./item-price-lists";
 
 const formFields = [...itemFormFields] as Path<ItemForm>[];
@@ -89,6 +95,7 @@ export function ItemDialog({
   const trackStock = form.watch("track_stock");
   const unit = form.watch("unit");
   const category = form.watch("category");
+  const taxRate = form.watch("tax_rate");
   const [generating, setGenerating] = useState(false);
   const toast = useOptionalToast();
   const stock = useResourceAction();
@@ -332,12 +339,33 @@ export function ItemDialog({
             hint="Optional. Only owners, admins and members see cost."
           />
         )}
+        <div className="space-y-1">
+          <RHFCombobox
+            control={form.control}
+            name="tax_rate"
+            label={itemFieldLabels.tax_rate}
+            options={GST_SLAB_OPTIONS}
+            hint={
+              gstBreakdownText(taxRate) ??
+              "Select standard GST slab or type custom rate (e.g. 18)."
+            }
+            emptyText="Type custom tax rate %"
+            onCreate={(query) => {
+              const cleaned = query.replace(/[^0-9.]/g, "");
+              if (cleaned)
+                form.setValue("tax_rate", cleaned, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+            }}
+          />
+        </div>
         <RHFField
           control={form.control}
-          name="tax_rate"
-          label={itemFieldLabels.tax_rate}
-          hint="Optional and informational."
-          inputProps={{ inputMode: "decimal" }}
+          name="hsn_code"
+          label={itemFieldLabels.hsn_code}
+          hint="HSN or SAC code for GST invoice lines (e.g. 8471, 9983)."
+          inputProps={{ placeholder: "e.g. 8471" }}
         />
         <div className="sm:col-span-2">
           <RHFCheckbox

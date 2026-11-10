@@ -24,6 +24,7 @@ export { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";
 export { cashSaleReceiptPdfSpec, type ReceiptSize } from "./receipt-pdf";
 export type { PdfOrg, PdfTax } from "./statement-pdf";
 export { pdfTaxOf, useSalesTax } from "./sales-tax";
+export { useReceiptOffer } from "./receipt-flow";
 export {
   addDays,
   coverageText,

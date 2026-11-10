@@ -295,14 +295,6 @@ function PaymentSection({
               min: 0,
               max: 100,
               placeholder: "e.g. 10",
-              onChange: (e) => {
-                const val =
-                  e.target.value === "" ? null : Number(e.target.value);
-                setValue("bill_discount_value", val, {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-              },
             }}
             hint="Percentage discount on entire sale"
           />
