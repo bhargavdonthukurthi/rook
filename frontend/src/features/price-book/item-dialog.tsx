@@ -44,7 +44,6 @@ import {
 import {
   categoryOptions,
   gstBreakdownText,
-  GST_SLAB_OPTIONS,
   normalizeUnit,
   unitOptions,
 } from "./item-options";
