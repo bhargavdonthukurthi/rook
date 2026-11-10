@@ -17,8 +17,6 @@ This specification defines the architecture, data models, financial mathematics,
    - Display of Seller GSTIN and Buyer GSTIN (for B2B Input Tax Credit).
 3. **80mm POS Thermal Receipt Format**:
    - A dedicated 80mm (3-inch continuous roll) thermal slip format alongside standard A4 and A5 sizes.
-4. **Counter Cash Tender & Change Calculator**:
-   - Tender amount entry for cashiers with automatic change calculation displayed in UI and printed on receipts.
 
 ---
 
@@ -99,7 +97,6 @@ export type SaleForm = {
   bill_discount_value?: number | null;
   bill_discount_is_percent?: boolean;
   is_interstate?: boolean;             // Default false (CGST+SGST)
-  cash_tendered_minor?: number | null; // For cash change helper
 };
 ```
 
@@ -114,10 +111,13 @@ export type SaleForm = {
 - Item picker auto-populates `hsn_code` from `item.meta_json.hsn_code` when an item is selected from the price book.
 
 ### 4.2 Sale Summary & Payment Section (`sale-dialog.tsx`)
-- **Bill Discount Input**: A compact toggle button "+ Add bill discount" that reveals a discount input (Percentage or Flat Amount) applied across the entire sale.
-- **Cash Tender Helper**: When `method === "cash"` and `paid_now_minor > 0`, display a "Cash Tendered" input field:
-  - Quick-denomination buttons (`₹100`, `₹200`, `₹500`, `Exact`).
-  - Shows dynamic "Change to Return" in green badge text.
+- **Bill Discount Input**: A compact button "+ Add discount" that reveals a discount input (Percentage or Flat Amount) applied across the entire sale.
+- Clear breakdown in summary showing:
+  - Subtotal (Gross)
+  - Total Discount
+  - Taxable Value
+  - CGST + SGST (or IGST)
+  - Total Payable
 
 ---
 
@@ -159,8 +159,6 @@ export const receiptPages = {
    - **Payment Details**:
      - Mode: `Cash / UPI / Card`
      - Paid: `₹424.80`
-     - Cash Tendered: `₹500.00`
-     - Change Returned: `₹75.20`
 5. **Footer**:
    - Thank You note / Terms & Conditions / Authorized Signatory.
 
@@ -173,10 +171,10 @@ export const receiptPages = {
    - GST split test suite: CGST/SGST 50/50 division, odd-cent rounding preservation.
 2. **Component Tests**:
    - `line-fields.test.tsx`: Discount input on lines, HSN auto-fill on item selection.
-   - `sale-dialog.test.tsx`: Bill discount application, cash change calculation, submission payload.
+   - `sale-dialog.test.tsx`: Bill discount application, submission payload.
    - `receipt-pdf.test.ts`: Thermal 80mm PDF generation, CGST/SGST table blocks, HSN formatting, buyer/seller GSTIN rendering.
 3. **Integration Tests**:
-   - Complete end-to-end sale creation with line discount, bill discount, cash tender, and PDF receipt rendering.
+   - Complete end-to-end sale creation with line discount, bill discount, and PDF receipt rendering.
 
 ---
 
