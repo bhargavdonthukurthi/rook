@@ -1,29 +1,31 @@
-# Retail Discounts, Indian GST & 80mm Thermal Receipts Design Spec
+# High-Density Retail Discounts, Indian GST & Tax Invoices Design Spec
 
 **Date**: 2026-11-10  
-**Status**: Draft for User Review  
+**Status**: Approved by User  
 **Author**: Antigravity  
 **Domain**: Retail POS, Customer Accounts, Invoicing & Document Engine  
 
 ---
 
-## 1. Executive Summary
+## 1. Design Philosophy: High-Density & Progressive Disclosure
 
-This specification defines the architecture, data models, financial mathematics, and UI/UX flows for:
-1. **Option C Discounts**: Both line-item discounts (% or flat) and overall bill-level discounts (% or flat), following retail and Indian GST accounting standards.
-2. **Indian GST Compliance Suite**:
-   - Dynamic intra-state (50% CGST + 50% SGST) vs. inter-state (IGST) breakdown on sales and receipts.
-   - Display of HSN/SAC codes on line items.
-   - Display of Seller GSTIN and Buyer GSTIN (for B2B Input Tax Credit).
-3. **80mm POS Thermal Receipt Format**:
-   - A dedicated 80mm (3-inch continuous roll) thermal slip format alongside standard A4 and A5 sizes.
+Per user requirement ("include everything necessary without clogging the ui for user"):
+* **Zero unnecessary manual toggles**: Intra-state (CGST + SGST) vs. Inter-state (IGST) is **automatically determined** by comparing the state code (first 2 digits) of Seller GSTIN and Buyer GSTIN.
+* **Progressive Disclosure**:
+  - Payment Reference (UTR / Auth # / Cheque #) appears **only** when Payment Method is `UPI`, `Card`, or `Bank`.
+  - Bill Discount appears upon clicking a subtle "+ Add discount" toggle.
+  - Line Discounts are compact and sit natively alongside quantity/price.
+* **Professional Document Output**:
+  - Titled **"TAX INVOICE"** when GST is charged, **"BILL OF SUPPLY"** when exempt/0% tax, and **"RECEIPT"** for untaxed cash sales.
+  - Includes **HSN-wise Tax Summary Table** required under Indian GST Rule 46.
+  - Multi-format support: **80mm POS Thermal Slip**, **A5 Half-Page**, and **A4 Full-Page**.
 
 ---
 
 ## 2. Financial Mathematics & Discount Rules
 
 ### 2.1 Discount Order of Operations (Indian GST Standard)
-In retail accounting and Indian GST Law (Section 15 of CGST Act), trade discounts provided at or before the time of supply must be deducted from the gross value **before** calculating GST:
+In retail accounting and Indian GST Law (Section 15 of CGST Act), trade discounts provided at or before the time of supply are deducted from the gross value **before** calculating GST:
 
 $$\text{Gross Line Amount} = \text{Quantity} \times \text{Base Unit Price}$$
 
@@ -45,16 +47,18 @@ $$\text{Tax Amount} = \begin{cases}
 
 $$\text{Total Payable} = \sum \text{Taxable Value} + \sum \text{Tax Amount}$$
 
-### 2.2 Tax Split Rules (GST)
-When the organization tax label is `"GST"` (or tax regime is Indian GST):
-- **Intra-State (Default Retail Walk-In / Same State)**:
-  - $\text{CGST Rate} = \frac{\text{Total GST Rate}}{2}$
-  - $\text{SGST Rate} = \frac{\text{Total GST Rate}}{2}$
-  - $\text{CGST Amount} = \text{round-half-up}\left(\frac{\text{Line Tax}}{2}\right)$
-  - $\text{SGST Amount} = \text{Line Tax} - \text{CGST Amount}$
-- **Inter-State (Customer in Different State / IGST Toggled)**:
-  - $\text{IGST Rate} = \text{Total GST Rate}$
-  - $\text{IGST Amount} = \text{Line Tax}$
+### 2.2 Auto State Code & GST Split Detection
+The first 2 digits of a GSTIN represent the State Code (e.g. `27` = Maharashtra, `29` = Karnataka, `07` = Delhi, `36` = Telangana):
+```ts
+export function isInterstateGst(sellerGstin?: string | null, buyerGstin?: string | null): boolean {
+  if (!sellerGstin || !buyerGstin) return false; // Default to intra-state (CGST+SGST) for local retail/walk-in
+  const sellerState = sellerGstin.trim().slice(0, 2);
+  const buyerState = buyerGstin.trim().slice(0, 2);
+  return /^\d{2}$/.test(sellerState) && /^\d{2}$/.test(buyerState) && sellerState !== buyerState;
+}
+```
+- **Intra-State**: 50% CGST + 50% SGST
+- **Inter-State**: 100% IGST
 
 ---
 
@@ -70,17 +74,15 @@ export type DraftLine = {
   item_id: number | null;
   picked_name: string;
   tax_rate_milli?: number | null;
-  // New discount & HSN fields
-  discount_value?: number | null;     // e.g. 10 (%) or 5000 (minor)
-  discount_is_percent?: boolean;       // default true
-  hsn_code?: string | null;            // e.g. "8471", "1006"
+  discount_value?: number | null;      // percentage (e.g. 10) or flat minor
+  discount_is_percent?: boolean;        // default true
+  hsn_code?: string | null;             // e.g. "8471"
 };
 ```
 
 ### 3.2 Sale Form Extensions (`SaleForm` in `schemas.ts`)
 ```ts
 export type SaleForm = {
-  // Existing fields
   client_id: string;
   entry_date: string;
   due_date: string;
@@ -93,91 +95,75 @@ export type SaleForm = {
   method: string;
   tax_rate_milli: number | null;
   
-  // New fields
+  // Progressive extensions
   bill_discount_value?: number | null;
   bill_discount_is_percent?: boolean;
-  is_interstate?: boolean;             // Default false (CGST+SGST)
+  payment_reference?: string;          // UTR / Card Auth / Cheque # (shown when method != cash)
 };
 ```
 
 ---
 
-## 4. UI / UX Design
+## 4. UI / UX Design (Uncluttered, High-Density)
 
 ### 4.1 Line Editor (`line-fields.tsx`)
-- Add an optional **Disc.** column next to Unit Price:
-  - Supports entering `10%` or a flat currency amount (e.g. `₹50`).
-  - Clear visual indicator showing net line total after discount.
-- Item picker auto-populates `hsn_code` from `item.meta_json.hsn_code` when an item is selected from the price book.
+- Inline, lightweight discount control on each item row:
+  - Defaults to empty / hidden until focused, or rendered as a compact `Disc.` input.
+  - Automatically auto-populates `hsn_code` from item selection.
 
 ### 4.2 Sale Summary & Payment Section (`sale-dialog.tsx`)
-- **Bill Discount Input**: A compact button "+ Add discount" that reveals a discount input (Percentage or Flat Amount) applied across the entire sale.
-- Clear breakdown in summary showing:
-  - Subtotal (Gross)
-  - Total Discount
+- **Bill Discount**: A subtle `+ Add discount` button that smoothly reveals a single input (toggle between `%` and currency).
+- **Payment Reference**: When `method` is changed to `upi`, `card`, or `bank`, an optional `UTR / Ref #` input appears right alongside the payment method dropdown.
+- **Dynamic Summary**:
+  - Subtotal
+  - Discount (if any)
   - Taxable Value
-  - CGST + SGST (or IGST)
+  - CGST + SGST (or IGST if buyer GSTIN is inter-state)
   - Total Payable
 
 ---
 
 ## 5. Receipt Document Engineering (`receipt-pdf.ts`)
 
-### 5.1 Page Dimensions
-Add `thermal_80mm` to `receiptPages`:
-```ts
-export const receiptPages = {
-  thermal_80mm: { width: 226.77, height: 600, margin: 12 }, // 80mm width in PDF points
-  a5: { width: 419.53, height: 595.28, margin: 30 },
-  a4: { width: 595.28, height: 841.89, margin: 40 },
-} as const;
+### 5.1 Dynamic Document Title
+- If GST / Tax is applied $\rightarrow$ **TAX INVOICE**
+- If 0% Tax / Exempt $\rightarrow$ **BILL OF SUPPLY**
+- If untaxed Cash Sale $\rightarrow$ **RECEIPT**
+
+### 5.2 Header & GSTINs
+- **Seller Details**: Org Name, Address, Email, Phone, `GSTIN: <tax_id>`
+- **Buyer Details**: Customer Name, Phone, `Buyer GSTIN: <client.tax_id>` (if registered)
+
+### 5.3 Line Items Table
+- Includes `HSN/SAC` column or sub-text: `Basmati Rice 5kg [HSN 1006]`
+- Displays line discount if applied (e.g. `less 10%`).
+
+### 5.4 HSN-Wise Tax Summary Table (Rule 46 Compliance)
+Appended before the totals:
+```
+HSN/SAC   Taxable Value   CGST Rate   CGST Amt   SGST Rate   SGST Amt   Total Tax
+---------------------------------------------------------------------------------
+1006           ₹1,000        2.5%        ₹25        2.5%        ₹25       ₹50
+8471           ₹2,000        9.0%       ₹180        9.0%       ₹180      ₹360
 ```
 
-### 5.2 Receipt Layout Structure
-1. **Header**:
-   - Organization Name (Bold, Centered in Thermal)
-   - Store Address, Phone, Email
-   - **Seller GSTIN**: `GSTIN: 27AAAAA0000A1Z5`
-   - Bill / Reference No & Date
-2. **Customer Section**:
-   - Customer Name & Phone
-   - **Buyer GSTIN** (if registered): `Buyer GSTIN: 27BBBBB1111B1Z2`
-3. **Line Items Table**:
-   - Columns: `ITEM [HSN]`, `QTY`, `RATE`, `DISC`, `AMOUNT`
-   - Example line: `Basmati Rice 5kg [HSN 1006] | 2 pcs | ₹200 | -10% | ₹360`
-4. **Financial Totals**:
-   - Gross Subtotal
-   - Less: Total Discount (Line Discounts + Bill Discount)
-   - Net Taxable Value
-   - **Tax Breakdown**:
-     - *Local Sale*:
-       - `CGST 9% : ₹32.40`
-       - `SGST 9% : ₹32.40`
-     - *Inter-State Sale*:
-       - `IGST 18% : ₹64.80`
-   - **Grand Total**: Monospace bold tabular figures
-   - **Payment Details**:
-     - Mode: `Cash / UPI / Card`
-     - Paid: `₹424.80`
-5. **Footer**:
-   - Thank You note / Terms & Conditions / Authorized Signatory.
+### 5.5 Multi-Size Support
+- `thermal_80mm` (Width 226.77 pt / 80mm roll)
+- `a5` (Half-page)
+- `a4` (Full-page)
 
 ---
 
-## 6. Verification & Test Plan
+## 6. Implementation Steps
 
-1. **Unit Tests**:
-   - Discount math test suite (`discount.test.ts`): Percentage and flat line discounts, bill discount prorating, rounding guarantees.
-   - GST split test suite: CGST/SGST 50/50 division, odd-cent rounding preservation.
-2. **Component Tests**:
-   - `line-fields.test.tsx`: Discount input on lines, HSN auto-fill on item selection.
-   - `sale-dialog.test.tsx`: Bill discount application, submission payload.
-   - `receipt-pdf.test.ts`: Thermal 80mm PDF generation, CGST/SGST table blocks, HSN formatting, buyer/seller GSTIN rendering.
-3. **Integration Tests**:
-   - Complete end-to-end sale creation with line discount, bill discount, and PDF receipt rendering.
-
----
-
-## 7. Migration & Compatibility Guarantees
-- Zero database breaking changes: existing sales without discount or HSN continue to render seamlessly.
-- Non-GST organizations (e.g. VAT, Sales Tax, or Tax-exempt) continue using existing standard single-rate tax rendering.
+1. **Step 1: Domain Tax & Discount Arithmetic** (`src/domain/sales-tax.ts`, `discount-math.ts`)
+   - Add pure functions for line discount calculation, bill discount pro-rating, and state code auto-detection.
+   - Comprehensive unit test coverage.
+2. **Step 2: Document Engine & Receipt PDF** (`receipt-pdf.ts`, `statement-pdf.ts`)
+   - Add `thermal_80mm` layout.
+   - Dynamic title: `TAX INVOICE` / `BILL OF SUPPLY`.
+   - Buyer GSTIN, HSN on lines, and HSN Tax Summary table.
+3. **Step 3: Sale Dialog & Line Fields** (`line-fields.tsx`, `sale-dialog.tsx`)
+   - Uncluttered progressive UI: UTR reference field for UPI/Card/Bank, compact discount inputs, HSN auto-fill.
+4. **Step 4: Full Test Suite Verification**
+   - Run all Vitest suites and TypeScript checks with zero regressions.
