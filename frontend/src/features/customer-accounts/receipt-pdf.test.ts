@@ -4,6 +4,7 @@ import {
   receiptPages,
 } from "./receipt-pdf";
 import type { AccountEntry } from "../../api/accounts";
+import type { PdfBlock } from "../../document-engine/types";
 import type { PdfOrg } from "./statement-pdf";
 
 const mockOrg: PdfOrg = {
@@ -50,7 +51,7 @@ const baseSale: AccountEntry = {
       item_id: 15,
       tax_rate: 18,
       hsn_code: "8471",
-    } as any,
+    } as unknown as AccountEntry["lines"][number],
   ],
   settles: [],
   tax_minor: 18000,
@@ -119,8 +120,8 @@ describe("receipt-pdf", () => {
       "a5",
     );
     const labels = spec.blocks
-      .filter((b) => b.type === "money")
-      .map((b: any) => b.label);
+      .filter((b): b is Extract<PdfBlock, { type: "money" }> => b.type === "money")
+      .map((b) => b.label);
     expect(labels.some((l) => l.includes("CGST 9%"))).toBe(true);
     expect(labels.some((l) => l.includes("SGST 9%"))).toBe(true);
   });
@@ -139,8 +140,8 @@ describe("receipt-pdf", () => {
       "a5",
     );
     const labels = spec.blocks
-      .filter((b) => b.type === "money")
-      .map((b: any) => b.label);
+      .filter((b): b is Extract<PdfBlock, { type: "money" }> => b.type === "money")
+      .map((b) => b.label);
     expect(labels.some((l) => l.includes("IGST 18%"))).toBe(true);
   });
 
@@ -185,8 +186,10 @@ describe("receipt-pdf", () => {
       "INR",
       "a5",
     );
-    const tableBlock = spec.blocks.find((b) => b.type === "table") as any;
+    const tableBlock = spec.blocks.find(
+      (b): b is Extract<PdfBlock, { type: "table" }> => b.type === "table",
+    );
     expect(tableBlock).toBeDefined();
-    expect(tableBlock.table.rows[0][0]).toContain("[HSN 8471]");
+    expect(tableBlock?.table.rows[0]?.[0]).toContain("[HSN 8471]");
   });
 });

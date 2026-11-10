@@ -55,17 +55,23 @@ export function useSaleReceipt() {
           }
         : pdfTaxOf(organization),
     };
+    const clientMeta =
+      client?.meta_json && typeof client.meta_json === "object"
+        ? (client.meta_json as Record<string, unknown>)
+        : null;
+    const clientTaxId =
+      typeof clientMeta?.tax_id === "string"
+        ? clientMeta.tax_id
+        : typeof clientMeta?.gstin === "string"
+          ? clientMeta.gstin
+          : "";
     await pdf.show(
       cashSaleReceiptPdfSpec(
         org,
         {
           name,
           phone,
-          tax_id:
-            (client as any)?.tax_id ??
-            ((client?.meta_json as any)?.tax_id ||
-              (client?.meta_json as any)?.gstin ||
-              ""),
+          tax_id: clientTaxId,
         },
         saleEntry(sale),
         payment,

@@ -192,7 +192,7 @@ const LineRow = memo(function LineRow({
             set("unit_price_minor", item.price_minor);
             set("unit", item.unit);
             set("on_hand_milli", item.stock_on_hand_milli);
-            const itemHsn = (item as any).meta_json?.hsn_code || (item as any).hsn_code;
+            const itemHsn = item.hsn_code;
             if (itemHsn) {
               set("hsn_code", String(itemHsn));
             }

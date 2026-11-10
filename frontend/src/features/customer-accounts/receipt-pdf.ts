@@ -195,7 +195,15 @@ export function cashSaleReceiptPdfSpec(
             ]
           : ["ITEM", "QTY", "RATE", "AMOUNT"],
         rows: sale.lines.map((line) => {
-          const hsn = (line as any).hsn_code || (line as any).meta_json?.hsn_code;
+          const lineRecord = line as unknown as Record<string, unknown>;
+          const metaRecord =
+            lineRecord.meta_json && typeof lineRecord.meta_json === "object"
+              ? (lineRecord.meta_json as Record<string, unknown>)
+              : null;
+          const hsn =
+            (typeof lineRecord.hsn_code === "string" && lineRecord.hsn_code) ||
+            (typeof metaRecord?.hsn_code === "string" && metaRecord.hsn_code) ||
+            "";
           const desc = hsn ? `${line.description} [HSN ${hsn}]` : line.description;
           return taxView
             ? [
