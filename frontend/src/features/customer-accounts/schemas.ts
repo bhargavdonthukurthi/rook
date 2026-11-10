@@ -61,6 +61,8 @@ const taxRateField = z
   .nullable()
   .optional();
 
+const discountValueField = z.number().min(0).nullable().optional();
+
 export const lineSchema = z.object({
   description: z.string(),
   quantity_milli: z.number().int().nullable(),
@@ -71,7 +73,7 @@ export const lineSchema = z.object({
   on_hand_milli: z.number().int().nullable().optional(),
   tax_rate_milli: taxRateField,
   item_tax_rate_milli: z.number().int().nullable().optional(),
-  discount_value: z.number().nullable().optional(),
+  discount_value: discountValueField,
   discount_is_percent: z.boolean().optional(),
   hsn_code: z.string().optional(),
 });
@@ -218,9 +220,11 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
       tax_rate_milli: taxRateField,
       paid_now_minor: z.number().int().safe().nullable(),
       method: z.string(),
-      bill_discount_value: z.number().nullable().optional(),
+      bill_discount_value: discountValueField,
       bill_discount_is_percent: z.boolean().optional(),
       payment_reference: z.string().optional(),
+      outlet: z.string().optional(),
+      salesperson: z.string().optional(),
     })
     .superRefine((value, ctx) => {
       if (needsClient && !value.client_id)
@@ -287,6 +291,8 @@ export function saleDefaults(today: string, dueDate: string): SaleForm {
     bill_discount_value: null,
     bill_discount_is_percent: true,
     payment_reference: "",
+    outlet: "",
+    salesperson: "",
   };
 }
 
@@ -298,18 +304,21 @@ export function salePayload(
   const tax = options.tax ?? null;
   const payload: SalePayload = { entry_date: value.entry_date };
   if (value.due_date) payload.due_date = value.due_date;
-  let note = value.note.trim();
-  if (value.payment_reference?.trim()) {
-    note = [note, `Ref: ${value.payment_reference.trim()}`].filter(Boolean).join(" · ");
-  }
+  const tags: string[] = [];
+  if (value.outlet?.trim()) tags.push(`Outlet: ${value.outlet.trim()}`);
+  if (value.salesperson?.trim())
+    tags.push(`Salesperson: ${value.salesperson.trim()}`);
+  if (value.payment_reference?.trim())
+    tags.push(`Ref: ${value.payment_reference.trim()}`);
+  const note = [value.note.trim(), ...tags].filter(Boolean).join(" · ");
   if (note) payload.note = note;
   if (value.reference_no.trim())
     payload.reference_no = value.reference_no.trim();
   const totals = entryTotals(value, tax);
-  const billDisc = totals?.discount_minor ?? 0;
+  const billDisc = totals?.bill_discount_minor ?? 0;
   if (value.mode === "lines") payload.lines = linePayloads(value.lines, tax, billDisc);
   else {
-    payload.amount_minor = Math.max(0, (value.amount_minor ?? 0) - billDisc);
+    payload.amount_minor = Math.max(0, (value.amount_minor ?? 0) - (totals?.discount_minor ?? 0));
     if (tax)
       payload.tax_rate = rateOfMilli(
         effectiveRateMilli(value.tax_rate_milli, null, tax.defaultRateMilli),

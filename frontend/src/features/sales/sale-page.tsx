@@ -52,6 +52,7 @@ import {
   type EntryTaxView,
 } from "../customer-accounts/public";
 import {
+  extractNoteTag,
   hasReceipt,
   isOverdue,
   isVoidSale,
@@ -294,7 +295,7 @@ function SaleRecord({ id }: { id: number }) {
   const statement = `${base}/customer_accounts/${sale.client_id}`;
   // The menu closes before a dialog opens: opening in the same tick leaves pointer-events: none on the body (Radix).
   const later = (next: Dialog) => window.setTimeout(() => setDialog(next), 0);
-  const canReceipt = hasReceipt(sale) && sale.linked_payment !== null;
+  const canReceipt = hasReceipt(sale);
   const canPay = canEdit && !voided && sale.remaining_minor > 0;
   const money = (minor: number) => (
     <MoneyText minor={minor} currency={currency} />
@@ -302,6 +303,8 @@ function SaleRecord({ id }: { id: number }) {
   // Only a sale recorded with tax shows it; every other sale is shown exactly as before.
   const taxView: EntryTaxView | null = entryTaxView(sale);
   const taxLabel = sale.tax?.label || pdfTaxOf(organization).label;
+  const outlet = extractNoteTag(sale.note, "Outlet");
+  const salesperson = extractNoteTag(sale.note, "Salesperson");
 
   const fields: HighlightField[] = [
     {
@@ -313,6 +316,12 @@ function SaleRecord({ id }: { id: number }) {
       label: "Due date",
       value: sale.due_date ? <DateText value={sale.due_date} /> : undefined,
     },
+    ...(outlet
+      ? [{ label: "Outlet / Location", value: outlet }]
+      : []),
+    ...(salesperson
+      ? [{ label: "Salesperson", value: salesperson }]
+      : []),
     { label: "Bill amount", value: money(sale.amount_minor) },
     { label: "Paid", value: voided ? undefined : money(sale.settled_minor) },
     {

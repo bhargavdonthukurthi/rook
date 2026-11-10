@@ -178,7 +178,7 @@ export const isVoidSale = (sale: Pick<SaleRow, "status">) =>
 
 /** A receipt exists for a cash sale (its payment is the money taken at the counter) that is not void. */
 export const hasReceipt = (sale: Pick<SaleRow, "is_cash_sale" | "status">) =>
-  sale.is_cash_sale && sale.status !== "void";
+  Boolean(sale.is_cash_sale && sale.status !== "void");
 
 /** Whole percent of `part` in `whole`, clamped to 0 to 100 (the paid / on-credit share bar). */
 export function sharePercent(part: number, whole: number): number {
@@ -201,6 +201,16 @@ export function lineCoverageLabel(line: Pick<AccountLine, "coverage">): string {
   if (line.coverage === "covered") return "Paid";
   if (line.coverage === "partial") return "Part paid";
   return "Not paid";
+}
+
+/** Extract metadata tags formatted as `Key: Value` separated by `·` inside notes (e.g. Outlet or Salesperson). */
+export function extractNoteTag(
+  note: string | null | undefined,
+  tag: string,
+): string | null {
+  if (!note) return null;
+  const match = note.match(new RegExp(`${tag}:\\s*([^·\\n]+)`));
+  return match?.[1]?.trim() ?? null;
 }
 
 /** One bar of the sales-by-day chart in a `width` x `height` viewBox; a zero day keeps a 0-height bar. */

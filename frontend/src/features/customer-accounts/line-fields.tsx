@@ -27,6 +27,7 @@ import {
 import { decimalMoney, exponentForCurrency } from "../../domain/money";
 import { formatQuantity, quantityText } from "../../domain/quantity";
 import { rateMilliOf } from "../../domain/sales-tax";
+import { calculateLineDiscount } from "../../domain/discount-math";
 import { ItemPicker } from "../price-book/item-picker";
 import {
   DEFAULT_QUANTITY_MILLI,
@@ -55,6 +56,7 @@ const idsOf = (baseId: string, key: string) => ({
   item: `${baseId}-item-${key}`,
   qty: `${baseId}-qty-${key}`,
   price: `${baseId}-price-${key}`,
+  disc: `${baseId}-disc-${key}`,
   tax: `${baseId}-tax-${key}`,
 });
 const focusById = (id: string) => document.getElementById(id)?.focus();
@@ -136,7 +138,16 @@ const LineRow = memo(function LineRow({
   const stockText =
     onHand !== null ? `${formatQuantity(onHand, unit)} on hand` : unit;
   const short = stockWarning && onHand !== null && wanted > onHand;
-  const amount = lineAmountMinor(line.quantity_milli, line.unit_price_minor);
+  const rawAmount = lineAmountMinor(line.quantity_milli, line.unit_price_minor);
+  const lineDisc =
+    rawAmount !== null && line.discount_value
+      ? calculateLineDiscount(
+          rawAmount,
+          line.discount_value,
+          line.discount_is_percent ?? true,
+        )
+      : 0;
+  const amount = rawAmount !== null ? Math.max(0, rawAmount - lineDisc) : null;
 
   /** Enter in Quantity or Price: finish the line and start the next, or go to what is still missing. */
   function onEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -276,6 +287,37 @@ const LineRow = memo(function LineRow({
           )}
         />
         {priceError && <p className="field-error">{priceError}</p>}
+      </div>
+      <div className="line-cell line-disc">
+        <label className="line-label" htmlFor={ids.disc}>
+          Disc %
+        </label>
+        <Controller
+          control={control}
+          name={`lines.${index}.discount_value`}
+          render={({ field: f }) => (
+            <QuantityInput
+              id={ids.disc}
+              aria-label={`Item ${number} discount %`}
+              placeholder="0"
+              unit="%"
+              name={f.name}
+              ref={f.ref}
+              onBlur={f.onBlur}
+              onFocus={selectOnFocus}
+              onKeyDown={onEnter}
+              disabled={disabled}
+              value={typeof f.value === "number" ? f.value : null}
+              onChange={(val) => {
+                const num =
+                  val === null || val === undefined
+                    ? null
+                    : Math.max(0, Math.min(100, val));
+                f.onChange(num);
+              }}
+            />
+          )}
+        />
       </div>
       {taxOn && (
         <div className="line-cell line-tax">
@@ -435,6 +477,7 @@ export function LineFields<T extends LinesForm>({
         <span className="line-num">
           Price{tax?.inclusive ? " (incl. tax)" : ""}
         </span>
+        <span className="line-num">Disc %</span>
         {tax && <span className="line-num">Tax %</span>}
         <span className="line-num">Amount</span>
         <span />

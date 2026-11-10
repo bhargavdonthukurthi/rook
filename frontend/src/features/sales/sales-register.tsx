@@ -9,6 +9,7 @@ import {
   DataTable,
   DateText,
   FilterField,
+  IconButton,
   MoneyText,
   RowActions,
   StatusBadge,
@@ -38,6 +39,7 @@ import {
 import {
   CLIENT_PARAM,
   STATUS_PARAM,
+  extractNoteTag,
   hasReceipt,
   isOverdue,
   isVoidSale,
@@ -188,11 +190,19 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
       id: "reference",
       header: "Bill no",
       enableSorting: false,
-      cell: ({ row }) => (
-        <Link to={`${base}/sales/${row.original.id}`} data-sale-link>
-          {row.original.reference_no || `Sale ${row.original.id}`}
-        </Link>
-      ),
+      cell: ({ row }) => {
+        const outlet = extractNoteTag(row.original.note, "Outlet");
+        return (
+          <div className="flex flex-col">
+            <Link to={`${base}/sales/${row.original.id}`} data-sale-link>
+              {row.original.reference_no || `Sale ${row.original.id}`}
+            </Link>
+            {outlet && (
+              <span className="text-xs text-muted font-medium">{outlet}</span>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: "customer",
@@ -337,15 +347,27 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
             onSelect: () => window.setTimeout(() => setVoiding(sale), 0),
           });
         return (
-          <RowActions
-            subject={sale.reference_no || `sale ${sale.id}`}
-            primary={{
-              label: "View",
-              icon: <Eye />,
-              href: `${base}/sales/${sale.id}`,
-            }}
-            items={items}
-          />
+          <div className="flex items-center justify-end gap-1">
+            {!isVoidSale(sale) && (
+              <IconButton
+                label={`Print receipt for ${sale.reference_no || sale.id}`}
+                variant="ghost"
+                size="sm"
+                onClick={() => void receipt.show(sale.id, "thermal_80mm")}
+              >
+                <Printer aria-hidden="true" />
+              </IconButton>
+            )}
+            <RowActions
+              subject={sale.reference_no || `sale ${sale.id}`}
+              primary={{
+                label: "View",
+                icon: <Eye />,
+                href: `${base}/sales/${sale.id}`,
+              }}
+              items={items}
+            />
+          </div>
         );
       },
     },

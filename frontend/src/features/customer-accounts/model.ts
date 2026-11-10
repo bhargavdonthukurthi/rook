@@ -236,6 +236,7 @@ export function entryTaxView(entry: TaxFields): EntryTaxView | null {
 export type EntryTotals = {
   gross_minor: number;
   discount_minor: number;
+  bill_discount_minor?: number;
   subtotal_minor: number;
   tax_minor: number;
   total_minor: number;
@@ -334,6 +335,7 @@ export function entryTotals(
     return {
       gross_minor: totalGross,
       discount_minor: totalDiscount,
+      bill_discount_minor: billDisc,
       subtotal_minor: preview.subtotal_minor,
       tax_minor: preview.tax_minor,
       total_minor: preview.total_minor,

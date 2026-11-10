@@ -1,4 +1,4 @@
-import { formatPercentagePoints } from "../../domain/number-format";
+import { formatPercentagePoints, formatNumber } from "../../domain/number-format";
 import { mapFormError } from "../../auth/form-errors";
 import { useState, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
@@ -143,6 +143,31 @@ function TaxDialog({
         }
       })}
     >
+      <div className="pt-1">
+        <span className="field-label text-xs font-semibold text-muted">Quick GST Slabs</span>
+        <div className="flex flex-wrap gap-1 pt-1">
+          {[0, 5, 12, 18, 28].map((slab) => (
+            <Button
+              key={slab}
+              type="button"
+              variant="secondary"
+              size="xs"
+              onClick={() => {
+                form.setValue("name", slab === 0 ? "GST 0% (Exempt)" : `GST ${slab}%`, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                form.setValue("percent", String(slab), {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+              }}
+            >
+              {slab}%
+            </Button>
+          ))}
+        </div>
+      </div>
       <RHFField
         control={form.control}
         name="name"
@@ -160,6 +185,13 @@ function TaxDialog({
           placeholder: "5.00",
         }}
       />
+      {Number(form.watch("percent")) > 0 && (
+        <div className="p-2 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+          <span className="font-semibold text-foreground">GST Profile Breakdown:</span>
+          <span>• Intra-State (same state): CGST {formatNumber(Number(form.watch("percent")) / 2, { maximumFractionDigits: 2 })}% + SGST {formatNumber(Number(form.watch("percent")) / 2, { maximumFractionDigits: 2 })}%</span>
+          <span>• Inter-State (other state): IGST {formatNumber(Number(form.watch("percent")), { maximumFractionDigits: 2 })}%</span>
+        </div>
+      )}
       <RHFCheckbox
         control={form.control}
         name="is_default"
@@ -204,6 +236,21 @@ export function TaxesSection() {
         header: "Percentage",
         meta: { align: "right" },
         cell: ({ row }) => formatPercentagePoints(Number(row.original.percent)),
+      },
+      {
+        id: "gst_profile",
+        header: "GST Profile Breakdown",
+        cell: ({ row }) => {
+          const p = Number(row.original.percent);
+          if (p <= 0) return <span className="text-muted text-xs">Exempt / Zero-rated</span>;
+          const half = formatNumber(p / 2, { maximumFractionDigits: 2 });
+          return (
+            <div className="text-xs text-muted flex flex-col">
+              <span className="font-medium text-foreground">Intra-State: CGST {half}% + SGST {half}%</span>
+              <span>Inter-State: IGST {formatNumber(p, { maximumFractionDigits: 2 })}%</span>
+            </div>
+          );
+        },
       },
       {
         accessorKey: "is_default",
@@ -254,6 +301,28 @@ export function TaxesSection() {
     [role],
   );
 
+  async function populateGstSlabs() {
+    const existing = query.data ?? [];
+    const slabs = [
+      { name: "GST 0% (Exempt)", percent: 0, is_default: false },
+      { name: "GST 5%", percent: 5, is_default: false },
+      { name: "GST 12%", percent: 12, is_default: false },
+      { name: "GST 18%", percent: 18, is_default: existing.length === 0 },
+      { name: "GST 28%", percent: 28, is_default: false },
+    ];
+    await action.run(
+      async () => {
+        for (const slab of slabs) {
+          if (!existing.some((r) => Math.abs(Number(r.percent) - slab.percent) < 0.01)) {
+            await settingsApi.saveTax(store.api, context, slab);
+          }
+        }
+      },
+      ["taxes"],
+      "Standard Indian GST slabs added.",
+    );
+  }
+
   return (
     <div className="settings-section-stack">
       <SettingsSection
@@ -261,10 +330,19 @@ export function TaxesSection() {
         description="Define regional sales tax, VAT, or GST applied to commercial documents."
         actions={
           role !== "viewer" && (
-            <Button onClick={() => setEditing("new")}>
-              <Plus aria-hidden="true" />
-              Add tax rate
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => void populateGstSlabs()}
+                pending={action.pending}
+              >
+                Add standard GST slabs
+              </Button>
+              <Button onClick={() => setEditing("new")}>
+                <Plus aria-hidden="true" />
+                Add tax rate
+              </Button>
+            </div>
           )
         }
       >

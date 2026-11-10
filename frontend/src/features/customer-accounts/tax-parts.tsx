@@ -2,6 +2,7 @@ import { Controller, type Control, type FieldValues, type Path } from "react-hoo
 import { FormField, QuantityInput } from "../../design-system";
 import { formatTaxRate } from "../../domain/sales-tax";
 import { quantityText } from "../../domain/quantity";
+import { splitGstTax } from "../../domain/discount-math";
 import type { EntryTotals, TaxContext } from "./model";
 import type { SummaryRow } from "./entry-parts";
 
@@ -50,22 +51,59 @@ export function TaxRateField<T extends FieldValues>({
   );
 }
 
+export type TaxSummaryOptions = {
+  isIndianGst?: boolean;
+  isInterstate?: boolean;
+};
+
 /**
  * The summary of a sale or return with tax: Subtotal, one row per rate ("GST 18%", "GST 5%"), then the headline total.
+ * For Indian GST, splits into CGST + SGST (intra-state) or IGST (inter-state).
  * `totalLabel` names the total row; the caller adds the rows that follow it (Paid now, Balance due ...).
  */
 export function taxSummaryRows(
   totals: EntryTotals,
   tax: TaxContext,
   totalLabel: string,
+  options?: TaxSummaryOptions,
 ): SummaryRow[] {
-  const taxRows: SummaryRow[] =
-    totals.breakdown.length > 0
-      ? totals.breakdown.map((row) => ({
-          label: `${tax.label} ${formatTaxRate(row.rate)}${tax.inclusive ? " included" : ""}`,
-          minor: row.tax_minor,
-        }))
-      : [{ label: tax.label, minor: 0 }];
+  const isIndianGst = options?.isIndianGst ?? false;
+  const isInterstate = options?.isInterstate ?? false;
+
+  let taxRows: SummaryRow[] = [];
+  if (totals.breakdown.length > 0) {
+    if (isIndianGst) {
+      for (const row of totals.breakdown) {
+        const split = splitGstTax(row.tax_minor, isInterstate);
+        if (isInterstate) {
+          taxRows.push({
+            label: `IGST ${formatTaxRate(row.rate)}${tax.inclusive ? " included" : ""}`,
+            minor: split.igstMinor,
+          });
+        } else {
+          const halfRate = row.rate / 2;
+          taxRows.push(
+            {
+              label: `CGST ${formatTaxRate(halfRate)}${tax.inclusive ? " included" : ""}`,
+              minor: split.cgstMinor,
+            },
+            {
+              label: `SGST ${formatTaxRate(halfRate)}${tax.inclusive ? " included" : ""}`,
+              minor: split.sgstMinor,
+            },
+          );
+        }
+      }
+    } else {
+      taxRows = totals.breakdown.map((row) => ({
+        label: `${tax.label} ${formatTaxRate(row.rate)}${tax.inclusive ? " included" : ""}`,
+        minor: row.tax_minor,
+      }));
+    }
+  } else {
+    taxRows = [{ label: tax.label, minor: 0 }];
+  }
+
   return [
     { label: "Subtotal", minor: totals.subtotal_minor },
     ...taxRows,
