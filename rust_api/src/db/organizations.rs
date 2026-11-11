@@ -189,3 +189,110 @@ pub async fn find_by_id(db: &Connection, org_id: i64) -> Result<Option<Value>, A
         Ok(None)
     }
 }
+
+pub async fn save_organization(
+    db: &Connection,
+    org_id: Option<i64>,
+    payload: crate::routes::organizations::OrganizationPayload,
+    user_id: i64,
+) -> Result<Value, AppError> {
+    let meta_json_str = serde_json::to_string(&payload.meta_json).unwrap_or("{}".to_string());
+    let enabled_modules_str =
+        serde_json::to_string(&payload.enabled_modules).unwrap_or("[]".to_string());
+
+    let mut args = vec![
+        LibsqlValue::Text(payload.name.clone()),
+        LibsqlValue::Text(payload.tagline.unwrap_or_default()),
+        LibsqlValue::Text(payload.industry.unwrap_or_default()),
+        LibsqlValue::Text(payload.address.unwrap_or_default()),
+        LibsqlValue::Text(payload.phone.unwrap_or_default()),
+        LibsqlValue::Text(payload.email.unwrap_or_default()),
+        LibsqlValue::Text(payload.website.unwrap_or_default()),
+        LibsqlValue::Text(payload.tax_id.unwrap_or_default()),
+        LibsqlValue::Text(payload.registration_number.unwrap_or_default()),
+        LibsqlValue::Text(payload.founded_year.unwrap_or_default()),
+        LibsqlValue::Text(payload.company_size.unwrap_or_default()),
+        LibsqlValue::Text(payload.logo_url.unwrap_or_default()),
+        LibsqlValue::Text(payload.bank_details.unwrap_or_default()),
+        LibsqlValue::Text(payload.currency.unwrap_or_else(|| "₹".to_string())),
+        LibsqlValue::Text(payload.status.unwrap_or_else(|| "active".to_string())),
+        LibsqlValue::Text(meta_json_str),
+        LibsqlValue::Text(
+            payload
+                .business_type
+                .unwrap_or_else(|| "custom".to_string()),
+        ),
+        LibsqlValue::Text(enabled_modules_str),
+    ];
+
+    let final_id;
+
+    if let Some(id) = org_id {
+        args.push(LibsqlValue::Integer(id));
+        let stmt = db.prepare(r#"
+            UPDATE orgs SET
+                name=?, tagline=?, industry=?, address=?, phone=?, email=?, website=?, tax_id=?,
+                registration_number=?, founded_year=?, company_size=?, logo_url=?, bank_details=?,
+                currency=?, status=?, meta_json=?, business_type=?, enabled_modules=?, updated_at=datetime('now')
+            WHERE id=? RETURNING id
+        "#).await?;
+        stmt.query(args).await?;
+        final_id = id;
+
+        let uuid = uuid::Uuid::new_v4().to_string();
+        db.prepare("INSERT INTO events (id, org_id, created_by_user_id, event_type, entity_type, entity_id) VALUES (?, ?, ?, ?, ?, ?)")
+            .await?.query([
+                LibsqlValue::Text(uuid),
+                LibsqlValue::Integer(id),
+                LibsqlValue::Integer(user_id),
+                LibsqlValue::Text("org.updated".to_string()),
+                LibsqlValue::Text("orgs".to_string()),
+                LibsqlValue::Integer(id),
+            ]).await?;
+    } else {
+        // We need a slug for inserting
+        let slug = payload.name.to_lowercase().replace(" ", "-");
+
+        let mut insert_args = vec![LibsqlValue::Text(slug), LibsqlValue::Integer(user_id)];
+        insert_args.extend(args);
+
+        let stmt = db.prepare(r#"
+            INSERT INTO orgs (
+                slug, created_by_user_id, name, tagline, industry, address, phone, email, website, tax_id,
+                registration_number, founded_year, company_size, logo_url, bank_details, currency, status,
+                meta_json, business_type, enabled_modules
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
+        "#).await?;
+        let mut rows = stmt.query(insert_args).await?;
+
+        if let Some(row) = rows.next().await? {
+            final_id = *(row.get_value(0)?.as_integer().unwrap());
+        } else {
+            return Err(AppError::Internal("Insert failed to return ID".to_string()));
+        }
+
+        // Ensure user is made owner in memberships
+        db.prepare("INSERT INTO memberships (org_id, user_id, role, status) VALUES (?, ?, 'owner', 'active')")
+            .await?.query([LibsqlValue::Integer(final_id), LibsqlValue::Integer(user_id)]).await?;
+
+        let uuid = uuid::Uuid::new_v4().to_string();
+        db.prepare("INSERT INTO events (id, org_id, created_by_user_id, event_type, entity_type, entity_id) VALUES (?, ?, ?, ?, ?, ?)")
+            .await?.query([
+                LibsqlValue::Text(uuid),
+                LibsqlValue::Integer(final_id),
+                LibsqlValue::Integer(user_id),
+                LibsqlValue::Text("org.created".to_string()),
+                LibsqlValue::Text("orgs".to_string()),
+                LibsqlValue::Integer(final_id),
+            ]).await?;
+    }
+
+    let org = find_by_id(db, final_id).await?;
+    match org {
+        Some(data) => Ok(data),
+        None => Err(AppError::Internal(
+            "Failed to fetch back saved org".to_string(),
+        )),
+    }
+}

@@ -10,15 +10,19 @@ pub mod projects;
 use crate::state::AppState;
 use axum::{
     Router,
-    routing::{get, put},
+    routing::{get, post, put},
 };
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health::health_check))
         .route(
+            "/api/v1/organizations",
+            post(organizations::create_organization),
+        )
+        .route(
             "/api/v1/organizations/{org_id}",
-            get(organizations::get_organization),
+            get(organizations::get_organization).put(organizations::update_organization),
         )
         .route(
             "/api/v1/organizations/{org_id}/clients",
@@ -60,11 +64,23 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/documents",
-            get(documents::list_documents),
+            get(documents::list_documents).post(documents::create_document),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}",
+            get(documents::get_document)
+                .put(documents::update_document)
+                .delete(documents::delete_document),
         )
         .route(
             "/api/v1/organizations/{org_id}/employees",
-            get(employees::list_employees),
+            get(employees::list_employees).post(employees::create_employee),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}",
+            get(employees::get_employee)
+                .put(employees::update_employee)
+                .delete(employees::delete_employee),
         )
         .with_state(state)
 }

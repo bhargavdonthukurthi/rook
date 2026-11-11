@@ -25,3 +25,52 @@ pub async fn get_organization(
         None => Err(AppError::NotFound),
     }
 }
+
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+pub struct OrganizationPayload {
+    pub name: String,
+    pub business_type: Option<String>,
+    pub enabled_modules: Option<Vec<String>>,
+    pub tagline: Option<String>,
+    pub industry: Option<String>,
+    pub address: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub website: Option<String>,
+    pub tax_id: Option<String>,
+    pub registration_number: Option<String>,
+    pub founded_year: Option<String>,
+    pub company_size: Option<String>,
+    pub logo_url: Option<String>,
+    pub bank_details: Option<String>,
+    pub currency: Option<String>,
+    pub status: Option<String>,
+    #[serde(default)]
+    pub meta_json: Value,
+}
+
+pub async fn create_organization(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(payload): Json<OrganizationPayload>,
+) -> Result<Json<Value>, AppError> {
+    let org = crate::db::organizations::save_organization(&state.db, None, payload, user._user_id)
+        .await?;
+    Ok(Json(org))
+}
+
+pub async fn update_organization(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(org_id): Path<i64>,
+    Json(payload): Json<OrganizationPayload>,
+) -> Result<Json<Value>, AppError> {
+    let org = crate::db::organizations::save_organization(
+        &state.db,
+        Some(org_id),
+        payload,
+        user._user_id,
+    )
+    .await?;
+    Ok(Json(org))
+}

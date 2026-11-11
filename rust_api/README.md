@@ -69,3 +69,12 @@ Currently, the following read-only endpoints are served by this Rust API:
 * `POST /api/v1/organizations/{org_id}/projects/{project_id}/milestones` (Create milestone)
 * `PUT /api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}` (Update milestone)
 * `DELETE /api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}` (Delete milestone)
+
+* `POST /api/v1/organizations` (Create organization)
+* `PUT /api/v1/organizations/{org_id}` (Update organization)
+* `POST /api/v1/organizations/{org_id}/documents` (Create document)
+* `PUT /api/v1/organizations/{org_id}/documents/{document_id}` (Update document)
+* `DELETE /api/v1/organizations/{org_id}/documents/{document_id}` (Delete document)
+* `POST /api/v1/organizations/{org_id}/employees` (Create employee)
+* `PUT /api/v1/organizations/{org_id}/employees/{employee_id}` (Update employee)
+* `DELETE /api/v1/organizations/{org_id}/employees/{employee_id}` (Delete employee)
