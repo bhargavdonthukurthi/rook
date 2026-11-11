@@ -1,0 +1,392 @@
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import {
+  Store,
+  Users,
+  Plus,
+  Trash2,
+  Check,
+  Star,
+  MapPin,
+  UserCheck,
+} from "lucide-react";
+import {
+  Badge,
+  Button,
+  FormDialog,
+  ConfirmDialog,
+  RHFField,
+  InlineAlert,
+} from "../../design-system";
+import { SettingsSection } from "../../layouts";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
+import { useResourceAction } from "../../api/resource-hooks";
+import { settingsApi } from "../../api/settings";
+import { organizationPayload } from "./schemas";
+import { canManage } from "../../auth/permissions";
+import {
+  parseRetailStaffConfig,
+  writeRetailStaffConfig,
+  type RetailStaffConfig,
+} from "../../domain/outlets-staff";
+
+const outletSchema = z.object({
+  name: z.string().trim().min(1, "Outlet name is required").max(60, "Max 60 characters"),
+});
+type OutletFormData = z.infer<typeof outletSchema>;
+
+const salespersonSchema = z.object({
+  name: z.string().trim().min(1, "Salesperson name is required").max(60, "Max 60 characters"),
+});
+type SalespersonFormData = z.infer<typeof salespersonSchema>;
+
+export function OutletsStaffSection() {
+  const { store } = useAuth();
+  const { context, organization, role } = useWorkspace();
+  const action = useResourceAction();
+  const manage = canManage(role);
+
+  const config = parseRetailStaffConfig(organization.meta_json);
+
+  const [addingOutlet, setAddingOutlet] = useState(false);
+  const [addingSalesperson, setAddingSalesperson] = useState(false);
+  const [deletingOutlet, setDeletingOutlet] = useState<string | null>(null);
+  const [deletingSalesperson, setDeletingSalesperson] = useState<string | null>(null);
+
+  const outletForm = useForm<OutletFormData>({
+    resolver: zodResolver(outletSchema),
+    defaultValues: { name: "" },
+  });
+
+  const salespersonForm = useForm<SalespersonFormData>({
+    resolver: zodResolver(salespersonSchema),
+    defaultValues: { name: "" },
+  });
+
+  async function updateConfig(patch: Partial<RetailStaffConfig>, notice: string) {
+    const nextMeta = writeRetailStaffConfig(organization.meta_json, patch);
+    return action.run(
+      () =>
+        settingsApi.saveOrganization(
+          store.api,
+          context,
+          organizationPayload(organization, { meta_json: nextMeta }),
+        ),
+      ["organization"],
+      notice,
+    );
+  }
+
+  async function handleAddOutlet(data: OutletFormData) {
+    const trimmed = data.name.trim();
+    if (config.outlets.some((o) => o.toLowerCase() === trimmed.toLowerCase())) {
+      outletForm.setError("name", { message: "An outlet with this name already exists" });
+      return;
+    }
+    const nextOutlets = [...config.outlets, trimmed];
+    const patch: Partial<RetailStaffConfig> = { outlets: nextOutlets };
+    if (!config.default_outlet) {
+      patch.default_outlet = trimmed;
+    }
+    const ok = await updateConfig(patch, `Outlet "${trimmed}" added.`);
+    if (ok) {
+      outletForm.reset({ name: "" });
+      setAddingOutlet(false);
+    }
+  }
+
+  async function handleAddSalesperson(data: SalespersonFormData) {
+    const trimmed = data.name.trim();
+    if (config.salespersons.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
+      salespersonForm.setError("name", { message: "A salesperson with this name already exists" });
+      return;
+    }
+    const nextSalespersons = [...config.salespersons, trimmed];
+    const patch: Partial<RetailStaffConfig> = { salespersons: nextSalespersons };
+    if (!config.default_salesperson) {
+      patch.default_salesperson = trimmed;
+    }
+    const ok = await updateConfig(patch, `Salesperson "${trimmed}" added.`);
+    if (ok) {
+      salespersonForm.reset({ name: "" });
+      setAddingSalesperson(false);
+    }
+  }
+
+  async function handleSetDefaultOutlet(name: string) {
+    await updateConfig({ default_outlet: name }, `Default outlet set to "${name}".`);
+  }
+
+  async function handleSetDefaultSalesperson(name: string) {
+    await updateConfig({ default_salesperson: name }, `Default salesperson set to "${name}".`);
+  }
+
+  async function handleDeleteOutlet(name: string) {
+    const nextOutlets = config.outlets.filter((o) => o !== name);
+    const patch: Partial<RetailStaffConfig> = { outlets: nextOutlets };
+    if (config.default_outlet === name) {
+      patch.default_outlet = nextOutlets[0] ?? "";
+    }
+    const ok = await updateConfig(patch, `Outlet "${name}" removed.`);
+    if (ok) setDeletingOutlet(null);
+  }
+
+  async function handleDeleteSalesperson(name: string) {
+    const nextStaff = config.salespersons.filter((s) => s !== name);
+    const patch: Partial<RetailStaffConfig> = { salespersons: nextStaff };
+    if (config.default_salesperson === name) {
+      patch.default_salesperson = nextStaff[0] ?? "";
+    }
+    const ok = await updateConfig(patch, `Salesperson "${name}" removed.`);
+    if (ok) setDeletingSalesperson(null);
+  }
+
+  return (
+    <div className="settings-section-stack">
+      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+
+      {/* Outlets & Counters Card */}
+      <SettingsSection
+        title="Outlets & Counters"
+        description="Physical branch locations, sales desks, and billing counters. The default outlet is automatically selected when recording any sale."
+        actions={
+          manage && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                outletForm.reset({ name: "" });
+                setAddingOutlet(true);
+              }}
+            >
+              <Plus aria-hidden="true" />
+              Add outlet
+            </Button>
+          )
+        }
+      >
+        <div className="flex flex-col gap-2">
+          {config.outlets.length === 0 ? (
+            <div className="p-4 border border-dashed rounded-lg text-center text-muted text-sm bg-subtle">
+              <MapPin className="mx-auto size-6 text-muted mb-1" aria-hidden="true" />
+              <p className="font-medium text-foreground">No custom outlets configured</p>
+              <p className="text-xs text-muted">
+                Sales will default to your organization headquarters or prompt cashiers for store name.
+              </p>
+              {manage && (
+                <div className="pt-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      outletForm.reset({ name: "Main Store" });
+                      setAddingOutlet(true);
+                    }}
+                  >
+                    Add &ldquo;Main Store&rdquo;
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="border rounded-lg divide-y bg-surface overflow-hidden">
+              {config.outlets.map((outlet) => {
+                const isDefault = config.default_outlet === outlet;
+                return (
+                  <div
+                    key={outlet}
+                    className="flex items-center justify-between p-3 text-sm hover:bg-subtle transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Store className="size-4 text-muted" aria-hidden="true" />
+                      <span className="font-medium text-foreground">{outlet}</span>
+                      {isDefault && (
+                        <Badge tone="success">
+                          <Check className="size-3 mr-1" aria-hidden="true" />
+                          Default Outlet
+                        </Badge>
+                      )}
+                    </div>
+                    {manage && (
+                      <div className="flex items-center gap-2">
+                        {!isDefault && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => void handleSetDefaultOutlet(outlet)}
+                            pending={action.pending}
+                          >
+                            <Star className="size-3.5 mr-1" aria-hidden="true" />
+                            Set as default
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setDeletingOutlet(outlet)}
+                          aria-label={`Delete outlet ${outlet}`}
+                        >
+                          <Trash2 className="size-3.5 text-muted hover:text-danger" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </SettingsSection>
+
+      {/* Salespersons & Attendants Card */}
+      <SettingsSection
+        title="Salespersons & Cashiers"
+        description="Cashiers, sales reps, and counter attendants. The default salesperson is pre-populated in every sale receipt."
+        actions={
+          manage && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                salespersonForm.reset({ name: "" });
+                setAddingSalesperson(true);
+              }}
+            >
+              <Plus aria-hidden="true" />
+              Add salesperson
+            </Button>
+          )
+        }
+      >
+        <div className="flex flex-col gap-2">
+          {config.salespersons.length === 0 ? (
+            <div className="p-4 border border-dashed rounded-lg text-center text-muted text-sm bg-subtle">
+              <Users className="mx-auto size-6 text-muted mb-1" aria-hidden="true" />
+              <p className="font-medium text-foreground">No sales staff configured</p>
+              <p className="text-xs text-muted">
+                Add staff names here so cashiers can be credited on sales and receipts automatically.
+              </p>
+            </div>
+          ) : (
+            <div className="border rounded-lg divide-y bg-surface overflow-hidden">
+              {config.salespersons.map((staff) => {
+                const isDefault = config.default_salesperson === staff;
+                return (
+                  <div
+                    key={staff}
+                    className="flex items-center justify-between p-3 text-sm hover:bg-subtle transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <UserCheck className="size-4 text-muted" aria-hidden="true" />
+                      <span className="font-medium text-foreground">{staff}</span>
+                      {isDefault && (
+                        <Badge tone="success">
+                          <Check className="size-3 mr-1" aria-hidden="true" />
+                          Default Attendant
+                        </Badge>
+                      )}
+                    </div>
+                    {manage && (
+                      <div className="flex items-center gap-2">
+                        {!isDefault && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => void handleSetDefaultSalesperson(staff)}
+                            pending={action.pending}
+                          >
+                            <Star className="size-3.5 mr-1" aria-hidden="true" />
+                            Set as default
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setDeletingSalesperson(staff)}
+                          aria-label={`Delete salesperson ${staff}`}
+                        >
+                          <Trash2 className="size-3.5 text-muted hover:text-danger" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </SettingsSection>
+
+      {/* Add Outlet Dialog */}
+      <FormDialog
+        open={addingOutlet}
+        title="Add Outlet / Counter"
+        description="Enter the branch location, counter number, or outlet name."
+        submitLabel="Add outlet"
+        pending={action.pending}
+        onOpenChange={(open) => !open && setAddingOutlet(false)}
+        onSubmit={outletForm.handleSubmit(handleAddOutlet)}
+      >
+        <RHFField
+          control={outletForm.control}
+          name="name"
+          label="Outlet Name"
+          required
+          inputProps={{
+            placeholder: "e.g. Main Store, Outlet 2, Counter A",
+            autoFocus: true,
+          }}
+        />
+      </FormDialog>
+
+      {/* Add Salesperson Dialog */}
+      <FormDialog
+        open={addingSalesperson}
+        title="Add Salesperson / Staff"
+        description="Enter the staff member, sales rep, or cashier name."
+        submitLabel="Add staff"
+        pending={action.pending}
+        onOpenChange={(open) => !open && setAddingSalesperson(false)}
+        onSubmit={salespersonForm.handleSubmit(handleAddSalesperson)}
+      >
+        <RHFField
+          control={salespersonForm.control}
+          name="name"
+          label="Salesperson Name"
+          required
+          inputProps={{
+            placeholder: "e.g. Nikith, Cashier 1, Store Staff",
+            autoFocus: true,
+          }}
+        />
+      </FormDialog>
+
+      {/* Delete Outlet Confirm */}
+      <ConfirmDialog
+        open={deletingOutlet !== null}
+        title="Remove outlet?"
+        description={`Are you sure you want to remove outlet "${deletingOutlet}"? Existing sales will not be modified.`}
+        confirmLabel="Remove outlet"
+        destructive
+        onOpenChange={(open) => !open && setDeletingOutlet(null)}
+        onConfirm={() => {
+          if (deletingOutlet) void handleDeleteOutlet(deletingOutlet);
+        }}
+      />
+
+      {/* Delete Salesperson Confirm */}
+      <ConfirmDialog
+        open={deletingSalesperson !== null}
+        title="Remove salesperson?"
+        description={`Are you sure you want to remove "${deletingSalesperson}"? Existing sales will not be modified.`}
+        confirmLabel="Remove salesperson"
+        destructive
+        onOpenChange={(open) => !open && setDeletingSalesperson(null)}
+        onConfirm={() => {
+          if (deletingSalesperson) void handleDeleteSalesperson(deletingSalesperson);
+        }}
+      />
+    </div>
+  );
+}

@@ -11,6 +11,7 @@ import {
   Bell,
   KeyRound,
   Database,
+  Store,
 } from "lucide-react";
 import { SettingsLayout } from "../../layouts";
 import {
@@ -30,6 +31,7 @@ import {
 } from "./organization-sections";
 import { TaxesSection, ModulesSection } from "./taxes-modules";
 import { RetailPreferenceSections } from "./retail-settings-sections";
+import { OutletsStaffSection } from "./outlets-staff-section";
 import { ApiKeysSection } from "./api-keys";
 import { NotificationsSection, SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
@@ -76,6 +78,13 @@ const navigationGroups: readonly NavGroup[] = [
   {
     title: "Workspace",
     items: [
+      {
+        id: "outlets",
+        label: "Outlets & Staff",
+        subtitle: "Store locations, counters, salespersons & default assignment",
+        icon: Store,
+        allowed: canManage,
+      },
       {
         id: "modules",
         label: "Modules & Features",
@@ -138,6 +147,9 @@ const sectionAliases: Readonly<Record<string, string>> = {
   integrations: "api",
   data_export: "data",
   preferences: "general",
+  counters: "outlets",
+  salespersons: "outlets",
+  sales_outlets: "outlets",
 };
 
 /** The section search only earns its space once the nav is long enough to scan. */
@@ -290,6 +302,8 @@ export default function SettingsPage() {
               </div>
             ) : section === "branding" ? (
               <BrandingSection />
+            ) : section === "outlets" ? (
+              <OutletsStaffSection />
             ) : section === "taxes" ? (
               <TaxesSection />
             ) : section === "modules" ? (
