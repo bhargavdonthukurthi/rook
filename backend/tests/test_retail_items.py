@@ -252,6 +252,26 @@ async def test_search_matches_name_sku_barcode_and_category(world):
     assert (await get("q=zzz")).json()["total"] == 0
 
 
+async def test_search_short_query_and_relevance_ranking(world):
+    # Default SKUs typically have prefix ITM-0001, ITM-0002.
+    # Typing 'T' should match 'Thermocol' and should NOT match 'Fans' just because its SKU has 'T' in ITM.
+    await make(world, world.a, name="Fans", sku="ITM-0001")
+    await make(world, world.a, name="Thermocol", sku="ITM-0002")
+    await make(world, world.a, name="White Thermocol", sku="ITM-0003")
+    get = lambda qs: world.request("GET", base(world.a) + "?" + qs, world.a.viewer_id)
+
+    # Short query "T": only prefix on SKU/category, substring on name.
+    res_t = await names(await get("q=T"))
+    assert "Fans" not in res_t
+    assert "Thermocol" in res_t
+    # "Thermocol" starts with T so it ranks before "White Thermocol"
+    assert res_t.index("Thermocol") < res_t.index("White Thermocol")
+
+    # Short query "Th":
+    res_th = await names(await get("q=Th"))
+    assert res_th == ["Thermocol", "White Thermocol"]
+
+
 async def test_exact_sku_barcode_category_and_track_stock_filters(world):
     await seed_catalog(world, world.a)
     get = lambda qs: world.request("GET", base(world.a) + "?" + qs, world.a.viewer_id)

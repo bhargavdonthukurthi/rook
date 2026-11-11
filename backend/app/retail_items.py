@@ -89,8 +89,12 @@ def _fold(value: str) -> str:
     return "".join(ch.lower() if ch < "\x80" else ch for ch in value)
 
 
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _like_pattern(text: str) -> str:
-    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return "%" + _escape_like(text) + "%"
 
 
 def _shape(row: dict[str, Any]) -> dict[str, Any]:
@@ -178,10 +182,45 @@ async def list_items(
     where = ["i.org_id = ?"]
     params: list[Any] = [org_id]
     where.append("i.archived_at IS NOT NULL" if archived else "i.archived_at IS NULL")
+    order_by = "ORDER BY i.name COLLATE NOCASE ASC, i.id ASC"
+    order_params: list[Any] = []
     if q and q.strip():
-        pattern = _like_pattern(q.strip())
-        where.append("(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\' OR i.category LIKE ? ESCAPE '\\')")
-        params += [pattern] * 4
+        cleaned_q = q.strip()
+        escaped_q = _escape_like(cleaned_q)
+        name_sub = f"%{escaped_q}%"
+        prefix = f"{escaped_q}%"
+        word_start = f"% {escaped_q}%"
+
+        # Short queries (<= 2 chars): require prefix match on SKU/barcode/category so generic SKU prefixes
+        # (e.g. ITM-0001) containing "T" don't match when a user types "T" looking for items starting with T.
+        if len(cleaned_q) <= 2:
+            where.append(
+                "(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\' OR i.category LIKE ? ESCAPE '\\')"
+            )
+            params += [name_sub, prefix, prefix, prefix]
+        else:
+            where.append(
+                "(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\' OR i.category LIKE ? ESCAPE '\\')"
+            )
+            params += [name_sub, name_sub, name_sub, name_sub]
+
+        # Relevance ranking:
+        # 0: name starts with q (e.g. "Thermocol")
+        # 1: sku starts with q
+        # 2: word in name starts with q (e.g. "White Thermocol")
+        # 3: name contains q
+        # 4: sku contains q
+        order_by = (
+            "ORDER BY CASE "
+            "WHEN i.name LIKE ? ESCAPE '\\' THEN 0 "
+            "WHEN i.sku LIKE ? ESCAPE '\\' THEN 1 "
+            "WHEN i.name LIKE ? ESCAPE '\\' THEN 2 "
+            "WHEN i.name LIKE ? ESCAPE '\\' THEN 3 "
+            "WHEN i.sku LIKE ? ESCAPE '\\' THEN 4 "
+            "ELSE 5 END ASC, "
+            "i.name COLLATE NOCASE ASC, i.id ASC"
+        )
+        order_params = [prefix, prefix, word_start, name_sub, name_sub]
     if sku is not None and sku.strip():
         where.append("i.sku = ? COLLATE NOCASE")
         params.append(sku.strip())
@@ -201,8 +240,8 @@ async def list_items(
     clause = " WHERE " + " AND ".join(where)
     total_row = await db.one(f"SELECT COUNT(*) AS n FROM items i{clause}", params)
     rows = await db.query(
-        f"{_select(inventory_enabled)}{clause} ORDER BY i.name COLLATE NOCASE ASC, i.id ASC LIMIT ? OFFSET ?",
-        [*params, limit, offset])
+        f"{_select(inventory_enabled)}{clause} {order_by} LIMIT ? OFFSET ?",
+        [*params, *order_params, limit, offset])
     return {"data": [_shape(r) for r in rows], "total": int((total_row or {}).get("n") or 0), "limit": limit, "offset": offset}
 
 
