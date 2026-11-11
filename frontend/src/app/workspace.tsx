@@ -133,8 +133,9 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
   );
   const search = useWorkspaceSearch(context, modules.data ?? noModules, role);
   const isSettings =
-    location.pathname === `/org/${context.orgId}/settings` ||
-    location.pathname.startsWith(`/org/${context.orgId}/settings/`);
+    (location.pathname === `/org/${context.orgId}/settings` ||
+      location.pathname.startsWith(`/org/${context.orgId}/settings/`)) &&
+    settingsAllowedFor(role);
   return (
     <ThemeProvider
       brandSeed={
