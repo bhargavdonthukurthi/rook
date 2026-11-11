@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from . import domain, exports, retail_stock
 from .context import OrgContext, current_user, db_for, org_context
@@ -58,6 +58,38 @@ async def export_customer_statement(
 ) -> StreamingResponse:
     db = db_for(request)
     return await exports.deliver(db, org_id, await exports.statement(db, org_id, client_id, date_from, date_to))
+
+
+@router.get(BASE + "/sales/export/daybook", tags=["exports"])
+async def export_sales_daybook(
+    org_id: int, request: Request,
+    date_from: str | None = Query(default=None, max_length=10), date_to: str | None = Query(default=None, max_length=10),
+    client_id: int | None = Query(default=None, ge=1), status: str | None = Query(default=None, pattern="^(paid|partly_paid|unpaid|void)$"),
+    payment_method: str | None = Query(default=None, max_length=40), overdue: bool = False, include_void: bool = False,
+    q: str | None = Query(default=None, max_length=200), sort: str = Query(default="date_desc", pattern="^(date_desc|date_asc|amount_desc|amount_asc)$"),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = _ctx("sales", "customer_accounts"),
+) -> StreamingResponse:
+    db = db_for(request)
+    built = await exports.daybook(
+        db, org_id, date_from=date_from, date_to=date_to, client_id=client_id, status=status, payment_method=payment_method,
+        overdue=overdue, include_void=include_void, q=q, sort=sort)
+    return await exports.deliver(db, org_id, built)
+
+
+@router.get(BASE + "/sales/export/tally", tags=["exports"])
+async def export_sales_tally(
+    org_id: int, request: Request,
+    date_from: str | None = Query(default=None, max_length=10), date_to: str | None = Query(default=None, max_length=10),
+    client_id: int | None = Query(default=None, ge=1), status: str | None = Query(default=None, pattern="^(paid|partly_paid|unpaid|void)$"),
+    payment_method: str | None = Query(default=None, max_length=40), overdue: bool = False, include_void: bool = False,
+    q: str | None = Query(default=None, max_length=200), sort: str = Query(default="date_desc", pattern="^(date_desc|date_asc|amount_desc|amount_asc)$"),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = _ctx("sales", "customer_accounts"),
+) -> Response:
+    db = db_for(request)
+    filename, content, rows_count, filters = await exports.tally_sales_export(
+        db, org_id, date_from=date_from, date_to=date_to, client_id=client_id, status=status, payment_method=payment_method,
+        overdue=overdue, include_void=include_void, q=q, sort=sort)
+    return await exports.deliver_xml(db, org_id, filename, content, rows_count, filters)
 
 
 @router.get(BASE + "/sales/export", tags=["exports"])

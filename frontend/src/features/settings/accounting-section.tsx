@@ -1,0 +1,140 @@
+import { useState } from "react";
+import { Download, FileCode, FileSpreadsheet } from "lucide-react";
+import {
+  Button,
+  InlineAlert,
+  Input,
+} from "../../design-system";
+import { SettingsSection } from "../../layouts";
+import { useWorkspace } from "../../app/workspace-context";
+import { useCsvExport } from "../../api/exports";
+import { canManage } from "../../auth/permissions";
+
+export function AccountingSection() {
+  const { role } = useWorkspace();
+  const manage = canManage(role);
+  const exporting = useCsvExport();
+
+  const now = new Date();
+  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
+    .toISOString()
+    .slice(0, 10);
+  const todayStr = now.toISOString().slice(0, 10);
+
+  const [dateFrom, setDateFrom] = useState(firstOfMonth);
+  const [dateTo, setDateTo] = useState(todayStr);
+
+  const queryParams = {
+    date_from: dateFrom || undefined,
+    date_to: dateTo || undefined,
+  };
+
+  return (
+    <div className="settings-section-stack">
+      <SettingsSection
+        title="Accounting & Tally Prime integration"
+        description="Export sales vouchers and daybook reports formatted specifically for Chartered Accountants, auditors, and direct Tally Prime import."
+      >
+        {!manage && (
+          <InlineAlert tone="info">
+            Only organization owners and administrators can export accounting files.
+          </InlineAlert>
+        )}
+
+        <div className="settings-field-group">
+          <h3 className="settings-group-title">Export Date Range</h3>
+          <div className="flex flex-wrap items-center gap-4 max-w-md">
+            <div className="flex-1 flex flex-col gap-1">
+              <label htmlFor="acc-from" className="text-sm font-medium">
+                From Date
+              </label>
+              <Input
+                id="acc-from"
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+            </div>
+            <div className="flex-1 flex flex-col gap-1">
+              <label htmlFor="acc-to" className="text-sm font-medium">
+                To Date
+              </label>
+              <Input
+                id="acc-to"
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+          <div className="p-4 border rounded-lg bg-card flex flex-col justify-between gap-4">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 text-primary font-semibold">
+                <FileCode className="h-5 w-5 text-brand" aria-hidden="true" />
+                <span>Tally Prime XML (Vouchers)</span>
+              </div>
+              <p className="text-sm text-muted">
+                Import-ready XML file containing standard Sales Vouchers. Automatically maps
+                Customer ledger, Sales Account, Output CGST, SGST, IGST, and Round-Off.
+              </p>
+              <div className="text-xs text-muted bg-muted/40 p-2.5 rounded">
+                <strong>How to import in Tally:</strong> Open Tally Prime &rarr; Press <code>Alt + O</code> (Import) &rarr; Transactions &rarr; Select this file.
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              pending={exporting.pending}
+              disabled={!manage}
+              onClick={() =>
+                void exporting.start({
+                  route: "sales/export/tally",
+                  name: "tally-sales",
+                  extension: "xml",
+                  query: queryParams,
+                })
+              }
+            >
+              <Download aria-hidden="true" />
+              Download Tally XML
+            </Button>
+          </div>
+
+          <div className="p-4 border rounded-lg bg-card flex flex-col justify-between gap-4">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 text-primary font-semibold">
+                <FileSpreadsheet className="h-5 w-5 text-brand" aria-hidden="true" />
+                <span>Comprehensive Daybook & GST Excel</span>
+              </div>
+              <p className="text-sm text-muted">
+                Full sales register with itemized CGST, SGST, IGST, Customer GSTIN numbers,
+                Outlet locations, and Salesperson tags for monthly GSTR-1 preparation.
+              </p>
+              <div className="text-xs text-muted bg-muted/40 p-2.5 rounded">
+                <strong>For your CA / Auditor:</strong> Excel-friendly CSV with all tax columns and customer ledger balances.
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              pending={exporting.pending}
+              disabled={!manage}
+              onClick={() =>
+                void exporting.start({
+                  route: "sales/export/daybook",
+                  name: "daybook",
+                  extension: "csv",
+                  query: queryParams,
+                })
+              }
+            >
+              <Download aria-hidden="true" />
+              Download Daybook CSV
+            </Button>
+          </div>
+        </div>
+      </SettingsSection>
+    </div>
+  );
+}
