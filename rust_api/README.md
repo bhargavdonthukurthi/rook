@@ -78,3 +78,10 @@ Currently, the following read-only endpoints are served by this Rust API:
 * `POST /api/v1/organizations/{org_id}/employees` (Create employee)
 * `PUT /api/v1/organizations/{org_id}/employees/{employee_id}` (Update employee)
 * `DELETE /api/v1/organizations/{org_id}/employees/{employee_id}` (Delete employee)
+
+* `POST /api/v1/organizations/{org_id}/timesheets` (Create timesheet)
+* `GET /api/v1/organizations/{org_id}/timesheets` (List timesheets)
+* `PUT /api/v1/organizations/{org_id}/timesheets/{timesheet_id}` (Update timesheet)
+* `DELETE /api/v1/organizations/{org_id}/timesheets/{timesheet_id}` (Delete timesheet)
+* `POST /api/v1/organizations/{org_id}/documents/{document_id}/payments` (Add payment)
+* `GET /api/v1/organizations/{org_id}/documents/{document_id}/payments` (List payments)

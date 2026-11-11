@@ -4,4 +4,6 @@ pub mod employees;
 pub mod expenses;
 pub mod milestones;
 pub mod organizations;
+pub mod payments;
 pub mod projects;
+pub mod timesheets;

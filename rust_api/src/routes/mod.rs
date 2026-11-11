@@ -5,7 +5,9 @@ pub mod expenses;
 pub mod health;
 pub mod milestones;
 pub mod organizations;
+pub mod payments;
 pub mod projects;
+pub mod timesheets;
 
 use crate::state::AppState;
 use axum::{
@@ -73,6 +75,10 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(documents::delete_document),
         )
         .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/payments",
+            get(payments::list_payments).post(payments::create_payment),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/employees",
             get(employees::list_employees).post(employees::create_employee),
         )
@@ -81,6 +87,14 @@ pub fn create_router(state: AppState) -> Router {
             get(employees::get_employee)
                 .put(employees::update_employee)
                 .delete(employees::delete_employee),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets",
+            get(timesheets::list_timesheets).post(timesheets::create_timesheet),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/{timesheet_id}",
+            put(timesheets::update_timesheet).delete(timesheets::delete_timesheet),
         )
         .with_state(state)
 }
