@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Controller,
   useForm,
@@ -32,6 +33,11 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { decimalMoney, exponentForCurrency } from "../../domain/money";
+import {
+  parseRetailStaffConfig,
+  resolveActiveOutlet,
+  resolveActiveSalesperson,
+} from "../../domain/outlets-staff";
 import { CreditNotice, NO_CREDIT_BLOCK, type CreditState } from "./credit-notice";
 import { creditPolicyOf } from "./credit-model";
 import { CustomerCombobox } from "./customer-search";
@@ -511,6 +517,29 @@ export function SaleDialog({
   const noteTitleId = useId();
   const write = useWriteKey();
 
+  const staffConfig = useMemo(
+    () => parseRetailStaffConfig(organization.meta_json),
+    [organization.meta_json],
+  );
+
+  const initialOutlet = useMemo(() => {
+    try {
+      const stored = localStorage.getItem(`rook:active_outlet:${organization.id}`);
+      return resolveActiveOutlet(staffConfig, stored);
+    } catch {
+      return resolveActiveOutlet(staffConfig, null);
+    }
+  }, [staffConfig, organization.id]);
+
+  const initialSalesperson = useMemo(() => {
+    try {
+      const stored = localStorage.getItem(`rook:active_salesperson:${organization.id}`);
+      return resolveActiveSalesperson(staffConfig, stored);
+    } catch {
+      return resolveActiveSalesperson(staffConfig, null);
+    }
+  }, [staffConfig, organization.id]);
+
   const startDate = useMemo(() => today(organization), [organization]);
   const form = useForm<SaleForm>({
     resolver: zodResolver(saleFormSchema(!fixed, tax)),
@@ -522,6 +551,8 @@ export function SaleDialog({
           creditDaysFor(undefined, organization.default_due_days),
         ),
       ),
+      outlet: initialOutlet,
+      salesperson: initialSalesperson,
       client_id: fixed ? String(clientId) : "",
     },
   });
@@ -621,6 +652,14 @@ export function SaleDialog({
                 : "Sale recorded.",
           );
           if (!ok) return;
+          try {
+            if (v.outlet?.trim())
+              localStorage.setItem(`rook:active_outlet:${organization.id}`, v.outlet.trim());
+            if (v.salesperson?.trim())
+              localStorage.setItem(`rook:active_salesperson:${organization.id}`, v.salesperson.trim());
+          } catch {
+            // ignore
+          }
           write.renew();
           form.reset(v);
           close();
@@ -729,7 +768,11 @@ export function SaleDialog({
               control={form.control}
               name="outlet"
               label="Outlet / Counter"
-              hint="Store location or counter where the sale took place"
+              hint={
+                staffConfig.default_outlet
+                  ? `Default: ${staffConfig.default_outlet}`
+                  : "Store location or billing counter"
+              }
               inputProps={{
                 placeholder: "e.g. Outlet 1, Outlet 2, Main Store",
                 list: "outlets-suggestions",
@@ -739,17 +782,49 @@ export function SaleDialog({
               control={form.control}
               name="salesperson"
               label="Salesperson / Attendant"
-              hint="Staff member who assisted the customer"
-              inputProps={{ placeholder: "e.g. Staff name" }}
+              hint={
+                staffConfig.default_salesperson
+                  ? `Default: ${staffConfig.default_salesperson}`
+                  : "Staff member who assisted the customer"
+              }
+              inputProps={{
+                placeholder: "e.g. Staff name",
+                list: "salespersons-suggestions",
+              }}
             />
             <datalist id="outlets-suggestions">
-              <option value="Main Store" />
-              <option value="Outlet 1" />
-              <option value="Outlet 2" />
-              <option value="Downtown Branch" />
-              <option value="Counter 1" />
-              <option value="Counter 2" />
+              {staffConfig.outlets.map((o) => (
+                <option key={o} value={o} />
+              ))}
+              {staffConfig.outlets.length === 0 && (
+                <>
+                  <option value="Main Store" />
+                  <option value="Outlet 1" />
+                  <option value="Outlet 2" />
+                  <option value="Counter 1" />
+                </>
+              )}
             </datalist>
+            <datalist id="salespersons-suggestions">
+              {staffConfig.salespersons.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </div>
+          <div className="pt-1 flex items-center justify-between text-xs text-muted">
+            <span>
+              {staffConfig.outlets.length > 0 || staffConfig.salespersons.length > 0
+                ? "Outlets and staff are defaulted automatically."
+                : "Configure store outlets and default cashiers in Settings."}
+            </span>
+            <Link
+              to={`/org/${context.orgId}/settings/general`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-brand hover:underline font-medium"
+            >
+              Configure Outlets & Staff ↗
+            </Link>
           </div>
         </EntrySection>
 

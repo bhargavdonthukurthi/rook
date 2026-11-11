@@ -2,7 +2,7 @@ import { beforeAll, afterAll, afterEach, expect, test } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
-import { coreSetup } from "../../test/core-fixtures";
+import { coreOrg, coreSetup } from "../../test/core-fixtures";
 import {
   accountModules,
   cashSale,
@@ -375,4 +375,30 @@ test("clicking + Add discount reveals discount input and deducts from total", as
   expect(discountInput).toBeVisible();
   await user.type(discountInput, "10"); // 10%
   expect(within(dialog).getByText("Discount (10%)")).toBeVisible();
+});
+
+test("defaults outlet and salesperson from organization meta_json", async () => {
+  const orgWithStaff = {
+    ...coreOrg,
+    meta_json: {
+      outlets: ["Outlet North", "Outlet South"],
+      salespersons: ["Nikith Store Manager", "Cashier A"],
+      default_outlet: "Outlet North",
+      default_salesperson: "Nikith Store Manager",
+    },
+  };
+  server.use(
+    http.get(accounts, () => HttpResponse.json(listResponse)),
+    http.get(`${accounts}/4/statement`, () => HttpResponse.json(statementResponse)),
+  );
+  registerItemList([rice, bag]);
+  const route = await coreSetup("/org/21/customer_accounts/4", "owner", accountModules, orgWithStaff);
+  await screen.findByRole("heading", { name: "Short Client" });
+  await route.user.click(screen.getByRole("button", { name: "Record sale" }));
+  const dialog = await screen.findByRole("dialog");
+
+  const outletInput = within(dialog).getByLabelText("Outlet / Counter");
+  const staffInput = within(dialog).getByLabelText("Salesperson / Attendant");
+  expect(outletInput).toHaveValue("Outlet North");
+  expect(staffInput).toHaveValue("Nikith Store Manager");
 });

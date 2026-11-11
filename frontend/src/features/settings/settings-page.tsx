@@ -138,6 +138,10 @@ const sectionAliases: Readonly<Record<string, string>> = {
   integrations: "api",
   data_export: "data",
   preferences: "general",
+  outlets: "general",
+  counters: "general",
+  salespersons: "general",
+  sales_outlets: "general",
 };
 
 /** The section search only earns its space once the nav is long enough to scan. */
