@@ -118,6 +118,7 @@ export type AppHeaderProps = {
   notificationsDisabledReason?: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  settingsMode?: boolean;
   /** Record source for the global search palette; navigation entries are always searchable. */
   search?: WorkspaceSearch;
 };
@@ -131,6 +132,7 @@ export function AppHeader({
   notificationsDisabledReason,
   collapsed = false,
   onToggleCollapse,
+  settingsMode = false,
   search,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
@@ -140,6 +142,7 @@ export function AppHeader({
   const current = navigation.find((item) => item.current);
   // Ctrl/Cmd+K toggles global search. It never opens over another modal dialog.
   useEffect(() => {
+    if (settingsMode) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         !(event.ctrlKey || event.metaKey) ||
@@ -158,11 +161,11 @@ export function AppHeader({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [searchOpen]);
+  }, [searchOpen, settingsMode]);
   return (
     <header className="app-header">
       <div className="header-actions header-context">
-        {onToggleCollapse && (
+        {onToggleCollapse && !settingsMode && (
           <div className="hidden md:block">
             <IconButton
               label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -204,7 +207,11 @@ export function AppHeader({
             </div>
           </Dialog>
         </div>
-        {workspace ? (
+        {settingsMode ? (
+          <div className="header-page-label">
+            <span>Settings</span>
+          </div>
+        ) : workspace ? (
           <div className="header-workspace">{workspace}</div>
         ) : (
           <div className="header-page-label">
@@ -214,23 +221,29 @@ export function AppHeader({
           </div>
         )}
       </div>
-      <div className="header-search-slot">
-        <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
-        <CommandPalette
-          open={searchOpen}
-          onOpenChange={setSearchOpen}
-          navigation={navigation}
-          search={search}
-        />
-      </div>
+      {!settingsMode && (
+        <div className="header-search-slot">
+          <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+          <CommandPalette
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
+            navigation={navigation}
+            search={search}
+          />
+        </div>
+      )}
       <div className="header-actions header-utilities">
         {actions}
         {settingsHref && (
           <Link
-            className="header-utility-link"
+            className={cn(
+              "header-utility-link",
+              settingsMode && "header-utility-active",
+            )}
             to={settingsHref}
             aria-label="Workspace settings"
             title="Workspace settings"
+            aria-current={settingsMode ? "page" : undefined}
           >
             <Settings aria-hidden="true" />
           </Link>
@@ -240,7 +253,7 @@ export function AppHeader({
             className="header-utility-link"
             to={notificationsHref}
             aria-label="Notifications"
-            title="Notifications"
+            title="Client notification drafts & queue"
           >
             <Bell aria-hidden="true" />
           </Link>
@@ -287,6 +300,8 @@ export type AppShellProps = {
   sidebarFooter?: ReactNode;
   /** Temporarily collapse navigation without replacing the saved workspace preference. */
   compactSidebar?: boolean;
+  /** Dedicated settings workspace: operational nav and global search are hidden for a focused configuration experience. */
+  settingsMode?: boolean;
 } & Pick<
   AppHeaderProps,
   | "account"
@@ -302,6 +317,7 @@ export function AppShell({
   headerActions,
   sidebarFooter,
   compactSidebar = false,
+  settingsMode = false,
   account,
   settingsHref,
   notificationsHref,
@@ -355,14 +371,22 @@ export function AppShell({
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
-      <div className={cn("app-shell", collapsed && "sidebar-collapsed")}>
-        <Sidebar
-          items={navigation}
-          footer={sidebarFooter}
-          workspace={wide && !collapsed ? workspace : undefined}
-          collapsed={collapsed}
-          onToggleCollapse={toggleCollapse}
-        />
+      <div
+        className={cn(
+          "app-shell",
+          settingsMode && "settings-shell",
+          collapsed && !settingsMode && "sidebar-collapsed",
+        )}
+      >
+        {!settingsMode && (
+          <Sidebar
+            items={navigation}
+            footer={sidebarFooter}
+            workspace={wide && !collapsed ? workspace : undefined}
+            collapsed={collapsed}
+            onToggleCollapse={toggleCollapse}
+          />
+        )}
         <div className="shell-main">
           <AppHeader
             workspace={wide && !collapsed ? undefined : workspace}
@@ -374,6 +398,7 @@ export function AppShell({
             notificationsDisabledReason={notificationsDisabledReason}
             collapsed={collapsed}
             onToggleCollapse={toggleCollapse}
+            settingsMode={settingsMode}
             search={search}
           />
           <OfflineBanner />

@@ -604,11 +604,17 @@ function DocumentDetail({
             <a href={preview} download={`${row.reference}.pdf`}>
               Download document PDF
             </a>
-            <iframe
-              title="Document PDF"
+            <object
+              data={preview}
+              type="application/pdf"
               className="document-preview"
-              src={preview}
-            />
+            >
+              <iframe
+                title="Document PDF"
+                className="document-preview"
+                src={preview}
+              />
+            </object>
           </>
         )}
       </Dialog>

@@ -132,6 +132,10 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     role,
   );
   const search = useWorkspaceSearch(context, modules.data ?? noModules, role);
+  const isSettings =
+    (location.pathname === `/org/${context.orgId}/settings` ||
+      location.pathname.startsWith(`/org/${context.orgId}/settings/`)) &&
+    settingsAllowedFor(role);
   return (
     <ThemeProvider
       brandSeed={
@@ -141,10 +145,8 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
       }
     >
       <AppShell
-        compactSidebar={
-          location.pathname === `/org/${context.orgId}/settings` ||
-          location.pathname.startsWith(`/org/${context.orgId}/settings/`)
-        }
+        settingsMode={isSettings}
+        compactSidebar={false}
         navigation={items}
         search={search}
         workspace={

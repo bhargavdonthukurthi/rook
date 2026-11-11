@@ -424,11 +424,17 @@ function ClientDetail({ id }: { id: number }) {
             </a>
           }
         >
-          <iframe
-            title="Statement of Account PDF"
-            src={preview}
+          <object
+            data={preview}
+            type="application/pdf"
             className="document-preview"
-          />
+          >
+            <iframe
+              title="Statement of Account PDF"
+              src={preview}
+              className="document-preview"
+            />
+          </object>
         </Dialog>
       )}
     </Tabs>
