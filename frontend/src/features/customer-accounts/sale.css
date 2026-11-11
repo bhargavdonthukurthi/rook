@@ -130,6 +130,28 @@
   font-size: var(--font-small);
   line-height: var(--line-small);
   font-weight: 600;
+  grid-template-areas: "item qty price disc amount remove";
+}
+.line-head-item {
+  grid-area: item;
+}
+.line-head-qty {
+  grid-area: qty;
+}
+.line-head-price {
+  grid-area: price;
+}
+.line-head-disc {
+  grid-area: disc;
+}
+.line-head-tax {
+  grid-area: tax;
+}
+.line-head-amount {
+  grid-area: amount;
+}
+.line-head-remove {
+  grid-area: remove;
 }
 .line-num {
   text-align: end;
@@ -233,10 +255,13 @@
   grid-area: tax;
 }
 .line-editor[data-tax] {
-  --line-columns: minmax(0, 1fr) calc(var(--space-64) + var(--space-20))
+  --line-columns: minmax(0, 1fr) calc(var(--space-64) + var(--space-16))
     calc(var(--space-64) * 1.8) calc(var(--space-64) + var(--space-12))
     calc(var(--space-64) + var(--space-16)) calc(var(--space-64) * 1.6)
     var(--entry-control);
+}
+.line-editor[data-tax] .line-head {
+  grid-template-areas: "item qty price disc tax amount remove";
 }
 .line-editor[data-tax] .line-row {
   grid-template-areas: "item qty price disc tax amount remove";

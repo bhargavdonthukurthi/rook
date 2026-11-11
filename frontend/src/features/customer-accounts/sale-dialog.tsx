@@ -15,6 +15,7 @@ import {
   FormErrorSummary,
   InlineAlert,
   Input,
+  RHFCombobox,
   RHFField,
   RHFMoneyInput,
   RHFSelect,
@@ -34,6 +35,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { decimalMoney, exponentForCurrency } from "../../domain/money";
 import {
+  DEFAULT_SAMPLE_OUTLETS,
   parseRetailStaffConfig,
   resolveActiveOutlet,
   resolveActiveSalesperson,
@@ -492,7 +494,7 @@ export function SaleDialog({
   /** No "Sale recorded" toast from the dialog: the caller announces it (with a receipt action) in `onRecorded`. */
   quiet?: boolean;
 }) {
-  const { store } = useAuth();
+  const { store, session } = useAuth();
   const { context, organization, role } = useWorkspace();
   const currency = organization.currency;
   const toast = useOptionalToast();
@@ -562,10 +564,62 @@ export function SaleDialog({
   );
   const walkInAction = useResourceAction();
   // Only what drives this shell; the lines and the totals are watched by their own components.
-  const [pickedClient, entryDate, dueDate, mode] = useWatch({
+  const [pickedClient, entryDate, dueDate, mode, currentOutlet, currentSalesperson] = useWatch({
     control: form.control,
-    name: ["client_id", "entry_date", "due_date", "mode"],
+    name: [
+      "client_id",
+      "entry_date",
+      "due_date",
+      "mode",
+      "outlet",
+      "salesperson",
+    ],
   });
+
+  useEffect(() => {
+    if (initialOutlet && !form.getValues("outlet")) {
+      form.setValue("outlet", initialOutlet);
+    }
+  }, [initialOutlet, form]);
+
+  useEffect(() => {
+    if (initialSalesperson && !form.getValues("salesperson")) {
+      form.setValue("salesperson", initialSalesperson);
+    }
+  }, [initialSalesperson, form]);
+
+  const outletOptions = useMemo(() => {
+    const list =
+      staffConfig.outlets.length > 0
+        ? staffConfig.outlets
+        : staffConfig.default_outlet
+          ? [staffConfig.default_outlet]
+          : DEFAULT_SAMPLE_OUTLETS;
+    const set = new Set(list);
+    if (initialOutlet) set.add(initialOutlet);
+    if (currentOutlet?.trim()) set.add(currentOutlet.trim());
+    return Array.from(set).map((name) => ({ value: name, label: name }));
+  }, [staffConfig, initialOutlet, currentOutlet]);
+
+  const salespersonOptions = useMemo(() => {
+    const list = [...staffConfig.salespersons];
+    if (
+      staffConfig.default_salesperson &&
+      !list.includes(staffConfig.default_salesperson)
+    ) {
+      list.unshift(staffConfig.default_salesperson);
+    }
+    const currentUserName =
+      session?.user?.display_name || session?.user?.username;
+    if (list.length === 0 && currentUserName) {
+      list.push(currentUserName);
+    }
+    const set = new Set(list);
+    if (initialSalesperson) set.add(initialSalesperson);
+    if (currentSalesperson?.trim()) set.add(currentSalesperson.trim());
+    return Array.from(set).map((name) => ({ value: name, label: name }));
+  }, [staffConfig, initialSalesperson, currentSalesperson, session?.user]);
+
   const selectedId = fixed ? clientId : Number(pickedClient) || null;
   const isWalkIn = walkIn !== null && selectedId === walkIn.id;
 
@@ -764,52 +818,42 @@ export function SaleDialog({
             />
           </div>
           <div className="entry-grid entry-grid-2 pt-2">
-            <RHFField
+            <RHFCombobox
               control={form.control}
               name="outlet"
               label="Outlet / Counter"
+              placeholder="Select outlet or counter"
+              options={outletOptions}
               hint={
                 staffConfig.default_outlet
                   ? `Default: ${staffConfig.default_outlet}`
                   : "Store location or billing counter"
               }
-              inputProps={{
-                placeholder: "e.g. Outlet 1, Outlet 2, Main Store",
-                list: "outlets-suggestions",
+              onCreate={(query) => {
+                form.setValue("outlet", query, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
               }}
             />
-            <RHFField
+            <RHFCombobox
               control={form.control}
               name="salesperson"
               label="Salesperson / Attendant"
+              placeholder="Select salesperson or attendant"
+              options={salespersonOptions}
               hint={
                 staffConfig.default_salesperson
                   ? `Default: ${staffConfig.default_salesperson}`
                   : "Staff member who assisted the customer"
               }
-              inputProps={{
-                placeholder: "e.g. Staff name",
-                list: "salespersons-suggestions",
+              onCreate={(query) => {
+                form.setValue("salesperson", query, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
               }}
             />
-            <datalist id="outlets-suggestions">
-              {staffConfig.outlets.map((o) => (
-                <option key={o} value={o} />
-              ))}
-              {staffConfig.outlets.length === 0 && (
-                <>
-                  <option value="Main Store" />
-                  <option value="Outlet 1" />
-                  <option value="Outlet 2" />
-                  <option value="Counter 1" />
-                </>
-              )}
-            </datalist>
-            <datalist id="salespersons-suggestions">
-              {staffConfig.salespersons.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
           </div>
           <div className="pt-1 flex items-center justify-between text-xs text-muted">
             <span>

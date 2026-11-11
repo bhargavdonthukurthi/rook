@@ -472,15 +472,15 @@ export function LineFields<T extends LinesForm>({
     <div className="line-editor" data-tax={tax ? "" : undefined}>
       {/* Column headings for the wide layout; every control still carries its own full name. */}
       <div className="line-head" aria-hidden="true">
-        <span>Item</span>
-        <span className="line-num">Qty</span>
-        <span className="line-num">
+        <span className="line-head-item">Item</span>
+        <span className="line-head-qty line-num">Qty</span>
+        <span className="line-head-price line-num">
           Price{tax?.inclusive ? " (incl. tax)" : ""}
         </span>
-        <span className="line-num">Disc %</span>
-        {tax && <span className="line-num">Tax %</span>}
-        <span className="line-num">Amount</span>
-        <span />
+        <span className="line-head-disc line-num">Disc %</span>
+        {tax && <span className="line-head-tax line-num">Tax %</span>}
+        <span className="line-head-amount line-num">Amount</span>
+        <span className="line-head-remove" />
       </div>
       <ul className="line-list" aria-label="Lines">
         {fields.map((field, index) => (
