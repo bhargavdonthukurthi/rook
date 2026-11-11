@@ -818,7 +818,7 @@ export function SaleDialog({
                 : "Configure store outlets and default cashiers in Settings."}
             </span>
             <Link
-              to={`/org/${context.orgId}/settings/outlets`}
+              to={`/org/${context.orgId}/settings/general`}
               target="_blank"
               rel="noreferrer"
               className="text-brand hover:underline font-medium"

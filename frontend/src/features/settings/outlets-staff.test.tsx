@@ -20,9 +20,9 @@ const orgWithStaff = {
 };
 
 test("renders Outlets and Salespersons configured in meta_json", async () => {
-  await coreSetup("/org/21/settings/outlets", "owner", withRetail, orgWithStaff);
+  await coreSetup("/org/21/settings/general", "owner", withRetail, orgWithStaff);
 
-  expect(await screen.findByRole("heading", { name: "Outlets & Staff" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Outlets & Counters" })).toBeInTheDocument();
   expect(screen.getByText("Main Store")).toBeInTheDocument();
   expect(screen.getByText("Outlet 2")).toBeInTheDocument();
   expect(screen.getByText("Nikith")).toBeInTheDocument();
@@ -41,7 +41,7 @@ test("adds an outlet and updates default outlet", async () => {
     }),
   );
 
-  const { user } = await coreSetup("/org/21/settings/outlets", "owner", withRetail, coreOrg);
+  const { user } = await coreSetup("/org/21/settings/general", "owner", withRetail, coreOrg);
 
   const addBtn = await screen.findByRole("button", { name: "Add outlet" });
   await user.click(addBtn);
@@ -73,7 +73,7 @@ test("sets a new default outlet and salesperson", async () => {
     }),
   );
 
-  const { user } = await coreSetup("/org/21/settings/outlets", "owner", withRetail, orgWithStaff);
+  const { user } = await coreSetup("/org/21/settings/general", "owner", withRetail, orgWithStaff);
 
   const outletRow = (await screen.findByText("Outlet 2")).closest("div")?.parentElement;
   expect(outletRow).toBeDefined();

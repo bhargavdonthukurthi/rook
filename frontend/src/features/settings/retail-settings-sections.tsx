@@ -12,7 +12,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { organizationPayload } from "./schemas";
-import { parseRetailStaffConfig } from "../../domain/outlets-staff";
+import { OutletsStaffSection } from "./outlets-staff-section";
 import {
   billNumbersDefaults,
   billNumbersFormSchema,
@@ -237,55 +237,13 @@ export function BillNumbersSection() {
   );
 }
 
-export function OutletsOverviewSection() {
-  const { context, organization, modules } = useWorkspace();
-  if (!modules.includes("customer_accounts") && !modules.includes("inventory")) return null;
-  const config = parseRetailStaffConfig(organization.meta_json);
-
-  return (
-    <SettingsSection
-      title="Outlets & Sales Staff"
-      description="Manage billing counters, store locations, and staff assignments for sales."
-      actions={
-        <Link
-          to={`/org/${context.orgId}/settings/outlets`}
-          className={buttonVariants({ variant: "secondary", size: "sm" })}
-        >
-          Manage outlets & staff
-        </Link>
-      }
-    >
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-        <div className="p-3 border rounded-lg bg-surface flex flex-col gap-1">
-          <span className="text-xs font-semibold text-muted">Outlets & Counters</span>
-          <span className="font-medium text-foreground">
-            {config.outlets.length > 0 ? `${config.outlets.length} configured` : "Headquarters default"}
-          </span>
-          <span className="text-xs text-muted">
-            Default: {config.default_outlet || "None specified"}
-          </span>
-        </div>
-        <div className="p-3 border rounded-lg bg-surface flex flex-col gap-1">
-          <span className="text-xs font-semibold text-muted">Sales Staff</span>
-          <span className="font-medium text-foreground">
-            {config.salespersons.length > 0 ? `${config.salespersons.length} configured` : "Current user default"}
-          </span>
-          <span className="text-xs text-muted">
-            Default: {config.default_salesperson || "None specified"}
-          </span>
-        </div>
-      </div>
-    </SettingsSection>
-  );
-}
-
 /** All retail sections, in the order General Preferences shows them (below the document numbering). */
 export function RetailPreferenceSections() {
   return (
     <div className="settings-section-stack">
       <CustomerCreditSection />
       <BillNumbersSection />
-      <OutletsOverviewSection />
+      <OutletsStaffSection />
     </div>
   );
 }
