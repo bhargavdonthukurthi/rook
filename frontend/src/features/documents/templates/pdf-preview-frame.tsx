@@ -167,12 +167,19 @@ export function PdfPreviewFrame({
         </InlineAlert>
       )}
       {preview.url ? (
-        <iframe
-          title={PREVIEW_FRAME_TITLE}
-          src={preview.url}
+        <object
+          data={preview.url}
+          type="application/pdf"
           className="tpl-preview-frame"
           data-updating={preview.rendering ? "true" : undefined}
-        />
+        >
+          <iframe
+            title={PREVIEW_FRAME_TITLE}
+            src={preview.url}
+            className="tpl-preview-frame"
+            data-updating={preview.rendering ? "true" : undefined}
+          />
+        </object>
       ) : (
         !preview.error && (
           <SkeletonCard label="Preparing the preview" lines={6} />

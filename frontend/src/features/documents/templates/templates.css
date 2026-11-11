@@ -141,6 +141,7 @@
   color: var(--text-secondary);
 }
 .tpl-preview-frame {
+  display: block;
   width: 100%;
   height: calc(100vh - var(--header-height) - var(--space-64) * 2);
   min-height: calc(var(--space-64) * 6);
@@ -148,6 +149,12 @@
   border-radius: var(--radius-panel);
   background: var(--surface);
   transition: opacity var(--motion-fast) ease-out;
+}
+object.tpl-preview-frame > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
 /* The last good frame stays while the next one is drawn, a little dimmer. */
 .tpl-preview-frame[data-updating] {
