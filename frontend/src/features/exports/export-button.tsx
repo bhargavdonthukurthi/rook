@@ -2,6 +2,7 @@ import { useId } from "react";
 import { ChevronDown, Download } from "lucide-react";
 import {
   Button,
+  ButtonGroup,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -72,6 +73,52 @@ export function ExportButton({
     );
 
   if (variants && variants.length > 0) {
+    if (spec) {
+      return (
+        <ButtonGroup label="Export options">
+          <TextTooltip text={EXPORT_HINT}>
+            <Button
+              variant="secondary"
+              pending={exporting.pending}
+              disabled={disabled}
+              onClick={() => void exporting.start(spec)}
+            >
+              <Download aria-hidden="true" />
+              {label}
+            </Button>
+          </TextTooltip>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="secondary"
+                disabled={disabled}
+                aria-label="More export formats"
+              >
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              {variants.map((v) => (
+                <DropdownMenuItem
+                  key={v.id}
+                  onClick={() => void exporting.start(v.spec)}
+                >
+                  <div className="flex flex-col gap-0.5 text-left">
+                    <span className="font-medium text-sm">{v.label}</span>
+                    {v.description && (
+                      <span className="text-xs text-muted leading-tight">
+                        {v.description}
+                      </span>
+                    )}
+                  </div>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ButtonGroup>
+      );
+    }
+
     return (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -79,7 +126,6 @@ export function ExportButton({
             variant="secondary"
             pending={exporting.pending}
             disabled={disabled}
-            aria-label={`${label} options`}
           >
             <Download aria-hidden="true" />
             <span>{label}</span>

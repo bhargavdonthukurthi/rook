@@ -436,19 +436,21 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
                 limit: undefined,
                 offset: undefined,
               };
+              const standardSpec = {
+                route: "sales/export",
+                name: "sales",
+                query: exportQuery,
+              };
               return (
                 <ExportButton
                   label="Export"
+                  spec={standardSpec}
                   variants={[
                     {
                       id: "standard",
                       label: "Sales register (CSV)",
                       description: "Standard sales ledger with items & totals",
-                      spec: {
-                        route: "sales/export",
-                        name: "sales",
-                        query: exportQuery,
-                      },
+                      spec: standardSpec,
                     },
                     {
                       id: "daybook",
