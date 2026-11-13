@@ -21,6 +21,8 @@ export type ExportSpec = {
   query?: ExportQuery;
   /** File name without the date and the extension: `customers` becomes `customers-2026-10-31.csv`. */
   name: string;
+  /** File extension, defaults to "csv". */
+  extension?: "csv" | "xml" | string;
 };
 
 /** Only filters that are set go on the URL (a blank search or a `false` toggle is "no filter"). */
@@ -33,7 +35,7 @@ export function exportQuery(query: ExportQuery = {}) {
 }
 
 /** `customers-2026-10-31.csv`; accents are dropped and anything but letters and digits in the stem becomes a dash. */
-export function exportFileName(name: string, day: string): string {
+export function exportFileName(name: string, day: string, extension = "csv"): string {
   const stem =
     name
       .normalize("NFKD")
@@ -41,7 +43,7 @@ export function exportFileName(name: string, day: string): string {
       .replace(/[^A-Za-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .toLowerCase() || "export";
-  return `${stem}-${day}.csv`;
+  return `${stem}-${day}.${extension}`;
 }
 
 /** How long the object URL of a download stays valid after the click: some browsers read it after the click has returned. */
@@ -95,7 +97,7 @@ export function useCsvExport() {
         async () => {
           const blob = await exportsApi.download(store.api, context, spec);
           if (!store.isCurrent(context)) return;
-          saveBlob(blob, exportFileName(spec.name, today(organization)));
+          saveBlob(blob, exportFileName(spec.name, today(organization), spec.extension ?? "csv"));
         },
         [],
         "Export ready.",

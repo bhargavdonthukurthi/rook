@@ -12,6 +12,9 @@ import {
   KeyRound,
   Database,
   ArrowLeft,
+  Store,
+  CreditCard,
+  FileSpreadsheet,
 } from "lucide-react";
 import { SettingsLayout } from "../../layouts";
 import {
@@ -31,6 +34,9 @@ import {
 } from "./organization-sections";
 import { TaxesSection, ModulesSection } from "./taxes-modules";
 import { RetailPreferenceSections } from "./retail-settings-sections";
+import { OutletsStaffSection } from "./outlets-staff-section";
+import { PaymentModesSection } from "./payment-modes-section";
+import { AccountingSection } from "./accounting-section";
 import { ApiKeysSection } from "./api-keys";
 import { NotificationsSection, SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
@@ -75,6 +81,29 @@ const navigationGroups: readonly NavGroup[] = [
     ],
   },
   {
+    title: "Sales & Operations",
+    items: [
+      {
+        id: "outlets",
+        label: "Outlets & Staff",
+        subtitle: "Store locations, billing counters & sales attendants",
+        icon: Store,
+      },
+      {
+        id: "payments",
+        label: "Payment Modes",
+        subtitle: "Accepted payment channels & counter default methods",
+        icon: CreditCard,
+      },
+      {
+        id: "taxes",
+        label: "Taxes & VAT",
+        subtitle: "Standard tax rates, default VAT/GST & calculation rules",
+        icon: Receipt,
+      },
+    ],
+  },
+  {
     title: "Workspace",
     items: [
       {
@@ -84,10 +113,11 @@ const navigationGroups: readonly NavGroup[] = [
         icon: LayoutGrid,
       },
       {
-        id: "taxes",
-        label: "Taxes & VAT",
-        subtitle: "Standard tax rates, default VAT/GST & calculation rules",
-        icon: Receipt,
+        id: "accounting",
+        label: "Accounting & Tally",
+        subtitle: "Tally Prime XML & Daybook Excel export for CA audit",
+        icon: FileSpreadsheet,
+        allowed: canManage,
       },
     ],
   },
@@ -140,14 +170,15 @@ const sectionAliases: Readonly<Record<string, string>> = {
   integrations: "api",
   data_export: "data",
   preferences: "general",
-  outlets: "general",
-  counters: "general",
-  salespersons: "general",
-  sales_outlets: "general",
+  counters: "outlets",
+  salespersons: "outlets",
+  sales_outlets: "outlets",
+  tally: "accounting",
+  daybook: "accounting",
 };
 
 /** The section search only earns its space once the nav is long enough to scan. */
-const SEARCH_MIN_SECTIONS = 6;
+const SEARCH_MIN_SECTIONS = 8;
 
 const isAllowed = (item: NavItem, role: Role) =>
   item.allowed ? item.allowed(role) : true;
@@ -306,12 +337,18 @@ export default function SettingsPage() {
                 <PreferencesSection />
                 <RetailPreferenceSections />
               </div>
+            ) : section === "outlets" ? (
+              <OutletsStaffSection />
+            ) : section === "payments" ? (
+              <PaymentModesSection />
             ) : section === "branding" ? (
               <BrandingSection />
             ) : section === "taxes" ? (
               <TaxesSection />
             ) : section === "modules" ? (
               <ModulesSection />
+            ) : section === "accounting" ? (
+              <AccountingSection />
             ) : section === "api" ? (
               <ApiKeysSection />
             ) : section === "notifications" ? (

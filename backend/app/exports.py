@@ -15,18 +15,21 @@ Every query behind these builders is already scoped by ``org_id``.
 """
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from fastapi import HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from . import account_payments
 from . import customer_accounts as accounts
 from . import goods_ledger, price_lists, retail_items, sale_tax, sales
-from .csv_export import csv_response, milli_to_decimal, minor_to_decimal, number_cell, phone_cell
+from .csv_export import csv_response, milli_to_decimal, minor_to_decimal, number_cell, phone_cell, safe_filename
 from .events import UnitOfWork
 from .org_time import today_for_org
+from .tally_export import build_tally_sales_xml
 from .turso import TursoPipelineClient
 
 EXPORT_ROW_CAP = 100_000
@@ -194,6 +197,15 @@ async def statement(db: TursoPipelineClient, org_id: int, client_id: int, date_f
 
 # ------------------------------------------------------------------------------------------------------------------- sales
 
+def _extract_tag(note: str | None, tag: str) -> str:
+    """Extract a tag like 'Outlet: North' or 'Salesperson: Alice' from a sale note."""
+    if not note:
+        return ""
+    pattern = re.compile(rf"(?:^|·|\s){tag}:\s*([^·]+)", re.IGNORECASE)
+    match = pattern.search(note)
+    return match.group(1).strip() if match else ""
+
+
 async def sales_register(
     db: TursoPipelineClient, org_id: int, *, date_from: str | None = None, date_to: str | None = None, client_id: int | None = None,
     status: str | None = None, payment_method: str | None = None, overdue: bool = False, include_void: bool = False,
@@ -228,6 +240,126 @@ async def sales_register(
     return Export("sales", f"sales-{await _stamp(db, org_id)}.csv", header, rows, {
         "date_from": date_from, "date_to": date_to, "client_id": client_id, "status": status, "payment_method": payment_method,
         "overdue": overdue, "include_void": include_void, "q": q, "sort": sort if sort != "date_desc" else None})
+
+
+async def daybook(
+    db: TursoPipelineClient, org_id: int, *, date_from: str | None = None, date_to: str | None = None, client_id: int | None = None,
+    status: str | None = None, payment_method: str | None = None, overdue: bool = False, include_void: bool = False,
+    q: str | None = None, sort: str = "date_desc",
+) -> Export:
+    """Comprehensive Daybook export with tax splits (CGST/SGST/IGST), outlet, and salesperson for CA audit and filing."""
+    by_settlement = status in ("paid", "partly_paid", "unpaid") or overdue
+
+    async def fetch(limit: int, offset: int) -> dict[str, Any]:
+        return await sales.list_sales(
+            db, org_id, date_from=date_from, date_to=date_to, client_id=client_id, status=status, payment_method=payment_method,
+            overdue=overdue, include_void=include_void, q=q, sort=sort, limit=limit, offset=offset)
+
+    data = await _all_rows(fetch, EXPORT_ROW_CAP + 1 if by_settlement else _PAGE)
+
+    # Fetch client tax_ids (GSTIN)
+    client_ids = list({int(r["client_id"]) for r in data if r.get("client_id")})
+    client_tax_ids: dict[int, str] = {}
+    if client_ids:
+        marks = ", ".join("?" * len(client_ids))
+        c_rows = await db.query(f"SELECT id, meta_json FROM clients WHERE org_id = ? AND id IN ({marks})", [org_id, *client_ids])
+        for cr in c_rows:
+            meta: dict[str, Any] = {}
+            raw_meta = cr.get("meta_json")
+            if isinstance(raw_meta, str):
+                try:
+                    meta = json.loads(raw_meta)
+                except Exception:
+                    meta = {}
+            elif isinstance(raw_meta, dict):
+                meta = raw_meta
+            tax_id = meta.get("tax_id") or meta.get("gstin") or ""
+            client_tax_ids[int(cr["id"])] = str(tax_id)
+
+    rows = []
+    for r in data:
+        cur = r["currency"]
+        note = r.get("note") or ""
+        outlet = _extract_tag(note, "Outlet")
+        salesperson = _extract_tag(note, "Salesperson")
+        c_tax_id = client_tax_ids.get(int(r.get("client_id") or 0), "")
+
+        total_minor = int(r.get("amount_minor") or 0)
+        tax_minor = int(r.get("tax_minor") or 0)
+        subtotal_minor = int(r.get("subtotal_minor") or (total_minor - tax_minor))
+
+        is_interstate = bool(re.search(r"Inter-State", note, re.IGNORECASE))
+        if tax_minor > 0:
+            if is_interstate:
+                cgst_str = "0.00"
+                sgst_str = "0.00"
+                igst_str = _money(tax_minor, cur)
+            else:
+                cgst_m = tax_minor // 2
+                sgst_m = tax_minor - cgst_m
+                cgst_str = _money(cgst_m, cur)
+                sgst_str = _money(sgst_m, cur)
+                igst_str = "0.00"
+        else:
+            cgst_str = "0.00"
+            sgst_str = "0.00"
+            igst_str = "0.00"
+
+        row = [
+            r["entry_date"],
+            r["reference_no"],
+            r["client_name"],
+            c_tax_id,
+            outlet,
+            salesperson,
+            cur,
+            _money(subtotal_minor, cur),
+            _money(tax_minor, cur),
+            cgst_str,
+            sgst_str,
+            igst_str,
+            _money(total_minor, cur),
+            _money(r.get("settled_minor") or 0, cur),
+            _money(r.get("remaining_minor") or 0, cur),
+            r.get("method") or ("Cash" if r.get("is_cash_sale") else "Credit"),
+            _SALE_STATUS_LABEL.get(r["status"], r["status"]),
+            note,
+        ]
+        rows.append(row)
+
+    header = [
+        "Date", "Bill No", "Customer", "Customer GSTIN", "Outlet", "Salesperson", "Currency",
+        "Taxable Subtotal", "Total Tax", "CGST", "SGST", "IGST", "Invoice Total",
+        "Paid Amount", "Balance Due", "Payment Method", "Status", "Note"
+    ]
+    return Export("daybook", f"daybook-{await _stamp(db, org_id)}.csv", header, rows, {
+        "date_from": date_from, "date_to": date_to, "client_id": client_id, "status": status, "payment_method": payment_method,
+        "overdue": overdue, "include_void": include_void, "q": q, "sort": sort if sort != "date_desc" else None})
+
+
+async def tally_sales_export(
+    db: TursoPipelineClient, org_id: int, *, date_from: str | None = None, date_to: str | None = None, client_id: int | None = None,
+    status: str | None = None, payment_method: str | None = None, overdue: bool = False, include_void: bool = False,
+    q: str | None = None, sort: str = "date_desc",
+) -> tuple[str, str, int, dict[str, Any]]:
+    """Build Tally XML sales import string. Returns (filename, xml_content, rows_count, filters)."""
+    by_settlement = status in ("paid", "partly_paid", "unpaid") or overdue
+
+    async def fetch(limit: int, offset: int) -> dict[str, Any]:
+        return await sales.list_sales(
+            db, org_id, date_from=date_from, date_to=date_to, client_id=client_id, status=status, payment_method=payment_method,
+            overdue=overdue, include_void=include_void, q=q, sort=sort, limit=limit, offset=offset)
+
+    data = await _all_rows(fetch, EXPORT_ROW_CAP + 1 if by_settlement else _PAGE)
+    org = await db.one("SELECT name, currency FROM orgs WHERE id = ?", [org_id])
+    org_name = (org or {}).get("name") or "Organization"
+    cur = (org or {}).get("currency") or "INR"
+
+    xml_content = build_tally_sales_xml(org_name, cur, data)
+    filename = f"tally-sales-{await _stamp(db, org_id)}.xml"
+    filters = {"date_from": date_from, "date_to": date_to, "client_id": client_id, "status": status,
+               "payment_method": payment_method, "overdue": overdue, "include_void": include_void, "q": q}
+    return filename, xml_content, len(data), filters
 
 
 # ---------------------------------------------------------------------------------------------------------------- payments
@@ -373,3 +505,18 @@ async def deliver(db: TursoPipelineClient, org_id: int, export: Export) -> Strea
               payload={"kind": export.kind, "rows": len(export.rows), "filters": _used_filters(export.filters)})
     await uow.commit()
     return csv_response(export.filename, export.header, export.rows)
+
+
+async def deliver_xml(
+    db: TursoPipelineClient, org_id: int, filename: str, content: str, rows_count: int, filters: dict[str, Any]
+) -> Response:
+    """Audit the Tally XML export and return it as an XML download."""
+    uow = UnitOfWork(db, org_id)
+    uow.event("data.exported", entity_type="orgs", entity_id=org_id,
+              payload={"kind": "tally_xml", "rows": rows_count, "filters": _used_filters(filters)})
+    await uow.commit()
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="application/xml; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename(filename)}"', "Cache-Control": "no-store"},
+    )

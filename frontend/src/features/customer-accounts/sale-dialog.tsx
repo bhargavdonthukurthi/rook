@@ -40,6 +40,7 @@ import {
   resolveActiveOutlet,
   resolveActiveSalesperson,
 } from "../../domain/outlets-staff";
+import { parsePaymentConfig } from "../../domain/payment-modes";
 import { CreditNotice, NO_CREDIT_BLOCK, type CreditState } from "./credit-notice";
 import { creditPolicyOf } from "./credit-model";
 import { CustomerCombobox } from "./customer-search";
@@ -253,8 +254,91 @@ function PaymentSection({
   const total = totals?.total_minor ?? null;
   const paid = paidNow ?? 0;
   const placeholder = decimalMoney(0, exponentForCurrency(currency));
+  const { organization } = useWorkspace();
+  const paymentConfig = useMemo(
+    () => parsePaymentConfig(organization?.meta_json),
+    [organization?.meta_json],
+  );
+  const isCredit = paid === 0;
+
   return (
     <div className="entry-payment">
+      <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+        <span className="text-xs font-semibold text-muted mr-1">Payment:</span>
+        {paymentConfig.cash && (
+          <Button
+            type="button"
+            size="xs"
+            variant={!isCredit && method === "cash" ? "primary" : "secondary"}
+            onClick={() => {
+              setValue("method", "cash", { shouldDirty: true, shouldValidate: true });
+              if (total !== null && total > 0) {
+                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
+              }
+            }}
+          >
+            💵 Cash
+          </Button>
+        )}
+        {paymentConfig.upi && (
+          <Button
+            type="button"
+            size="xs"
+            variant={!isCredit && method === "upi" ? "primary" : "secondary"}
+            onClick={() => {
+              setValue("method", "upi", { shouldDirty: true, shouldValidate: true });
+              if (total !== null && total > 0) {
+                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
+              }
+            }}
+          >
+            📱 UPI / QR
+          </Button>
+        )}
+        {paymentConfig.card && (
+          <Button
+            type="button"
+            size="xs"
+            variant={!isCredit && method === "card" ? "primary" : "secondary"}
+            onClick={() => {
+              setValue("method", "card", { shouldDirty: true, shouldValidate: true });
+              if (total !== null && total > 0) {
+                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
+              }
+            }}
+          >
+            💳 Card
+          </Button>
+        )}
+        {paymentConfig.bank && (
+          <Button
+            type="button"
+            size="xs"
+            variant={!isCredit && method === "bank" ? "primary" : "secondary"}
+            onClick={() => {
+              setValue("method", "bank", { shouldDirty: true, shouldValidate: true });
+              if (total !== null && total > 0) {
+                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
+              }
+            }}
+          >
+            🏦 Bank
+          </Button>
+        )}
+        {paymentConfig.credit && (
+          <Button
+            type="button"
+            size="xs"
+            variant={isCredit ? "primary" : "secondary"}
+            onClick={() => {
+              setValue("paid_now_minor", 0, { shouldDirty: true, shouldValidate: true });
+            }}
+          >
+            📝 Credit (Unpaid)
+          </Button>
+        )}
+      </div>
+
       <div className="entry-grid entry-grid-2">
         <RHFMoneyInput
           control={control}
@@ -862,7 +946,7 @@ export function SaleDialog({
                 : "Configure store outlets and default cashiers in Settings."}
             </span>
             <Link
-              to={`/org/${context.orgId}/settings/general`}
+              to={`/org/${context.orgId}/settings/outlets`}
               target="_blank"
               rel="noreferrer"
               className="text-brand hover:underline font-medium"
