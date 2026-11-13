@@ -225,6 +225,7 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
       payment_reference: z.string().optional(),
       outlet: z.string().optional(),
       salesperson: z.string().optional(),
+      vehicle: z.string().optional(),
     })
     .superRefine((value, ctx) => {
       if (needsClient && !value.client_id)
@@ -293,6 +294,7 @@ export function saleDefaults(today: string, dueDate: string): SaleForm {
     payment_reference: "",
     outlet: "",
     salesperson: "",
+    vehicle: "",
   };
 }
 
@@ -308,6 +310,8 @@ export function salePayload(
   if (value.outlet?.trim()) tags.push(`Outlet: ${value.outlet.trim()}`);
   if (value.salesperson?.trim())
     tags.push(`Salesperson: ${value.salesperson.trim()}`);
+  if (value.vehicle?.trim())
+    tags.push(`Vehicle: ${value.vehicle.trim()}`);
   if (value.payment_reference?.trim())
     tags.push(`Ref: ${value.payment_reference.trim()}`);
   const note = [value.note.trim(), ...tags].filter(Boolean).join(" · ");
