@@ -4,6 +4,7 @@ import {
   writeRetailStaffConfig,
   resolveActiveOutlet,
   resolveActiveSalesperson,
+  resolveActiveVehicle,
 } from "./outlets-staff";
 
 describe("outlets-staff domain", () => {
@@ -11,30 +12,44 @@ describe("outlets-staff domain", () => {
     const config = parseRetailStaffConfig(null);
     expect(config.outlets).toEqual([]);
     expect(config.salespersons).toEqual([]);
+    expect(config.vehicles).toEqual([]);
     expect(config.default_outlet).toBe("");
     expect(config.default_salesperson).toBe("");
+    expect(config.default_vehicle).toBe("");
   });
 
-  it("parses configured outlets, salespersons and automatic defaults", () => {
+  it("parses configured outlets, salespersons, vehicles and automatic defaults", () => {
     const config = parseRetailStaffConfig({
       outlets: [" Main Store ", "Branch 2", ""],
       salespersons: [" Nikith ", "Staff B"],
+      vehicles: [
+        { name: " Tata Ace (KA-05-1234) ", hint: " Driver Ramesh " },
+        { name: " Delivery Van " },
+      ],
     });
     expect(config.outlets).toEqual(["Main Store", "Branch 2"]);
     expect(config.salespersons).toEqual(["Nikith", "Staff B"]);
+    expect(config.vehicles).toEqual([
+      { name: "Tata Ace (KA-05-1234)", hint: "Driver Ramesh" },
+      { name: "Delivery Van" },
+    ]);
     expect(config.default_outlet).toBe("Main Store");
     expect(config.default_salesperson).toBe("Nikith");
+    expect(config.default_vehicle).toBe("Tata Ace (KA-05-1234)");
   });
 
-  it("honors explicit default_outlet and default_salesperson", () => {
+  it("honors explicit default_outlet, default_salesperson and default_vehicle", () => {
     const config = parseRetailStaffConfig({
       outlets: ["Main Store", "Branch 2"],
       salespersons: ["Nikith", "Staff B"],
+      vehicles: [{ name: "Tata Ace" }, { name: "Delivery Van" }],
       default_outlet: "Branch 2",
       default_salesperson: "Staff B",
+      default_vehicle: "Delivery Van",
     });
     expect(config.default_outlet).toBe("Branch 2");
     expect(config.default_salesperson).toBe("Staff B");
+    expect(config.default_vehicle).toBe("Delivery Van");
   });
 
   it("writes retail staff config into meta_json preserving other keys", () => {
@@ -44,6 +59,8 @@ describe("outlets-staff domain", () => {
       default_outlet: "Airport",
       salespersons: ["John Doe"],
       default_salesperson: "John Doe",
+      vehicles: [{ name: "Tempo Trax", hint: "Driver Suresh" }],
+      default_vehicle: "Tempo Trax",
     });
 
     expect(updated).toEqual({
@@ -52,6 +69,8 @@ describe("outlets-staff domain", () => {
       default_outlet: "Airport",
       salespersons: ["John Doe"],
       default_salesperson: "John Doe",
+      vehicles: [{ name: "Tempo Trax", hint: "Driver Suresh" }],
+      default_vehicle: "Tempo Trax",
     });
   });
 
@@ -59,8 +78,10 @@ describe("outlets-staff domain", () => {
     const config = {
       outlets: ["Downtown", "Airport"],
       salespersons: [],
+      vehicles: [],
       default_outlet: "Downtown",
       default_salesperson: "",
+      default_vehicle: "",
     };
 
     expect(resolveActiveOutlet(config, "Airport Terminal 1")).toBe("Airport Terminal 1");
@@ -73,8 +94,10 @@ describe("outlets-staff domain", () => {
     const config = {
       outlets: [],
       salespersons: ["Alice", "Bob"],
+      vehicles: [],
       default_outlet: "",
       default_salesperson: "Bob",
+      default_vehicle: "",
     };
 
     expect(resolveActiveSalesperson(config, "Charlie")).toBe("Charlie");
@@ -87,6 +110,26 @@ describe("outlets-staff domain", () => {
         { ...config, salespersons: [], default_salesperson: "" },
         "",
       ),
+    ).toBe("");
+  });
+
+  it("resolves active vehicle with terminal priority and configured defaults", () => {
+    const config = {
+      outlets: [],
+      salespersons: [],
+      vehicles: [{ name: "Tata Ace" }, { name: "Delivery Van" }],
+      default_outlet: "",
+      default_salesperson: "",
+      default_vehicle: "Delivery Van",
+    };
+
+    expect(resolveActiveVehicle(config, "Local Bike")).toBe("Local Bike");
+    expect(resolveActiveVehicle(config, "")).toBe("Delivery Van");
+    expect(
+      resolveActiveVehicle({ ...config, default_vehicle: "" }, ""),
+    ).toBe("Tata Ace");
+    expect(
+      resolveActiveVehicle({ ...config, vehicles: [], default_vehicle: "" }, ""),
     ).toBe("");
   });
 });

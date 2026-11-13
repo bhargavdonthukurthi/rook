@@ -39,6 +39,7 @@ import {
   parseRetailStaffConfig,
   resolveActiveOutlet,
   resolveActiveSalesperson,
+  resolveActiveVehicle,
 } from "../../domain/outlets-staff";
 import { parsePaymentConfig } from "../../domain/payment-modes";
 import { CreditNotice, NO_CREDIT_BLOCK, type CreditState } from "./credit-notice";
@@ -608,23 +609,36 @@ export function SaleDialog({
     [organization.meta_json],
   );
 
+  const storedOutletKey = `rook:active_outlet:${organization.id}`;
+  const storedSalespersonKey = `rook:active_salesperson:${organization.id}`;
+  const storedVehicleKey = `rook:active_vehicle:${organization.id}`;
+
   const initialOutlet = useMemo(() => {
     try {
-      const stored = localStorage.getItem(`rook:active_outlet:${organization.id}`);
+      const stored = localStorage.getItem(storedOutletKey);
       return resolveActiveOutlet(staffConfig, stored);
     } catch {
       return resolveActiveOutlet(staffConfig, null);
     }
-  }, [staffConfig, organization.id]);
+  }, [staffConfig, storedOutletKey]);
 
   const initialSalesperson = useMemo(() => {
     try {
-      const stored = localStorage.getItem(`rook:active_salesperson:${organization.id}`);
+      const stored = localStorage.getItem(storedSalespersonKey);
       return resolveActiveSalesperson(staffConfig, stored);
     } catch {
       return resolveActiveSalesperson(staffConfig, null);
     }
-  }, [staffConfig, organization.id]);
+  }, [staffConfig, storedSalespersonKey]);
+
+  const initialVehicle = useMemo(() => {
+    try {
+      const stored = localStorage.getItem(storedVehicleKey);
+      return resolveActiveVehicle(staffConfig, stored);
+    } catch {
+      return resolveActiveVehicle(staffConfig, null);
+    }
+  }, [staffConfig, storedVehicleKey]);
 
   const startDate = useMemo(() => today(organization), [organization]);
   const form = useForm<SaleForm>({
@@ -639,6 +653,7 @@ export function SaleDialog({
       ),
       outlet: initialOutlet,
       salesperson: initialSalesperson,
+      vehicle: initialVehicle,
       client_id: fixed ? String(clientId) : "",
     },
   });
@@ -648,7 +663,15 @@ export function SaleDialog({
   );
   const walkInAction = useResourceAction();
   // Only what drives this shell; the lines and the totals are watched by their own components.
-  const [pickedClient, entryDate, dueDate, mode, currentOutlet, currentSalesperson] = useWatch({
+  const [
+    pickedClient,
+    entryDate,
+    dueDate,
+    mode,
+    currentOutlet,
+    currentSalesperson,
+    currentVehicle,
+  ] = useWatch({
     control: form.control,
     name: [
       "client_id",
@@ -657,6 +680,7 @@ export function SaleDialog({
       "mode",
       "outlet",
       "salesperson",
+      "vehicle",
     ],
   });
 
@@ -671,6 +695,43 @@ export function SaleDialog({
       form.setValue("salesperson", initialSalesperson);
     }
   }, [initialSalesperson, form]);
+
+  useEffect(() => {
+    if (initialVehicle && !form.getValues("vehicle")) {
+      form.setValue("vehicle", initialVehicle);
+    }
+  }, [initialVehicle, form]);
+
+  // Terminal persistence: remember active counter, staff & vehicle on this physical workstation
+  useEffect(() => {
+    if (currentOutlet?.trim()) {
+      try {
+        localStorage.setItem(storedOutletKey, currentOutlet.trim());
+      } catch {
+        // ignore
+      }
+    }
+  }, [currentOutlet, storedOutletKey]);
+
+  useEffect(() => {
+    if (currentSalesperson?.trim()) {
+      try {
+        localStorage.setItem(storedSalespersonKey, currentSalesperson.trim());
+      } catch {
+        // ignore
+      }
+    }
+  }, [currentSalesperson, storedSalespersonKey]);
+
+  useEffect(() => {
+    if (currentVehicle?.trim()) {
+      try {
+        localStorage.setItem(storedVehicleKey, currentVehicle.trim());
+      } catch {
+        // ignore
+      }
+    }
+  }, [currentVehicle, storedVehicleKey]);
 
   const outletOptions = useMemo(() => {
     const list =
@@ -703,6 +764,20 @@ export function SaleDialog({
     if (currentSalesperson?.trim()) set.add(currentSalesperson.trim());
     return Array.from(set).map((name) => ({ value: name, label: name }));
   }, [staffConfig, initialSalesperson, currentSalesperson, session?.user]);
+
+  const vehicleOptions = useMemo(() => {
+    const list = staffConfig.vehicles.map((v) => v.name);
+    const set = new Set(list);
+    if (initialVehicle) set.add(initialVehicle);
+    if (currentVehicle?.trim()) set.add(currentVehicle.trim());
+    return Array.from(set).map((name) => {
+      const match = staffConfig.vehicles.find((v) => v.name === name);
+      return {
+        value: name,
+        label: match?.hint ? `${name} (${match.hint})` : name,
+      };
+    });
+  }, [staffConfig, initialVehicle, currentVehicle]);
 
   const selectedId = fixed ? clientId : Number(pickedClient) || null;
   const isWalkIn = walkIn !== null && selectedId === walkIn.id;
@@ -909,9 +984,11 @@ export function SaleDialog({
               placeholder="Select outlet or counter"
               options={outletOptions}
               hint={
-                staffConfig.default_outlet
-                  ? `Default: ${staffConfig.default_outlet}`
-                  : "Store location or billing counter"
+                currentOutlet && currentOutlet === initialOutlet
+                  ? "Remembered on this device"
+                  : staffConfig.default_outlet
+                    ? `Default: ${staffConfig.default_outlet}`
+                    : "Store location or billing counter"
               }
               onCreate={(query) => {
                 form.setValue("outlet", query, {
@@ -927,9 +1004,11 @@ export function SaleDialog({
               placeholder="Select salesperson or attendant"
               options={salespersonOptions}
               hint={
-                staffConfig.default_salesperson
-                  ? `Default: ${staffConfig.default_salesperson}`
-                  : "Staff member who assisted the customer"
+                currentSalesperson && currentSalesperson === initialSalesperson
+                  ? "Remembered on this device"
+                  : staffConfig.default_salesperson
+                    ? `Default: ${staffConfig.default_salesperson}`
+                    : "Staff member who assisted the customer"
               }
               onCreate={(query) => {
                 form.setValue("salesperson", query, {
@@ -939,6 +1018,30 @@ export function SaleDialog({
               }}
             />
           </div>
+          {vehicleOptions.length > 0 && (
+            <div className="pt-2">
+              <RHFCombobox
+                control={form.control}
+                name="vehicle"
+                label="Delivery Vehicle / Dispatch"
+                placeholder="Select delivery vehicle (optional)"
+                options={vehicleOptions}
+                hint={
+                  currentVehicle && currentVehicle === initialVehicle
+                    ? "Remembered on this device"
+                    : staffConfig.default_vehicle
+                      ? `Default: ${staffConfig.default_vehicle}`
+                      : "Assigned delivery vehicle or tempo"
+                }
+                onCreate={(query) => {
+                  form.setValue("vehicle", query, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  });
+                }}
+              />
+            </div>
+          )}
           <div className="pt-1 flex items-center justify-between text-xs text-muted">
             <span>
               {staffConfig.outlets.length > 0 || staffConfig.salespersons.length > 0
