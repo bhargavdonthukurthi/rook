@@ -189,6 +189,13 @@ export function FormSection({
     </section>
   );
 }
-export function SettingsLayout({ children, ...header }: PageProps) {
-  return <DetailPage {...header}>{children}</DetailPage>;
+export function SettingsLayout({
+  children,
+  className,
+}: PageProps & { className?: string }) {
+  return (
+    <div className={cn("page settings-page-layout", className)}>
+      {children}
+    </div>
+  );
 }

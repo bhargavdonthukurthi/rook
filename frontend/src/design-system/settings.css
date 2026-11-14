@@ -21,35 +21,29 @@
   min-width: 0;
   max-width: 100%;
 }
-.settings-page .page-detail {
-  max-width: 1280px;
-  margin-inline: 0;
-}
-.settings-page .page-header {
-  margin: 0;
-}
-.settings-page .page-heading {
-  gap: var(--space-4);
-}
-.settings-page .page-heading > p {
-  margin: 0;
-  font-size: var(--font-body);
-  max-width: 70ch;
+.settings-page-layout {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
 }
 .settings-workspace {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: var(--space-32);
   align-items: start;
   min-width: 0;
+  max-width: 1400px;
+  margin-inline: auto;
+  padding: var(--space-24) var(--space-32) var(--space-64);
 }
 .settings-sidebar {
   min-width: 0;
   position: sticky;
-  top: var(--space-24);
+  top: calc(var(--control-lg) + var(--space-16));
   max-height: calc(100dvh - var(--space-48));
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-inline-end: var(--space-8);
 }
 .settings-sidebar-header {
   display: flex;
@@ -84,11 +78,11 @@
 }
 .settings-sidebar-title {
   margin: 0;
-  font-size: var(--font-h2);
+  font-size: var(--font-h3);
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.02em;
-  line-height: var(--line-h2);
+  letter-spacing: -0.015em;
+  line-height: var(--line-h3);
 }
 .settings-sidebar nav {
   display: grid;
@@ -112,12 +106,14 @@
   min-width: 0;
 }
 .settings-nav-group-label {
-  margin: 0 0 var(--space-8);
+  margin: 0 0 var(--space-6);
   padding-inline: var(--space-12);
   color: var(--text-muted);
-  font-size: var(--font-small);
+  font-size: 11px;
   line-height: var(--line-small);
-  font-weight: 500;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 .settings-nav-links {
   display: grid;
@@ -126,15 +122,15 @@
 .settings-nav-link {
   display: flex;
   align-items: center;
-  gap: var(--space-8);
+  gap: var(--space-10);
   min-width: 0;
-  min-height: var(--control-lg);
+  min-height: var(--control-md);
   padding: var(--space-8) var(--space-12);
   border-radius: var(--radius-control);
   color: var(--text-secondary);
-  font-size: var(--font-body);
-  line-height: var(--line-body);
-  font-weight: 400;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-weight: 500;
   text-decoration: none;
   transition:
     background-color var(--motion-fast),
@@ -144,6 +140,8 @@
   width: var(--space-16);
   height: var(--space-16);
   flex: 0 0 var(--space-16);
+  color: var(--text-muted);
+  transition: color var(--motion-fast);
 }
 .settings-nav-link > span {
   min-width: 0;
@@ -154,11 +152,17 @@
   background: var(--surface-subtle);
   color: var(--text-primary);
 }
+.settings-nav-link:hover > svg {
+  color: var(--text-primary);
+}
 .settings-nav-link[aria-current="page"] {
   background: var(--surface-subtle);
   color: var(--text-primary);
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--brand-primary);
+}
+.settings-nav-link[aria-current="page"] > svg {
+  color: var(--brand-primary);
 }
 .settings-nav-link:focus-visible,
 .settings-mobile-navigation select:focus-visible {
@@ -171,10 +175,39 @@
 .settings-content {
   min-width: 0;
   max-width: 100%;
-  padding: var(--space-24);
+  padding: var(--space-28) var(--space-32);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04);
+}
+.settings-content-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-16);
+  padding-bottom: var(--space-20);
+  margin-bottom: var(--space-24);
+  border-bottom: 1px solid var(--border);
+}
+.settings-content-heading {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.settings-content-title {
+  margin: 0;
+  font-size: var(--font-h2);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: var(--line-h2);
+}
+.settings-content-description {
+  margin: var(--space-6) 0 0;
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+  line-height: var(--line-small);
+  max-width: 72ch;
 }
 .settings-content fieldset {
   min-inline-size: 0;

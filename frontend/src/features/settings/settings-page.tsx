@@ -135,7 +135,7 @@ const navigationGroups: readonly NavGroup[] = [
         id: "notifications",
         label: "Notifications",
         subtitle:
-          "Automated email drafts, customer receipts & client message queue",
+          "Client email & SMS drafts, customer receipts & automated outbox",
         icon: Bell,
         allowed: canEditRecords,
       },
@@ -314,6 +314,18 @@ export default function SettingsPage() {
             className="settings-content"
             aria-label={currentItem?.label ?? "Settings section"}
           >
+            <header className="settings-content-header">
+              <div className="settings-content-heading">
+                <h1 className="settings-content-title">
+                  {currentItem?.label ?? "Settings"}
+                </h1>
+                <p className="settings-content-description">
+                  {denied
+                    ? "Organization settings."
+                    : (currentItem?.subtitle ?? "Organization settings.")}
+                </p>
+              </div>
+            </header>
             {/* Section Active Component */}
             {denied ? (
               <div className="settings-empty">
