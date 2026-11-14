@@ -57,3 +57,54 @@ export function SettingsFormActions({
     </div>
   );
 }
+
+export interface SettingsCardProps {
+  id?: string;
+  title: string;
+  description?: ReactNode;
+  badge?: ReactNode;
+  actions?: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}
+
+export function SettingsCard({
+  id,
+  title,
+  description,
+  badge,
+  actions,
+  footer,
+  className,
+  children,
+}: SettingsCardProps) {
+  const generatedId = useId();
+  const headingId = id ?? generatedId;
+
+  return (
+    <section
+      className={cn("settings-card", className)}
+      aria-labelledby={headingId}
+    >
+      <header className="settings-card-header">
+        <div className="settings-card-header-content">
+          <div className="settings-card-title-row">
+            <h2 id={headingId} className="settings-card-title">
+              {title}
+            </h2>
+            {badge && <span className="settings-card-badge">{badge}</span>}
+          </div>
+          {description && (
+            <p className="settings-card-description">{description}</p>
+          )}
+        </div>
+        {actions && <div className="settings-card-actions">{actions}</div>}
+      </header>
+
+      <div className="settings-card-body">{children}</div>
+
+      {footer && <footer className="settings-card-footer">{footer}</footer>}
+    </section>
+  );
+}

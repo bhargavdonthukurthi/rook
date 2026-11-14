@@ -70,3 +70,10 @@ test("viewer workspace exposes named disabled bell with no unauthorized notifica
   ).toHaveAttribute("href", "/org/21/settings/profile");
   expect(notifications).toBe(0);
 });
+
+test("settings workspace preserves organization switcher and displays settings breadcrumb", async () => {
+  await coreSetup("/org/21/settings/profile", "owner", ["clients"]);
+  const header = await screen.findByRole("banner");
+  expect(within(header).getByRole("combobox", { name: "Organization" })).toBeVisible();
+  expect(within(header).getByText("Settings")).toBeVisible();
+});
