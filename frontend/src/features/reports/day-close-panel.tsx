@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Controller, useForm, useWatch, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Banknote, Landmark, ReceiptText, Undo2 } from "lucide-react";
+import { Banknote, Landmark, Plus, ReceiptText, Trash2, Undo2 } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
@@ -10,6 +10,7 @@ import {
   DateText,
   ErrorState,
   FilterField,
+  IconButton,
   InlineAlert,
   MoneyInput,
   MoneyText,
@@ -18,6 +19,18 @@ import {
   SummaryTile,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
+import { useAuth } from "../../auth/provider";
+import { useResourceAction } from "../../api/resource-hooks";
+import { settingsApi } from "../../api/settings";
+import { organizationPayload } from "../settings/schemas";
+import {
+  deleteDailyExpense,
+  expenseCategoryLabel,
+  expensesForDate,
+  parseDailyExpenses,
+  totalExpensesMinor,
+} from "../../domain/daily-expenses";
+import { LogExpenseDialog } from "./log-expense-dialog";
 import {
   closeMethods,
   useCloseDay,
@@ -113,11 +126,13 @@ function CloseGrid({
   data,
   currency,
   control,
+  pettyCashOutMinor = 0,
 }: {
   data: DailyClose;
   currency: string;
   /** Present while the day is being counted. */
   control?: Control<CloseForm>;
+  pettyCashOutMinor?: number;
 }) {
   const record = data.close?.status === "closed" ? data.close : null;
   return (
@@ -130,13 +145,22 @@ function CloseGrid({
       </div>
       {methodRows(data.methods).map((row) => {
         const method = row.method as CloseMethod;
-        const expected = record?.expected[method] ?? row.expected_minor;
+        const rawExpected = record?.expected[method] ?? row.expected_minor;
+        const isCash = method === "cash";
+        const expected = isCash
+          ? Math.max(0, rawExpected - pettyCashOutMinor)
+          : rawExpected;
         const name = closeMethodLabel(method);
         return (
           <div className="close-row" key={method}>
             <span className="close-method">
               {name}
-              <small>{methodFacts(row, currency)}</small>
+              <small>
+                {methodFacts(row, currency)}
+                {isCash && pettyCashOutMinor > 0
+                  ? `, less ${formatMoney(pettyCashOutMinor, currency)} petty cash out`
+                  : ""}
+              </small>
             </span>
             <span>
               <span className="close-cell-label">Expected</span>
@@ -194,7 +218,15 @@ function CloseGrid({
 }
 
 /** The counting form of an open day: counted amount per method, a note, and Close day (with a confirmation about the lock). */
-function CountForm({ data, currency }: { data: DailyClose; currency: string }) {
+function CountForm({
+  data,
+  currency,
+  pettyCashOutMinor = 0,
+}: {
+  data: DailyClose;
+  currency: string;
+  pettyCashOutMinor?: number;
+}) {
   const closeDay = useCloseDay();
   const [confirming, setConfirming] = useState(false);
   const form = useForm<CloseForm>({
@@ -202,7 +234,8 @@ function CountForm({ data, currency }: { data: DailyClose; currency: string }) {
     defaultValues: emptyCloseForm,
   });
   const watched = useWatch({ control: form.control });
-  const expectedCash = methodRows(data.methods)[0]!.expected_minor;
+  const rawExpectedCash = methodRows(data.methods)[0]!.expected_minor;
+  const expectedCash = Math.max(0, rawExpectedCash - pettyCashOutMinor);
   const countedCash = watched.cash ?? null;
   const countedAny = closeMethods.filter((m) => watched[m] !== null && watched[m] !== undefined);
   const lock =
@@ -234,7 +267,12 @@ function CountForm({ data, currency }: { data: DailyClose; currency: string }) {
         });
       }}
     >
-      <CloseGrid data={data} currency={currency} control={form.control} />
+      <CloseGrid
+        data={data}
+        currency={currency}
+        control={form.control}
+        pettyCashOutMinor={pettyCashOutMinor}
+      />
       <p role="status" className="sr-only">
         {announced}
       </p>
@@ -279,7 +317,9 @@ function CountForm({ data, currency }: { data: DailyClose; currency: string }) {
  * only today's totals.
  */
 export function DayClosePanel() {
-  const { organization, role } = useWorkspace();
+  const { store } = useAuth();
+  const { context, organization, role } = useWorkspace();
+  const action = useResourceAction();
   const cashier = role === "cashier";
   const manager = can(role, "closeDay");
   const currency = organization.currency;
@@ -289,8 +329,27 @@ export function DayClosePanel() {
   const query = useDailyClose(picked || undefined);
   const data = query.data;
   const [reopening, setReopening] = useState(false);
+  const [loggingExpense, setLoggingExpense] = useState(false);
   const failed = query.isError ? safeMessage(query.error) : undefined;
   const reportCurrency = data?.currency || currency;
+
+  const allExpenses = parseDailyExpenses(organization.meta_json);
+  const dayExpenses = data ? expensesForDate(allExpenses, data.date) : [];
+  const totalDayExpenses = totalExpensesMinor(dayExpenses);
+
+  async function handleDeleteExpense(id: string) {
+    const nextMeta = deleteDailyExpense(organization.meta_json, id);
+    await action.run(
+      () =>
+        settingsApi.saveOrganization(
+          store.api,
+          context,
+          organizationPayload(organization, { meta_json: nextMeta }),
+        ),
+      ["organization"],
+      "Expense removed.",
+    );
+  }
 
   function pick(value: string) {
     const updated = new URLSearchParams(params);
@@ -408,7 +467,11 @@ export function DayClosePanel() {
             tone="warning"
             pending={pending}
             value={<MoneyText minor={data?.expected_cash_minor ?? 0} currency={reportCurrency} />}
-            scope="Cash taken, less cash paid back"
+            scope={
+              totalDayExpenses > 0
+                ? "Cash taken, less cash paid back & petty cash out"
+                : "Cash taken, less cash paid back"
+            }
           />
         </SummaryStrip>
       </div>
@@ -416,6 +479,74 @@ export function DayClosePanel() {
         <p className="reports-note">
           {`${plural(data.unclassified_count, "payment", "payments")} with an older or missing payment method ${data.unclassified_count === 1 ? "is" : "are"} not counted in the till figures (${formatMoney(data.totals.unclassified_minor, reportCurrency)} net).`}
         </p>
+      )}
+      {data && (
+        <div className="daily-expenses-panel">
+          <div className="daily-expenses-head">
+            <div>
+              <h3 className="daily-expenses-title">
+                <Banknote className="h-4 w-4" />
+                Daily Shop Expenses / Petty Cash Out
+              </h3>
+              <p className="daily-expenses-sub">
+                Cash paid from the drawer for vehicle fuel, loading labor, tea or maintenance.
+              </p>
+            </div>
+            <div className="daily-expense-details">
+              {totalDayExpenses > 0 && (
+                <span className="font-semibold text-sm">
+                  Total Out: <MoneyText minor={totalDayExpenses} currency={reportCurrency} />
+                </span>
+              )}
+              {!locked && (
+                <Button size="sm" variant="secondary" onClick={() => setLoggingExpense(true)}>
+                  <Plus aria-hidden="true" />
+                  Log Cash Out
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {dayExpenses.length === 0 ? (
+            <p className="daily-expenses-empty">
+              No cash expenses logged for this day. All expected cash remains in the till.
+            </p>
+          ) : (
+            <div className="daily-expenses-list">
+              {dayExpenses.map((exp) => (
+                <div key={exp.id} className="daily-expense-row">
+                  <div className="daily-expense-meta">
+                    <span className="daily-expense-badge">
+                      {expenseCategoryLabel(exp.category)}
+                    </span>
+                    <span>{exp.note}</span>
+                    {exp.vehicle && (
+                      <span className="text-secondary text-xs">({exp.vehicle})</span>
+                    )}
+                    {exp.staff && (
+                      <span className="text-secondary text-xs">· {exp.staff}</span>
+                    )}
+                  </div>
+                  <div className="daily-expense-details">
+                    <span className="font-medium">
+                      <MoneyText minor={exp.amount_minor} currency={reportCurrency} />
+                    </span>
+                    {!locked && (
+                      <IconButton
+                        label={`Remove ${exp.note}`}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleDeleteExpense(exp.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </IconButton>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
       {data && (
         <ul className="close-facts">
@@ -430,9 +561,14 @@ export function DayClosePanel() {
             key={`${data.date}:${data.close?.id ?? 0}:${data.close?.status ?? "open"}`}
             data={data}
             currency={reportCurrency}
+            pettyCashOutMinor={totalDayExpenses}
           />
         ) : (
-          <CloseGrid data={data} currency={reportCurrency} />
+          <CloseGrid
+            data={data}
+            currency={reportCurrency}
+            pettyCashOutMinor={totalDayExpenses}
+          />
         ))}
       {noteForReaders && <p className="reports-note">{noteForReaders}</p>}
       {!cashier && <CloseHistory />}
@@ -441,6 +577,14 @@ export function DayClosePanel() {
           date={data.date}
           dateText={dayText(data.date)}
           close={() => setReopening(false)}
+        />
+      )}
+      {loggingExpense && data && (
+        <LogExpenseDialog
+          date={data.date}
+          currency={reportCurrency}
+          open
+          onClose={() => setLoggingExpense(false)}
         />
       )}
     </>

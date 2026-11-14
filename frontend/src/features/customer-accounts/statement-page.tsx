@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Banknote, ChevronDown, FileDown, HandCoins, Plus } from "lucide-react";
+import {
+  Banknote,
+  ChevronDown,
+  FileDown,
+  HandCoins,
+  MessageCircle,
+  Plus,
+} from "lucide-react";
 import {
   Breadcrumbs,
   Button,
@@ -52,7 +59,13 @@ import { OpeningDialog } from "./opening-dialog";
 import { PaymentDialog } from "./payment-dialog";
 import { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";
 import { receiptFor, useReceiptOffer } from "./receipt-flow";
-import type { ReceiptSize } from "./receipt-pdf";
+import { formatMoney } from "../../domain/money";
+import {
+  buildSaleWhatsAppMessage,
+  buildStatementWhatsAppMessage,
+  buildWhatsAppUrl,
+} from "../../domain/whatsapp";
+import { deliveryChallanPdfSpec, type ReceiptSize } from "./receipt-pdf";
 import { ReturnDialog } from "./return-dialog";
 import { SaleDialog } from "./sale-dialog";
 import { pdfTaxOf } from "./sales-tax";
@@ -256,6 +269,79 @@ function Statement({ id }: { id: number }) {
     await pdf.show(spec, meta);
   }
 
+  async function printChallan(entry: AccountEntry, size: ReceiptSize = "a4") {
+    const challanNo = entry.reference_no
+      ? `DC-${entry.reference_no}`
+      : `DC-${entry.id}`;
+    const clientMeta =
+      customer.data?.meta_json && typeof customer.data.meta_json === "object"
+        ? (customer.data.meta_json as Record<string, unknown>)
+        : null;
+    const clientGstin =
+      typeof clientMeta?.gstin === "string"
+        ? clientMeta.gstin
+        : typeof clientMeta?.tax_id === "string"
+          ? clientMeta.tax_id
+          : undefined;
+    await pdf.show(
+      deliveryChallanPdfSpec(
+        pdfOrg,
+        {
+          name,
+          phone,
+          gstin: clientGstin,
+        },
+        entry,
+        currency,
+        undefined,
+        size,
+      ),
+      {
+        title: "Delivery Challan / Packing Slip",
+        description: `${challanNo} for ${name}.`,
+        filename: `delivery-challan-${entry.reference_no || entry.id}.pdf`,
+        shareText: `Delivery Challan ${challanNo} from ${organization.name} for ${name}. Total items value: ${formatMoney(entry.amount_minor, currency)}.`,
+        phone,
+      },
+    );
+  }
+
+  function shareSaleWhatsApp(entry: AccountEntry) {
+    const linkedPayment =
+      entry.entry_type === "SALE"
+        ? entries.find((e) => e.id === entry.related_entry_id && !isVoid(e))
+        : undefined;
+    const paidMinor = linkedPayment ? linkedPayment.amount_minor : (entry.settled_minor ?? 0);
+    const balanceMinor = Math.max(0, entry.amount_minor - paidMinor);
+
+    const message = buildSaleWhatsAppMessage({
+      customerName: name,
+      customerPhone: phone,
+      orgName: organization.name,
+      billNumber: entry.reference_no || `Sale #${entry.id}`,
+      date: entry.entry_date,
+      totalFormatted: formatMoney(entry.amount_minor, currency),
+      paidFormatted: formatMoney(paidMinor, currency),
+      balanceFormatted: formatMoney(balanceMinor, currency),
+    });
+
+    const url = buildWhatsAppUrl(phone, message);
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function shareStatementWhatsApp() {
+    const msg = buildStatementWhatsAppMessage({
+      customerName: name,
+      customerPhone: phone,
+      orgName: organization.name,
+      totalInvoiced: formatMoney(summary.total_sales_minor, currency),
+      totalPaid: formatMoney(summary.total_received_minor, currency),
+      balanceDue: formatMoney(summary.balance_due_minor, currency),
+    });
+    const url = buildWhatsAppUrl(phone, msg);
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
   const fields: HighlightField[] = [
     owes || summary.credit_balance_minor <= 0
       ? {
@@ -399,6 +485,14 @@ function Statement({ id }: { id: number }) {
                 <FileDown aria-hidden="true" />
                 Download or share statement
               </Button>
+              <Button
+                variant="secondary"
+                onClick={shareStatementWhatsApp}
+                title="Share statement summary on WhatsApp"
+              >
+                <MessageCircle aria-hidden="true" />
+                WhatsApp
+              </Button>
               <ExportButton
                 spec={{
                   route: `customer-accounts/${id}/statement/export`,
@@ -487,6 +581,8 @@ function Statement({ id }: { id: number }) {
         canManage={manager}
         onVoid={(entry) => setDialog({ kind: "void", entry })}
         onReceipt={(entry, size) => void printReceipt(entry, size)}
+        onChallan={(entry) => void printChallan(entry)}
+        onWhatsApp={(entry) => shareSaleWhatsApp(entry)}
         filters={
           <>
             <FilterField label="From">

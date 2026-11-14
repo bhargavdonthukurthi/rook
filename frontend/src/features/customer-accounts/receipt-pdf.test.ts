@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   cashSaleReceiptPdfSpec,
+  deliveryChallanPdfSpec,
   receiptPages,
 } from "./receipt-pdf";
 import type { AccountEntry } from "../../api/accounts";
@@ -216,5 +217,63 @@ describe("receipt-pdf", () => {
     );
     const thermalBlob = await renderPdf(thermalSpec);
     expect(thermalBlob.size).toBeGreaterThan(0);
+  });
+
+  test("generates Delivery Challan spec under Rule 55 with vehicle and HSN", () => {
+    const saleWithVehicle: AccountEntry = {
+      ...baseSale,
+      note: "Outlet: Main Counter · Salesperson: Rajesh · Vehicle: Tata Ace (MH-12-AB-1234)",
+    };
+    const spec = deliveryChallanPdfSpec(
+      mockOrg,
+      {
+        name: "Acme Constructions",
+        phone: "+91 98888 77777",
+        gstin: "27CCCC1234C1Z9",
+      },
+      saleWithVehicle,
+      "INR",
+      { vehicle: "Tata Ace (MH-12-AB-1234)" },
+      "a4",
+    );
+
+    expect(spec.title).toBe("DELIVERY CHALLAN / PACKING SLIP");
+    expect(spec.reference).toBe("DC-INV-2026-001");
+
+    const texts = spec.blocks
+      .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+      .map((b) => b.text);
+
+    expect(texts.some((t) => t.includes("Rule 55 of CGST Rules, 2017"))).toBe(true);
+    expect(texts.some((t) => t.includes("Tata Ace (MH-12-AB-1234)"))).toBe(true);
+    expect(texts.some((t) => t.includes("Acme Constructions"))).toBe(true);
+    expect(texts.some((t) => t.includes("27CCCC1234C1Z9"))).toBe(true);
+
+    const tables = spec.blocks.filter(
+      (b): b is Extract<PdfBlock, { type: "table" }> => b.type === "table",
+    );
+    expect(tables.length).toBeGreaterThanOrEqual(1);
+    const itemTable = tables[0]!;
+    expect(itemTable.table.headers).toContain("HSN");
+    expect(itemTable.table.rows[0]?.[1]).toBe("Computer RAM 16GB");
+    expect(itemTable.table.rows[0]?.[2]).toBe("8471");
+
+    // Dual signature acknowledgement
+    expect(texts.some((t) => t.includes("Receiver Signature"))).toBe(true);
+    expect(texts.some((t) => t.includes("Authorized Signatory"))).toBe(true);
+  });
+
+  test("renders Delivery Challan PDF successfully via document engine", async () => {
+    const { renderPdf } = await import("../../document-engine");
+    const spec = deliveryChallanPdfSpec(
+      mockOrg,
+      { name: "Fast Logistics", phone: "+91 91111 22222" },
+      baseSale,
+      "INR",
+      { vehicle: "Ashok Leyland Dost" },
+      "a4",
+    );
+    const blob = await renderPdf(spec);
+    expect(blob.size).toBeGreaterThan(0);
   });
 });

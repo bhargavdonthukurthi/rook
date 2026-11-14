@@ -653,3 +653,39 @@ test("a retry with other counted amounts is a new request with a new Idempotency
   expect(requests.keys[0]).toBeTruthy();
   expect(requests.keys[0]).not.toBe(lost[0]);
 });
+
+test("daily shop expenses: shows logged expenses and reflects in day close panel", async () => {
+  const orgWithExpenses = {
+    ...reportsOrg,
+    meta_json: {
+      daily_expenses: [
+        {
+          id: "exp-1",
+          date: REPORTS_TODAY,
+          category: "fuel",
+          amount_minor: 50000,
+          note: "Diesel for delivery tempo",
+          vehicle: "Tata Ace",
+          created_at: "2026-10-30T10:00:00Z",
+        },
+      ],
+    },
+  };
+  await coreSetup(
+    "/org/21/sales/reports/day-close",
+    "owner",
+    reportsModules,
+    orgWithExpenses,
+  );
+  serveReports(undefined, emptyReportsRequests(), new Map());
+
+  expect(
+    await screen.findByRole("heading", {
+      level: 3,
+      name: /Daily Shop Expenses/,
+    }),
+  ).toBeVisible();
+  expect(screen.getByText("Diesel for delivery tempo")).toBeVisible();
+  expect(screen.getByText(/Fuel & Transportation/)).toBeVisible();
+  expect(screen.getByText("(Tata Ace)")).toBeVisible();
+});

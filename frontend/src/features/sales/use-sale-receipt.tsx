@@ -8,6 +8,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { formatMoney } from "../../domain/money";
 import {
   cashSaleReceiptPdfSpec,
+  deliveryChallanPdfSpec,
   methodLabel,
   pdfTaxOf,
   PdfPreviewDialog,
@@ -15,6 +16,10 @@ import {
   type PdfOrg,
   type ReceiptSize,
 } from "../customer-accounts/public";
+import {
+  buildSaleWhatsAppMessage,
+  buildWhatsAppUrl,
+} from "../../domain/whatsapp";
 import { hasReceipt, paymentEntry, saleEntry } from "./model";
 
 /**
@@ -111,6 +116,131 @@ export function useSaleReceipt() {
     }
   }
 
+  async function showChallan(sale: SaleDetail, size: ReceiptSize = "a4") {
+    if (!hasReceipt(sale)) {
+      setError("This sale is void and has no delivery challan.");
+      return;
+    }
+    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const name =
+      sale.client_name || client?.name || `Customer ${sale.client_id}`;
+    const phone = client?.phone ?? "";
+    const currency = sale.currency || organization.currency;
+    const org: PdfOrg = {
+      id: organization.id,
+      name: organization.name,
+      currency,
+      email: organization.email,
+      phone: organization.phone,
+      tax: sale.tax
+        ? {
+            label: sale.tax.label || pdfTaxOf(organization).label,
+            registrationNumber: sale.tax.registration_number,
+          }
+        : pdfTaxOf(organization),
+    };
+    const clientMeta =
+      client?.meta_json && typeof client.meta_json === "object"
+        ? (client.meta_json as Record<string, unknown>)
+        : null;
+    const clientTaxId =
+      typeof clientMeta?.tax_id === "string"
+        ? clientMeta.tax_id
+        : typeof clientMeta?.gstin === "string"
+          ? clientMeta.gstin
+          : "";
+    const challanNo = sale.reference_no
+      ? `DC-${sale.reference_no}`
+      : `DC-${sale.id}`;
+    await pdf.show(
+      deliveryChallanPdfSpec(
+        org,
+        {
+          name,
+          phone,
+          tax_id: clientTaxId,
+        },
+        saleEntry(sale),
+        currency,
+        undefined,
+        size,
+      ),
+      {
+        title: "Delivery Challan / Packing Slip",
+        description: `${challanNo} for ${name}.`,
+        filename: `delivery-challan-${sale.reference_no || sale.id}.pdf`,
+        shareText: `Delivery Challan ${challanNo} from ${organization.name} for ${name}. Total items value: ${formatMoney(sale.amount_minor, currency)}.`,
+        phone,
+      },
+    );
+  }
+
+  async function showChallanById(id: number, size: ReceiptSize = "a4") {
+    setError("");
+    setPending(true);
+    try {
+      const sale = await salesApi.get(store.api, context, id);
+      if (!store.isCurrent(context)) return;
+      await showChallan(sale, size);
+    } catch (failure) {
+      if (store.isCurrent(context) && !isAbort(failure))
+        setError(
+          failure instanceof ApiError
+            ? safeMessage(failure)
+            : "The delivery challan could not be prepared. Please try again.",
+        );
+    } finally {
+      if (store.isCurrent(context)) setPending(false);
+    }
+  }
+
+  async function shareWhatsApp(sale: SaleDetail) {
+    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const name =
+      sale.client_name || client?.name || `Customer ${sale.client_id}`;
+    const phone = client?.phone ?? "";
+    const currency = sale.currency || organization.currency;
+    const payment = paymentEntry(sale);
+    const paidMinor =
+      payment && payment.status === "active"
+        ? payment.amount_minor
+        : (sale.settled_minor ?? 0);
+    const balanceMinor = Math.max(0, sale.amount_minor - paidMinor);
+
+    const message = buildSaleWhatsAppMessage({
+      customerName: name,
+      customerPhone: phone,
+      orgName: organization.name,
+      billNumber: sale.reference_no || `Sale #${sale.id}`,
+      date: sale.entry_date,
+      totalFormatted: formatMoney(sale.amount_minor, currency),
+      paidFormatted: formatMoney(paidMinor, currency),
+      balanceFormatted: formatMoney(balanceMinor, currency),
+    });
+
+    const url = buildWhatsAppUrl(phone, message);
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  async function shareWhatsAppById(id: number) {
+    setError("");
+    setPending(true);
+    try {
+      const sale = await salesApi.get(store.api, context, id);
+      if (!store.isCurrent(context)) return;
+      await shareWhatsApp(sale);
+    } catch (failure) {
+      if (store.isCurrent(context) && !isAbort(failure))
+        setError(
+          failure instanceof ApiError
+            ? safeMessage(failure)
+            : "Could not open WhatsApp sharing. Please try again.",
+        );
+    } finally {
+      if (store.isCurrent(context)) setPending(false);
+    }
+  }
+
   const message = error || pdf.error;
   return {
     show,
@@ -118,6 +248,10 @@ export function useSaleReceipt() {
       setError("");
       await showSale(sale, size);
     },
+    showChallan,
+    showChallanById,
+    shareWhatsApp,
+    shareWhatsAppById,
     pending: pending || pdf.pending,
     view: (
       <>

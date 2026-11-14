@@ -260,3 +260,76 @@
     justify-content: stretch;
   }
 }
+
+/* ---- Daily Shop Expenses / Petty Cash Out ---- */
+.daily-expenses-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-16);
+  background: var(--surface);
+  margin: var(--space-16) 0;
+}
+.daily-expenses-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+.daily-expenses-title {
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.daily-expenses-sub {
+  margin: 0;
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}
+.daily-expenses-empty {
+  margin: 0;
+  padding-top: var(--space-12);
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}
+.daily-expenses-list {
+  padding-top: var(--space-8);
+}
+.daily-expense-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--font-small);
+}
+.daily-expense-row:first-child {
+  border-top: 0;
+}
+.daily-expense-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.daily-expense-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-8);
+  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  font-size: var(--font-small);
+}
+.daily-expense-details {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
