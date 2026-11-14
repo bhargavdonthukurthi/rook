@@ -125,17 +125,18 @@ function TemplateEditor({
   const { context, organization } = useWorkspace();
   const { library, orgMeta, canEdit } = useDocumentTemplates();
   const base = `/org/${context.orgId}/documents/templates`;
-  const galleryHref = kind === "invoice" ? `${base}?kind=invoice` : base;
+  const galleryHref = kind === "quote" ? base : `${base}?kind=${kind}`;
   const many = KIND_LABEL[kind].many;
   const readOnly = !canEdit || !item;
 
   const [problem, setProblem] = useState("");
   const [discarding, setDiscarding] = useState(false);
   const [pane, setPane] = useState<Pane>("settings");
+  const [settingsCollapsed, setSettingsCollapsed] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState<"canvas" | "pdf">("pdf");
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
-  const [scale, setScale] = useState<number>(1);
+  const [scale, setScale] = useState<number>(1.0);
   const [activePage, setActivePage] = useState<number>(1);
   const [showSignersDrawer, setShowSignersDrawer] = useState<boolean>(false);
   const [selectedSignerId, setSelectedSignerId] = useState<string>("s1");
@@ -444,7 +445,13 @@ function TemplateEditor({
       }
       actions={
         <span className="tpl-header-badges">
-          <Badge tone="info">{`${KIND_LABEL[kind].one === "quote" ? "Quote" : "Invoice"} template`}</Badge>
+          <Badge tone="info">{`${
+            kind === "quote"
+              ? "Quote"
+              : kind === "invoice"
+                ? "Invoice"
+                : "Letter"
+          } template`}</Badge>
           {starter && <Badge tone="neutral">Starter</Badge>}
         </span>
       }
@@ -513,8 +520,12 @@ function TemplateEditor({
         )}
       </div>
 
-      <div className="tpl-editor-grid" data-wide={wide || undefined}>
-        {showSettings && (
+      <div
+        className="tpl-editor-grid"
+        data-wide={wide || undefined}
+        data-settings-collapsed={settingsCollapsed || undefined}
+      >
+        {showSettings && !settingsCollapsed && (
           <div className="tpl-editor-settings">
             <TemplateSettingsPanel
               kind={kind}
@@ -531,20 +542,35 @@ function TemplateEditor({
         {showInlinePreview && (
           <div className="tpl-editor-preview">
             <div className="tpl-preview-mode-bar">
-              <ButtonGroup label="Preview Mode">
-                <Button
-                  variant={previewMode === "canvas" ? "primary" : "secondary"}
-                  onClick={() => setPreviewMode("canvas")}
-                >
-                  Interactive Canvas
-                </Button>
-                <Button
-                  variant={previewMode === "pdf" ? "primary" : "secondary"}
-                  onClick={() => setPreviewMode("pdf")}
-                >
-                  PDF Print Preview
-                </Button>
-              </ButtonGroup>
+              <div className="tpl-mode-left">
+                {wide && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => setSettingsCollapsed((c) => !c)}
+                    title={
+                      settingsCollapsed
+                        ? "Show template settings"
+                        : "Hide settings (Focus mode)"
+                    }
+                  >
+                    {settingsCollapsed ? "Show Settings" : "Focus / Expand Canvas"}
+                  </Button>
+                )}
+                <ButtonGroup label="Preview Mode">
+                  <Button
+                    variant={previewMode === "canvas" ? "primary" : "secondary"}
+                    onClick={() => setPreviewMode("canvas")}
+                  >
+                    Interactive Canvas
+                  </Button>
+                  <Button
+                    variant={previewMode === "pdf" ? "primary" : "secondary"}
+                    onClick={() => setPreviewMode("pdf")}
+                  >
+                    PDF Print Preview
+                  </Button>
+                </ButtonGroup>
+              </div>
               {previewMode === "canvas" && (
                 <Button
                   variant={showSignersDrawer ? "primary" : "secondary"}
@@ -580,6 +606,7 @@ function TemplateEditor({
                         selectedBlockId={selectedBlockId}
                         onSelectBlock={setSelectedBlockId}
                         scale={scale}
+                        organization={organization}
                       />
                     ) : (
                       <DndCanvasContainer
@@ -587,6 +614,7 @@ function TemplateEditor({
                         selectedBlockId={selectedBlockId}
                         onSelectBlock={setSelectedBlockId}
                         scale={scale}
+                        organization={organization}
                         onChange={(nextSchema) => {
                           setEdits((prev) => ({
                             ...prev,

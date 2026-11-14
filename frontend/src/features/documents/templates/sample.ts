@@ -42,19 +42,25 @@ export function sampleDraft(
   today: string = calendarToday(),
 ): DocumentDraft {
   // The organization's own defaults (terms, due days, bank details, currency) come from the same code a new document uses.
-  const base = newDocument(org, kind, today);
+  const baseKind = kind === "invoice" ? "invoice" : "quote";
+  const base = newDocument(org, baseKind, today);
+  const isLetter = kind === "letter";
   return documentDraft({
     ...base,
-    reference: SAMPLE_REFERENCE,
-    clientName: "Sample Client",
-    clientEmail: "sample.client@example.com",
+    reference: isLetter ? "LTR-2026-001" : SAMPLE_REFERENCE,
+    clientName: isLetter ? "Sample Recipient LLC" : "Sample Client",
+    clientEmail: isLetter ? "recipient@example.com" : "sample.client@example.com",
     clientAddress: "Sample address, Sample city",
     project: "Sample project",
-    subject: "Sample subject",
-    notes: "Sample note for the customer.",
-    taxPercent: SAMPLE_TAX_PERCENT,
-    retentionPercent: base.retentionPercent || SAMPLE_RETENTION_PERCENT,
-    items: SAMPLE_LINES.map((line) => ({ ...line, type: "standard" as const })),
+    subject: isLetter ? "Official Notice & Handover Agreement" : "Sample subject",
+    notes: isLetter
+      ? "Dear Sir/Madam,\n\nWe hereby submit this official correspondence regarding the referenced project. Please review and acknowledge receipt.\n\nSincerely,\nContracts Administration"
+      : "Sample note for the customer.",
+    taxPercent: isLetter ? 0 : SAMPLE_TAX_PERCENT,
+    retentionPercent: isLetter ? 0 : (base.retentionPercent || SAMPLE_RETENTION_PERCENT),
+    items: isLetter
+      ? []
+      : SAMPLE_LINES.map((line) => ({ ...line, type: "standard" as const })),
   });
 }
 

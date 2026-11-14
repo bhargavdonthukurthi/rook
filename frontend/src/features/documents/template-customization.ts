@@ -354,8 +354,10 @@ const TEXT_FALLBACK_KEYS = [
 ] as const;
 
 /** Default heading of a document kind: the PDF title and the preview title when none is typed. */
-export function defaultDocumentTitle(kind: "quote" | "invoice"): string {
-  return kind === "invoice" ? "TAX INVOICE" : "QUOTATION";
+export function defaultDocumentTitle(kind: "quote" | "invoice" | "letter"): string {
+  if (kind === "invoice") return "TAX INVOICE";
+  if (kind === "letter") return "OFFICIAL LETTER";
+  return "QUOTATION";
 }
 
 /**
@@ -365,7 +367,7 @@ export function defaultDocumentTitle(kind: "quote" | "invoice"): string {
  */
 export function presetConfig(
   presetId: string,
-  kind: "quote" | "invoice" = "quote",
+  kind: "quote" | "invoice" | "letter" = "quote",
 ): DocumentTemplateConfig | null {
   const preset = TEMPLATE_PRESETS.find((p) => p.id === presetId);
   if (!preset) return null;
@@ -396,7 +398,7 @@ export function presetPdfLayout(presetId: string): string | undefined {
 export function getTemplateConfig(
   metaJson?: Record<string, unknown> | null,
   org?: Organization | null,
-  kind: "quote" | "invoice" = "quote",
+  kind: "quote" | "invoice" | "letter" = "quote",
 ): DocumentTemplateConfig {
   const raw = metaJson?.template_customization;
   const saved: Partial<DocumentTemplateConfig> =

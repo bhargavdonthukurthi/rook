@@ -1,5 +1,6 @@
 /* eslint-disable local/feature-policy -- document canvas renders user-facing document styles, CSS variables, and custom document markup (design-standard §7) */
 import type { CSSProperties, FC } from "react";
+import type { Organization } from "../../../../api/contracts";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { AtomicBlockRenderer, type BlockRenderContext } from "./atomic-blocks";
 import "./templates-v2-print.css";
@@ -10,6 +11,7 @@ export interface DocumentCanvasProps {
   selectedBlockId?: string | null;
   onSelectBlock?: (blockId: string) => void;
   scale?: number;
+  organization?: Organization;
 }
 
 export const DocumentCanvas: FC<DocumentCanvasProps> = ({
@@ -18,6 +20,7 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
   selectedBlockId,
   onSelectBlock,
   scale = 1,
+  organization,
 }) => {
   const { pageConfig, brandConfig, rows } = schema;
   const margins = pageConfig.marginsMm || { top: 15, right: 15, bottom: 15, left: 15 };
@@ -45,6 +48,7 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
   const blockContext: BlockRenderContext = {
     brand: brandConfig,
     sampleMode,
+    organization,
   };
 
   const watermarkUrl =

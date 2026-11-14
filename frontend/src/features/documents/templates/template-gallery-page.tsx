@@ -49,10 +49,12 @@ import "./templates.css";
 const MODULE_OF: Record<TemplateKind, string> = {
   quote: "quotes",
   invoice: "invoices",
+  letter: "quotes",
 };
 const TAB_LABEL: Record<TemplateKind, string> = {
   quote: "Quotes",
   invoice: "Invoices",
+  letter: "Letters & Agreements",
 };
 
 type DialogState =
@@ -71,9 +73,15 @@ export default function TemplateGalleryPage() {
   const base = `/org/${context.orgId}/documents/templates`;
 
   // A kind is offered only while its document module is on (the route needs at least one of them).
-  const kinds = TEMPLATE_KINDS.filter((kind) =>
-    moduleVisible(MODULE_OF[kind], modules, role),
-  );
+  const kinds = TEMPLATE_KINDS.filter((kind) => {
+    if (kind === "letter") {
+      return (
+        moduleVisible("quotes", modules, role) ||
+        moduleVisible("invoices", modules, role)
+      );
+    }
+    return moduleVisible(MODULE_OF[kind], modules, role);
+  });
   const requested = params.get("kind");
   const kind: TemplateKind =
     kinds.find((candidate) => candidate === requested) ?? kinds[0] ?? "quote";

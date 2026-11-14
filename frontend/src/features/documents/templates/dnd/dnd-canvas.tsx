@@ -1,4 +1,5 @@
 import { useState, type FC } from "react";
+import type { Organization } from "../../../../api/contracts";
 import {
   DndContext,
   closestCenter,
@@ -41,6 +42,7 @@ export interface DndCanvasContainerProps {
   onSelectBlock: (blockId: string) => void;
   sampleMode?: boolean;
   scale?: number;
+  organization?: Organization;
 }
 
 const SortableRow: FC<{
@@ -51,6 +53,7 @@ const SortableRow: FC<{
   onDeleteRow: (rowId: string) => void;
   onSplitRow: (rowId: string) => void;
   schema: TemplateLayoutSchema;
+  organization?: Organization;
 }> = ({
   row,
   selectedBlockId,
@@ -59,6 +62,7 @@ const SortableRow: FC<{
   onDeleteRow,
   onSplitRow,
   schema,
+  organization,
 }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: row.id });
@@ -156,7 +160,7 @@ const SortableRow: FC<{
             >
               <AtomicBlockRenderer
                 block={col.block}
-                context={{ brand: schema.brandConfig, sampleMode: true }}
+                context={{ brand: schema.brandConfig, sampleMode: true, organization }}
               />
             </div>
           );
@@ -172,6 +176,7 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   selectedBlockId,
   onSelectBlock,
   scale = 1,
+  organization,
 }) => {
   const [addDrawerOpen, setAddDrawerOpen] = useState(false);
 
@@ -375,6 +380,7 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
               onDeleteRow={handleDeleteRow}
               onSplitRow={handleSplitRow}
               schema={schema}
+              organization={organization}
             />
           ))}
         </SortableContext>

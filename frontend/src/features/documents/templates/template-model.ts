@@ -24,8 +24,18 @@ import {
  * so editing or deleting a template later changes no existing document.
  */
 
-export type TemplateKind = "quote" | "invoice";
-export const TEMPLATE_KINDS: readonly TemplateKind[] = ["quote", "invoice"];
+export type TemplateKind = "quote" | "invoice" | "letter";
+export const TEMPLATE_KINDS: readonly TemplateKind[] = [
+  "quote",
+  "invoice",
+  "letter",
+];
+export function isTemplateKind(value: unknown): value is TemplateKind {
+  return (
+    typeof value === "string" &&
+    (TEMPLATE_KINDS as readonly string[]).includes(value)
+  );
+}
 
 export const PRESET_IDS = [
   "classic_corporate",
@@ -85,7 +95,11 @@ export interface TemplateItem {
 
 export interface TemplateLibrary {
   v: 1;
-  defaultByKind: { quote?: string | null; invoice?: string | null };
+  defaultByKind: {
+    quote?: string | null;
+    invoice?: string | null;
+    letter?: string | null;
+  };
   items: TemplateItem[];
 }
 
@@ -261,7 +275,7 @@ function readItem(raw: unknown): TemplateItem | null {
   const { id, name, kind, basePreset } = raw;
   if (typeof id !== "string" || !id.trim() || id.length > 64) return null;
   if (typeof name !== "string" || !name.trim()) return null;
-  if (kind !== "quote" && kind !== "invoice") return null;
+  if (!isTemplateKind(kind)) return null;
   if (!isPresetId(basePreset)) return null;
   const item: TemplateItem = {
     id,
