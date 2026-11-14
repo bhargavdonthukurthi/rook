@@ -95,3 +95,11 @@ test("the default PDF template offers the honest layout names and explains the c
   // The stored id is the layout id, whatever the label says.
   expect(sent.at(-1)?.default_pdf_template).toBe("compact_clean");
 });
+
+test("Branding section renders Brand Appearance and Official Document Assets cards", async () => {
+  await coreSetup("/org/21/settings/branding");
+  await screen.findByLabelText("Brand accent color hex code");
+
+  expect(screen.getByRole("heading", { level: 2, name: /Brand Appearance/i })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: /Official Document Assets/i })).toBeInTheDocument();
+});

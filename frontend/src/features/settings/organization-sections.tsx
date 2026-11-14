@@ -737,7 +737,7 @@ export function PreferencesSection() {
         className="settings-section-stack"
         disabled={!canManage(role) || action.pending}
       >
-        <SettingsSection
+        <SettingsCard
           title="Document Sequences & Currency"
           description="System numbering series and primary transaction currency."
         >
@@ -791,9 +791,9 @@ export function PreferencesSection() {
               ]}
             />
           </div>
-        </SettingsSection>
+        </SettingsCard>
 
-        <SettingsSection
+        <SettingsCard
           title="Operational & Payment Defaults"
           description="Standard payment terms, due days, and weekly working hours."
         >
@@ -876,14 +876,14 @@ export function PreferencesSection() {
               }}
             />
           </div>
-        </SettingsSection>
+        </SettingsCard>
 
-        <SettingsSection
+        <SettingsCard
           title="Settlement account"
           description="Settlement bank accounts printed on payment slips and invoice footers."
         >
           <RHFBankDetails control={form.control} name="bank_details" />
-        </SettingsSection>
+        </SettingsCard>
       </fieldset>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
@@ -1017,7 +1017,7 @@ export function BrandingSection() {
       <UnsavedChangesGuard unsaved={form.formState.isDirty} />
 
       <div className="settings-section-stack">
-        <SettingsSection
+        <SettingsCard
           title="Brand Appearance"
           description="Color accents and presentation styling for PDF documents."
         >
@@ -1078,10 +1078,10 @@ export function BrandingSection() {
               </div>
             </div>
           </div>
-        </SettingsSection>
+        </SettingsCard>
 
         {(modules.includes("quotes") || modules.includes("invoices")) && (
-          <SettingsSection
+          <SettingsCard
             title="Document templates"
             description="Choose how your quotes and invoices look, and which design new documents start from."
           >
@@ -1093,10 +1093,10 @@ export function BrandingSection() {
                 Document templates
               </Link>
             </div>
-          </SettingsSection>
+          </SettingsCard>
         )}
 
-        <SettingsSection
+        <SettingsCard
           title="Official Document Assets"
           description="Vector logos, stamp seals, and signatures stamped on documents."
         >
@@ -1198,7 +1198,7 @@ export function BrandingSection() {
               },
             )}
           </div>
-        </SettingsSection>
+        </SettingsCard>
       </div>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
