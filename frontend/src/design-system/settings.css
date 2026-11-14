@@ -175,11 +175,88 @@
 .settings-content {
   min-width: 0;
   max-width: 100%;
-  padding: var(--space-28) var(--space-32);
+}
+.settings-card {
+  min-width: 0;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.03);
+  margin-bottom: var(--space-24);
+  overflow: hidden;
+}
+.settings-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  padding: var(--space-20) var(--space-24);
   background: var(--surface);
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04);
+  border-bottom: 1px solid var(--border);
+}
+.settings-card-header-content {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.settings-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+.settings-card-title {
+  margin: 0;
+  font-size: var(--font-h3);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: var(--line-h3);
+}
+.settings-card-description {
+  margin: var(--space-4) 0 0;
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+  line-height: var(--line-small);
+  max-width: 75ch;
+}
+.settings-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+.settings-card-body {
+  padding: var(--space-24);
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.settings-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-24);
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--border);
+}
+.settings-card-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10);
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  margin-bottom: var(--space-16);
+}
+.settings-card-tip svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 .settings-content-header {
   display: flex;
