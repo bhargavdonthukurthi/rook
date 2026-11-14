@@ -33,7 +33,7 @@ import {
   Input,
   buttonVariants,
 } from "../../design-system";
-import { SettingsSection, SettingsFormActions } from "../../layouts";
+import { SettingsSection, SettingsCard, SettingsFormActions } from "../../layouts";
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -262,7 +262,6 @@ export function ProfileSection() {
       )}
     >
       <UnsavedChangesGuard unsaved={dirty} />
-      <TimezoneNotice inSettings />
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
           errors={form.formState.errors}
@@ -310,9 +309,10 @@ export function ProfileSection() {
         disabled={!editable || action.pending}
         className="settings-section-stack"
       >
-        <SettingsSection
-          title="Identity & tax registration"
+        <SettingsCard
+          title="Legal & Tax Registration"
           description="Use the registered business identity printed on invoices and quotes."
+          badge={<Badge tone="neutral">Official Identity</Badge>}
         >
           <div className="settings-field-grid">
             <RHFField
@@ -380,9 +380,9 @@ export function ProfileSection() {
               inputProps={{ placeholder: "Business registration number" }}
             />
           </div>
-        </SettingsSection>
-        <SettingsSection
-          title="Contact details"
+        </SettingsCard>
+        <SettingsCard
+          title="Headquarters & Contact Details"
           description="Public business contacts shown on documents. These fields do not configure email delivery."
         >
           {!values.email?.trim() && !values.billing_email?.trim() && (
@@ -452,9 +452,9 @@ export function ProfileSection() {
               }}
             />
           </div>
-        </SettingsSection>
-        <SettingsSection
-          title="Registered address"
+        </SettingsCard>
+        <SettingsCard
+          title="Registered Address"
           description="Structured details form the printable address. Existing addresses stay intact until you enter structured details."
         >
           {!structuredAddress && values.address && (
@@ -537,106 +537,125 @@ export function ProfileSection() {
               inputProps={{ autoComplete: "postal-code" }}
             />
           </div>
-        </SettingsSection>
-        <details
-          ref={businessDetails}
-          className="profile-section profile-business-details"
+        </SettingsCard>
+        <SettingsCard
+          title="Business Details & Regional Preferences"
+          description="Regional timezone, date format, and company profile."
         >
-          <summary>Business details & regional preferences</summary>
-          <div className="settings-field-grid">
-            <RHFTextarea
-              control={form.control}
-              name="tagline"
-              label="Tagline / Motto"
-              inputProps={{
-                rows: 2,
-                placeholder: "A short description of your business",
-              }}
-            />
-            <RHFField
-              control={form.control}
-              name="industry"
-              label="Industry"
-              inputProps={{ placeholder: "e.g. Construction" }}
-            />
-            <RHFSelect
-              control={form.control}
-              name="legal_entity_type"
-              label="Legal entity structure"
-              options={[
-                { value: "LLC", label: "Limited Liability Company (LLC)" },
-                { value: "CORP", label: "Corporation / Inc." },
-                { value: "SOLE_PROP", label: "Sole Proprietorship" },
-                { value: "PARTNERSHIP", label: "General Partnership" },
-                { value: "FREE_ZONE", label: "Free Zone Establishment (FZE)" },
-                { value: "OTHER", label: "Other / Unspecified" },
-                ...(![
-                  "LLC",
-                  "CORP",
-                  "SOLE_PROP",
-                  "PARTNERSHIP",
-                  "FREE_ZONE",
-                  "OTHER",
-                ].includes(values.legal_entity_type ?? "") &&
-                values.legal_entity_type
-                  ? [
-                      {
-                        value: values.legal_entity_type,
-                        label: values.legal_entity_type,
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-            <RHFField
-              control={form.control}
-              name="founded_year"
-              label="Founded year"
-              inputProps={{ inputMode: "numeric", placeholder: "e.g. 2018" }}
-            />
-            <RHFField
-              control={form.control}
-              name="company_size"
-              label="Company size"
-              inputProps={{ placeholder: "e.g. 25–50 employees" }}
-            />
-            <RHFSelect
-              control={form.control}
-              name="date_format"
-              label="Date format"
-              options={[
-                "DD/MM/YYYY",
-                "MM/DD/YYYY",
-                "YYYY-MM-DD",
-                ...(!["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"].includes(
-                  values.date_format ?? "",
-                ) && values.date_format
-                  ? [values.date_format]
-                  : []),
-              ].map((value) => ({ value, label: value }))}
-            />
-            <RHFSelect
-              control={form.control}
-              name="timezone"
-              label="Timezone"
-              hint="Used for today's date, overdue days and daily totals."
-              options={zoneOptions}
-            />
+          {organization.timezone?.trim() === "UTC" && (
+            <div className="settings-card-tip">
+              <Clock className="h-4 w-4 text-warning" aria-hidden="true" />
+              <span>
+                Your shop timezone is UTC. Set it to match your physical
+                operations so daily reports align with your day.
+              </span>
+            </div>
+          )}
+          <details
+            ref={businessDetails}
+            className="profile-section profile-business-details"
+          >
+            <summary>Business details & regional preferences</summary>
+            <div className="settings-field-grid">
+              <RHFTextarea
+                control={form.control}
+                name="tagline"
+                label="Tagline / Motto"
+                inputProps={{
+                  rows: 2,
+                  placeholder: "A short description of your business",
+                }}
+              />
+              <RHFField
+                control={form.control}
+                name="industry"
+                label="Industry"
+                inputProps={{ placeholder: "e.g. Construction" }}
+              />
+              <RHFSelect
+                control={form.control}
+                name="legal_entity_type"
+                label="Legal entity structure"
+                options={[
+                  { value: "LLC", label: "Limited Liability Company (LLC)" },
+                  { value: "CORP", label: "Corporation / Inc." },
+                  { value: "SOLE_PROP", label: "Sole Proprietorship" },
+                  { value: "PARTNERSHIP", label: "General Partnership" },
+                  { value: "FREE_ZONE", label: "Free Zone Establishment (FZE)" },
+                  { value: "OTHER", label: "Other / Unspecified" },
+                  ...(![
+                    "LLC",
+                    "CORP",
+                    "SOLE_PROP",
+                    "PARTNERSHIP",
+                    "FREE_ZONE",
+                    "OTHER",
+                  ].includes(values.legal_entity_type ?? "") &&
+                  values.legal_entity_type
+                    ? [
+                        {
+                          value: values.legal_entity_type,
+                          label: values.legal_entity_type,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+              <RHFField
+                control={form.control}
+                name="founded_year"
+                label="Founded year"
+                inputProps={{ inputMode: "numeric", placeholder: "e.g. 2018" }}
+              />
+              <RHFField
+                control={form.control}
+                name="company_size"
+                label="Company size"
+                inputProps={{ placeholder: "e.g. 25–50 employees" }}
+              />
+              <RHFSelect
+                control={form.control}
+                name="date_format"
+                label="Date format"
+                options={[
+                  "DD/MM/YYYY",
+                  "MM/DD/YYYY",
+                  "YYYY-MM-DD",
+                  ...(!["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"].includes(
+                    values.date_format ?? "",
+                  ) && values.date_format
+                    ? [values.date_format]
+                    : []),
+                ].map((value) => ({ value, label: value }))}
+              />
+              <RHFSelect
+                control={form.control}
+                name="timezone"
+                label="Timezone"
+                hint="Used for today's date, overdue days and daily totals."
+                options={zoneOptions}
+              />
+            </div>
+          </details>
+        </SettingsCard>
+        <SettingsCard
+          title="Document Header Preview"
+          description="How your legal business name, address, and credentials render on customer-facing documents."
+        >
+          <div
+            className="profile-document-preview"
+            aria-label="Document identity preview"
+          >
+            <h2>Document header preview</h2>
+            <strong>{values.name || "Legal company name"}</strong>
+            <p>
+              {preview.address ||
+                "Add a registered address to include it on documents."}
+            </p>
+            {values.tax_id && <p>TRN / Tax ID: {values.tax_id}</p>}
+            {values.email && <p>{values.email}</p>}
           </div>
-        </details>
-        <section
-          className="profile-document-preview"
-          aria-label="Document identity preview"
-        >
-          <h2>Document header preview</h2>
-          <strong>{values.name || "Legal company name"}</strong>
-          <p>
-            {preview.address ||
-              "Add a registered address to include it on documents."}
-          </p>
-          {values.tax_id && <p>TRN / Tax ID: {values.tax_id}</p>}
-          {values.email && <p>{values.email}</p>}
-        </section>
+        </SettingsCard>
       </fieldset>
       <SettingsFormActions
         status={

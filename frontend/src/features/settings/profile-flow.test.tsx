@@ -141,3 +141,13 @@ test("validation exposes a closed business-details field instead of silently blo
   ).toBeVisible();
   expect(screen.getByLabelText("Founded year")).toBeVisible();
 });
+
+test("Profile renders modular cards for Identity, Tax, Address, and Regional preferences", async () => {
+  await coreSetup("/org/21/settings/profile");
+  await screen.findByLabelText(/^Legal company name/);
+
+  expect(screen.getByRole("heading", { level: 2, name: /Legal & Tax Registration/i })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: /Headquarters & Contact Details/i })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: /Registered Address/i })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: /Business Details & Regional Preferences/i })).toBeInTheDocument();
+});
