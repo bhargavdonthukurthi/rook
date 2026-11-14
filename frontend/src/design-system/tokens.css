@@ -1466,6 +1466,23 @@ object.document-preview > iframe {
   min-width: 0;
   max-width: var(--workspace-switcher-max);
 }
+.header-workspace-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.header-breadcrumb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--font-small);
+  color: var(--text-muted);
+}
+.header-breadcrumb-current {
+  font-weight: 600;
+  color: var(--text-primary);
+}
 .header-workspace .form-field {
   display: flex;
   align-items: center;

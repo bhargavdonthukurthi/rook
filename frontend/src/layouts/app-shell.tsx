@@ -207,12 +207,20 @@ export function AppHeader({
             </div>
           </Dialog>
         </div>
-        {settingsMode ? (
+        {workspace ? (
+          <div className="header-workspace-breadcrumb">
+            <div className="header-workspace">{workspace}</div>
+            {settingsMode && (
+              <div className="header-breadcrumb-item">
+                <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
+                <span className="header-breadcrumb-current">Settings</span>
+              </div>
+            )}
+          </div>
+        ) : settingsMode ? (
           <div className="header-page-label">
             <span>Settings</span>
           </div>
-        ) : workspace ? (
-          <div className="header-workspace">{workspace}</div>
         ) : (
           <div className="header-page-label">
             <span>Workspace</span>
@@ -221,17 +229,15 @@ export function AppHeader({
           </div>
         )}
       </div>
-      {!settingsMode && (
-        <div className="header-search-slot">
-          <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
-          <CommandPalette
-            open={searchOpen}
-            onOpenChange={setSearchOpen}
-            navigation={navigation}
-            search={search}
-          />
-        </div>
-      )}
+      <div className="header-search-slot">
+        <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+        <CommandPalette
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          navigation={navigation}
+          search={search}
+        />
+      </div>
       <div className="header-actions header-utilities">
         {actions}
         {settingsHref && (
