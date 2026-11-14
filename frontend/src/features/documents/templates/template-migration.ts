@@ -43,9 +43,14 @@ export function mapHeaderLayout(
  */
 export function migrateLegacyTemplateToV2(
   legacy?: Partial<DocumentTemplateConfig>,
-  kind: DocumentKind | "invoice" = "quote",
+  kind: DocumentKind | "invoice" | "letter" = "quote",
 ): TemplateLayoutSchema {
-  const normalizedKind: DocumentKind = kind === "invoice" ? "tax_invoice" : kind;
+  const normalizedKind: DocumentKind =
+    kind === "invoice"
+      ? "tax_invoice"
+      : kind === "letter"
+        ? "noc_letter"
+        : kind;
   const base = createDefaultTemplateSchema(normalizedKind);
   if (!legacy) return base;
 

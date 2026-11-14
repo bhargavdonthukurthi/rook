@@ -1,6 +1,7 @@
 /* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type FC } from "react";
 import { formatNumber } from "../../../../domain/number-format";
+import type { Organization } from "../../../../api/contracts";
 import type {
   BankDetailsBlock,
   BrandConfig,
@@ -25,6 +26,7 @@ import {
 export interface BlockRenderContext {
   brand: BrandConfig;
   sampleMode?: boolean;
+  organization?: Organization;
   onResizeColumn?: (tableId: string, colId: string, deltaPct: number) => void;
 }
 
@@ -63,7 +65,7 @@ export const CompanyHeaderBlockView: FC<{
   block: CompanyHeaderBlock;
   context: BlockRenderContext;
 }> = ({ block, context }) => {
-  const { brand } = context;
+  const { brand, organization } = context;
   const s = block.settings ?? {};
   const showLogo = s.showLogo ?? brand.showLogo;
   const showArabic = s.showArabicName ?? brand.showArabicName;
@@ -73,50 +75,110 @@ export const CompanyHeaderBlockView: FC<{
 
   const layout = brand.headerLayout ?? "bilingual_3col";
 
+  const orgMeta = (organization?.meta_json ?? {}) as Record<string, unknown>;
+  const orgRecord = organization as Record<string, unknown> | undefined;
+  const companyName = organization?.name || "Company Name";
+  const arabicName =
+    (orgMeta.arabic_name as string) ||
+    (orgRecord?.arabic_name as string) ||
+    "";
+  const tagline =
+    (orgRecord?.tagline as string) ||
+    (orgMeta.tagline as string) ||
+    "";
+  const trn =
+    (orgRecord?.tax_id as string) ||
+    (orgMeta.tax_id as string) ||
+    (orgMeta.trn as string) ||
+    "";
+  const crn =
+    (orgRecord?.registration_number as string) ||
+    (orgMeta.registration_number as string) ||
+    (orgMeta.crn as string) ||
+    "";
+  const address =
+    (orgRecord?.address as string) ||
+    (orgMeta.address as string) ||
+    "";
+  const email =
+    (orgRecord?.billing_email as string) ||
+    (orgRecord?.email as string) ||
+    (orgMeta.email as string) ||
+    "";
+  const phone =
+    (orgRecord?.phone as string) ||
+    (orgMeta.phone as string) ||
+    "";
+  const contactParts = [address, email, phone].filter(Boolean);
+  const contactLine = contactParts.length > 0 ? contactParts.join(" • ") : (showContact ? "Headquarters • info@company.com" : "");
+  const logoUrl =
+    (orgRecord?.logo_url as string) ||
+    (orgMeta.logo_url as string) ||
+    null;
+
+  const renderLogo = () => {
+    if (!showLogo) return null;
+    if (logoUrl) {
+      return (
+        <img
+          src={logoUrl}
+          alt={companyName}
+          style={{
+            maxHeight: "56px",
+            maxWidth: "140px",
+            objectFit: "contain",
+            display: "block",
+          }}
+        />
+      );
+    }
+    return <div className="doc-header-logo-placeholder">LOGO</div>;
+  };
+
   if (layout === "bilingual_3col") {
     return (
       <div className="doc-header-bilingual">
         <div className="doc-header-en">
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>AL ROOK TECHNICAL SERVICES LLC</div>
-          {brand.showTagline && (
+          <div style={{ fontSize: "14px", fontWeight: 800 }}>{companyName}</div>
+          {brand.showTagline && tagline && (
             <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-              Electromechanical & Fit-Out Subcontractors
+              {tagline}
             </div>
           )}
-          {showContact && (
+          {showContact && contactLine && (
             <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
-              Dubai, United Arab Emirates • info@alrook.ae • +971 4 000 0000
+              {contactLine}
             </div>
           )}
-          {showTrn && (
+          {showTrn && trn && (
             <div className="doc-trn-badge">
-              {brand.trnLabel || "TRN:"} 100293847500003
+              {brand.trnLabel || "TRN:"} {trn}
             </div>
           )}
         </div>
 
         <div className="doc-header-logo">
-          {showLogo ? (
-            <div className="doc-header-logo-placeholder">LOGO</div>
-          ) : null}
+          {renderLogo()}
         </div>
 
         <div className="doc-header-ar">
-          {showArabic ? (
+          {showArabic && (
             <>
-              <div style={{ fontSize: "14px", fontWeight: 800 }}>شركة الروك للخدمات الفنية ش.ذ.م.م</div>
-              {brand.showTagline && (
+              {arabicName && (
+                <div style={{ fontSize: "14px", fontWeight: 800 }}>{arabicName}</div>
+              )}
+              {brand.showTagline && tagline && (
                 <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-                  مقاولات كهروميكانيكية وتجهيزات
+                  {tagline}
                 </div>
               )}
-              {showCrn && (
+              {showCrn && crn && (
                 <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
-                  {brand.crnLabel || "License / CRN:"} 765432 / دبي
+                  {brand.crnLabel || "License / CRN:"} {crn}
                 </div>
               )}
             </>
-          ) : null}
+          )}
         </div>
       </div>
     );
@@ -126,19 +188,24 @@ export const CompanyHeaderBlockView: FC<{
   return (
     <div className={layout === "minimal_left" ? "doc-header-minimal" : "doc-header-split"}>
       <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-        {showLogo && <div className="doc-header-logo-placeholder">LOGO</div>}
+        {renderLogo()}
         <div>
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>AL ROOK TECHNICAL SERVICES LLC</div>
-          {showContact && (
+          <div style={{ fontSize: "14px", fontWeight: 800 }}>{companyName}</div>
+          {brand.showTagline && tagline && (
+            <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
+              {tagline}
+            </div>
+          )}
+          {showContact && contactLine && (
             <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "2px" }}>
-              Dubai, United Arab Emirates • info@alrook.ae
+              {contactLine}
             </div>
           )}
         </div>
       </div>
-      {showTrn && (
+      {showTrn && trn && (
         <div className="doc-trn-badge">
-          {brand.trnLabel || "TRN:"} 100293847500003
+          {brand.trnLabel || "TRN:"} {trn}
         </div>
       )}
     </div>
@@ -149,7 +216,7 @@ export const CompanyHeaderBlockView: FC<{
 export const DocumentTitleBlockView: FC<{
   block: DocumentTitleBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
   const is3Col = block.layoutStyle === "center_title_ref_left_date_right";
   const isCenter = block.layoutStyle === "center_title_only";
   const isLeftOnly = block.layoutStyle === "left_title_only";
@@ -160,12 +227,17 @@ export const DocumentTitleBlockView: FC<{
     textUnderlineOffset: "4px",
   };
 
+  const sampleRef = context.organization ? "SAMPLE-001" : "INV-2026-0006";
+  const todayStr = context.organization
+    ? new Date().toISOString().slice(0, 10)
+    : "September 29, 2026";
+
   if (is3Col) {
     return (
       <div className="doc-title-container doc-title-3col">
         <div className="doc-title-ref-left">
           <span className="doc-title-meta-label">{block.referenceLabel ?? "Ref:"}</span>{" "}
-          <span className="doc-title-meta-val">INV-2026-0006</span>
+          <span className="doc-title-meta-val">{sampleRef}</span>
         </div>
         <div className="doc-title-center">
           <div className="doc-title-text" style={titleUnderlineStyle}>
@@ -175,7 +247,7 @@ export const DocumentTitleBlockView: FC<{
         </div>
         <div className="doc-title-date-right">
           <span className="doc-title-meta-label">{block.dateLabel ?? "Date:"}</span>{" "}
-          <span className="doc-title-meta-val">September 29, 2026</span>
+          <span className="doc-title-meta-val">{todayStr}</span>
         </div>
       </div>
     );
@@ -204,7 +276,7 @@ export const DocumentTitleBlockView: FC<{
       </div>
       {block.showReferenceBadge !== false && !isLeftOnly && (
         <div className="doc-ref-badge">
-          {block.referenceLabel ?? "Ref #:"} ROOK-2026-089
+          {block.referenceLabel ?? "Ref #:"} {sampleRef}
         </div>
       )}
     </div>
@@ -220,16 +292,16 @@ export const PartyCardBlockView: FC<{
     <div className="party-card-container">
       <div className="party-card-title">{block.title || "Billed To / Recipient"}</div>
       <div className="party-card-name">
-        {block.customPartyName || "Arabtec Construction LLC"}
+        {block.customPartyName || "Sample Client"}
       </div>
       {block.showAddress !== false && (
         <div style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
-          Plot 345, Business Bay, Dubai, UAE
+          Sample address, Sample city
         </div>
       )}
       {block.showEmail !== false && (
         <div style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
-          procurement@arabtec.ae
+          sample.client@example.com
         </div>
       )}
       {block.showTrn !== false && (
@@ -246,15 +318,16 @@ export const KeyValueGridBlockView: FC<{
   block: KeyValueGridBlock;
   context: BlockRenderContext;
 }> = ({ block }) => {
+  const todayStr = new Date().toISOString().slice(0, 10);
   const sampleMap: Record<string, string> = {
-    "{{doc.issue_date}}": "04 Nov 2026",
-    "{{doc.due_date}}": "04 Dec 2026",
-    "{{project.name}}": "Skyline Tower Hotel & Residences",
+    "{{doc.issue_date}}": todayStr,
+    "{{doc.due_date}}": "2026-11-29",
+    "{{project.name}}": "Sample project",
     "{{project.plot_number}}": "Plot 421-B, Downtown",
-    "{{doc.valuation_period}}": "01 Oct 2026 - 31 Oct 2026",
-    "{{doc.contract_ref}}": "STH-SUB-ELEC-004",
-    "{{project.consultant}}": "KEO International Consultants",
-    "{{doc.reference}}": "ROOK-2026-089",
+    "{{doc.valuation_period}}": "01 Nov 2026 - 30 Nov 2026",
+    "{{doc.contract_ref}}": "CONTRACT-001",
+    "{{project.consultant}}": "Consultant Engineer LLC",
+    "{{doc.reference}}": "SAMPLE-001",
   };
 
   return (
@@ -622,7 +695,7 @@ export const WaterfallTotalsBlockView: FC<{
 export const SignatureMatrixBlockView: FC<{
   block: SignatureMatrixBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
   const [activeSlotIdx, setActiveSlotIdx] = useState<number | null>(0);
   const cols = block.columns;
   const gridStyle = {
@@ -685,7 +758,9 @@ export const SignatureMatrixBlockView: FC<{
             </div>
 
             <div className="sig-col-line" />
-            <div style={{ fontWeight: 700, fontSize: "11px" }}>{col.name || "Authorized Person"}</div>
+            <div style={{ fontWeight: 700, fontSize: "11px" }}>
+              {col.name || (idx === 0 ? (context.organization?.name || "Authorized Signatory") : "Authorized Signatory")}
+            </div>
             <div style={{ color: "var(--doc-muted-color)", fontSize: "10px" }}>
               {col.designation || "Signatory"}
             </div>

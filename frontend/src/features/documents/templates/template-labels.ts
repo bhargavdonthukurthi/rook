@@ -18,6 +18,7 @@ import type { TemplateKind } from "./template-model";
 export const KIND_LABEL: Record<TemplateKind, { one: string; many: string }> = {
   quote: { one: "quote", many: "quotes" },
   invoice: { one: "invoice", many: "invoices" },
+  letter: { one: "letter", many: "letters" },
 };
 
 export const HEADER_STYLE_OPTIONS: readonly {

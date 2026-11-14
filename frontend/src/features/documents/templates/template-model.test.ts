@@ -499,7 +499,7 @@ describe("resolveInitialTemplate", () => {
 
   /** What the editor does today for a NEW document: document-form-page sets pdfLayout from `default_pdf_template`, and a draft with no saved design reads `getTemplateConfig(null, org, kind)`. */
   function today(org: TestOrg, kind: TemplateKind) {
-    const draft = newDocument(org, kind, TODAY);
+    const draft = newDocument(org, kind === "invoice" ? "invoice" : "quote", TODAY);
     if (typeof org.default_pdf_template === "string")
       draft.pdfLayout = org.default_pdf_template;
     return draft;
