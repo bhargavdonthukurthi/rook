@@ -33,7 +33,7 @@ import {
   Input,
   buttonVariants,
 } from "../../design-system";
-import { SettingsSection, SettingsCard, SettingsFormActions } from "../../layouts";
+import { SettingsCard, SettingsFormActions } from "../../layouts";
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -43,7 +43,6 @@ import { ApiError } from "../../api/errors";
 import { BrandingPreview } from "./branding-preview";
 import { canManage } from "../../auth/permissions";
 import { timeZoneOptions } from "../../domain/timezones";
-import { TimezoneNotice } from "../../app/timezone-notice";
 import {
   organizationPayload,
   createProfileSchema,
