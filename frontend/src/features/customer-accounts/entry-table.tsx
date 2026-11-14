@@ -407,19 +407,19 @@ export function EntryTable({
               icon: <Printer />,
               onSelect: () => latest.current.onReceipt(entry, "a4"),
             });
-          if (isSale && latest.current.onChallan)
-            items.push({
-              label: "Delivery Challan (PDF)",
-              icon: <Truck />,
-              onSelect: () => latest.current.onChallan?.(entry),
-            });
-          if (!isVoid(entry) && latest.current.onWhatsApp)
-            items.push({
-              label: "Share via WhatsApp",
-              icon: <MessageCircle />,
-              onSelect: () => latest.current.onWhatsApp?.(entry),
-            });
-          if (canManage && !isVoid(entry))
+          if (canManage && !isVoid(entry)) {
+            if (isSale && latest.current.onChallan)
+              items.push({
+                label: "Delivery Challan (PDF)",
+                icon: <Truck />,
+                onSelect: () => latest.current.onChallan?.(entry),
+              });
+            if (latest.current.onWhatsApp)
+              items.push({
+                label: "Share via WhatsApp",
+                icon: <MessageCircle />,
+                onSelect: () => latest.current.onWhatsApp?.(entry),
+              });
             items.push({
               label: "Void",
               icon: <Ban />,
@@ -427,6 +427,7 @@ export function EntryTable({
               // Opens once the menu has closed, and gives focus back to the menu's button when the dialog closes.
               onSelect: () => openFromMenu(() => latest.current.onVoid(entry)),
             });
+          }
           if (!receipt && items.length === 0) return null;
           return (
             <RowActions
