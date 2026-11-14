@@ -54,22 +54,23 @@
 .settings-back-link {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-6);
+  gap: var(--space-8);
   font-size: var(--font-small);
   font-weight: 500;
   color: var(--text-secondary);
   text-decoration: none;
-  padding: var(--space-4) var(--space-8);
-  margin-inline-start: calc(-1 * var(--space-8));
+  padding: var(--space-6) var(--space-12);
   border-radius: var(--radius-control);
-  transition:
-    color var(--motion-fast),
-    background-color var(--motion-fast);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.02);
+  transition: all var(--motion-fast);
   width: fit-content;
 }
 .settings-back-link:hover {
   color: var(--text-primary);
   background-color: var(--surface-subtle);
+  border-color: var(--border-hover, var(--border));
 }
 .settings-back-link svg {
   width: var(--space-16);
@@ -159,7 +160,8 @@
   background: var(--surface-subtle);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--brand-primary);
+  border-left: 3px solid var(--brand-primary);
+  padding-left: calc(var(--space-12) - 3px);
 }
 .settings-nav-link[aria-current="page"] > svg {
   color: var(--brand-primary);
