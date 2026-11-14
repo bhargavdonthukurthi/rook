@@ -338,3 +338,202 @@ export function cashSaleReceiptPdfSpec(
   }
   return { ...spec, blocks, page: receiptPages[size] };
 }
+
+export type DeliveryChallanOptions = {
+  vehicle?: string;
+  dispatchNote?: string;
+  transportMode?: string;
+};
+
+/**
+ * Delivery Challan & Packing Slip PDF spec under Rule 55 of the CGST Rules, 2017.
+ * Dispatches goods via vehicle/transport with HSN codes, exact quantities, consignor/consignee GSTINs,
+ * statutory transport declaration, and dual signature acknowledgement blocks (Receiver & Authorized Signatory).
+ */
+export function deliveryChallanPdfSpec(
+  org: PdfOrg,
+  customer: Customer,
+  sale: AccountEntry,
+  currency: string,
+  options?: DeliveryChallanOptions,
+  size: ReceiptSize = "a4",
+): PdfDocumentSpec {
+  const buyerGstin = customer.gstin || customer.tax_id;
+  const outlet = extractTag(sale.note, "Outlet");
+  const salesperson = extractTag(sale.note, "Salesperson");
+  const vehicle =
+    options?.vehicle ||
+    extractTag(sale.note, "Vehicle") ||
+    "Customer Transport / Local Delivery";
+  const challanNo = sale.reference_no
+    ? `DC-${sale.reference_no}`
+    : `DC-${sale.id}`;
+
+  const registration = taxRegistrationLine(org.tax);
+  const spec: Omit<PdfDocumentSpec, "blocks" | "page"> = {
+    orgId: org.id,
+    title: "DELIVERY CHALLAN / PACKING SLIP",
+    reference: challanNo,
+    branding: {
+      orgId: org.id,
+      name: org.name.toUpperCase() || "DELIVERY CHALLAN",
+      details: [
+        ...[org.email, org.phone].filter(
+          (v): v is string => typeof v === "string" && !!v,
+        ),
+        ...(registration ? [registration] : []),
+      ],
+    },
+  };
+
+  const blocks: PdfBlock[] = [
+    {
+      type: "text",
+      text: "Issued under Rule 55 of CGST Rules, 2017 (Delivery Challan for transportation of goods without invoice)",
+      size: 8,
+    },
+    {
+      type: "text",
+      text: `Challan No: ${challanNo}  -  Date: ${sale.entry_date}`,
+      bold: true,
+    },
+    ...(sale.reference_no && sale.reference_no !== challanNo
+      ? [
+          {
+            type: "text" as const,
+            text: `Original Invoice / Order Ref: ${sale.reference_no}`,
+            size: 9,
+          },
+        ]
+      : []),
+    {
+      type: "text",
+      text: `Transport / Vehicle No: ${vehicle}`,
+      bold: true,
+      size: 9,
+    },
+    ...(outlet
+      ? [{ type: "text" as const, text: `Dispatch Outlet: ${outlet}`, size: 9 }]
+      : []),
+    ...(salesperson
+      ? [
+          {
+            type: "text" as const,
+            text: `Dispatched by: ${salesperson}`,
+            size: 9,
+          },
+        ]
+      : []),
+    { type: "text", text: "CONSIGNEE / DELIVER TO:", bold: true },
+    { type: "text", text: customer.name, bold: true, size: 12 },
+    ...(customer.phone
+      ? [{ type: "text" as const, text: `Phone: ${customer.phone}`, size: 9 }]
+      : []),
+    ...(buyerGstin
+      ? [{ type: "text" as const, text: `Buyer GSTIN: ${buyerGstin}`, size: 9 }]
+      : []),
+  ];
+
+  if (sale.lines.length > 0) {
+    blocks.push({
+      type: "table",
+      currency,
+      table: customTable({
+        headers:
+          size === "thermal_80mm"
+            ? ["#", "ITEM", "HSN", "QTY"]
+            : [
+                "#",
+                "ITEM / DESCRIPTION",
+                "HSN",
+                "QUANTITY",
+                "UNIT PRICE",
+                "TOTAL AMOUNT",
+              ],
+        columnWidths: size === "thermal_80mm" ? [20, 100, 45, 40] : undefined,
+        rows: sale.lines.map((line, idx) => {
+          const lineRecord = line as unknown as Record<string, unknown>;
+          const metaRecord =
+            lineRecord.meta_json && typeof lineRecord.meta_json === "object"
+              ? (lineRecord.meta_json as Record<string, unknown>)
+              : null;
+          const hsn =
+            (typeof lineRecord.hsn_code === "string" && lineRecord.hsn_code) ||
+            (typeof metaRecord?.hsn_code === "string" && metaRecord.hsn_code) ||
+            "-";
+          return size === "thermal_80mm"
+            ? [
+                String(idx + 1),
+                line.description,
+                hsn,
+                quantityLabel(line.quantity),
+              ]
+            : [
+                String(idx + 1),
+                line.description,
+                hsn,
+                quantityLabel(line.quantity),
+                pdfAmount(line.unit_price_minor, currency),
+                pdfAmount(line.amount_minor, currency),
+              ];
+        }),
+        showSubtotal: false,
+        showTotal: false,
+        fontSize: size === "thermal_80mm" ? 6.5 : 8,
+        cellPadding: size === "thermal_80mm" ? 1.5 : 4,
+      }),
+    });
+  } else if (sale.note) {
+    blocks.push({ type: "text", text: sale.note, size: 9 });
+  }
+
+  blocks.push({
+    type: "money",
+    label: "TOTAL GOODS VALUE",
+    minor: sale.amount_minor,
+    currency,
+  });
+
+  const dispatchNote =
+    options?.dispatchNote ||
+    (sale.note ? extractTag(sale.note, "Note") || sale.note : "");
+  if (dispatchNote) {
+    blocks.push({
+      type: "text",
+      text: `Dispatch Notes: ${dispatchNote}`,
+      size: 8,
+    });
+  }
+
+  blocks.push({
+    type: "text",
+    text: "Declaration: Certified that the particulars given above are true and correct and the goods dispatched are as per specifications. This challan is valid for transit of goods without tax invoice as per GST rules.",
+    size: 7.5,
+  });
+
+  blocks.push(
+    {
+      type: "text",
+      text: "----------------------------------------------------------------------------------------------------",
+      size: 8,
+    },
+    {
+      type: "text",
+      text: `Receiver Signature: ___________________________          For ${org.name.toUpperCase()}`,
+      bold: true,
+      size: 9,
+    },
+    {
+      type: "text",
+      text: "Received goods in good order and condition.                Authorized Signatory",
+      size: 8,
+    },
+    {
+      type: "text",
+      text: `Date: ________________________                             Date: ${sale.entry_date}`,
+      size: 8,
+    },
+  );
+
+  return { ...spec, blocks, page: receiptPages[size] };
+}

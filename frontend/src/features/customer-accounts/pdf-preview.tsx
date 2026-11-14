@@ -12,6 +12,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import type { PdfDocumentSpec } from "../../document-engine/types";
+import { buildWhatsAppUrl } from "../../domain/whatsapp";
 import { whatsappLink } from "./model";
 import { downloadBlob, sharePdf, type ShareOutcome } from "./share";
 
@@ -133,6 +134,16 @@ export function PdfPreviewDialog({
           >
             <Download aria-hidden="true" />
             Download PDF
+          </a>
+          <a
+            href={buildWhatsAppUrl(preview.phone, preview.shareText)}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ variant: "secondary" })}
+            title="Share summary on WhatsApp"
+          >
+            <MessageCircle aria-hidden="true" />
+            WhatsApp
           </a>
           <Button pending={sharing} onClick={() => void share()}>
             <Share2 aria-hidden="true" />

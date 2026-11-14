@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Ban, Eye, Plus, Printer, UserRound } from "lucide-react";
+import { Ban, Eye, MessageCircle, Plus, Printer, Truck, UserRound } from "lucide-react";
 import {
   Button,
   ButtonGroup,
@@ -331,6 +331,16 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
               label: "Receipt (A4)",
               icon: <Printer />,
               onSelect: () => void receipt.show(sale.id, "a4"),
+            },
+            {
+              label: "Delivery Challan (PDF)",
+              icon: <Truck />,
+              onSelect: () => void receipt.showChallanById(sale.id, "a4"),
+            },
+            {
+              label: "Share via WhatsApp",
+              icon: <MessageCircle />,
+              onSelect: () => void receipt.shareWhatsAppById(sale.id),
             },
           );
         items.push({

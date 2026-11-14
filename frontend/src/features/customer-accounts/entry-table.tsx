@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Ban, ChevronDown, ChevronRight, Printer } from "lucide-react";
+import {
+  Ban,
+  ChevronDown,
+  ChevronRight,
+  MessageCircle,
+  Printer,
+  Truck,
+} from "lucide-react";
 import {
   Button,
   DataTable,
@@ -240,6 +247,8 @@ export function EntryTable({
   canManage,
   onVoid,
   onReceipt,
+  onChallan,
+  onWhatsApp,
   filters,
   isFiltered,
   onResetFilters,
@@ -257,6 +266,8 @@ export function EntryTable({
   onVoid: (entry: AccountEntry) => void;
   /** Whether and how to print a receipt for a row is decided by the page. */
   onReceipt: (entry: AccountEntry, size: "a5" | "a4") => void;
+  onChallan?: (entry: AccountEntry) => void;
+  onWhatsApp?: (entry: AccountEntry) => void;
   filters?: ReactNode;
   isFiltered?: boolean;
   onResetFilters?: () => void;
@@ -268,9 +279,9 @@ export function EntryTable({
   const data = useMemo(() => [...entries], [entries]);
   // Stable between renders (the callbacks are read through a ref): a new cell function each render would remount every
   // cell, row menu buttons included, and a dialog opened from one could not give focus back to it.
-  const latest = useRef({ onVoid, onReceipt });
+  const latest = useRef({ onVoid, onReceipt, onChallan, onWhatsApp });
   useEffect(() => {
-    latest.current = { onVoid, onReceipt };
+    latest.current = { onVoid, onReceipt, onChallan, onWhatsApp };
   });
   const columns = useMemo<ColumnDef<AccountEntry>[]>(() => {
     const hasReceipt = (entry: AccountEntry) =>
@@ -388,12 +399,25 @@ export function EntryTable({
         cell: ({ row }) => {
           const entry = row.original;
           const receipt = hasReceipt(entry);
+          const isSale = entry.entry_type === "SALE" && !isVoid(entry);
           const items: RowActionItem[] = [];
           if (receipt)
             items.push({
               label: "Receipt (A4)",
               icon: <Printer />,
               onSelect: () => latest.current.onReceipt(entry, "a4"),
+            });
+          if (isSale && latest.current.onChallan)
+            items.push({
+              label: "Delivery Challan (PDF)",
+              icon: <Truck />,
+              onSelect: () => latest.current.onChallan?.(entry),
+            });
+          if (!isVoid(entry) && latest.current.onWhatsApp)
+            items.push({
+              label: "Share via WhatsApp",
+              icon: <MessageCircle />,
+              onSelect: () => latest.current.onWhatsApp?.(entry),
             });
           if (canManage && !isVoid(entry))
             items.push({
