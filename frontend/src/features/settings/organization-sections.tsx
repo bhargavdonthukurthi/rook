@@ -141,9 +141,13 @@ export function ProfileSection() {
   const businessDetails = useRef<HTMLDetailsElement>(null);
   const [saved, setSaved] = useState(false);
   const [refreshWarning, setRefreshWarning] = useState("");
+  const defaults = useMemo(
+    () => profileDefaults(organization),
+    [organization],
+  );
   const form = useForm<ProfileForm>({
     resolver: zodResolver(createProfileSchema({ vatEnabled })),
-    defaultValues: profileDefaults(organization),
+    defaultValues: defaults,
   });
   const values = form.watch();
   const isUae = normalizeProfileCountry(values.country ?? "") === "AE";
@@ -156,7 +160,13 @@ export function ProfileSection() {
       Object.keys(form.getValues()) as Path<ProfileForm>[],
     ),
   );
-  const dirty = form.formState.isDirty;
+  const dirty =
+    form.formState.isDirty &&
+    Object.keys(form.formState.dirtyFields).some((k) => {
+      const current = values[k as keyof ProfileForm];
+      const initial = defaults[k as keyof ProfileForm];
+      return (current ?? "") !== (initial ?? "");
+    });
   // UAE VAT rules depend on the tax rates, so saving waits for them; say why instead of silently disabling.
   const saveBlocked = isUae && (taxes.isPending || taxes.isError);
   const saveBlockedReason = taxes.isPending
@@ -694,10 +704,22 @@ export function ProfileSection() {
 export function PreferencesSection() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
+  const defaults = useMemo(
+    () => preferencesDefaults(organization),
+    [organization],
+  );
   const form = useForm<PreferencesForm>({
     resolver: zodResolver(preferencesSchema),
-    defaultValues: preferencesDefaults(organization),
+    defaultValues: defaults,
   });
+  const values = form.watch();
+  const dirty =
+    form.formState.isDirty &&
+    Object.keys(form.formState.dirtyFields).some((k) => {
+      const current = values[k as keyof PreferencesForm];
+      const initial = defaults[k as keyof PreferencesForm];
+      return (current ?? "") !== (initial ?? "");
+    });
   const action = useResourceAction((e) =>
     mapFormError(
       e,
@@ -724,7 +746,7 @@ export function PreferencesSection() {
       })}
       className="settings-section-stack"
     >
-      <UnsavedChangesGuard unsaved={form.formState.isDirty} />
+      <UnsavedChangesGuard unsaved={dirty} />
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
           errors={form.formState.errors}
@@ -741,13 +763,15 @@ export function PreferencesSection() {
           description="System numbering series and primary transaction currency."
         >
           <div className="space-y-4">
-            <RHFField
-              control={form.control}
-              name="currency"
-              label="Currency symbol or code"
-              hint="Base financial reporting currency across all projects and invoices."
-              inputProps={{ placeholder: "e.g. ₹, AED, $, SAR, €" }}
-            />
+            <div className="settings-field-short">
+              <RHFField
+                control={form.control}
+                name="currency"
+                label="Currency symbol or code"
+                hint="Base financial reporting currency across all projects and invoices."
+                inputProps={{ placeholder: "e.g. ₹, AED, $, SAR, €" }}
+              />
+            </div>
             <div className="settings-field-grid">
               <RHFField
                 control={form.control}
@@ -776,19 +800,21 @@ export function PreferencesSection() {
                 inputProps={{ placeholder: "1" }}
               />
             </div>
-            <RHFSelect
-              control={form.control}
-              name="round_off_policy"
-              label="Currency round-off policy"
-              options={[
-                { value: "exact", label: "Exact standard decimal precision" },
-                {
-                  value: "round_nearest",
-                  label: "Round off total to nearest integer",
-                },
-                { value: "floor", label: "Round down (floor to whole unit)" },
-              ]}
-            />
+            <div className="settings-field-medium">
+              <RHFSelect
+                control={form.control}
+                name="round_off_policy"
+                label="Currency round-off policy"
+                options={[
+                  { value: "exact", label: "Exact standard decimal precision" },
+                  {
+                    value: "round_nearest",
+                    label: "Round off total to nearest integer",
+                  },
+                  { value: "floor", label: "Round down (floor to whole unit)" },
+                ]}
+              />
+            </div>
           </div>
         </SettingsCard>
 
@@ -893,14 +919,18 @@ export function PreferencesSection() {
             ? "Saving…"
             : action.error
               ? "Save failed"
-              : form.formState.isDirty
+              : dirty
                 ? "Unsaved changes"
                 : action.notice || "No unsaved changes"
         }
       >
         {canManage(role) && (
           <>
-            <Button type="submit" pending={action.pending}>
+            <Button
+              type="submit"
+              pending={action.pending}
+              disabled={action.pending}
+            >
               <Check aria-hidden="true" />
               Save changes
             </Button>
@@ -957,9 +987,8 @@ export function BrandingSection() {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
 
-  const form = useForm<BrandingForm>({
-    resolver: zodResolver(brandingSchema),
-    defaultValues: {
+  const defaults = useMemo(
+    () => ({
       name_arabic: String(organization.name_arabic ?? ""),
       brand_color: organization.brand_color ?? "0F3284",
       default_pdf_template: (typeof organization.default_pdf_template ===
@@ -974,15 +1003,30 @@ export function BrandingSection() {
       ].includes(organization.default_pdf_template)
         ? organization.default_pdf_template
         : "letterhead") as BrandingForm["default_pdf_template"],
-    },
+    }),
+    [organization],
+  );
+
+  const form = useForm<BrandingForm>({
+    resolver: zodResolver(brandingSchema),
+    defaultValues: defaults,
   });
 
-  const pageLayout = form.watch("default_pdf_template");
+  const values = form.watch();
+  const pageLayout = values.default_pdf_template;
   const currentColor =
-    form.watch("brand_color") || defaultDocumentBrand.slice(1);
+    values.brand_color || defaultDocumentBrand.slice(1);
   const normalizedHex = currentColor.startsWith("#")
     ? currentColor
     : `#${currentColor}`;
+
+  const dirty =
+    form.formState.isDirty &&
+    Object.keys(form.formState.dirtyFields).some((k) => {
+      const current = values[k as keyof BrandingForm];
+      const initial = defaults[k as keyof BrandingForm];
+      return (current ?? "") !== (initial ?? "");
+    });
 
   const action = useResourceAction((e) =>
     mapFormError(
@@ -1013,7 +1057,7 @@ export function BrandingSection() {
       })}
       className="settings-section-stack"
     >
-      <UnsavedChangesGuard unsaved={form.formState.isDirty} />
+      <UnsavedChangesGuard unsaved={dirty} />
 
       <div className="settings-section-stack">
         <SettingsCard
@@ -1021,27 +1065,31 @@ export function BrandingSection() {
           description="Color accents and presentation styling for PDF documents."
         >
           <div className="space-y-4">
-            <RHFField
-              control={form.control}
-              name="name_arabic"
-              label="Company name (Arabic)"
-              hint="Printed alongside English title in bilingual document templates."
-              inputProps={{ placeholder: "e.g. شركة أوج الهندسية للمقاولات" }}
-            />
+            <div className="settings-field-medium">
+              <RHFField
+                control={form.control}
+                name="name_arabic"
+                label="Company name (Arabic)"
+                hint="Printed alongside English title in bilingual document templates."
+                inputProps={{ placeholder: "e.g. شركة أوج الهندسية للمقاولات" }}
+              />
+            </div>
 
-            <RHFSelect
-              control={form.control}
-              name="default_pdf_template"
-              label="Default PDF template"
-              hint={
-                pdfLayoutLabels.find((layout) => layout.id === pageLayout)
-                  ?.description
-              }
-              options={pdfLayoutLabels.map((layout) => ({
-                value: layout.id,
-                label: layout.label,
-              }))}
-            />
+            <div className="settings-field-medium">
+              <RHFSelect
+                control={form.control}
+                name="default_pdf_template"
+                label="Default PDF template"
+                hint={
+                  pdfLayoutLabels.find((layout) => layout.id === pageLayout)
+                    ?.description
+                }
+                options={pdfLayoutLabels.map((layout) => ({
+                  value: layout.id,
+                  label: layout.label,
+                }))}
+              />
+            </div>
 
             {/* The brand colour is stored without "#" (as before); the shared colour field works in #RRGGBB. */}
             <div className="settings-brand-picker">
@@ -1208,7 +1256,7 @@ export function BrandingSection() {
             "Saving…"
           ) : action.error ? (
             "Save failed"
-          ) : form.formState.isDirty ? (
+          ) : dirty ? (
             action.notice === "Uploaded." ? (
               <>
                 <span>Uploaded.</span>
@@ -1224,7 +1272,11 @@ export function BrandingSection() {
       >
         {canManage(role) && (
           <>
-            <Button type="submit" pending={action.pending}>
+            <Button
+              type="submit"
+              pending={action.pending}
+              disabled={action.pending}
+            >
               <Check aria-hidden="true" />
               Save changes
             </Button>

@@ -76,7 +76,13 @@ export function CustomerCreditSection() {
   if (!modules.includes("customer_accounts")) return null;
 
   const manage = canManage(role);
-  const dirty = form.formState.isDirty;
+  const dirty =
+    form.formState.isDirty &&
+    Object.keys(form.formState.dirtyFields).some((k) => {
+      const current = form.getValues(k as keyof CreditPolicyForm);
+      const initial = defaults[k as keyof CreditPolicyForm];
+      return (current ?? "") !== (initial ?? "");
+    });
   return (
     <form
       noValidate
@@ -155,7 +161,13 @@ export function BillNumbersSection() {
   if (!modules.includes("customer_accounts")) return null;
 
   const manage = canManage(role);
-  const dirty = form.formState.isDirty;
+  const dirty =
+    form.formState.isDirty &&
+    Object.keys(form.formState.dirtyFields).some((k) => {
+      const current = form.getValues(k as keyof BillNumbersForm);
+      const initial = defaults[k as keyof BillNumbersForm];
+      return (current ?? "") !== (initial ?? "");
+    });
   const example = (prefix: string | undefined) =>
     `Example: ${previewNumber(prefix ?? "")}`;
   return (

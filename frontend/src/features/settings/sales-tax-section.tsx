@@ -50,7 +50,13 @@ export function SalesTaxSection() {
   if (!modules.includes("customer_accounts")) return null;
 
   const manage = canManage(role);
-  const dirty = form.formState.isDirty;
+  const dirty =
+    form.formState.isDirty &&
+    Object.keys(form.formState.dirtyFields).some((k) => {
+      const current = form.getValues(k as keyof SalesTaxForm);
+      const initial = defaults[k as keyof SalesTaxForm];
+      return (current ?? "") !== (initial ?? "");
+    });
   const shopRate = taxes.data?.find((tax) => tax.is_default);
   const registration =
     typeof organization.tax_id === "string" ? organization.tax_id.trim() : "";
