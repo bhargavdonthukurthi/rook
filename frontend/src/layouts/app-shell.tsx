@@ -240,16 +240,12 @@ export function AppHeader({
       </div>
       <div className="header-actions header-utilities">
         {actions}
-        {settingsHref && (
+        {!settingsMode && settingsHref && (
           <Link
-            className={cn(
-              "header-utility-link",
-              settingsMode && "header-utility-active",
-            )}
+            className="header-utility-link"
             to={settingsHref}
             aria-label="Workspace settings"
             title="Workspace settings"
-            aria-current={settingsMode ? "page" : undefined}
           >
             <Settings aria-hidden="true" />
           </Link>

@@ -268,7 +268,6 @@ export default function SettingsPage() {
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 <span>Back to workspace</span>
               </Link>
-              <h2 className="settings-sidebar-title">Settings</h2>
             </div>
             {searchable && (
               <div className="settings-nav-search">
