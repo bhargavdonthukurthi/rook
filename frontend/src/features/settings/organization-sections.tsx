@@ -369,7 +369,14 @@ export function ProfileSection() {
                 maxLength: 100,
               }}
             />
-            <div className="settings-field-full">
+            <RHFField
+              control={form.control}
+              name="registration_number"
+              label="Trade licence / registration number"
+              hint="Commercial register, licence or CR number"
+              inputProps={{ placeholder: "Business registration number" }}
+            />
+            <div className="settings-vat-toggle-cell">
               <RHFCheckbox
                 control={form.control}
                 name="vat_registered"
@@ -382,12 +389,6 @@ export function ProfileSection() {
                 </p>
               )}
             </div>
-            <RHFField
-              control={form.control}
-              name="registration_number"
-              label="Trade licence / registration number"
-              inputProps={{ placeholder: "Business registration number" }}
-            />
           </div>
         </SettingsCard>
         <SettingsCard
@@ -763,13 +764,27 @@ export function PreferencesSection() {
           description="System numbering series and primary transaction currency."
         >
           <div className="space-y-4">
-            <div className="settings-field-short">
+            <div className="settings-field-grid">
               <RHFField
                 control={form.control}
                 name="currency"
                 label="Currency symbol or code"
                 hint="Base financial reporting currency across all projects and invoices."
                 inputProps={{ placeholder: "e.g. ₹, AED, $, SAR, €" }}
+              />
+              <RHFSelect
+                control={form.control}
+                name="round_off_policy"
+                label="Currency round-off policy"
+                hint="Rounding applied to final line items and invoice totals."
+                options={[
+                  { value: "exact", label: "Exact standard decimal precision" },
+                  {
+                    value: "round_nearest",
+                    label: "Round off total to nearest integer",
+                  },
+                  { value: "floor", label: "Round down (floor to whole unit)" },
+                ]}
               />
             </div>
             <div className="settings-field-grid">
@@ -798,21 +813,6 @@ export function PreferencesSection() {
                 name="next_invoice_number"
                 label="Next invoice number"
                 inputProps={{ placeholder: "1" }}
-              />
-            </div>
-            <div className="settings-field-medium">
-              <RHFSelect
-                control={form.control}
-                name="round_off_policy"
-                label="Currency round-off policy"
-                options={[
-                  { value: "exact", label: "Exact standard decimal precision" },
-                  {
-                    value: "round_nearest",
-                    label: "Round off total to nearest integer",
-                  },
-                  { value: "floor", label: "Round down (floor to whole unit)" },
-                ]}
               />
             </div>
           </div>
@@ -1064,8 +1064,8 @@ export function BrandingSection() {
           title="Brand Appearance"
           description="Color accents and presentation styling for PDF documents."
         >
-          <div className="space-y-4">
-            <div className="settings-field-medium">
+          <div className="space-y-6">
+            <div className="settings-field-grid">
               <RHFField
                 control={form.control}
                 name="name_arabic"
@@ -1073,9 +1073,7 @@ export function BrandingSection() {
                 hint="Printed alongside English title in bilingual document templates."
                 inputProps={{ placeholder: "e.g. شركة أوج الهندسية للمقاولات" }}
               />
-            </div>
 
-            <div className="settings-field-medium">
               <RHFSelect
                 control={form.control}
                 name="default_pdf_template"
