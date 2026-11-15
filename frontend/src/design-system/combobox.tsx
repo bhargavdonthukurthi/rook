@@ -58,6 +58,10 @@ export type ComboboxProps = Omit<
   footerText?: string;
   /** Shown under the empty text (for example a link to add the first record); the list stays open while it is used. */
   emptyAction?: ReactNode;
+  /** When true, the popup flows inline in normal document flow rather than using viewport-fixed coordinates. */
+  inlinePopup?: boolean;
+  /** When "close", Escape in an enclosing dialog closes the dialog directly rather than intercepting Escape. */
+  "data-dialog-escape"?: "close" | string;
 };
 
 /** An option with its text lowered once, so typing does not lowercase every label on every keystroke. */
@@ -132,6 +136,7 @@ export function Combobox({
   loading = false,
   footerText,
   emptyAction,
+  inlinePopup = false,
   disabled,
   className,
   onBlur,
@@ -139,6 +144,7 @@ export function Combobox({
   onKeyDown,
   "aria-describedby": describedBy,
   "aria-invalid": ariaInvalid,
+  "data-dialog-escape": dataDialogEscape,
   ...inputProps
 }: ComboboxProps) {
   const baseId = useId();
@@ -151,7 +157,7 @@ export function Combobox({
   const [activeIndex, setActiveIndex] = useState(-1);
   const wrapperRef = useRef<HTMLDivElement>(null);
   // The list is positioned against the viewport, so a scrolling parent (a table grid, a dialog body) never clips it.
-  const placement = usePopupPlacement(wrapperRef, open);
+  const placement = usePopupPlacement(wrapperRef, open && !inlinePopup);
 
   const selected = useMemo(
     () => options.find((option) => option.value === value),
@@ -230,7 +236,13 @@ export function Combobox({
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
     // Escape closes the open list even when an enclosing dialog already marked the event as handled.
-    if (event.key === "Escape" && open && !disabled) {
+    // If the input is inside a dialog configured to close on Escape (data-dialog-escape="close"), let the event bubble.
+    if (
+      event.key === "Escape" &&
+      open &&
+      !disabled &&
+      dataDialogEscape !== "close"
+    ) {
       event.preventDefault();
       event.stopPropagation();
       close();
@@ -287,6 +299,7 @@ export function Combobox({
     >
       <input
         {...inputProps}
+        data-dialog-escape={dataDialogEscape}
         type="text"
         role="combobox"
         className="input combobox-input"
@@ -354,7 +367,10 @@ export function Combobox({
           : ""}
       </div>
       {open && (
-        <div className="combobox-popup" style={placement}>
+        <div
+          className={cn("combobox-popup", inlinePopup && "combobox-popup-inline")}
+          style={inlinePopup ? undefined : placement}
+        >
           {items.length > 0 && (
             <ul
               id={listboxId}
