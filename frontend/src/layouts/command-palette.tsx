@@ -116,6 +116,7 @@ function PaletteBody({
       options={options}
       value={null}
       emptyText="No matching pages or records"
+      inlinePopup={true}
       onInput={(event) => setQuery(event.currentTarget.value)}
       onValueChange={(id) => {
         const entry = results.find((candidate) => candidate.id === id);

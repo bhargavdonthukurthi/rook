@@ -67,16 +67,137 @@
   }
 }
 
-/* Command palette: the result list flows inline so the dialog (not a clipped popup) scrolls. */
+/* Command palette: the result list flows inline so the dialog expands naturally with results. */
 .dialog-content.command-palette {
   inset: 12dvh auto auto 50%;
   transform: translateX(-50%);
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(85dvh);
+  padding: var(--space-20);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
+
+.command-palette .dialog-title {
+  font-size: var(--font-base);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.command-palette .dialog-description {
+  font-size: var(--font-sm);
+  color: var(--text-secondary);
+  margin-top: calc(var(--space-4) * -1);
+}
+
+.command-palette .dialog-body {
+  margin-top: var(--space-12);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.command-palette .combobox {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.command-palette .combobox-input {
+  font-size: 15px;
+  height: 44px;
+  padding-inline-start: var(--space-14);
+  padding-inline-end: var(--space-14);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.command-palette .combobox-input:focus {
+  background: var(--surface-raised);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.command-palette .combobox-chevron {
+  display: none;
+}
+
+.combobox-popup-inline,
 .command-palette .combobox-popup {
-  position: static;
-  margin-top: var(--space-8);
-  max-height: 50dvh;
-  box-shadow: none;
+  position: static !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-top: var(--space-10);
+  max-height: min(460px, 55dvh) !important;
+  box-shadow: none !important;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.command-palette .combobox-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(460px, 55dvh);
+  overflow-y: auto;
+  padding: var(--space-6);
+  margin: 0;
+  list-style: none;
+}
+
+.command-palette .combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-10) var(--space-12);
+  min-height: 40px;
+  border-radius: calc(var(--radius-control) - 2px);
+  cursor: pointer;
+  margin-bottom: 2px;
+  transition: background-color 100ms ease;
+}
+
+.command-palette .combobox-option[data-active] {
+  background: var(--surface-subtle);
+}
+
+.command-palette .combobox-option::after {
+  display: none;
+}
+
+.command-palette .combobox-option-label {
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.command-palette .combobox-option-description {
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.command-palette .combobox-option[data-active] .combobox-option-description {
+  background: var(--surface-raised);
+}
+
+.command-palette .combobox-empty {
+  padding: var(--space-20);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 14px;
 }
 
 /* Page-level connectivity banner, aligned with the page gutter. */

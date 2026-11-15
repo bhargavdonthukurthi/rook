@@ -212,6 +212,24 @@ test("the scrolling combobox listbox is keyboard focusable and a click in it kee
   expect(screen.queryByRole("listbox")).toBeNull();
 });
 
+test("combobox with inlinePopup flows inline without fixed placement coordinates", async () => {
+  const user = userEvent.setup();
+  render(
+    <Combobox
+      aria-label="Client"
+      options={clients}
+      value={null}
+      onValueChange={() => undefined}
+      inlinePopup={true}
+    />,
+  );
+  const input = screen.getByRole("combobox", { name: "Client" });
+  await user.click(input);
+  const popup = document.querySelector(".combobox-popup");
+  expect(popup).toHaveClass("combobox-popup-inline");
+  expect(popup?.getAttribute("style")).toBeNull();
+});
+
 test("combobox clear button resets the selection and disabled/invalid states are exposed", async () => {
   const user = userEvent.setup();
   const { rerender } = render(<ComboboxHarness initial="a" />);
