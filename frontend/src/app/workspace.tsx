@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Navigate,
   Outlet,
@@ -21,9 +21,6 @@ import {
 import { useAuth } from "../auth/provider";
 import { queryKey } from "../auth/session";
 import { organizationsApi } from "../api/organizations";
-import { documentsApi } from "../api/documents";
-import { clientsApi } from "../api/clients";
-import { projectsApi } from "../api/projects";
 import { safeMessage } from "../api/errors";
 import type { RequestContext } from "../api/client";
 import { canEditNonRetail, effectiveRole } from "../auth/permissions";
@@ -113,7 +110,6 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
   const { store, session } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const queryClient = useQueryClient();
   const profile = useQuery({
     queryKey: queryKey(context, "organization"),
     queryFn: ({ signal }) => organizationsApi.get(store.api, context, signal),
@@ -129,40 +125,6 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     (org) => org.id === context.orgId,
   )!;
   const role = effectiveRole(session.user, membership.role);
-
-  // Background prefetch primary module datasets so global command palette is fully populated immediately
-  useEffect(() => {
-    if (context.orgId && modules.data) {
-      if (moduleVisible("invoices", modules.data, role)) {
-        void queryClient.prefetchQuery({
-          queryKey: queryKey(context, "documents", "invoice"),
-          queryFn: ({ signal }) =>
-            documentsApi.list(store.api, context, "invoice", signal),
-        });
-      }
-      if (moduleVisible("quotes", modules.data, role)) {
-        void queryClient.prefetchQuery({
-          queryKey: queryKey(context, "documents", "quote"),
-          queryFn: ({ signal }) =>
-            documentsApi.list(store.api, context, "quote", signal),
-        });
-      }
-      if (moduleVisible("clients", modules.data, role) && role !== "cashier") {
-        void queryClient.prefetchQuery({
-          queryKey: queryKey(context, "clients"),
-          queryFn: ({ signal }) =>
-            clientsApi.list(store.api, context, signal),
-        });
-      }
-      if (moduleVisible("projects", modules.data, role)) {
-        void queryClient.prefetchQuery({
-          queryKey: queryKey(context, "projects", "all"),
-          queryFn: ({ signal }) =>
-            projectsApi.list(store.api, context, signal),
-        });
-      }
-    }
-  }, [context, modules.data, role, queryClient, store.api]);
   const items = navigation(
     context.orgId!,
     modules.data ?? [],
