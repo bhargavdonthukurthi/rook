@@ -24,6 +24,7 @@ export type WorkspaceSearch = {
 };
 
 const PAGES_GROUP = "Page";
+const INITIAL_EMPTY_GROUPS = new Set([PAGES_GROUP, "Action", "Settings"]);
 export const COMMAND_PALETTE_RESULT_LIMIT = 20;
 
 function describe(entry: SearchEntry): string {
@@ -48,7 +49,7 @@ export function filterEntries(
   const needle = query.trim().toLowerCase();
   if (!needle)
     return entries
-      .filter((entry) => entry.group === PAGES_GROUP)
+      .filter((entry) => INITIAL_EMPTY_GROUPS.has(entry.group))
       .slice(0, COMMAND_PALETTE_RESULT_LIMIT);
   return entries
     .map((entry, index) => ({ entry, index }))

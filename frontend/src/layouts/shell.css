@@ -79,20 +79,21 @@
   flex-direction: column;
 }
 
-.command-palette .dialog-title {
-  font-size: var(--font-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
+.command-palette .dialog-title,
 .command-palette .dialog-description {
-  font-size: var(--font-sm);
-  color: var(--text-secondary);
-  margin-top: calc(var(--space-4) * -1);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .command-palette .dialog-body {
-  margin-top: var(--space-12);
+  margin-top: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
