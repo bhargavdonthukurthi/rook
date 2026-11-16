@@ -11,7 +11,6 @@ import {
   Bell,
   KeyRound,
   Database,
-  ArrowLeft,
   Store,
   CreditCard,
   FileSpreadsheet,
@@ -259,15 +258,7 @@ export default function SettingsPage() {
           </div>
           <aside className="settings-sidebar" aria-label="Settings navigation">
             <div className="settings-sidebar-header">
-              <Link
-                to={`/org/${context.orgId}`}
-                className="settings-back-link"
-                aria-label="Back to workspace"
-                title="Back to workspace"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Back to workspace</span>
-              </Link>
+              <h2 className="settings-sidebar-title">Settings</h2>
             </div>
             {searchable && (
               <div className="settings-nav-search">

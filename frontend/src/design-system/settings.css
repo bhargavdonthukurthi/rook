@@ -1,18 +1,4 @@
-/* Scoped Settings workspace: normal document flow, one content surface. */
-.app-shell.settings-shell {
-  grid-template-columns: minmax(0, 1fr);
-}
-.app-shell.settings-shell .shell-main {
-  min-width: 0;
-  max-width: 100%;
-}
-.app-shell.settings-shell .app-header {
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  position: sticky;
-  top: 0;
-  z-index: var(--z-header);
-}
+/* Unified Settings layout: consistent with workspace shell flow. */
 .header-utility-link.header-utility-active {
   background: var(--surface-subtle);
   color: var(--text-primary);
@@ -32,50 +18,28 @@
   gap: var(--space-32);
   align-items: start;
   min-width: 0;
-  max-width: 1200px;
-  margin-inline: 0;
-  padding: var(--space-20) var(--space-32) var(--space-64);
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: var(--space-20) var(--gutter) var(--space-64);
 }
 .settings-sidebar {
   min-width: 0;
   position: sticky;
-  top: calc(var(--control-lg) + var(--space-16));
+  top: calc(var(--header-height, var(--control-lg)) + var(--space-16));
   max-height: calc(100dvh - var(--space-48));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-inline-end: var(--space-8);
 }
 .settings-sidebar-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
   margin-bottom: var(--space-14);
 }
-.settings-back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
-  font-size: var(--font-small);
-  font-weight: 500;
-  color: var(--text-secondary);
-  text-decoration: none;
-  padding: var(--space-6) var(--space-12);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.02);
-  transition: all var(--motion-fast);
-  width: fit-content;
-}
-.settings-back-link:hover {
+.settings-sidebar-title {
+  font-size: var(--font-h3);
+  font-weight: 700;
   color: var(--text-primary);
-  background-color: var(--surface-subtle);
-  border-color: var(--border-hover, var(--border));
-}
-.settings-back-link svg {
-  width: var(--space-16);
-  height: var(--space-16);
-  flex-shrink: 0;
+  margin: 0;
+  letter-spacing: -0.01em;
 }
 .settings-sidebar nav {
   display: grid;
