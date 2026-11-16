@@ -145,8 +145,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
       }
     >
       <AppShell
-        settingsMode={isSettings}
-        compactSidebar={false}
+        compactSidebar={isSettings}
         navigation={items}
         search={search}
         workspace={
