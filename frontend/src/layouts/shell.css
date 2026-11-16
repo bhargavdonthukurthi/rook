@@ -200,6 +200,47 @@
   font-size: 14px;
 }
 
+.command-palette-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-8) var(--space-14);
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+  border-bottom-left-radius: var(--radius-control);
+  border-bottom-right-radius: var(--radius-control);
+}
+
+.command-palette-footer-hints {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.command-palette-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-family: inherit;
+  font-weight: 600;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+  margin-right: 4px;
+}
+
+.command-palette-footer-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* Page-level connectivity banner, aligned with the page gutter. */
 .offline-banner {
   padding: var(--space-12) var(--gutter) 0;

@@ -142,7 +142,6 @@ export function AppHeader({
   const current = navigation.find((item) => item.current);
   // Ctrl/Cmd+K toggles global search. It never opens over another modal dialog.
   useEffect(() => {
-    if (settingsMode) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         !(event.ctrlKey || event.metaKey) ||
@@ -161,7 +160,7 @@ export function AppHeader({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [searchOpen, settingsMode]);
+  }, [searchOpen]);
   return (
     <header className="app-header">
       <div className="header-actions header-context">
@@ -391,7 +390,7 @@ export function AppShell({
         )}
         <div className="shell-main">
           <AppHeader
-            workspace={wide && !collapsed ? undefined : workspace}
+            workspace={wide && !collapsed && !settingsMode ? undefined : workspace}
             actions={headerActions}
             navigation={navigation}
             account={account}

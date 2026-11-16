@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { RequestContext } from "../api/client";
 import type { Role } from "../api/contracts";
 import type { SearchEntry, WorkspaceSearch } from "../layouts/command-palette";
-import { moduleVisible } from "./module-registry";
+import { moduleVisible, settingsAllowedFor } from "./module-registry";
 
 /**
  * Global search source (design-standard 4.7, decision 9.7): reads ONLY query-cache data that
@@ -172,6 +172,159 @@ export function collectSearchEntries(
   return entries;
 }
 
+/** Static destinations (settings tabs and quick actions) scoped to the organization. */
+export function collectStaticSearchEntries(
+  orgId: number | null,
+  modules: readonly string[],
+  role?: Role,
+): SearchEntry[] {
+  if (orgId === null) return [];
+  const base = `/org/${orgId}`;
+  const entries: SearchEntry[] = [];
+
+  // Settings sections across all functional areas
+  if (settingsAllowedFor(role)) {
+    entries.push(
+      {
+        id: "settings:profile",
+        group: "Settings",
+        label: "Organization Profile",
+        detail: "Company legal name, tax registration & physical headquarters",
+        href: `${base}/settings/profile`,
+        keywords: "profile legal company name tax registration trn vat gst headquarters address country timezone identity",
+      },
+      {
+        id: "settings:branding",
+        group: "Settings",
+        label: "Branding & Assets",
+        detail: "Logos, document stamp, signature & brand color",
+        href: `${base}/settings/branding`,
+        keywords: "branding logo stamp signature theme color brand assets pdf document template",
+      },
+      {
+        id: "settings:general",
+        group: "Settings",
+        label: "General Preferences",
+        detail: "Currency, date format, document numbering prefixes & timezones",
+        href: `${base}/settings/general`,
+        keywords: "general preferences currency timezone date format numbering prefix symbol aed inr usd eur",
+      },
+      {
+        id: "settings:outlets",
+        group: "Settings",
+        label: "Outlets & Staff",
+        detail: "Branches, physical locations, registers & staff assignments",
+        href: `${base}/settings/outlets`,
+        keywords: "outlets staff branches registers counter cashier pos store location",
+      },
+      {
+        id: "settings:payments",
+        group: "Settings",
+        label: "Payment Modes",
+        detail: "Accepted payment methods, bank accounts & UPI",
+        href: `${base}/settings/payments`,
+        keywords: "payment modes bank accounts upi cash card methods transfer iban ifsc",
+      },
+      {
+        id: "settings:taxes",
+        group: "Settings",
+        label: "Taxes & VAT",
+        detail: "Tax rates, VAT rules, GST configuration & exemptions",
+        href: `${base}/settings/taxes`,
+        keywords: "taxes vat tax rates rules gst exemptions 5% 15% 18% fta zata sst",
+      },
+      {
+        id: "settings:modules",
+        group: "Settings",
+        label: "Modules & Features",
+        detail: "Enable or disable workspace modules & industry presets",
+        href: `${base}/settings/modules`,
+        keywords: "modules features enable disable presets toggle retail inventory agency subcontracting",
+      },
+      {
+        id: "settings:accounting",
+        group: "Settings",
+        label: "Accounting & Tally",
+        detail: "Tally ERP / Prime XML export & ledger mapping",
+        href: `${base}/settings/accounting`,
+        keywords: "accounting tally prime xml export ledger mapping sync erp",
+      },
+      {
+        id: "settings:security",
+        group: "Settings",
+        label: "Security & Access",
+        detail: "API keys, authentication sessions & security logs",
+        href: `${base}/settings/security`,
+        keywords: "security access api keys sessions audit tokens password",
+      },
+    );
+  }
+
+  // Cross-module quick actions
+  if (moduleVisible("invoices", modules, role)) {
+    entries.push({
+      id: "action:new-invoice",
+      group: "Action",
+      label: "Create Invoice",
+      detail: "Draft and issue a new invoice",
+      href: `${base}/invoices/new`,
+      keywords: "new invoice create bill client charge",
+    });
+  }
+  if (moduleVisible("quotes", modules, role)) {
+    entries.push({
+      id: "action:new-quote",
+      group: "Action",
+      label: "Create Quote",
+      detail: "Create an estimate or quotation",
+      href: `${base}/quotes/new`,
+      keywords: "new quote quotation estimate proposal bid",
+    });
+  }
+  if (moduleVisible("clients", modules, role) && role !== "cashier") {
+    entries.push({
+      id: "action:new-client",
+      group: "Action",
+      label: "Add Client",
+      detail: "Add a new client or customer account",
+      href: `${base}/clients/new`,
+      keywords: "new client add customer business contact",
+    });
+  }
+  if (moduleVisible("projects", modules, role)) {
+    entries.push({
+      id: "action:new-project",
+      group: "Action",
+      label: "Create Project",
+      detail: "Start a new project or job track",
+      href: `${base}/projects/new`,
+      keywords: "new project job contract start engagement",
+    });
+  }
+  if (moduleVisible("price_book", modules, role)) {
+    entries.push({
+      id: "action:new-item",
+      group: "Action",
+      label: "Add Price Item",
+      detail: "Add a product or rate to price book",
+      href: `${base}/price_book/new`,
+      keywords: "new price item product sku catalog rate inventory",
+    });
+  }
+  if (moduleVisible("sales", modules, role)) {
+    entries.push({
+      id: "action:counter",
+      group: "Action",
+      label: "Point of Sale Counter",
+      detail: "Open retail POS counter for quick checkout",
+      href: `${base}/counter`,
+      keywords: "pos counter cash register retail checkout barcode sell",
+    });
+  }
+
+  return entries;
+}
+
 /** Stable per-organization source for `AppShell`'s `search` prop. */
 export function useWorkspaceSearch(
   context: RequestContext,
@@ -181,8 +334,10 @@ export function useWorkspaceSearch(
   const queryClient = useQueryClient();
   return useMemo<WorkspaceSearch>(
     () => ({
-      getEntries: () =>
-        collectSearchEntries(queryClient, context, modules, role),
+      getEntries: () => [
+        ...collectStaticSearchEntries(context.orgId, modules, role),
+        ...collectSearchEntries(queryClient, context, modules, role),
+      ],
       subscribe: (listener) => queryClient.getQueryCache().subscribe(listener),
     }),
     [queryClient, context, modules, role],

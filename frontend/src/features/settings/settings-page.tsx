@@ -177,7 +177,7 @@ const sectionAliases: Readonly<Record<string, string>> = {
   daybook: "accounting",
 };
 
-/** The section search only earns its space once the nav is long enough to scan. */
+/** The section search appears once the nav is long enough to scan. */
 const SEARCH_MIN_SECTIONS = 8;
 
 const isAllowed = (item: NavItem, role: Role) =>
