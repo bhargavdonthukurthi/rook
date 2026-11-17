@@ -10,23 +10,34 @@
 @import "./components-inputs.css";
 @theme inline {
   --color-background: var(--background);
+  --color-foreground: var(--foreground);
   --color-surface: var(--surface);
   --color-surface-subtle: var(--surface-subtle);
-  --color-primary: var(--text-primary);
-  --color-secondary: var(--text-secondary);
-  --color-muted: var(--text-muted);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
   --color-brand: var(--brand);
   --color-link: var(--link);
   --color-on-brand: var(--on-brand);
   --color-danger: var(--danger-fg);
-  --color-destructive: var(--danger-fg);
   --color-brand-hover: var(--brand-hover);
   --color-brand-subtle: var(--brand-subtle);
   --color-surface-muted: var(--surface-subtle);
   /* Explicit aliases used by feature utilities; keep them bound to theme tokens. */
-  --color-foreground: var(--text-primary);
-  --color-muted-foreground: var(--text-secondary);
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-text-tertiary: var(--text-muted);
@@ -37,6 +48,17 @@
 :root {
   color-scheme: light;
   --background: #f3f4f6;
+  --foreground: var(--text-primary);
+  --primary: var(--brand);
+  --primary-foreground: var(--on-brand);
+  --secondary: var(--surface-subtle);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-subtle);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--surface-subtle);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--danger-fg);
+  --destructive-foreground: var(--on-brand);
   --surface: #ffffff;
   --surface-raised: #ffffff;
   --surface-subtle: #f3f4f6;
@@ -46,6 +68,9 @@
   --border: #d0d7e2;
   --border-strong: #64748b;
   --control-border: #7c899b;
+  --input: var(--control-border);
+  --ring: var(--focus-ring);
+  --radius: var(--radius-control);
   --shadow-control: 0 1px 2px rgb(15 23 42 / 6%);
   --brand: #0b5cab;
   --link: #0b5cab;
@@ -156,6 +181,17 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --background: #0f172a;
+  --foreground: var(--text-primary);
+  --primary: var(--brand);
+  --primary-foreground: #0f172a;
+  --secondary: var(--surface-subtle);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-subtle);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--surface-subtle);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--danger-fg);
+  --destructive-foreground: #0f172a;
   --surface: #172033;
   --surface-raised: #1e293b;
   --surface-subtle: #253247;
@@ -165,6 +201,9 @@
   --border: #475569;
   --border-strong: #94a3b8;
   --control-border: #7e8da3;
+  --input: var(--control-border);
+  --ring: var(--focus-ring);
+  --radius: var(--radius-control);
   --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
   --link: #93c5fd;
   --focus-ring: #93c5fd;

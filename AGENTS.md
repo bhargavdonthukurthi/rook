@@ -6,7 +6,7 @@ This repository uses specialized AI coding agents to build a high-performance, m
 | Agent | Specialized Domain | Guidance File | Primary Tech Stack |
 | :--- | :--- | :--- | :--- |
 | **Claude (Claude Code)** | **Backend & Data Engineering** | [`CLAUDE.md`](./CLAUDE.md) | Python, FastAPI, Turso libSQL (SQLite), OCI Storage, Pydantic |
-| **Gemini (Antigravity CLI)** | **Frontend & UI/UX Engineering** | [`GEMINI.md`](./GEMINI.md) | Dart, Flutter, Material 3, PDF Rendering, Riverpod/Provider |
+| **Gemini (Antigravity CLI)** | **Frontend & UI/UX Engineering** | [`GEMINI.md`](./GEMINI.md) | React 19, Tailwind CSS 4, Radix/shadcn, Dart, Flutter, PDF Rendering |
 | **ChatGPT (OpenAI)** | **Full-Stack, Architecture & Copilot** | [`CHATGPT.md`](./CHATGPT.md) | Full-stack, Code Review, Testing, System Architecture |
 
 ---
@@ -21,8 +21,26 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 
 ---
 
+## Frontend Design System & UI Architecture Rules (`frontend/`)
+
+1. **Strict Design System Import Boundary**:
+   - Feature files (`src/features/**`) must **only** import UI components from `src/design-system/*` (e.g., `Button`, `Badge`, `Input`, `Dialog`, `DataTable`).
+   - Feature files must **never** directly import raw primitives from `src/design-system/primitives/*` or third-party component libraries.
+2. **Component Reuse & shadcn MCP First**:
+   - Always check `src/design-system/` first before creating new UI elements.
+   - Use the official `shadcn` MCP server to discover, scaffold, and install standard primitives into `src/design-system/primitives/` rather than writing custom interactive widgets from scratch.
+3. **Design Tokens Over Arbitrary Values**:
+   - Always use `--space-*` tokens or Tailwind's standard spacing scale (`gap-2`, `p-4`, etc.).
+   - **Never** use arbitrary pixel values (e.g. `p-[13px]`, `mt-[22px]`).
+4. **Responsive & UI State Completeness**:
+   - Verify all layouts at mobile (`375px`) and desktop (`1280px`) viewports.
+   - Always implement complete UI states: Ideal, Loading (shimmer/skeleton), Empty, and Error states.
+
+---
+
 ## Workspace Navigation
 * `backend/` — FastAPI backend application, Turso pipeline client, migrations, and tests.
+* `frontend/` — React 19 + Vite 8 + Tailwind 4 web application.
 * `lib/` — Flutter multi-platform client (mobile, web, desktop).
 * `.agents/skills/` — Skills discovered by Gemini / Antigravity CLI.
 * `.claude/skills/` — Skills discovered by Claude Code.

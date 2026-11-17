@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "./utils";
+import { Badge as ShadcnBadge } from "./primitives/badge";
 
 /**
  * Generic chip for counts, labels and categories. Not a status: record
@@ -22,11 +23,27 @@ export const badgeVariants = cva("badge", {
   defaultVariants: { tone: "neutral", variant: "default" },
 });
 export type BadgeProps = ComponentProps<"span"> &
-  VariantProps<typeof badgeVariants>;
-export function Badge({ className, tone, variant, ...props }: BadgeProps) {
+  VariantProps<typeof badgeVariants> & { asChild?: boolean };
+
+function mapToneToShadcn(tone?: "neutral" | "brand" | "success" | "warning" | "danger" | "info" | null) {
+  switch (tone) {
+    case "brand":
+      return "default" as const;
+    case "danger":
+      return "destructive" as const;
+    case "neutral":
+      return "secondary" as const;
+    default:
+      return "outline" as const;
+  }
+}
+
+export function Badge({ className, tone, variant, asChild, ...props }: BadgeProps) {
   return (
-    <span
+    <ShadcnBadge
       {...props}
+      asChild={asChild}
+      variant={mapToneToShadcn(tone)}
       className={cn(badgeVariants({ tone, variant }), className)}
     />
   );
