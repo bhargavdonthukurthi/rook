@@ -566,7 +566,7 @@ export function OutletsStaffSection() {
             title="This Workstation Settings"
             description="Configure which counter, cashier, and vehicle are remembered on this physical computer. Changes apply only to this browser."
           >
-            <div className="flex flex-col gap-4 max-w-xl">
+            <div className="flex flex-col gap-4 w-full">
               {deviceSavedNotice && (
                 <InlineAlert tone="success">{deviceSavedNotice}</InlineAlert>
               )}

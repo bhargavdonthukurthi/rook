@@ -26,6 +26,8 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
   --radius-lg: calc(var(--radius) + 2px);
@@ -37,6 +39,8 @@
   --color-brand-hover: var(--brand-hover);
   --color-brand-subtle: var(--brand-subtle);
   --color-surface-muted: var(--surface-subtle);
+  --color-surface-base: var(--surface);
+  --color-border-subtle: var(--border);
   /* Explicit aliases used by feature utilities; keep them bound to theme tokens. */
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
@@ -59,6 +63,8 @@
   --accent-foreground: var(--text-primary);
   --destructive: var(--danger-fg);
   --destructive-foreground: var(--on-brand);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
   --surface: #ffffff;
   --surface-raised: #ffffff;
   --surface-subtle: #f3f4f6;
@@ -192,6 +198,8 @@
   --accent-foreground: var(--text-primary);
   --destructive: var(--danger-fg);
   --destructive-foreground: #0f172a;
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
   --surface: #172033;
   --surface-raised: #1e293b;
   --surface-subtle: #253247;

@@ -26,6 +26,7 @@ export const buttonVariants = cva("button", {
     variant: {
       primary: "button-primary",
       secondary: "button-secondary",
+      outline: "button-secondary",
       ghost: "button-ghost",
       destructive: "button-destructive",
     },
@@ -42,12 +43,14 @@ export const buttonVariants = cva("button", {
 export type ButtonProps = ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & { pending?: boolean; asChild?: boolean };
 
-function mapVariantToShadcn(variant?: "primary" | "secondary" | "ghost" | "destructive" | null) {
+function mapVariantToShadcn(variant?: "primary" | "secondary" | "outline" | "ghost" | "destructive" | null) {
   switch (variant) {
     case "primary":
       return "default" as const;
     case "secondary":
       return "secondary" as const;
+    case "outline":
+      return "outline" as const;
     case "ghost":
       return "ghost" as const;
     case "destructive":

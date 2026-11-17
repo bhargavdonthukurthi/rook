@@ -84,7 +84,10 @@ export function SettingsCard({
 
   return (
     <section
-      className={cn("settings-card", className)}
+      className={cn(
+        "settings-card w-full rounded-xl border border-border bg-card text-card-foreground shadow-xs p-4 sm:p-6 space-y-5",
+        className,
+      )}
       aria-labelledby={headingId}
     >
       <header className="settings-card-header">
@@ -108,3 +111,6 @@ export function SettingsCard({
     </section>
   );
 }
+
+export const FormSectionCard = SettingsCard;
+export type FormSectionCardProps = SettingsCardProps;
