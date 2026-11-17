@@ -145,7 +145,8 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
       }
     >
       <AppShell
-        compactSidebar={isSettings}
+        settingsMode={isSettings}
+        returnToHref={isSettings ? `/org/${context.orgId}` : undefined}
         navigation={items}
         search={search}
         workspace={

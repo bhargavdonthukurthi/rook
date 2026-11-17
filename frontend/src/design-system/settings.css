@@ -14,62 +14,53 @@
 }
 .settings-workspace {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: var(--space-32);
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: var(--space-32, 32px);
   align-items: start;
   min-width: 0;
-  max-width: 1400px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: var(--space-20) var(--gutter) var(--space-64);
+  padding: var(--space-20, 20px) var(--gutter) var(--space-64, 64px);
 }
 .settings-sidebar {
   min-width: 0;
   position: sticky;
-  top: calc(var(--header-height, var(--control-lg)) + var(--space-16));
-  max-height: calc(100dvh - var(--space-48));
+  top: calc(var(--header-height, var(--control-lg)) + var(--space-16, 16px));
+  max-height: calc(100dvh - var(--space-48, 48px));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-inline-end: var(--space-8);
-}
-.settings-sidebar-header {
-  margin-bottom: var(--space-14);
-}
-.settings-sidebar-title {
-  font-size: var(--font-h3);
-  font-weight: 700;
-  color: var(--text-primary);
-  margin: 0;
-  letter-spacing: -0.01em;
+  padding-inline-end: var(--space-8, 8px);
+  padding-top: var(--space-4, 4px);
 }
 .settings-sidebar nav {
   display: grid;
-  gap: var(--space-24);
+  gap: var(--space-20, 20px);
 }
 .settings-nav-search {
-  margin-bottom: var(--space-16);
+  margin-bottom: var(--space-16, 16px);
 }
 .settings-nav-search .search-bar {
   display: block;
   max-width: none;
 }
 .settings-nav-search input {
-  height: 32px;
+  height: 34px;
   font-size: 13px;
-  background: var(--surface-subtle);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  padding-inline-start: var(--space-10);
+  padding-inline-start: var(--space-10, 10px);
   transition: all var(--motion-fast);
 }
 .settings-nav-search input:focus {
   background: var(--surface);
-  border-color: var(--brand-primary);
+  border-color: var(--brand-primary, var(--focus-ring));
   box-shadow: 0 0 0 2px var(--brand-muted, rgba(99, 102, 241, 0.15));
   outline: none;
 }
 .settings-nav-empty {
   margin: 0;
-  padding-inline: var(--space-12);
+  padding-inline: var(--space-12, 12px);
   color: var(--text-secondary);
   font-size: var(--font-small);
   line-height: var(--line-small);
@@ -78,26 +69,26 @@
   min-width: 0;
 }
 .settings-nav-group-label {
-  margin: 0 0 var(--space-6);
-  padding-inline: var(--space-12);
+  margin: 0 0 var(--space-6, 6px);
+  padding-inline: var(--space-12, 12px);
   color: var(--text-muted);
   font-size: 11px;
   line-height: var(--line-small);
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
 }
 .settings-nav-links {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-2, 2px);
 }
 .settings-nav-link {
   display: flex;
   align-items: center;
-  gap: var(--space-10);
+  gap: var(--space-10, 10px);
   min-width: 0;
-  min-height: var(--control-md);
-  padding: var(--space-8) var(--space-12);
+  min-height: 36px;
+  padding: var(--space-8, 8px) var(--space-12, 12px);
   border-radius: var(--radius-control);
   color: var(--text-secondary);
   font-size: var(--font-small);
@@ -109,9 +100,9 @@
     color var(--motion-fast);
 }
 .settings-nav-link > svg {
-  width: var(--space-16);
-  height: var(--space-16);
-  flex: 0 0 var(--space-16);
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
   color: var(--text-muted);
   transition: color var(--motion-fast);
 }
@@ -131,11 +122,11 @@
   background: var(--surface-subtle);
   color: var(--text-primary);
   font-weight: 600;
-  border-left: 3px solid var(--brand-primary);
-  padding-left: calc(var(--space-12) - 3px);
+  border-left: 3px solid var(--brand, var(--focus-ring));
+  padding-left: calc(var(--space-12, 12px) - 3px);
 }
 .settings-nav-link[aria-current="page"] > svg {
-  color: var(--brand-primary);
+  color: var(--brand, var(--focus-ring));
 }
 .settings-nav-link:focus-visible,
 .settings-mobile-navigation select:focus-visible {
@@ -147,7 +138,7 @@
 }
 .settings-content {
   min-width: 0;
-  max-width: 860px;
+  max-width: 960px;
 }
 .settings-card {
   min-width: 0;

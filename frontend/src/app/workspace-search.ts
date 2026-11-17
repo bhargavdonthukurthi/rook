@@ -4,6 +4,7 @@ import type { RequestContext } from "../api/client";
 import type { Role } from "../api/contracts";
 import type { SearchEntry, WorkspaceSearch } from "../layouts/command-palette";
 import { moduleVisible, settingsAllowedFor } from "./module-registry";
+import { canEditRecords, canManage } from "../auth/permissions";
 
 /**
  * Global search source (design-standard 4.7, decision 9.7): reads ONLY query-cache data that
@@ -182,7 +183,7 @@ export function collectStaticSearchEntries(
   const base = `/org/${orgId}`;
   const entries: SearchEntry[] = [];
 
-  // Settings sections across all functional areas
+  // Settings sections across all functional areas, filtered by module and role
   if (settingsAllowedFor(role)) {
     entries.push(
       {
@@ -209,55 +210,117 @@ export function collectStaticSearchEntries(
         href: `${base}/settings/general`,
         keywords: "general preferences currency timezone date format numbering prefix symbol aed inr usd eur",
       },
-      {
+    );
+
+    if (
+      modules.some((m) =>
+        ["sales", "price_book", "customer_accounts", "inventory"].includes(m),
+      )
+    ) {
+      entries.push({
         id: "settings:outlets",
         group: "Settings",
         label: "Outlets & Staff",
         detail: "Branches, physical locations, registers & staff assignments",
         href: `${base}/settings/outlets`,
         keywords: "outlets staff branches registers counter cashier pos store location",
-      },
-      {
+      });
+    }
+
+    if (
+      modules.some((m) =>
+        ["invoices", "payments", "sales", "customer_accounts"].includes(m),
+      )
+    ) {
+      entries.push({
         id: "settings:payments",
         group: "Settings",
         label: "Payment Modes",
         detail: "Accepted payment methods, bank accounts & UPI",
         href: `${base}/settings/payments`,
         keywords: "payment modes bank accounts upi cash card methods transfer iban ifsc",
-      },
-      {
+      });
+    }
+
+    if (
+      modules.some((m) =>
+        ["invoices", "quotes", "sales", "payment-applications"].includes(m),
+      )
+    ) {
+      entries.push({
         id: "settings:taxes",
         group: "Settings",
         label: "Taxes & VAT",
         detail: "Tax rates, VAT rules, GST configuration & exemptions",
         href: `${base}/settings/taxes`,
-        keywords: "taxes vat tax rates rules gst exemptions 5% 15% 18% fta zata sst",
-      },
-      {
-        id: "settings:modules",
-        group: "Settings",
-        label: "Modules & Features",
-        detail: "Enable or disable workspace modules & industry presets",
-        href: `${base}/settings/modules`,
-        keywords: "modules features enable disable presets toggle retail inventory agency subcontracting",
-      },
-      {
+        keywords: "taxes vat tax rates rules gst exemptions 5% 15% 18% fta zatca sst",
+      });
+    }
+
+    entries.push({
+      id: "settings:modules",
+      group: "Settings",
+      label: "Modules & Features",
+      detail: "Enable or disable workspace modules & industry presets",
+      href: `${base}/settings/modules`,
+      keywords: "modules features enable disable presets toggle retail inventory agency subcontracting",
+    });
+
+    if (
+      role &&
+      canManage(role) &&
+      modules.some((m) => ["invoices", "payments", "sales"].includes(m))
+    ) {
+      entries.push({
         id: "settings:accounting",
         group: "Settings",
         label: "Accounting & Tally",
         detail: "Tally ERP / Prime XML export & ledger mapping",
         href: `${base}/settings/accounting`,
-        keywords: "accounting tally prime xml export ledger mapping sync erp",
-      },
-      {
+        keywords: "accounting tally prime xml export ledger mapping sync erp daybook",
+      });
+    }
+
+    if (role && canManage(role)) {
+      entries.push({
         id: "settings:security",
         group: "Settings",
         label: "Security & Access",
         detail: "API keys, authentication sessions & security logs",
         href: `${base}/settings/security`,
-        keywords: "security access api keys sessions audit tokens password",
-      },
-    );
+        keywords: "security access api keys sessions audit tokens password compliance",
+      });
+      entries.push({
+        id: "settings:api",
+        group: "Settings",
+        label: "Integrations & API",
+        detail: "Scoped programmatic API tokens & developer access",
+        href: `${base}/settings/api`,
+        keywords: "api integrations tokens keys developer webhooks rest secret",
+      });
+    }
+
+    if (role && canEditRecords(role)) {
+      entries.push({
+        id: "settings:notifications",
+        group: "Settings",
+        label: "Notifications",
+        detail: "Client email & SMS drafts, customer receipts & automated outbox",
+        href: `${base}/settings/notifications`,
+        keywords: "notifications email sms drafts receipts outbox automation alerts",
+      });
+    }
+
+    if (role === "owner") {
+      entries.push({
+        id: "settings:data",
+        group: "Settings",
+        label: "Data & Export",
+        detail: "Full workspace JSON export & organization lifecycle",
+        href: `${base}/settings/data`,
+        keywords: "data export json backup download lifecycle offboarding archive",
+      });
+    }
   }
 
   // Cross-module quick actions

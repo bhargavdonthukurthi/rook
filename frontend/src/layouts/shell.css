@@ -246,3 +246,54 @@
 .offline-banner {
   padding: var(--space-12) var(--gutter) 0;
 }
+
+/* Full-screen dedicated Settings takeover shell */
+.app-shell.settings-shell {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.header-workspace-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8, 8px);
+  min-width: 0;
+}
+
+.header-breadcrumb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8, 8px);
+  font-size: var(--font-small);
+  color: var(--text-muted);
+}
+
+.header-breadcrumb-current {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.header-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4, 4px);
+  margin-inline-start: var(--space-8, 8px);
+  padding: 2px var(--space-8, 8px);
+  border-radius: var(--radius-control);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  transition: all var(--motion-fast);
+}
+
+.header-back-link:hover {
+  color: var(--text-primary);
+  background: var(--surface);
+  border-color: var(--border-strong, var(--border));
+}
+
+.header-back-link svg {
+  flex-shrink: 0;
+}

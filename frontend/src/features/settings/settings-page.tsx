@@ -47,6 +47,8 @@ type NavItem = {
   icon: typeof Building2;
   /** Role gate for the nav only; the backend stays authoritative for every request. */
   allowed?: (role: Role) => boolean;
+  /** Keywords for deep in-page search. */
+  keywords?: string;
 };
 
 type NavGroup = {
@@ -64,18 +66,24 @@ const navigationGroups: readonly NavGroup[] = [
         subtitle:
           "Company legal name, tax registration & physical headquarters",
         icon: Building2,
+        keywords:
+          "legal company name registration trn vat gst headquarters address country timezone identity structure cr licence commercial register",
       },
       {
         id: "branding",
         label: "Branding & Assets",
         subtitle: "Logos, official seals, signatures & PDF templates",
         icon: Palette,
+        keywords:
+          "branding logo stamp seal signature theme color brand assets pdf document template accent arabic letterhead preview styling",
       },
       {
         id: "general",
         label: "General Preferences",
         subtitle: "Document numbering, work week & settlement bank details",
         icon: SlidersHorizontal,
+        keywords:
+          "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift",
       },
     ],
   },
@@ -87,18 +95,24 @@ const navigationGroups: readonly NavGroup[] = [
         label: "Outlets & Staff",
         subtitle: "Store locations, billing counters & sales attendants",
         icon: Store,
+        keywords:
+          "outlets staff branches registers counter cashier pos store location attendants physical counter sales",
       },
       {
         id: "payments",
         label: "Payment Modes",
         subtitle: "Accepted payment channels & counter default methods",
         icon: CreditCard,
+        keywords:
+          "payment modes bank accounts upi cash card methods transfer settlement gateway check channels",
       },
       {
         id: "taxes",
         label: "Taxes & VAT",
         subtitle: "Standard tax rates, default VAT/GST & calculation rules",
         icon: Receipt,
+        keywords:
+          "taxes vat tax rates rules gst exemptions fta zatca 5% 15% 18% calculation taxable",
       },
     ],
   },
@@ -110,6 +124,8 @@ const navigationGroups: readonly NavGroup[] = [
         label: "Modules & Features",
         subtitle: "Industry preset bundles & modular capabilities",
         icon: LayoutGrid,
+        keywords:
+          "modules features enable disable presets toggle capabilities retail agency subcontracting custom services add-ons",
       },
       {
         id: "accounting",
@@ -117,6 +133,8 @@ const navigationGroups: readonly NavGroup[] = [
         subtitle: "Tally Prime XML & Daybook Excel export for CA audit",
         icon: FileSpreadsheet,
         allowed: canManage,
+        keywords:
+          "accounting tally prime xml export ledger mapping sync daybook ca audit chartered accountant erp",
       },
     ],
   },
@@ -129,6 +147,8 @@ const navigationGroups: readonly NavGroup[] = [
         subtitle: "Tamper-evident audit trail & compliance activity log",
         icon: ShieldCheck,
         allowed: canManage,
+        keywords:
+          "security access audit log sessions activity tamper-evident compliance trace logs actors",
       },
       {
         id: "notifications",
@@ -137,6 +157,8 @@ const navigationGroups: readonly NavGroup[] = [
           "Client email & SMS drafts, customer receipts & automated outbox",
         icon: Bell,
         allowed: canEditRecords,
+        keywords:
+          "notifications email sms drafts receipts outbox automation delivery alerts customer messages",
       },
     ],
   },
@@ -149,6 +171,8 @@ const navigationGroups: readonly NavGroup[] = [
         subtitle: "Scoped programmatic API tokens & developer access",
         icon: KeyRound,
         allowed: canManage,
+        keywords:
+          "api tokens integrations keys developer webhooks endpoints rest programmatic access secret",
       },
       {
         id: "data",
@@ -156,6 +180,8 @@ const navigationGroups: readonly NavGroup[] = [
         subtitle: "Full workspace JSON export & organization lifecycle",
         icon: Database,
         allowed: (role) => role === "owner",
+        keywords:
+          "data export json backup download lifecycle offboarding archive purge wipe danger",
       },
     ],
   },
@@ -207,9 +233,16 @@ export default function SettingsPage() {
     ? visibleGroups
         .map((group) => ({
           ...group,
-          items: group.items.filter((item) =>
-            item.label.toLowerCase().includes(needle),
-          ),
+          items: group.items.filter((item) => {
+            const label = item.label.toLowerCase();
+            const groupTitle = group.title.toLowerCase();
+            const keywords = (item.keywords ?? "").toLowerCase().split(/\s+/);
+            return (
+              label.includes(needle) ||
+              groupTitle.includes(needle) ||
+              keywords.includes(needle)
+            );
+          }),
         }))
         .filter((group) => group.items.length > 0)
     : visibleGroups;
@@ -257,9 +290,6 @@ export default function SettingsPage() {
             </Select>
           </div>
           <aside className="settings-sidebar" aria-label="Settings navigation">
-            <div className="settings-sidebar-header">
-              <h2 className="settings-sidebar-title">Settings</h2>
-            </div>
             {searchable && (
               <div className="settings-nav-search">
                 <SearchBar

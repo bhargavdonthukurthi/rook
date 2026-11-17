@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ArrowLeft,
   Bell,
   ChevronRight,
   Menu,
@@ -118,6 +119,8 @@ export type AppHeaderProps = {
   notificationsDisabledReason?: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  settingsMode?: boolean;
+  returnToHref?: string;
   /** Record source for the global search palette; navigation entries are always searchable. */
   search?: WorkspaceSearch;
 };
@@ -131,6 +134,8 @@ export function AppHeader({
   notificationsDisabledReason,
   collapsed = false,
   onToggleCollapse,
+  settingsMode = false,
+  returnToHref,
   search,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
@@ -162,7 +167,7 @@ export function AppHeader({
   return (
     <header className="app-header">
       <div className="header-actions header-context">
-        {onToggleCollapse && (
+        {onToggleCollapse && !settingsMode && (
           <div className="hidden md:block">
             <IconButton
               label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -207,11 +212,36 @@ export function AppHeader({
         {workspace ? (
           <div className="header-workspace-breadcrumb">
             <div className="header-workspace">{workspace}</div>
-            {current && (
+            {settingsMode ? (
+              <div className="header-breadcrumb-item">
+                <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
+                <span className="header-breadcrumb-current">Settings</span>
+                {returnToHref && (
+                  <Link
+                    to={returnToHref}
+                    className="header-back-link"
+                    title="Back to workspace"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Back to workspace</span>
+                  </Link>
+                )}
+              </div>
+            ) : current ? (
               <div className="header-breadcrumb-item">
                 <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
                 <span className="header-breadcrumb-current">{current.label}</span>
               </div>
+            ) : null}
+          </div>
+        ) : settingsMode ? (
+          <div className="header-page-label">
+            <span>Settings</span>
+            {returnToHref && (
+              <Link to={returnToHref} className="header-back-link" title="Back to workspace">
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Back to workspace</span>
+              </Link>
             )}
           </div>
         ) : (
@@ -301,6 +331,9 @@ export type AppShellProps = {
   sidebarFooter?: ReactNode;
   /** Temporarily collapse navigation without replacing the saved workspace preference. */
   compactSidebar?: boolean;
+  /** Dedicated settings workspace: operational nav is hidden for a focused configuration experience. */
+  settingsMode?: boolean;
+  returnToHref?: string;
 } & Pick<
   AppHeaderProps,
   | "account"
@@ -316,6 +349,8 @@ export function AppShell({
   headerActions,
   sidebarFooter,
   compactSidebar = false,
+  settingsMode = false,
+  returnToHref,
   account,
   settingsHref,
   notificationsHref,
@@ -372,19 +407,22 @@ export function AppShell({
       <div
         className={cn(
           "app-shell",
-          collapsed && "sidebar-collapsed",
+          settingsMode && "settings-shell",
+          collapsed && !settingsMode && "sidebar-collapsed",
         )}
       >
-        <Sidebar
-          items={navigation}
-          footer={sidebarFooter}
-          workspace={wide && !collapsed ? workspace : undefined}
-          collapsed={collapsed}
-          onToggleCollapse={toggleCollapse}
-        />
+        {!settingsMode && (
+          <Sidebar
+            items={navigation}
+            footer={sidebarFooter}
+            workspace={wide && !collapsed ? workspace : undefined}
+            collapsed={collapsed}
+            onToggleCollapse={toggleCollapse}
+          />
+        )}
         <div className="shell-main">
           <AppHeader
-            workspace={wide && !collapsed ? undefined : workspace}
+            workspace={wide && !collapsed && !settingsMode ? undefined : workspace}
             actions={headerActions}
             navigation={navigation}
             account={account}
@@ -393,6 +431,8 @@ export function AppShell({
             notificationsDisabledReason={notificationsDisabledReason}
             collapsed={collapsed}
             onToggleCollapse={toggleCollapse}
+            settingsMode={settingsMode}
+            returnToHref={returnToHref}
             search={search}
           />
           <OfflineBanner />
