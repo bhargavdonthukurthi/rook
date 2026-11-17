@@ -62,7 +62,7 @@ import {
   valuesEqual,
   type TemplateValue,
 } from "./template-value";
-import { MEDIUM_QUERY, WIDE_QUERY, useMediaQuery } from "./use-media-query";
+import { WIDE_QUERY, useMediaQuery } from "./use-media-query";
 import "./templates.css";
 import "./studio/studio.css";
 
@@ -132,9 +132,7 @@ function TemplateEditor({
   const [problem, setProblem] = useState("");
   const [discarding, setDiscarding] = useState(false);
   const [pane, setPane] = useState<Pane>("settings");
-  const [settingsCollapsed, setSettingsCollapsed] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"canvas" | "pdf">("pdf");
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [scale, setScale] = useState<number>(1.0);
   const [activePage, setActivePage] = useState<number>(1);
@@ -174,14 +172,11 @@ function TemplateEditor({
       : null;
 
   const wide = useMediaQuery(WIDE_QUERY);
-  const medium = useMediaQuery(MEDIUM_QUERY);
-  const showInlinePreview = wide || (!medium && pane === "preview");
-  const showSettings = medium || pane === "settings";
   const preview = useTemplatePreview({
     org: organization,
     kind,
     value,
-    active: showInlinePreview || (previewOpen && !wide),
+    active: previewOpen || !value.layoutSchemaV2,
   });
   const hasLogo =
     typeof organization.logo_url === "string" && organization.logo_url !== "";
@@ -494,7 +489,7 @@ function TemplateEditor({
             }
           />
         </FormField>
-        {!medium && (
+        {!wide && (
           <ButtonGroup label="Editor view" className="tpl-pane-switch">
             <Button
               variant="secondary"
@@ -508,80 +503,49 @@ function TemplateEditor({
               aria-pressed={pane === "preview"}
               onClick={() => setPane("preview")}
             >
-              Preview
+              Canvas
             </Button>
           </ButtonGroup>
         )}
-        {medium && !wide && (
-          <Button variant="secondary" onClick={() => setPreviewOpen(true)}>
-            <Eye aria-hidden="true" />
-            Preview
-          </Button>
-        )}
       </div>
 
-      <div
-        className="tpl-editor-grid"
-        data-wide={wide || undefined}
-        data-settings-collapsed={settingsCollapsed || undefined}
-      >
-        {showSettings && !settingsCollapsed && (
-          <div className="tpl-editor-settings">
-            <TemplateSettingsPanel
-              kind={kind}
-              value={value}
-              readOnly={readOnly}
-              org={organization}
-              hasLogo={hasLogo}
-              onChange={(next) =>
-                setEdits((previous) => ({ ...previous, value: next }))
-              }
-            />
-          </div>
-        )}
-        {showInlinePreview && (
-          <div className="tpl-editor-preview">
-            <div className="tpl-preview-mode-bar">
-              <div className="tpl-mode-left">
-                {wide && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => setSettingsCollapsed((c) => !c)}
-                    title={
-                      settingsCollapsed
-                        ? "Show template settings"
-                        : "Hide settings (Focus mode)"
-                    }
-                  >
-                    {settingsCollapsed ? "Show Settings" : "Focus / Expand Canvas"}
-                  </Button>
-                )}
-                <ButtonGroup label="Preview Mode">
-                  <Button
-                    variant={previewMode === "canvas" ? "primary" : "secondary"}
-                    onClick={() => setPreviewMode("canvas")}
-                  >
-                    Interactive Canvas
-                  </Button>
-                  <Button
-                    variant={previewMode === "pdf" ? "primary" : "secondary"}
-                    onClick={() => setPreviewMode("pdf")}
-                  >
-                    PDF Print Preview
-                  </Button>
-                </ButtonGroup>
-              </div>
-              {previewMode === "canvas" && (
-                <Button
-                  variant={showSignersDrawer ? "primary" : "secondary"}
-                  onClick={() => setShowSignersDrawer((prev) => !prev)}
-                >
-                  Signers & Fields
-                </Button>
-              )}
+      <div className="tpl-studio-wrap" data-pane={wide ? undefined : pane}>
+        <div className="tpl-studio-left">
+          <TemplateSettingsPanel
+            kind={kind}
+            value={value}
+            readOnly={readOnly}
+            org={organization}
+            hasLogo={hasLogo}
+            onChange={(next) =>
+              setEdits((previous) => ({ ...previous, value: next }))
+            }
+          />
+        </div>
+        <div className="tpl-studio-right">
+          <div className="tpl-preview-mode-bar">
+            <div className="tpl-mode-left">
+              <Button variant="secondary" onClick={() => setPreviewOpen(true)}>
+                <Eye aria-hidden="true" />
+                PDF Preview
+              </Button>
+              <span className="tpl-preview-hint">
+                The canvas is an approximation. PDF Preview shows the exact
+                output.
+              </span>
             </div>
+            {value.layoutSchemaV2 && (
+              <Button
+                variant={showSignersDrawer ? "primary" : "secondary"}
+                onClick={() => setShowSignersDrawer((prev) => !prev)}
+              >
+                Signers & Fields
+              </Button>
+            )}
+          </div>
 
-            {previewMode === "canvas" && value.layoutSchemaV2 ? (
+          <>
+            {value.layoutSchemaV2 ? (
               <div className="studio-container">
                 <StudioToolbar
                   scale={scale}
@@ -642,17 +606,15 @@ function TemplateEditor({
             ) : (
               <PdfPreviewFrame preview={preview} />
             )}
-          </div>
-        )}
+          </>
+        </div>
       </div>
 
-      {medium && !wide && (
-        <PreviewDialog
-          open={previewOpen}
-          onOpenChange={setPreviewOpen}
-          preview={preview}
-        />
-      )}
+      <PreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        preview={preview}
+      />
       <ConfirmDialog
         open={discarding}
         title="Discard changes?"

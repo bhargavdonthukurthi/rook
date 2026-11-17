@@ -309,7 +309,7 @@ test("Customise this document: a local draft with a live preview, Apply copies i
   expect(await screen.findByTitle("Template preview (sample data)")).toBeVisible();
   const apply = within(dialog).getByRole("button", { name: "Apply to this document" });
   expect(apply).toBeDisabled();
-  await user.click(within(dialog).getByRole("button", { name: "Header" }));
+  await user.click(within(dialog).getByRole("button", { name: "Content" }));
   const title = within(dialog).getByLabelText("Document title");
   await user.clear(title);
   await user.type(title, "PROFORMA");
@@ -336,12 +336,12 @@ test("Customise this document: a local draft with a live preview, Apply copies i
   // Apply: the design and the layout chosen in the Page section go into the document, nothing is saved yet.
   await user.click(screen.getByRole("button", { name: "Customise this document" }));
   const again = await screen.findByRole("dialog", { name: "Customise this document" });
-  await user.click(within(again).getByRole("button", { name: "Header" }));
+  await user.click(within(again).getByRole("button", { name: "Content" }));
   const retitle = within(again).getByLabelText("Document title");
   await user.clear(retitle);
   await user.type(retitle, "PROFORMA");
   await user.click(within(again).getByRole("button", { name: "Page" }));
-  await chooseOption(user, within(again).getByLabelText("Paper and margins"), "Compact");
+  await chooseOption(user, within(again).getByLabelText("PDF page layout"), "Compact");
   await user.click(within(again).getByRole("button", { name: "Apply to this document" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(saves).toHaveLength(0);
@@ -365,7 +365,7 @@ test("customising a document that came from a template keeps the reference and r
   expect(select).toHaveValue("Site quote");
   await user.click(screen.getByRole("button", { name: "Customise this document" }));
   const dialog = await screen.findByRole("dialog", { name: "Customise this document" });
-  await user.click(within(dialog).getByRole("button", { name: "Totals" }));
+  await user.click(within(dialog).getByRole("button", { name: "Table" }));
   await user.click(within(dialog).getByLabelText("Subtotal line"));
   await user.click(within(dialog).getByRole("button", { name: "Apply to this document" }));
   await waitFor(() => expect(select).toHaveValue("Custom for this document"));

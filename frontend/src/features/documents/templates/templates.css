@@ -272,6 +272,144 @@ object.tpl-preview-frame > iframe {
   line-height: var(--line-small);
 }
 
+/* ---------------------------------------------------- studio 2-column editor */
+.tpl-studio-wrap {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  height: calc(100vh - var(--header-height) - var(--space-64) * 3);
+  min-height: 480px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  margin-top: var(--space-8);
+}
+.tpl-studio-wrap[data-pane="preview"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tpl-studio-wrap[data-pane="preview"] .tpl-studio-left {
+  display: none;
+}
+.tpl-studio-wrap[data-pane="settings"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tpl-studio-wrap[data-pane="settings"] .tpl-studio-right {
+  display: none;
+}
+.tpl-studio-left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-inline-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.tpl-studio-right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface-subtle);
+}
+.tpl-studio-right .tpl-preview-mode-bar {
+  margin: 0;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  flex-shrink: 0;
+}
+.tpl-studio-right .studio-container {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+.tpl-studio-right .studio-canvas-layout {
+  flex: 1;
+  min-height: 0;
+}
+.tpl-studio-right .tpl-preview {
+  flex: 1;
+  min-height: 0;
+}
+.tpl-studio-right .tpl-preview-frame {
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+}
+
+/* Tab strip + scrolling controls inside the left column */
+.tpl-tabs {
+  display: flex;
+  flex-shrink: 0;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-subtle);
+  overflow-x: auto;
+}
+.tpl-tab {
+  flex: 1 0 auto;
+  min-height: var(--control-md);
+  padding: var(--space-8) var(--space-12);
+  border: 0;
+  border-block-end: var(--space-2) solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tpl-tab:hover {
+  color: var(--text-primary);
+}
+.tpl-tab[aria-pressed="true"] {
+  color: var(--brand);
+  border-block-end-color: var(--brand);
+  background: var(--surface);
+}
+.tpl-settings.tpl-settings-tabbed {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 0;
+}
+.tpl-studio-controls {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-16);
+}
+.tpl-studio-controls .tpl-fieldset {
+  gap: var(--space-12);
+}
+.tpl-margin-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-8);
+}
+.tpl-margin-grid .form-field {
+  min-width: 0;
+}
+.tpl-tab-sep {
+  height: 1px;
+  background: var(--border);
+}
+.tpl-tab-subhead {
+  margin: 0;
+  font-size: var(--font-small);
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tpl-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.tpl-preview-hint {
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}
+
 /* ------------------------------------------- one document's design dialog */
 .tpl-design-dialog {
   display: grid;

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { server } from "../../../test/identity-fixtures";
 import {
   libraryWith,
@@ -59,7 +59,6 @@ const worldWith = (list = items) => templateWorld(libraryWith(list));
 
 async function ready() {
   await screen.findByRole("heading", { name: /^(Edit|View) template$/ });
-  await waitFor(() => expect(drawn).toHaveBeenCalled());
 }
 
 describe("Review Findings Fixes Verification", () => {
@@ -173,8 +172,8 @@ describe("Review Findings Fixes Verification", () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
     await ready();
 
-    // Switch to canvas mode
-    await user.click(screen.getByRole("button", { name: "Interactive Canvas" }));
+    // The canvas is always shown beside the settings; the exact PDF is drawn only on demand.
+    expect(drawn).not.toHaveBeenCalled();
 
     // Check left thumbnail rail
     expect(screen.getByRole("region", { name: "Document pages" })).toBeInTheDocument();

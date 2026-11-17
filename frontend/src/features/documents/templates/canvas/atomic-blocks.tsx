@@ -132,7 +132,26 @@ export const CompanyHeaderBlockView: FC<{
         />
       );
     }
-    return <div className="doc-header-logo-placeholder">LOGO</div>;
+    return (
+      <div
+        className="doc-header-logo-placeholder"
+        title="Upload a logo in Settings > Branding"
+      >
+        <svg
+          width="20"
+          height="16"
+          viewBox="0 0 20 16"
+          fill="none"
+          aria-hidden="true"
+          style={{ display: "block", marginBottom: "3px", opacity: 0.5 }}
+        >
+          <rect x="1" y="1" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="6.5" cy="5.5" r="1.5" fill="currentColor" />
+          <path d="M1 11l5-4 3 3 3-2 7 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+        <span style={{ fontSize: "9px", letterSpacing: "0.06em" }}>LOGO</span>
+      </div>
+    );
   };
 
   if (layout === "bilingual_3col") {

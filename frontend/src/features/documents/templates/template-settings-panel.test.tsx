@@ -59,24 +59,25 @@ function setup(
 }
 
 async function open(user: UserEvent, title: string) {
-  const toggle = screen.getByRole("button", { name: title });
-  if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
+  const tab = screen.getByRole("button", { name: title });
+  if (tab.getAttribute("aria-pressed") !== "true") await user.click(tab);
 }
 
-test("sections come in the planned order, with Brand and Table open first", () => {
+test("settings come in five tabs, with Brand open first", () => {
   setup();
-  expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+  const tabs = within(screen.getByRole("group", { name: "Template settings" }));
+  expect(tabs.getAllByRole("button").map((b) => b.textContent)).toEqual([
     "Brand",
-    "Header",
-    "Client details",
-    "Table",
-    "Totals",
-    "Footer",
     "Page",
+    "Content",
+    "Table",
+    "Layout",
   ]);
-  expect(screen.getByRole("button", { name: "Brand" })).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("button", { name: "Table" })).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("button", { name: "Totals" })).toHaveAttribute("aria-expanded", "false");
+  expect(tabs.getByRole("button", { name: "Brand" })).toHaveAttribute("aria-pressed", "true");
+  expect(tabs.getByRole("button", { name: "Table" })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("checkbox", { name: "Show logo" })).toBeInTheDocument();
+  // Only the open tab's controls exist.
+  expect(screen.queryByRole("checkbox", { name: "Subtotal line" })).toBeNull();
 });
 
 test("brand: the accent colour and each detail switch change the design", async () => {
@@ -122,9 +123,9 @@ test("a company detail that is not set says nothing will print", () => {
   );
 });
 
-test("header: title, reference label and bill-to label, with the kind's own default as placeholder", async () => {
+test("content: title, reference label and bill-to label, with the kind's own default as placeholder", async () => {
   const quote = setup();
-  await open(quote.user, "Header");
+  await open(quote.user, "Content");
   const title = screen.getByRole("textbox", { name: "Document title" });
   expect(title).toHaveAttribute("placeholder", "QUOTATION");
   expect(title).toHaveAttribute("maxlength", String(TEMPLATE_TEXT_LIMITS.documentTitle));
@@ -143,9 +144,9 @@ test("header: title, reference label and bill-to label, with the kind's own defa
   expect(quote.last().config.documentTitle).toBe("PROPOSAL");
 });
 
-test("header: an invoice's placeholder is TAX INVOICE", async () => {
+test("content: an invoice's placeholder is TAX INVOICE", async () => {
   const { user } = setup({ kind: "invoice", initial: valueOf("classic_corporate", "invoice") });
-  await open(user, "Header");
+  await open(user, "Content");
   expect(screen.getByRole("textbox", { name: "Document title" })).toHaveAttribute(
     "placeholder",
     "TAX INVOICE",
@@ -154,7 +155,7 @@ test("header: an invoice's placeholder is TAX INVOICE", async () => {
 
 test("client details: four switches", async () => {
   const { user, last } = setup();
-  await open(user, "Client details");
+  await open(user, "Content");
   for (const [label, key] of [
     ["Show client address", "showClientAddress"],
     ["Show client email", "showClientEmail"],
@@ -168,6 +169,7 @@ test("client details: four switches", async () => {
 
 test("table: headings switch is the opposite of hide-headings, and the three styles use the engine's values", async () => {
   const { user, last } = setup();
+  await open(user, "Table");
   const headings = screen.getByRole("checkbox", { name: "Show column headings" });
   expect(headings).toBeChecked();
   await user.click(headings);
@@ -195,7 +197,7 @@ test("table: headings switch is the opposite of hide-headings, and the three sty
 
 test("totals: lines and boxed totals; a boxing page layout locks the box on with its reason", async () => {
   const { user, last } = setup({ initial: valueOf("modern_agency", "quote") });
-  await open(user, "Totals");
+  await open(user, "Table");
   for (const [label, key] of [
     ["Subtotal line", "showSubtotal"],
     ["Tax line", "showTaxBreakdown"],
@@ -214,17 +216,16 @@ test("totals: lines and boxed totals; a boxing page layout locks the box on with
 
 test("a page layout that always boxes the totals shows them boxed and locked", async () => {
   const { user } = setup({ initial: valueOf("modern_agency", "quote", "classic_corporate") });
-  await open(user, "Totals");
+  await open(user, "Table");
   const boxed = screen.getByRole("checkbox", { name: "Boxed totals" });
   expect(boxed).toBeChecked();
   expect(boxed).toBeDisabled();
   expect(boxed).toHaveAccessibleDescription("The Classic corporate page layout always boxes the totals.");
 });
 
-test("footer: headings, bank details for invoices only, and signature and stamp fields that appear on demand", async () => {
+test("content: notes and terms headings, with no bank details on a quote", async () => {
   const quote = setup();
-  await open(quote.user, "Footer");
-  expect(screen.queryByRole("checkbox", { name: "Show bank details" })).toBeNull();
+  await open(quote.user, "Content");
   const notes = screen.getByRole("textbox", { name: "Notes heading" });
   expect(notes).toHaveAttribute("maxlength", String(TEMPLATE_TEXT_LIMITS.heading));
   await quote.user.clear(notes);
@@ -233,6 +234,13 @@ test("footer: headings, bank details for invoices only, and signature and stamp 
   await quote.user.clear(screen.getByRole("textbox", { name: "Terms heading" }));
   await quote.user.type(screen.getByRole("textbox", { name: "Terms heading" }), "Payment");
   expect(quote.last().config.termsTitle).toBe("Payment");
+  await open(quote.user, "Table");
+  expect(screen.queryByRole("checkbox", { name: "Show bank details" })).toBeNull();
+});
+
+test("table: signature and stamp fields appear on demand", async () => {
+  const quote = setup();
+  await open(quote.user, "Table");
   // Classic Corporate has a signature line on and no stamp box.
   expect(screen.getByRole("textbox", { name: "Signatory name" })).toHaveAttribute(
     "maxlength",
@@ -253,33 +261,33 @@ test("footer: headings, bank details for invoices only, and signature and stamp 
   expect(quote.last().config.signatoryTitle).toMatch(/!$/);
 });
 
-test("footer: an invoice can show or hide the bank details", async () => {
+test("table: an invoice can show or hide the bank details", async () => {
   const { user, last } = setup({ kind: "invoice", initial: valueOf("classic_corporate", "invoice") });
-  await open(user, "Footer");
+  await open(user, "Table");
   const bank = screen.getByRole("checkbox", { name: "Show bank details" });
   expect(bank).toBeChecked();
   await user.click(bank);
   expect(last().config.showBankDetails).toBe(false);
 });
 
-test("page: paper and margins use the honest layout descriptions, and null means the organization default", async () => {
+test("page: the PDF page layout uses the honest layout descriptions, and null means the organization default", async () => {
   const { user, last } = setup();
   await open(user, "Page");
-  const paper = screen.getByRole("combobox", { name: "Paper and margins" });
+  const paper = screen.getByRole("combobox", { name: "PDF page layout" });
   expect(shownOption(paper)).toBe("Organization default");
   expect(paper).toHaveAccessibleDescription(/new documents use your organization's default/i);
   await chooseOption(user, paper, "Compact");
   expect(last().pdfLayout).toBe("compact_clean");
-  expect(screen.getByRole("combobox", { name: "Paper and margins" })).toHaveAccessibleDescription(
+  expect(screen.getByRole("combobox", { name: "PDF page layout" })).toHaveAccessibleDescription(
     "The narrowest margins, so more fits on a page.",
   );
-  await chooseOption(user, screen.getByRole("combobox", { name: "Paper and margins" }), "Organization default");
+  await chooseOption(user, screen.getByRole("combobox", { name: "PDF page layout" }), "Organization default");
   expect(last().pdfLayout).toBeNull();
 });
 
 test("section order: Up and Down with the keyboard, the eye hides, the header stays first", async () => {
   const { user, last } = setup({ initial: valueOf("classic_corporate", "quote") });
-  await open(user, "Page");
+  await open(user, "Layout");
   const list = screen.getByRole("list", { name: "Sections, top to bottom" });
   const names = () =>
     within(list)
@@ -335,7 +343,7 @@ test("section order: Up and Down with the keyboard, the eye hides, the header st
 test("a stored order that leaves a section out lists it as hidden and can bring it back", async () => {
   // Modern Agency has no signature block in its order.
   const { user, last } = setup({ initial: valueOf("modern_agency", "quote") });
-  await open(user, "Page");
+  await open(user, "Layout");
   const list = screen.getByRole("list", { name: "Sections, top to bottom" });
   const row = within(list).getByText("Signature and stamp").closest("li")!;
   expect(within(row).getByText("Hidden")).toBeVisible();
@@ -345,7 +353,7 @@ test("a stored order that leaves a section out lists it as hidden and can bring 
   expect(last().config.hiddenBlocks).toEqual([]);
 });
 
-test("read-only: every control is disabled, the sections still open and nothing changes", async () => {
+test("read-only: every control is disabled, the tabs still open and nothing changes", async () => {
   const onChange = vi.fn();
   const user = userEvent.setup();
   render(
@@ -358,18 +366,20 @@ test("read-only: every control is disabled, the sections still open and nothing 
       hasLogo
     />,
   );
-  await user.click(screen.getByRole("button", { name: "Footer" }));
-  expect(screen.getByRole("button", { name: "Footer" })).toHaveAttribute("aria-expanded", "true");
-  await user.click(screen.getByRole("button", { name: "Page" }));
-  for (const control of [
-    ...screen.getAllByRole("checkbox"),
-    ...screen.getAllByRole("textbox"),
-    ...screen.getAllByRole("combobox"),
-  ])
-    expect(control).toBeDisabled();
-  for (const label of [/^Move .* (up|down)$/, /^(Hide|Show) /])
-    for (const button of screen.getAllByRole("button", { name: label }))
-      expect(button).toBeDisabled();
+  for (const tab of ["Brand", "Page", "Content", "Table", "Layout"]) {
+    await user.click(screen.getByRole("button", { name: tab }));
+    expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-pressed", "true");
+    for (const control of [
+      ...screen.queryAllByRole("checkbox"),
+      ...screen.queryAllByRole("textbox"),
+      ...screen.queryAllByRole("combobox"),
+    ])
+      expect(control).toBeDisabled();
+    for (const label of [/^Move .* (up|down)$/, /^(Hide|Show) /, /^Apply /])
+      for (const button of screen.queryAllByRole("button", { name: label }))
+        expect(button).toBeDisabled();
+  }
+  await user.click(screen.getByRole("button", { name: "Brand" }));
   await user.click(screen.getByRole("checkbox", { name: "Show logo" }));
   expect(onChange).not.toHaveBeenCalled();
 });
