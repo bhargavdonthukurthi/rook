@@ -57,6 +57,8 @@ type NavItem = {
   icon: typeof Building2;
   /** Role gate for the nav only; the backend stays authoritative for every request. */
   allowed?: (role: Role) => boolean;
+  /** Modules required for this settings section. If specified, at least one must be enabled in the organization. */
+  requiredModules?: readonly string[];
   /** Keywords for deep in-page search. */
   keywords?: string;
 };
@@ -105,6 +107,13 @@ const navigationGroups: readonly NavGroup[] = [
         label: "Outlets & Staff",
         subtitle: "Store locations, billing counters & sales attendants",
         icon: Store,
+        requiredModules: [
+          "sales",
+          "customer_accounts",
+          "price_book",
+          "inventory",
+          "goods_ledger",
+        ],
         keywords:
           "outlets staff branches registers counter cashier pos store location attendants physical counter sales",
       },
@@ -113,6 +122,7 @@ const navigationGroups: readonly NavGroup[] = [
         label: "Payment Modes",
         subtitle: "Accepted payment channels & counter default methods",
         icon: CreditCard,
+        requiredModules: ["payments", "invoices", "sales", "customer_accounts"],
         keywords:
           "payment modes bank accounts upi cash card methods transfer settlement gateway check channels",
       },
@@ -143,6 +153,7 @@ const navigationGroups: readonly NavGroup[] = [
         subtitle: "Tally Prime XML & Daybook Excel export for CA audit",
         icon: FileSpreadsheet,
         allowed: canManage,
+        requiredModules: ["invoices", "sales", "payments", "customer_accounts"],
         keywords:
           "accounting tally prime xml export ledger mapping sync daybook ca audit chartered accountant erp",
       },
@@ -167,6 +178,13 @@ const navigationGroups: readonly NavGroup[] = [
           "Client email & SMS drafts, customer receipts & automated outbox",
         icon: Bell,
         allowed: canEditRecords,
+        requiredModules: [
+          "invoices",
+          "quotes",
+          "sales",
+          "customer_accounts",
+          "clients",
+        ],
         keywords:
           "notifications email sms drafts receipts outbox automation delivery alerts customer messages",
       },
@@ -215,23 +233,35 @@ const sectionAliases: Readonly<Record<string, string>> = {
 /** The section search appears once the nav is long enough to scan. */
 const SEARCH_MIN_SECTIONS = 8;
 
-const isAllowed = (item: NavItem, role: Role) =>
-  item.allowed ? item.allowed(role) : true;
+const isSectionAvailable = (
+  item: NavItem | undefined,
+  modules: readonly string[],
+) => {
+  if (!item || !item.requiredModules || item.requiredModules.length === 0)
+    return true;
+  return item.requiredModules.some((id) => modules.includes(id));
+};
+
+const isAllowed = (item: NavItem, role: Role, modules: readonly string[]) => {
+  const roleAllowed = item.allowed ? item.allowed(role) : true;
+  const moduleAllowed = isSectionAvailable(item, modules);
+  return roleAllowed && moduleAllowed;
+};
 
 export default function SettingsPage() {
   const { section: raw = "profile" } = useParams();
   const section = sectionAliases[raw] ?? raw;
-  const { context, role } = useWorkspace();
+  const { context, role, modules = [] } = useWorkspace();
   const navigate = useNavigate();
   const selectorId = useId();
   const [query, setQuery] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Sections the role cannot use are hidden from the navigation instead of listing and then failing.
+  // Sections the role cannot use or whose required modules are disabled are hidden from navigation.
   const visibleGroups = navigationGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => isAllowed(item, role)),
+      items: group.items.filter((item) => isAllowed(item, role, modules)),
     }))
     .filter((group) => group.items.length > 0);
   const visibleCount = visibleGroups.reduce(
@@ -259,7 +289,9 @@ export default function SettingsPage() {
     : visibleGroups;
 
   const currentItem = allNavItems.find((item) => item.id === section);
-  const denied = currentItem !== undefined && !isAllowed(currentItem, role);
+  const roleDenied = currentItem?.allowed ? !currentItem.allowed(role) : false;
+  const moduleDisabled = currentItem ? !isSectionAvailable(currentItem, modules) : false;
+  const denied = roleDenied || moduleDisabled;
   const settingsHome = `/org/${context.orgId}/settings/profile`;
 
   return (
@@ -267,9 +299,11 @@ export default function SettingsPage() {
       <SettingsLayout
         title={currentItem?.label ?? "Settings"}
         description={
-          denied
-            ? "Organization settings."
-            : (currentItem?.subtitle ?? "Organization settings.")
+          moduleDisabled
+            ? "This module is not enabled for this organization."
+            : roleDenied
+              ? "Organization settings."
+              : (currentItem?.subtitle ?? "Organization settings.")
         }
       >
         <div className="settings-workspace max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
@@ -442,7 +476,7 @@ export default function SettingsPage() {
               </div>
             </header>
             {/* Section Active Component */}
-            {denied ? (
+            {roleDenied ? (
               <div className="settings-empty">
                 <EmptyState
                   title="You do not have access to this section"
@@ -453,6 +487,21 @@ export default function SettingsPage() {
                       className={buttonVariants({ variant: "secondary" })}
                     >
                       Back to Organization Profile
+                    </Link>
+                  }
+                />
+              </div>
+            ) : moduleDisabled ? (
+              <div className="settings-empty">
+                <EmptyState
+                  title="This module is not enabled"
+                  description="This settings section is only available when its corresponding module is enabled. You can enable it under Modules & Features."
+                  action={
+                    <Link
+                      to={`/org/${context.orgId}/settings/modules`}
+                      className={buttonVariants({ variant: "secondary" })}
+                    >
+                      Go to Modules & Features
                     </Link>
                   }
                 />
