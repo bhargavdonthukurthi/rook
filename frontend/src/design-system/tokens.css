@@ -1517,22 +1517,18 @@ object.document-preview > iframe {
   min-width: 0;
   max-width: var(--workspace-switcher-max);
 }
-.header-workspace-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  min-width: 0;
+.header-workspace .combobox {
+  height: 36px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding-inline: var(--space-4);
+  transition: all var(--motion-fast);
+  cursor: pointer;
 }
-.header-breadcrumb-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
-  font-size: var(--font-small);
-  color: var(--text-muted);
-}
-.header-breadcrumb-current {
-  font-weight: 600;
-  color: var(--text-primary);
+.header-workspace .combobox:hover {
+  background: var(--surface);
+  border-color: var(--border-strong, var(--border));
 }
 .header-workspace .form-field {
   display: flex;
@@ -1555,6 +1551,8 @@ object.document-preview > iframe {
   border-color: transparent;
   background-color: transparent;
   padding-inline: var(--space-8);
+  cursor: pointer;
+  user-select: none;
 }
 .app-shell .header-actions .button,
 .app-shell .header-actions select {

@@ -182,8 +182,6 @@ export function OrganizationSwitcher({
         options={options}
         value={String(currentId)}
         emptyText="No matching organization"
-        // Typing replaces the shown name instead of appending to it.
-        onFocus={(event) => event.currentTarget.select()}
         onValueChange={(value) => {
           if (value === NEW_ORGANIZATION) onCreate();
           else if (value !== null && Number(value) !== currentId)

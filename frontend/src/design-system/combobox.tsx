@@ -249,6 +249,28 @@ export function Combobox({
       return;
     }
     if (event.defaultPrevented || disabled) return;
+    if (
+      query === null &&
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      // First keystroke replaces the selected label with the typed character without needing
+      // event.currentTarget.select(), preventing unwanted text selection and clipboard pollution.
+      setQuery(event.key);
+      setOpen(true);
+      onQueryChange?.(event.key);
+      setActiveIndex(
+        buildView(lowered ?? lowerAll(options), event.key, {
+          maxResults,
+          canCreate,
+          filter: filterOptions,
+        }).items.findIndex((item) => isSelectable(item)),
+      );
+      event.preventDefault();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();

@@ -233,44 +233,23 @@ export function AppHeader({
             </div>
           </Dialog>
         </div>
-        {workspace ? (
-          <div className="header-workspace-breadcrumb flex items-center gap-2 min-w-0">
-            <div className="header-workspace min-w-0 truncate">{workspace}</div>
-            {settingsMode ? (
-              <div className="header-breadcrumb-item flex items-center gap-1.5 shrink-0 text-sm">
-                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-                <span className={cn(!sectionLabel ? "header-breadcrumb-current font-semibold text-foreground" : "text-muted-foreground font-medium")}>
-                  Settings
-                </span>
-                {sectionLabel && (
-                  <>
-                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-                    <span className="header-breadcrumb-current font-semibold text-foreground">{sectionLabel}</span>
-                  </>
-                )}
-              </div>
-            ) : current ? (
-              <div className="header-breadcrumb-item flex items-center gap-1.5 shrink-0 text-sm">
-                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-                <span className="header-breadcrumb-current font-semibold text-foreground">{current.label}</span>
-              </div>
-            ) : null}
-          </div>
-        ) : settingsMode ? (
-          <div className="header-page-label flex items-center gap-1.5 text-sm">
-            <span className={cn(!sectionLabel ? "font-semibold text-foreground" : "text-muted-foreground")}>Settings</span>
+        {settingsMode ? (
+          <div className="header-breadcrumb-item flex items-center gap-1.5 shrink-0 text-sm">
+            <span className={cn(!sectionLabel ? "header-breadcrumb-current font-semibold text-foreground" : "text-muted-foreground font-medium")}>
+              Settings
+            </span>
             {sectionLabel && (
               <>
                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-                <strong className="font-semibold text-foreground">{sectionLabel}</strong>
+                <span className="header-breadcrumb-current font-semibold text-foreground">{sectionLabel}</span>
               </>
             )}
           </div>
         ) : (
-          <div className="header-page-label text-sm">
-            <span className="text-muted-foreground">Workspace</span>
+          <div className="header-page-label text-sm flex items-center gap-1.5">
+            <span className="text-muted-foreground font-medium">Workspace</span>
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-            <strong className="font-semibold text-foreground">{current?.label ?? "Overview"}</strong>
+            <strong className="header-breadcrumb-current font-semibold text-foreground">{current?.label ?? "Overview"}</strong>
           </div>
         )}
       </div>
@@ -296,6 +275,9 @@ export function AppHeader({
       </div>
       <div className="header-actions header-utilities flex items-center gap-2 shrink-0">
         {actions}
+        {workspace && (
+          <div className="header-workspace min-w-0 shrink-0">{workspace}</div>
+        )}
         {settingsHref && !settingsMode && (
           <Link
             className={cn(
