@@ -272,7 +272,7 @@ export default function SettingsPage() {
             : (currentItem?.subtitle ?? "Organization settings.")
         }
       >
-        <div className="settings-workspace max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+        <div className="settings-workspace max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
           <div className="settings-mobile-navigation lg:hidden w-full mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-card border border-border rounded-lg shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <Link
@@ -429,9 +429,9 @@ export default function SettingsPage() {
             className="settings-content flex-1 min-w-0 w-full space-y-6"
             aria-label={currentItem?.label ?? "Settings section"}
           >
-            <header className="settings-content-header pb-4 mb-6 border-b border-border">
+            <header className="settings-content-header pb-3 mb-5 border-b border-border">
               <div className="settings-content-heading min-w-0">
-                <h1 className="settings-content-title text-xl font-bold tracking-tight text-foreground">
+                <h1 className="settings-content-title text-lg sm:text-xl font-semibold tracking-tight text-foreground">
                   {currentItem?.label ?? "Settings"}
                 </h1>
                 <p className="settings-content-description mt-1 text-sm text-muted-foreground select-text cursor-default">
