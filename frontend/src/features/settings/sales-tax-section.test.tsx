@@ -49,10 +49,10 @@ test("the Sales tax section sits under the tax rates, off by default, with its e
     form.getByRole("checkbox", { name: "Prices already include tax" }),
   ).not.toBeChecked();
   expect(form.getByLabelText("Tax name")).toHaveValue("Tax");
-  // Empty rate means the shop's default tax rate, which is shown read-only as the hint.
+  // Empty rate means the organization's default tax rate, which is shown read-only as the hint.
   expect(form.getByLabelText(/^Default tax rate/)).toHaveValue("");
   expect(
-    await form.findByText(/shop's default tax rate, 5% \(VAT\)/),
+    await form.findByText(/organization's default tax rate, 5% \(VAT\)/),
   ).toBeVisible();
   expect(form.getByRole("link", { name: "organization profile" })).toHaveAttribute(
     "href",

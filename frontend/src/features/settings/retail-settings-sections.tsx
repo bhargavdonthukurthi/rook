@@ -11,7 +11,6 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { organizationPayload } from "./schemas";
-import { OutletsStaffSection } from "./outlets-staff-section";
 import {
   billNumbersDefaults,
   billNumbersFormSchema,
@@ -248,13 +247,15 @@ export function BillNumbersSection() {
   );
 }
 
-/** All retail sections, in the order General Preferences shows them (below the document numbering). */
+/** Retail account preferences in General Preferences (Customer credit & Bill numbers). */
 export function RetailPreferenceSections() {
+  const { modules } = useWorkspace();
+  if (!modules.includes("customer_accounts")) return null;
+
   return (
     <div className="settings-section-stack">
       <CustomerCreditSection />
       <BillNumbersSection />
-      <OutletsStaffSection />
     </div>
   );
 }

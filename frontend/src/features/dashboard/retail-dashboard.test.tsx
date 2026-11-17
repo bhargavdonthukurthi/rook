@@ -192,7 +192,7 @@ test("the window comes from the URL and an unknown one falls back to 30 days", a
 
 test("an empty shop gets a getting-started checklist instead of an empty page", async () => {
   await setup({ serve: { overview: emptyOverview, clients: [], items: 0 } });
-  const card = await panel("Get your shop ready");
+  const card = await panel("Get your business ready");
   expect(within(card).getByText(/0 of 3 steps done/)).toBeVisible();
   expect(
     within(card).getByRole("link", { name: "Add customers" }),
@@ -226,7 +226,7 @@ test("an empty shop gets a getting-started checklist instead of an empty page", 
 test("getting-started steps tick off as customers and items appear, and the card goes once a sale exists", async () => {
   // A customer and items exist, but nothing has been sold yet.
   await setup({ serve: { overview: emptyOverview, items: 12 } });
-  const card = await panel("Get your shop ready");
+  const card = await panel("Get your business ready");
   expect(within(card).getByText(/2 of 3 steps done/)).toBeVisible();
   expect(within(card).getAllByText("Done")).toHaveLength(2);
   expect(
@@ -243,14 +243,14 @@ test("a shop that has started never sees the checklist and does not load the cli
   await screen.findByRole("region", { name: "Owed by customers" });
   await waitFor(() => expect(requests.items).toBeGreaterThan(0));
   expect(
-    screen.queryByRole("heading", { name: "Get your shop ready" }),
+    screen.queryByRole("heading", { name: "Get your business ready" }),
   ).not.toBeInTheDocument();
   expect(requests.clients).toBe(0);
 });
 
 test("only the price book step is open when the customers and sales exist but there are no items", async () => {
   await setup({ serve: { items: 0 } });
-  const card = await panel("Get your shop ready");
+  const card = await panel("Get your business ready");
   expect(within(card).getByText(/2 of 3 steps done/)).toBeVisible();
   expect(
     within(card).getByRole("link", { name: "Add or import items" }),
@@ -262,7 +262,7 @@ test("without the price book module the checklist has no items step", async () =
     modules: ["dashboard", "clients", "customer_accounts"],
     serve: { overview: emptyOverview, clients: [] },
   });
-  const card = await panel("Get your shop ready");
+  const card = await panel("Get your business ready");
   expect(within(card).getByText(/0 of 2 steps done/)).toBeVisible();
   expect(
     within(card).queryByRole("link", { name: "Add or import items" }),
@@ -313,7 +313,7 @@ test("a viewer sees the figures and lists but no action buttons or checklist", a
   for (const name of ["Record sale", "Record payment", "Add item"])
     expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("heading", { name: "Get your shop ready" }),
+    screen.queryByRole("heading", { name: "Get your business ready" }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Record|Add/ })).not.toBeInTheDocument();
 });

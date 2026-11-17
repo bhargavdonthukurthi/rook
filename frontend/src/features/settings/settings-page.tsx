@@ -1,22 +1,7 @@
 import "../../design-system/settings.css";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { useId, useState } from "react";
-import {
-  ArrowLeft,
-  Building2,
-  Palette,
-  SlidersHorizontal,
-  LayoutGrid,
-  Receipt,
-  ShieldCheck,
-  Bell,
-  KeyRound,
-  Database,
-  Store,
-  CreditCard,
-  FileSpreadsheet,
-  Menu,
-} from "lucide-react";
+import { ArrowLeft, Menu } from "lucide-react";
 import { SettingsLayout } from "../../layouts";
 import {
   Button,
@@ -34,8 +19,6 @@ import {
   cn,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
-import { canEditRecords, canManage } from "../../auth/permissions";
-import type { Role } from "../../api/contracts";
 import {
   ProfileSection,
   PreferencesSection,
@@ -49,173 +32,14 @@ import { AccountingSection } from "./accounting-section";
 import { ApiKeysSection } from "./api-keys";
 import { NotificationsSection, SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
+import {
+  SETTINGS_REGISTRY,
+  getSettingsNavigationGroups,
+  isSettingEnabled,
+  type SettingsSectionDefinition,
+} from "./settings-registry";
 
-type NavItem = {
-  id: string;
-  label: string;
-  subtitle: string;
-  icon: typeof Building2;
-  /** Role gate for the nav only; the backend stays authoritative for every request. */
-  allowed?: (role: Role) => boolean;
-  /** Modules required for this settings section. If specified, at least one must be enabled in the organization. */
-  requiredModules?: readonly string[];
-  /** Keywords for deep in-page search. */
-  keywords?: string;
-};
-
-type NavGroup = {
-  title: string;
-  items: readonly NavItem[];
-};
-
-const navigationGroups: readonly NavGroup[] = [
-  {
-    title: "Organization",
-    items: [
-      {
-        id: "profile",
-        label: "Organization Profile",
-        subtitle:
-          "Company legal name, tax registration & physical headquarters",
-        icon: Building2,
-        keywords:
-          "legal company name registration trn vat gst headquarters address country timezone identity structure cr licence commercial register",
-      },
-      {
-        id: "branding",
-        label: "Branding & Assets",
-        subtitle: "Logos, official seals, signatures & PDF templates",
-        icon: Palette,
-        keywords:
-          "branding logo stamp seal signature theme color brand assets pdf document template accent arabic letterhead preview styling",
-      },
-      {
-        id: "general",
-        label: "General Preferences",
-        subtitle: "Document numbering, work week & settlement bank details",
-        icon: SlidersHorizontal,
-        keywords:
-          "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift",
-      },
-    ],
-  },
-  {
-    title: "Sales & Operations",
-    items: [
-      {
-        id: "outlets",
-        label: "Outlets & Staff",
-        subtitle: "Store locations, billing counters & sales attendants",
-        icon: Store,
-        requiredModules: [
-          "sales",
-          "customer_accounts",
-          "price_book",
-          "inventory",
-          "goods_ledger",
-        ],
-        keywords:
-          "outlets staff branches registers counter cashier pos store location attendants physical counter sales",
-      },
-      {
-        id: "payments",
-        label: "Payment Modes",
-        subtitle: "Accepted payment channels & counter default methods",
-        icon: CreditCard,
-        requiredModules: ["payments", "invoices", "sales", "customer_accounts"],
-        keywords:
-          "payment modes bank accounts upi cash card methods transfer settlement gateway check channels",
-      },
-      {
-        id: "taxes",
-        label: "Taxes & VAT",
-        subtitle: "Standard tax rates, default VAT/GST & calculation rules",
-        icon: Receipt,
-        keywords:
-          "taxes vat tax rates rules gst exemptions fta zatca 5% 15% 18% calculation taxable",
-      },
-    ],
-  },
-  {
-    title: "Workspace",
-    items: [
-      {
-        id: "modules",
-        label: "Modules & Features",
-        subtitle: "Industry preset bundles & modular capabilities",
-        icon: LayoutGrid,
-        keywords:
-          "modules features enable disable presets toggle capabilities retail agency subcontracting custom services add-ons",
-      },
-      {
-        id: "accounting",
-        label: "Accounting & Tally",
-        subtitle: "Tally Prime XML & Daybook Excel export for CA audit",
-        icon: FileSpreadsheet,
-        allowed: canManage,
-        requiredModules: ["invoices", "sales", "payments", "customer_accounts"],
-        keywords:
-          "accounting tally prime xml export ledger mapping sync daybook ca audit chartered accountant erp",
-      },
-    ],
-  },
-  {
-    title: "Administration",
-    items: [
-      {
-        id: "security",
-        label: "Security & Access",
-        subtitle: "Tamper-evident audit trail & compliance activity log",
-        icon: ShieldCheck,
-        allowed: canManage,
-        keywords:
-          "security access audit log sessions activity tamper-evident compliance trace logs actors",
-      },
-      {
-        id: "notifications",
-        label: "Notifications",
-        subtitle:
-          "Client email & SMS drafts, customer receipts & automated outbox",
-        icon: Bell,
-        allowed: canEditRecords,
-        requiredModules: [
-          "invoices",
-          "quotes",
-          "sales",
-          "customer_accounts",
-          "clients",
-        ],
-        keywords:
-          "notifications email sms drafts receipts outbox automation delivery alerts customer messages",
-      },
-    ],
-  },
-  {
-    title: "Developer tools",
-    items: [
-      {
-        id: "api",
-        label: "Integrations & API",
-        subtitle: "Scoped programmatic API tokens & developer access",
-        icon: KeyRound,
-        allowed: canManage,
-        keywords:
-          "api tokens integrations keys developer webhooks endpoints rest programmatic access secret",
-      },
-      {
-        id: "data",
-        label: "Data & Export",
-        subtitle: "Full workspace JSON export & organization lifecycle",
-        icon: Database,
-        allowed: (role) => role === "owner",
-        keywords:
-          "data export json backup download lifecycle offboarding archive purge wipe danger",
-      },
-    ],
-  },
-];
-
-const allNavItems = navigationGroups.flatMap((g) => g.items);
+const allNavItems = SETTINGS_REGISTRY;
 
 /** Legacy and alternative route names that still resolve to a section. */
 const sectionAliases: Readonly<Record<string, string>> = {
@@ -234,18 +58,11 @@ const sectionAliases: Readonly<Record<string, string>> = {
 const SEARCH_MIN_SECTIONS = 8;
 
 const isSectionAvailable = (
-  item: NavItem | undefined,
+  item: SettingsSectionDefinition | undefined,
   modules: readonly string[],
 ) => {
-  if (!item || !item.requiredModules || item.requiredModules.length === 0)
-    return true;
-  return item.requiredModules.some((id) => modules.includes(id));
-};
-
-const isAllowed = (item: NavItem, role: Role, modules: readonly string[]) => {
-  const roleAllowed = item.allowed ? item.allowed(role) : true;
-  const moduleAllowed = isSectionAvailable(item, modules);
-  return roleAllowed && moduleAllowed;
+  if (!item) return false;
+  return isSettingEnabled(item, modules);
 };
 
 export default function SettingsPage() {
@@ -258,12 +75,7 @@ export default function SettingsPage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Sections the role cannot use or whose required modules are disabled are hidden from navigation.
-  const visibleGroups = navigationGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => isAllowed(item, role, modules)),
-    }))
-    .filter((group) => group.items.length > 0);
+  const visibleGroups = getSettingsNavigationGroups(modules, role);
   const visibleCount = visibleGroups.reduce(
     (total, group) => total + group.items.length,
     0,

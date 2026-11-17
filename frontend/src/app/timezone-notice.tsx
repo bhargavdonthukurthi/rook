@@ -38,7 +38,7 @@ export function TimezoneNotice({ inSettings = false }: { inSettings?: boolean })
   if (dismissed || !canManage(role) || stored !== "UTC") return null;
   if (browserTimeZone() === "UTC") return null;
   return (
-    <section aria-label="Shop timezone">
+    <section aria-label="Organization timezone">
       <InlineAlert
         tone="warning"
         action={
@@ -63,7 +63,7 @@ export function TimezoneNotice({ inSettings = false }: { inSettings?: boolean })
           </>
         }
       >
-        Your shop timezone is UTC. Set it so daily totals match your day.
+        Your organization timezone is UTC. Set it so daily totals match your day.
         {inSettings ? " Choose it under Business details & regional preferences." : ""}
       </InlineAlert>
     </section>
