@@ -1,18 +1,24 @@
 import { documentPageMargins } from "../../document-engine/table-layout";
 import type { DocumentDraft } from "../../domain/document";
-import { documentBreakdown } from "../../domain/document";
-import { customTable } from "../../domain/custom-table";
-import { isRatesOnly, ratesOnlyTable } from "../../domain/quote-pricing";
-import {
-  decimalMoney,
-  lineTotalMinor,
-  exponentForCurrency,
-} from "../../domain/money";
+import { isRatesOnly } from "../../domain/quote-pricing";
+import type {
+  ImageBlockSource,
+  TemplateLayoutSchema,
+} from "./templates/types/template-schema";
 import type { PdfDocumentSpec, PdfBlock } from "../../document-engine/types";
-import { extraFields, savedMinor, type DocumentRow } from "./model";
-import { getColumnWidth } from "./table-editor";
+import { extraFields, type DocumentRow } from "./model";
+import {
+  breakdownWithSaved,
+  documentTables,
+  tableBlocks,
+  totalsGate,
+} from "./pdf-parts";
+import { readLayoutSnapshot } from "./templates/document-design";
+import { schemaToPdfBlocks } from "./templates/schema-to-pdf";
+import { buildVariableContext } from "./templates/variables";
 import {
   getTemplateConfig,
+  type DocumentTemplateConfig,
   type TemplateBlockId,
 } from "./template-customization";
 import { pdfImageBytes } from "../../api/pdf-image";
@@ -27,103 +33,23 @@ export function documentPdfSpec(
   saved?: Partial<DocumentRow>,
 ): PdfDocumentSpec {
   const ratesOnly = isRatesOnly(d.kind, d.metaJson);
-  const b = documentBreakdown(d),
+  const b = breakdownWithSaved(d, saved),
     currency = d.currencyCode;
-  if (saved) {
-    for (const [key, minor, major] of [
-      ["subtotal", "subtotal_minor", null],
-      ["discount", "discount_amount_minor", null],
-      ["tax", "tax_amount_minor", null],
-      ["total", "total_minor", "total"],
-      ["retention", "retention_amount_minor", "retention_amount"],
-      ["balance", "balance_due_minor", "balance_due"],
-    ] as const) {
-      if (saved[minor] != null) b[key] = saved[minor]!;
-      else if (major && saved[major] != null)
-        b[key] = savedMinor(null, saved[major]!, currency);
-    }
-  }
   const tmpl = getTemplateConfig(
     d.metaJson,
     org as unknown as Organization,
     d.kind,
   );
-  // The document's own flag is the authoritative copy of the template's setting (the studio and every preset write
-  // both), so un-ticking "Hide table headers" on the document is not overridden by a stale template value.
-  const docHideHeaders = Boolean(
-    d.hideTableHeaders || d.metaJson.hide_table_headers,
-  );
-  const resolveCustomTable = (
-    t: import("../../domain/custom-table").CustomTable,
-  ) => ({
-    ...t,
-    columnWidths:
-      t.columnWidths?.length === t.headers.length &&
-      t.columnWidths.every((w) => Number.isFinite(w) && w > 0)
-        ? t.columnWidths
-        : t.headers.map((_, i) => getColumnWidth(t, i)),
-    hideHeaders: Boolean(t.hideHeaders || docHideHeaders),
-  });
-  const sourceTables =
-    d.isCustomTable && d.customTable
-      ? [d.customTable, ...(d.additionalTables ?? [])].map(resolveCustomTable)
-      : [
-          customTable({
-            label:
-              typeof d.metaJson.table_label === "string"
-                ? d.metaJson.table_label
-                : null,
-            headers: ["#", "Description", "Quantity", "Rate", "Amount"],
-            amountColumnIndex: ratesOnly ? 4 : null,
-            rows: d.items
-              .filter((i) => i.description.trim() || i.unitPrice > 0)
-              .map((i, n) => [
-                String(n + 1),
-                i.description,
-                i.type === "descriptionOnly"
-                  ? ""
-                  : i.type === "flatFee"
-                    ? "—"
-                    : String(i.quantity),
-                i.type === "descriptionOnly"
-                  ? ""
-                  : decimalMoney(
-                      lineTotalMinor(
-                        "flatFee",
-                        1,
-                        i.unitPrice,
-                        exponentForCurrency(currency),
-                      ),
-                      exponentForCurrency(currency),
-                    ),
-                i.type === "descriptionOnly"
-                  ? ""
-                  : decimalMoney(
-                      lineTotalMinor(
-                        i.type,
-                        i.quantity,
-                        i.unitPrice,
-                        exponentForCurrency(currency),
-                      ),
-                      exponentForCurrency(currency),
-                    ),
-              ]),
-            showSubtotal: false,
-            showTotal: false,
-            hideHeaders: docHideHeaders,
-          }),
-        ];
-  const tables = ratesOnly
-    ? sourceTables
-        .map(ratesOnlyTable)
-        .filter((table) => table.headers.length > 0)
-    : sourceTables;
+  // A document created from a template with a canvas design prints that design; any other document, or one whose
+  // stored design is not valid, prints the fixed sections below exactly as before.
+  const schema = readLayoutSnapshot(d.metaJson);
+  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema);
+  const tables = documentTables(d, ratesOnly);
   const layout = d.pdfLayout || "letterhead";
   const isCorporate = layout === "classic_corporate";
   const isSubcontractor = layout === "construction_subcontractor";
 
-  const showTotal =
-    !ratesOnly && (!d.isCustomTable || tables.at(-1)?.showTotal);
+  const { showTotal, showSubtotal } = totalsGate(d, tables, ratesOnly);
   const boxTotal =
     tmpl.totalsStyle === "boxed" ||
     isCorporate ||
@@ -134,11 +60,7 @@ export function documentPdfSpec(
   const money = (label: string, minor: number, boxed = false) =>
     totalsBlocks.push({ type: "money", label, minor, currency, boxed });
 
-  if (
-    !ratesOnly &&
-    d.showSubtotal &&
-    (!d.isCustomTable || (tables.at(-1)?.showSubtotal && showTotal))
-  )
+  if (showSubtotal)
     money("Subtotal", b.subtotal, isCorporate || boxTotal);
   if (showTotal) {
     if (b.discount) money("Discount", -b.discount);
@@ -230,18 +152,7 @@ export function documentPdfSpec(
         text: `${v.label}: ${v.value}`,
       })),
     ],
-    items: tables.map((t, i) => ({
-      type: "table" as const,
-      currency,
-      table: {
-        ...t,
-        showTotal: false,
-        showSubtotal:
-          d.showSubtotal &&
-          t.showSubtotal &&
-          !(i === tables.length - 1 && t.showTotal),
-      },
-    })),
+    items: tableBlocks(d, tables),
     totals: totalsBlocks,
     notes: d.notes
       ? [
@@ -249,6 +160,7 @@ export function documentPdfSpec(
             type: "text" as const,
             text: tmpl.notesTitle,
             bold: true,
+            keepWithNext: true,
           },
           { type: "text" as const, text: d.notes },
         ]
@@ -260,13 +172,19 @@ export function documentPdfSpec(
               type: "text" as const,
               text: tmpl.termsTitle,
               bold: true,
+              keepWithNext: true,
             },
             { type: "text" as const, text: d.paymentTerms },
           ]
         : []),
       ...(d.kind === "invoice" && tmpl.showBankDetails && d.bankDetails
         ? [
-            { type: "text" as const, text: "Bank Details", bold: true },
+            {
+              type: "text" as const,
+              text: "Bank Details",
+              bold: true,
+              keepWithNext: true,
+            },
             { type: "text" as const, text: d.bankDetails },
           ]
         : []),
@@ -338,6 +256,7 @@ export function documentPdfSpec(
       details: brandDetails,
     },
     blocks,
+    ...(tmpl.footerNote?.trim() ? { footerNote: tmpl.footerNote.trim() } : {}),
     tableStyle: {
       header: tmpl.tableHeaderStyle,
       grid: tmpl.tableGridStyle,
@@ -345,8 +264,101 @@ export function documentPdfSpec(
     },
     page: {
       ...pageMargins,
-      orientation: d.customTable?.orientation ?? "portrait",
+      ...templatePageMargins(tmpl.pageMarginsMm),
+      orientation:
+        d.customTable?.orientation ?? tmpl.pageOrientation ?? "portrait",
+      ...(tmpl.watermarkText?.trim()
+        ? { watermark: { text: tmpl.watermarkText.trim() } }
+        : {}),
     },
+  };
+}
+/** The spec of a document printed from its canvas design (see `schemaToPdfBlocks`). */
+function schemaPdfSpec(
+  org: { id: number; name: string; [key: string]: unknown },
+  d: DocumentDraft,
+  saved: Partial<DocumentRow> | undefined,
+  tmpl: DocumentTemplateConfig,
+  schema: TemplateLayoutSchema,
+): PdfDocumentSpec {
+  const printed = schemaToPdfBlocks({
+    schema,
+    draft: d,
+    org,
+    tmpl,
+    ctx: buildVariableContext(org, d, saved),
+    saved,
+  });
+  return {
+    orgId: org.id,
+    title: printed.title,
+    reference: printed.reference,
+    branding: {
+      orgId: org.id,
+      name: org.name,
+      color: printed.brandColor,
+      details: printed.brandDetails,
+    },
+    blocks: printed.blocks,
+    ...(tmpl.footerNote?.trim() ? { footerNote: tmpl.footerNote.trim() } : {}),
+    tableStyle: printed.tableStyle,
+    baseFontSize: printed.baseFontSize,
+    page: {
+      ...documentPageMargins(d.pdfLayout || "letterhead"),
+      // Margins the user set win, then margins the design carries that differ from the default; otherwise the
+      // "PDF page layout" choice sets them.
+      ...templatePageMargins(
+        tmpl.pageMarginsMm ??
+          (isDefaultMargins(printed.marginsMm) ? undefined : printed.marginsMm),
+      ),
+      ...(printed.pageSize ?? {}),
+      orientation: d.customTable?.orientation ?? printed.orientation,
+      ...(printed.watermark ? { watermark: printed.watermark } : {}),
+      preprinted: printed.preprinted,
+    },
+  };
+}
+/**
+ * What the pictures of a document need: whether the logo prints at the header, and which organization pictures image
+ * blocks of the canvas design ask for. A document with no canvas design needs only the template's logo switch.
+ */
+export function documentPictures(
+  org: { id: number; name: string; [key: string]: unknown },
+  d: DocumentDraft,
+): { showLogo: boolean; imageSources: ImageBlockSource[] } {
+  const tmpl = getTemplateConfig(d.metaJson, org as unknown as Organization, d.kind);
+  const schema = readLayoutSnapshot(d.metaJson);
+  if (!schema) return { showLogo: tmpl.showLogo, imageSources: [] };
+  const printed = schemaToPdfBlocks({
+    schema,
+    draft: d,
+    org,
+    tmpl,
+    ctx: {},
+  });
+  return { showLogo: printed.showLogo, imageSources: printed.imageSources };
+}
+/** Whether the logo prints at the header: the canvas header's own switch when the document has a canvas design, else the template's. */
+export function documentShowsLogo(
+  org: { id: number; name: string; [key: string]: unknown },
+  d: DocumentDraft,
+): boolean {
+  return documentPictures(org, d).showLogo;
+}
+const MM_TO_PT = 72 / 25.4;
+/** The canvas page default (15 mm all round): a design that still has it says nothing about margins. */
+function isDefaultMargins(mm: { top: number; right: number; bottom: number; left: number }) {
+  return mm.top === 15 && mm.right === 15 && mm.bottom === 15 && mm.left === 15;
+}
+/** The engine has one side margin, so the wider of left and right is used: content never enters a margin the user set. */
+function templatePageMargins(
+  mm: DocumentTemplateConfig["pageMarginsMm"],
+): { margin: number; top: number; bottom: number } | null {
+  if (!mm) return null;
+  return {
+    margin: Math.max(mm.left, mm.right) * MM_TO_PT,
+    top: mm.top * MM_TO_PT,
+    bottom: mm.bottom * MM_TO_PT,
   };
 }
 /** Captures the organization capability and immutable request identity; engine gets bytes only. */
@@ -375,14 +387,27 @@ export async function createDocumentPdf(
       return null;
     }
   };
-  const letterhead =
-    d.pdfLayout === "letterhead"
-      ? await asset(orgSnapshot.letterhead_url)
-      : null;
+  // A canvas design can ask for the letterhead page itself (`pageConfig.isPreprintedLetterhead`); a document with no
+  // canvas, or one saved with the letterhead page layout, keeps asking through its layout.
+  const wantsLetterhead =
+    d.pdfLayout === "letterhead" ||
+    readLayoutSnapshot(d.metaJson)?.pageConfig.isPreprintedLetterhead === true;
+  const letterhead = wantsLetterhead
+    ? await asset(orgSnapshot.letterhead_url)
+    : null;
   // The template's "Show Company Logo" switch applies to the logo only; a letterhead replaces the whole header.
-  const showLogo = getTemplateConfig(d.metaJson, orgSnapshot, d.kind).showLogo;
+  const { showLogo, imageSources } = documentPictures(orgSnapshot, d);
+  // A logo picture block prints the logo wherever it sits, so it is loaded whenever a block asks for it.
+  const wantsLogoPicture = imageSources.includes("logo");
   const logo =
-    letterhead || !showLogo ? null : await asset(orgSnapshot.logo_url);
+    (letterhead && !wantsLogoPicture) || !(showLogo || wantsLogoPicture)
+      ? null
+      : await asset(orgSnapshot.logo_url);
+  for (const source of ["stamp", "signature"] as const) {
+    if (!imageSources.includes(source)) continue;
+    const blob = await asset(orgSnapshot[`${source}_url`]);
+    if (blob) spec.branding[source] = await pdfImageBytes(blob);
+  }
 
   if (letterhead) {
     spec.branding.letterhead =
@@ -393,8 +418,15 @@ export async function createDocumentPdf(
             pageIndex: 0,
           }
         : await pdfImageBytes(letterhead);
-    spec.page = { ...spec.page, top: 105, bottom: 60, margin: 30 };
-  } else if (logo) spec.branding.logo = await pdfImageBytes(logo);
+    // A letterhead reserves its own space; page margins can only widen it.
+    spec.page = {
+      ...spec.page,
+      top: Math.max(105, spec.page?.top ?? 0),
+      bottom: Math.max(60, spec.page?.bottom ?? 0),
+      margin: Math.max(30, spec.page?.margin ?? 0),
+    };
+  }
+  if (logo) spec.branding.logo = await pdfImageBytes(logo);
   if (!current(context) || signal?.aborted)
     throw Error("Document workspace changed.");
   return renderDocumentPdf(spec, () => current(context), signal);

@@ -1,4 +1,4 @@
-/* eslint-disable local/feature-policy -- the tests type and compare user-chosen document colours (user data, not theme colours) */
+/* eslint-disable local/feature-policy -- the tests compare user-chosen document colours (user data, not theme colours) */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
@@ -12,9 +12,16 @@ import {
   templateWorld,
 } from "../../../test/template-fixtures";
 import { chooseOption, optionLabels } from "../../../test/select";
-import { renderDocumentPdf } from "../../../api/render-document-pdf";
-import { presetConfig } from "../template-customization";
-import type { TemplateItem } from "./template-model";
+import { LAYOUT_SNAPSHOT_KEY, layoutSnapshot } from "./document-design";
+import {
+  applyTemplateToDocument,
+  createTemplate,
+  designById,
+  designSchema,
+  designsForKind,
+  type TemplateItem,
+} from "./template-model";
+import { TOO_LARGE_NOTICE } from "./document-design-row";
 
 vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));
 vi.mock("../../../api/branding-assets", () => ({
@@ -23,14 +30,9 @@ vi.mock("../../../api/branding-assets", () => ({
   }),
 }));
 
-const drawn = vi.mocked(renderDocumentPdf);
-const pdf = () => new Blob(["%PDF-1.7"], { type: "application/pdf" });
-
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 beforeEach(() => {
   stubObjectUrls();
-  drawn.mockReset();
-  drawn.mockImplementation(async () => pdf());
   setViewport(1200);
   localStorage.clear();
 });
@@ -41,23 +43,14 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-const STARTER_NAMES = [
-  "Classic Corporate",
-  "Subcontracting & BOQ",
-  "Modern Agency",
-  "Clean Minimal",
-  "Official Letterhead",
-];
-const siteQuote = templateItem("q1", "Site quote", "quote", "construction_subcontractor");
-const plainQuote = templateItem("q2", "Plain quote", "quote", "clean_minimal");
-const siteInvoice = templateItem(
-  "i1",
-  "Site invoice",
-  "invoice",
-  "classic_corporate",
-  { accentColor: "#112233", showSubtotal: false, hideTableHeaders: true },
-  "classic_corporate",
-);
+const names = (kind: "quote" | "invoice" | "letter") => designsForKind(kind).map((d) => d.name);
+const QUOTE_DESIGNS = names("quote");
+const INVOICE_DESIGNS = names("invoice");
+const LETTER_DESIGNS = names("letter").map((n) => (n === "Blank" ? "Blank letter" : n));
+
+const siteQuote = templateItem("q1", "Site quote", "quote", "boq_quote");
+const plainQuote = templateItem("q2", "Plain quote", "quote", "proposal");
+const siteInvoice = templateItem("i1", "Site invoice", "invoice", "commercial_invoice");
 
 type Meta = Record<string, unknown>;
 const row = (kind: "quote" | "invoice", meta: Meta = {}, extra: Meta = {}) => ({
@@ -126,8 +119,23 @@ const worldWith = (items: TemplateItem[], defaults = {}, extra = {}) =>
   templateWorld(libraryWith(items, defaults), extra);
 const metaOf = (saves: Record<string, unknown>[]) =>
   saves.at(-1)?.meta_json as Record<string, unknown>;
+const snapshotOf = (saves: Record<string, unknown>[]) =>
+  metaOf(saves)[LAYOUT_SNAPSHOT_KEY] as { kind: string; brandConfig: { accentColor: string } };
 
-test("lists the organization's templates for this kind, then the starters, and nothing of the other kind", async () => {
+/** What a document keeps of a template or design it took. */
+function taken(source: TemplateItem | string, kind: "quote" | "invoice") {
+  const applied = applyTemplateToDocument(
+    typeof source === "string" ? designById(source)! : source,
+    kind,
+  );
+  return {
+    template_layout_v2: layoutSnapshot(applied.layoutSchemaV2),
+    template_customization: applied.config,
+    ...(applied.templateRef ? { template_ref: applied.templateRef } : {}),
+  };
+}
+
+test("lists the organization's templates for this kind, then the designs; a quote also offers letters; nothing of another kind", async () => {
   savedDocument(row("quote"));
   const { user } = await setupTemplates("/org/21/quotes/8/edit", {
     world: worldWith([siteQuote, plainQuote, siteInvoice]),
@@ -137,16 +145,19 @@ test("lists the organization's templates for this kind, then the starters, and n
     "Default design",
     "Site quote",
     "Plain quote",
-    ...STARTER_NAMES,
+    ...QUOTE_DESIGNS,
+    ...LETTER_DESIGNS,
   ]);
-  // The groups are named on the options, and are searchable.
   await user.click(select);
   const listbox = await screen.findByRole("listbox");
   expect(within(listbox).getAllByText("Your templates")).toHaveLength(2);
-  expect(within(listbox).getAllByText("Starters")).toHaveLength(5);
+  expect(within(listbox).getAllByText("Designs")).toHaveLength(QUOTE_DESIGNS.length);
+  expect(within(listbox).getAllByText("Letters and agreements")).toHaveLength(LETTER_DESIGNS.length);
+  // no old wording
+  expect(within(listbox).queryByText(/starter|preset/i)).toBeNull();
 });
 
-test("an invoice lists invoice templates only", async () => {
+test("an invoice lists invoice templates and designs only", async () => {
   savedDocument(row("invoice"));
   const { user } = await setupTemplates("/org/21/invoices/8/edit", {
     world: worldWith([siteQuote, siteInvoice]),
@@ -154,23 +165,33 @@ test("an invoice lists invoice templates only", async () => {
   expect(await optionLabels(user, await designSelect())).toEqual([
     "Default design",
     "Site invoice",
-    ...STARTER_NAMES,
+    ...INVOICE_DESIGNS,
   ]);
+});
+
+test("the design is the only design control: no customise, reset or page layout controls", async () => {
+  savedDocument(row("quote", { ...taken("quotation", "quote") }));
+  await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
+  await designSelect();
+  expect(screen.queryByRole("button", { name: /customise/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /reset/i })).toBeNull();
+  expect(screen.queryByText(/page layout/i)).toBeNull();
+  expect(screen.queryByText(/starter|preset/i)).toBeNull();
 });
 
 test("a document with no saved design says Default design and stores nothing until one is chosen", async () => {
   const saves = savedDocument(row("quote", { keep: true }));
   const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([siteQuote]) });
   expect(await designSelect()).toHaveValue("Default design");
-  expect(screen.queryByRole("button", { name: "Reset to template" })).toBeNull();
   await user.type(screen.getByLabelText("Notes"), "x");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(metaOf(saves)).toMatchObject({ keep: true, template_customization: null });
   expect(metaOf(saves)).not.toHaveProperty("template_ref");
+  expect(metaOf(saves)).not.toHaveProperty(LAYOUT_SNAPSHOT_KEY);
 });
 
-test("choosing a template copies its full design, layout, flags and reference into the document", async () => {
+test("choosing a template copies its canvas, flags and reference into the document", async () => {
   const saves = savedDocument(row("invoice", { keep: true }));
   const { user } = await setupTemplates("/org/21/invoices/8/edit", {
     world: worldWith([siteInvoice]),
@@ -182,212 +203,106 @@ test("choosing a template copies its full design, layout, flags and reference in
   expect(saves).toHaveLength(0);
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
-  const body = saves[0]!;
-  expect(body.pdf_layout).toBe("classic_corporate");
   expect(metaOf(saves)).toMatchObject({
     keep: true,
     template_ref: "i1",
-    // The document-level copies the sample preview and the PDF read.
-    show_subtotal: false,
-    hide_table_headers: true,
-    template_customization: {
-      presetId: "classic_corporate",
-      accentColor: "#112233",
-      showSubtotal: false,
-      hideTableHeaders: true,
-      documentTitle: "TAX INVOICE",
-      blockOrder: expect.any(Array),
-      tableHeaderStyle: "solid",
-    },
+    show_subtotal: true,
+    hide_table_headers: false,
+    template_customization: { documentTitle: "INVOICE", blockOrder: expect.any(Array), tableHeaderStyle: "subtle" },
   });
+  expect(snapshotOf(saves).kind).toBe("tax_invoice");
+  expect(snapshotOf(saves)).toEqual(taken(siteInvoice, "invoice").template_layout_v2);
 });
 
-test("choosing a starter leaves the layout alone unless the starter implies one, and stamps no template reference", async () => {
-  const saves = savedDocument(row("quote", { template_ref: "gone" }, { pdf_layout: "compact_clean" }));
+test("choosing a design copies its canvas and stamps no template reference", async () => {
+  const saves = savedDocument(
+    row("quote", { template_ref: "gone" }, { pdf_layout: "compact_clean" }),
+  );
   const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
   const select = await designSelect();
-  await chooseOption(user, select, "Clean Minimal");
+  await chooseOption(user, select, "Proposal");
+  expect(select).toHaveValue("Proposal");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
+  // The page layout is left alone.
   expect(saves[0]!.pdf_layout).toBe("compact_clean");
   expect(metaOf(saves)).not.toHaveProperty("template_ref");
-  expect(metaOf(saves)).toMatchObject({ template_customization: { presetId: "clean_minimal" } });
-
-  await chooseOption(user, select, "Official Letterhead");
-  await waitFor(() => expect(select).toHaveValue("Official Letterhead"));
+  expect(metaOf(saves)).toMatchObject({ template_customization: { presetId: "proposal" } });
+  expect(snapshotOf(saves)).toEqual(layoutSnapshot(designSchema("proposal")));
+  // a quote can take a letter design too
+  await chooseOption(user, select, "Offer letter");
+  await waitFor(() => expect(select).toHaveValue("Offer letter"));
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(2));
-  expect(saves[1]!.pdf_layout).toBe("letterhead");
+  expect(snapshotOf(saves).kind).toBe("offer_letter");
 });
 
-test("a design saved before templates were remembered reads as Custom for this document", async () => {
+test("a design that asks for the letterhead page sets the page layout", async () => {
+  const schema = designSchema("quotation");
+  schema.pageConfig.isPreprintedLetterhead = true;
+  const letterhead = {
+    ...createTemplate("Letterhead", "quote", "quotation", { id: "lh", layoutSchemaV2: schema }),
+  };
+  const saves = savedDocument(row("quote", {}, { pdf_layout: "modern" }));
+  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([letterhead]) });
+  await chooseOption(user, await designSelect(), "Letterhead");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saves[0]!.pdf_layout).toBe("letterhead");
+});
+
+test("a design saved without any template reference reads as the earlier version of nothing known", async () => {
   savedDocument(
-    row("quote", { template_customization: { accentColor: "#123456", documentTitle: "OFFER" } }),
+    row("quote", {
+      template_layout_v2: layoutSnapshot(designSchema("noc_letter")),
+      template_customization: { accentColor: "#123456" },
+    }),
   );
   await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([siteQuote]) });
-  expect(await designSelect()).toHaveValue("Custom for this document");
-  // No starter or template to go back to: nothing to reset.
-  expect(screen.queryByRole("button", { name: "Reset to template" })).toBeNull();
+  expect(await designSelect()).toHaveValue("Earlier version of a design");
 });
 
-test("a stored design equal to its template or to a starter is named; one that differs is custom", async () => {
-  const site = presetConfig("construction_subcontractor", "quote")!;
-  savedDocument(row("quote", { template_ref: "q1", template_customization: site }));
+test("a stored canvas equal to its template or to a design is named; one that differs is an earlier version", async () => {
+  savedDocument(row("quote", taken(siteQuote, "quote")));
   await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([siteQuote]) });
   expect(await designSelect()).toHaveValue("Site quote");
   cleanup();
   server.resetHandlers();
 
-  savedDocument(row("quote", { template_customization: presetConfig("clean_minimal", "quote") }));
+  savedDocument(row("quote", taken("proposal", "quote")));
   await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
-  expect(await designSelect()).toHaveValue("Clean Minimal");
+  expect(await designSelect()).toHaveValue("Proposal");
   cleanup();
   server.resetHandlers();
 
   // The template was edited after this document copied it: the document keeps its copy and says so.
-  savedDocument(row("quote", { template_ref: "q1", template_customization: site }));
-  const edited = templateItem("q1", "Site quote", "quote", "construction_subcontractor", {
-    accentColor: "#998877",
-  });
+  savedDocument(row("quote", taken(siteQuote, "quote")));
+  const edited = { ...siteQuote, layoutSchemaV2: designSchema("quotation") };
   await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([edited]) });
-  expect(await designSelect()).toHaveValue("Custom for this document");
-  expect(screen.getByRole("button", { name: "Reset to template" })).toBeVisible();
+  expect(await designSelect()).toHaveValue("Earlier version of a design: Site quote");
 });
 
-test("Reset to template asks first, then copies the referenced template back", async () => {
-  const site = presetConfig("construction_subcontractor", "quote")!;
-  const saves = savedDocument(
-    row("quote", { template_ref: "q1", template_customization: { ...site, accentColor: "#123456" } }),
-  );
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([siteQuote]) });
-  const select = await designSelect();
-  expect(select).toHaveValue("Custom for this document");
-  await user.click(screen.getByRole("button", { name: "Reset to template" }));
-  const prompt = await screen.findByRole("alertdialog", { name: "Reset this document's design?" });
-  expect(prompt).toHaveTextContent('"Site quote"');
-  // Cancelling changes nothing.
-  await user.click(within(prompt).getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(select).toHaveValue("Custom for this document");
-  await user.click(screen.getByRole("button", { name: "Reset to template" }));
-  await user.click(
-    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Reset design" }),
-  );
-  await waitFor(() => expect(select).toHaveValue("Site quote"));
-  expect(screen.queryByRole("button", { name: "Reset to template" })).toBeNull();
+test("a design too large to attach is said so, and the document keeps its layout", async () => {
+  const big = designSchema("quotation");
+  big.rows.push({
+    id: "row_big",
+    visible: true,
+    columns: [
+      {
+        id: "col_big",
+        widthPct: 100,
+        block: { type: "rich_text_section", id: "rich_text_big", contentHtml: `<p>${"x".repeat(9500)}</p>` },
+      },
+    ],
+  });
+  const large = createTemplate("Large", "quote", "quotation", { id: "big", layoutSchemaV2: big });
+  const saves = savedDocument(row("quote"));
+  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([large]) });
+  await chooseOption(user, await designSelect(), "Large");
+  expect(await screen.findByText(TOO_LARGE_NOTICE)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
-  expect(metaOf(saves)).toMatchObject({
-    template_ref: "q1",
-    template_customization: { accentColor: site.accentColor },
-  });
-});
-
-test("an older design with only a starter behind it resets to that starter", async () => {
-  savedDocument(
-    row("quote", {
-      template_customization: { ...presetConfig("classic_corporate", "quote"), accentColor: "#123456" },
-    }),
-  );
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
-  const select = await designSelect();
-  expect(select).toHaveValue("Custom for this document");
-  await user.click(screen.getByRole("button", { name: "Reset to template" }));
-  await user.click(
-    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Reset design" }),
-  );
-  await waitFor(() => expect(select).toHaveValue("Classic Corporate"));
-});
-
-test("Customise this document: a local draft with a live preview, Apply copies it, Cancel asks when there are edits", async () => {
-  const saves = savedDocument(row("quote", { keep: true }));
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
-  const select = await designSelect();
-  await user.click(screen.getByRole("button", { name: "Customise this document" }));
-  const dialog = await screen.findByRole("dialog", { name: "Customise this document" });
-  // The shared panel, and the real PDF preview beside it.
-  expect(await screen.findByTitle("Template preview (sample data)")).toBeVisible();
-  const apply = within(dialog).getByRole("button", { name: "Apply to this document" });
-  expect(apply).toBeDisabled();
-  await user.click(within(dialog).getByRole("button", { name: "Content" }));
-  const title = within(dialog).getByLabelText("Document title");
-  await user.clear(title);
-  await user.type(title, "PROFORMA");
-  expect(apply).toBeEnabled();
-  await waitFor(() =>
-    expect(JSON.stringify(drawn.mock.calls.at(-1)![0])).toContain("PROFORMA"),
-  );
-
-  // Cancel with edits asks first; Keep editing stays.
-  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  const prompt = await screen.findByRole("alertdialog", { name: "Discard changes?" });
-  await user.click(within(prompt).getByRole("button", { name: "Keep editing" }));
-  expect(screen.getByRole("dialog", { name: "Customise this document" })).toBeVisible();
-  // Discard closes without touching the document.
-  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await user.click(
-    within(await screen.findByRole("alertdialog", { name: "Discard changes?" })).getByRole("button", {
-      name: "Discard",
-    }),
-  );
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(select).toHaveValue("Default design");
-
-  // Apply: the design and the layout chosen in the Page section go into the document, nothing is saved yet.
-  await user.click(screen.getByRole("button", { name: "Customise this document" }));
-  const again = await screen.findByRole("dialog", { name: "Customise this document" });
-  await user.click(within(again).getByRole("button", { name: "Content" }));
-  const retitle = within(again).getByLabelText("Document title");
-  await user.clear(retitle);
-  await user.type(retitle, "PROFORMA");
-  await user.click(within(again).getByRole("button", { name: "Page" }));
-  await chooseOption(user, within(again).getByLabelText("PDF page layout"), "Compact");
-  await user.click(within(again).getByRole("button", { name: "Apply to this document" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(saves).toHaveLength(0);
-  expect(select).toHaveValue("Custom for this document");
-  await user.click(screen.getByRole("button", { name: "Save draft" }));
-  await waitFor(() => expect(saves).toHaveLength(1));
-  expect(saves[0]!.pdf_layout).toBe("compact_clean");
-  expect(metaOf(saves)).toMatchObject({
-    keep: true,
-    show_subtotal: true,
-    template_customization: { documentTitle: "PROFORMA" },
-  });
-  expect(metaOf(saves)).not.toHaveProperty("template_ref");
-});
-
-test("customising a document that came from a template keeps the reference and reads as custom", async () => {
-  const site = presetConfig("construction_subcontractor", "quote")!;
-  const saves = savedDocument(row("quote", { template_ref: "q1", template_customization: site }));
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([siteQuote]) });
-  const select = await designSelect();
-  expect(select).toHaveValue("Site quote");
-  await user.click(screen.getByRole("button", { name: "Customise this document" }));
-  const dialog = await screen.findByRole("dialog", { name: "Customise this document" });
-  await user.click(within(dialog).getByRole("button", { name: "Table" }));
-  await user.click(within(dialog).getByLabelText("Subtotal line"));
-  await user.click(within(dialog).getByRole("button", { name: "Apply to this document" }));
-  await waitFor(() => expect(select).toHaveValue("Custom for this document"));
-  await user.click(screen.getByRole("button", { name: "Save draft" }));
-  await waitFor(() => expect(saves).toHaveLength(1));
-  expect(metaOf(saves)).toMatchObject({
-    template_ref: "q1",
-    show_subtotal: !site.showSubtotal,
-    template_customization: { showSubtotal: !site.showSubtotal },
-  });
-});
-
-test("on a narrow screen the preview opens from a button instead of sitting beside the settings", async () => {
-  setViewport(800);
-  savedDocument(row("quote"));
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
-  await designSelect();
-  await user.click(screen.getByRole("button", { name: "Customise this document" }));
-  const dialog = await screen.findByRole("dialog", { name: "Customise this document" });
-  expect(screen.queryByTitle("Template preview (sample data)")).toBeNull();
-  await user.click(within(dialog).getByRole("button", { name: "Preview" }));
-  expect(await screen.findByTitle("Template preview (sample data)")).toBeVisible();
+  expect(metaOf(saves)).not.toHaveProperty(LAYOUT_SNAPSHOT_KEY);
 });
 
 test("Manage templates leads to the library of the document's kind", async () => {
@@ -401,13 +316,11 @@ test("Manage templates leads to the library of the document's kind", async () =>
 });
 
 test("a viewer sees the design but can change nothing", async () => {
-  savedDocument(row("quote", { template_ref: "q1", template_customization: presetConfig("construction_subcontractor", "quote") }));
+  savedDocument(row("quote", taken(siteQuote, "quote")));
   await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([siteQuote]), role: "viewer" });
   const select = await designSelect();
   expect(select).toHaveValue("Site quote");
   expect(select).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Customise this document" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Reset to template" })).toBeNull();
   expect(screen.getByRole("link", { name: "Manage templates" })).toBeVisible();
 });
 
@@ -419,49 +332,34 @@ test("a new document starts from the organization's default template, copied in"
   expect(select).toHaveValue("Site invoice");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
-  // The template's own layout wins over the organization default.
-  expect(saves[0]!.pdf_layout).toBe("classic_corporate");
-  expect(metaOf(saves)).toMatchObject({
-    template_ref: "i1",
-    show_subtotal: false,
-    hide_table_headers: true,
-    template_customization: { accentColor: "#112233", presetId: "classic_corporate" },
-  });
-});
-
-test("a default template without a layout keeps the organization's default layout", async () => {
-  const saves = newDocument("quote");
-  const world = worldWith([plainQuote], { quote: "q2" }, { default_pdf_template: "compact_clean" });
-  const { user } = await setupTemplates("/org/21/quotes/new?clientId=4", { world });
-  expect(await designSelect()).toHaveValue("Plain quote");
-  await user.click(screen.getByRole("button", { name: "Save draft" }));
-  await waitFor(() => expect(saves).toHaveLength(1));
+  // The template does not ask for a page layout, so the organization default applies.
   expect(saves[0]!.pdf_layout).toBe("compact_clean");
+  expect(metaOf(saves)).toMatchObject({ template_ref: "i1", show_subtotal: true });
+  expect(snapshotOf(saves)).toEqual(taken(siteInvoice, "invoice").template_layout_v2);
 });
 
-test("characterisation: an organization without a default template creates the same document as before", async () => {
+test("a new document without a default template starts from the built-in design of its kind in the brand colour", async () => {
   const saves = newDocument("quote");
-  // Templates exist but none is the default; the page layout default still applies.
-  const world = worldWith([siteQuote], {}, { default_pdf_template: "compact_clean" });
+  const world = worldWith([siteQuote], {}, { default_pdf_template: "compact_clean", brand_color: "0F3284" });
   const { user } = await setupTemplates("/org/21/quotes/new?clientId=4", { world });
-  expect(await designSelect()).toHaveValue("Default design");
+  expect(await designSelect()).toHaveValue("Quotation");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(saves[0]!.pdf_layout).toBe("compact_clean");
   const meta = metaOf(saves);
-  expect(meta.template_customization).toBeNull();
   expect(meta).not.toHaveProperty("template_ref");
-  // Quotes keep their own subtotal default; nothing was copied from a template.
-  expect(meta).toMatchObject({ show_subtotal: false, hide_table_headers: false });
+  expect(meta).toMatchObject({ template_customization: { presetId: "quotation" } });
+  expect(snapshotOf(saves).kind).toBe("quote");
+  expect(snapshotOf(saves).brandConfig.accentColor.toUpperCase()).toBe("#0F3284");
 });
 
-test("characterisation: an organization with no library at all keeps the plain default", async () => {
+test("an organization with no library at all starts an invoice from the Tax invoice design", async () => {
   const saves = newDocument("invoice");
   const { user } = await setupTemplates("/org/21/invoices/new?clientId=4", {});
-  expect(await designSelect()).toHaveValue("Default design");
+  expect(await designSelect()).toHaveValue("Tax invoice");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(saves[0]!.pdf_layout).toBe("letterhead");
-  expect(metaOf(saves).template_customization).toBeNull();
+  expect(snapshotOf(saves).kind).toBe("tax_invoice");
   expect(metaOf(saves)).toMatchObject({ show_subtotal: true, hide_table_headers: false });
 });

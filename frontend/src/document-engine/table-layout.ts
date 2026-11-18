@@ -139,6 +139,8 @@ export function resolveTableLayout(
   table: CustomTable,
   availableWidth: number,
   measure: Measure,
+  /** Base font size relative to the 10pt design size; scales the automatic table font only. */
+  fontScale = 1,
 ): TableLayout {
   const n = table.headers.length;
   if (!n || !Number.isFinite(availableWidth) || availableWidth <= 0)
@@ -151,11 +153,7 @@ export function resolveTableLayout(
     table.fontSize !== undefined &&
     table.fontSize >= 6.5
       ? table.fontSize
-      : n >= 10
-        ? 7.5
-        : n >= 7
-          ? 8.5
-          : 9.5;
+      : (n >= 10 ? 7.5 : n >= 7 ? 8.5 : 9.5) * fontScale;
   const hPadding =
       table.cellPadding ?? (fontSize <= 7.5 ? 2.5 : fontSize <= 8.5 ? 3.5 : 5),
     vPadding =

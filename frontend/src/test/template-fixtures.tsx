@@ -3,10 +3,12 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "./identity-fixtures";
 import { coreOrg, coreSetup } from "./core-fixtures";
 import type { Role } from "../api/contracts";
+import { presetConfig, type DocumentTemplateConfig } from "../features/documents/template-customization";
+import { migrateLegacyTemplateToV2 } from "../features/documents/templates/template-migration";
+import { createTemplate } from "../features/documents/templates/template-model";
 import {
   emptyLibrary,
   writeLibrary,
-  type PresetId,
   type TemplateItem,
   type TemplateKind,
   type TemplateLibrary,
@@ -107,22 +109,30 @@ export function stubObjectUrls() {
   return { create, revoke };
 }
 
+/**
+ * A library template. `designId` is a built-in design (an unknown id falls back to the kind's default design). Passing
+ * `overrides` instead builds the canvas the old flat settings migrate to (`basePreset` is then a legacy preset id).
+ */
 export function templateItem(
   id: string,
   name: string,
   kind: TemplateKind = "quote",
-  basePreset: PresetId = "classic_corporate",
-  overrides: TemplateItem["overrides"] = {},
+  designId = "",
+  overrides: Partial<DocumentTemplateConfig> | undefined = undefined,
   pdfLayout?: string,
 ): TemplateItem {
-  return {
+  const base = createTemplate(name, kind, designId, {
     id,
-    name,
-    kind,
-    basePreset,
-    overrides,
+    now: "2026-10-01T00:00:00.000Z",
     ...(pdfLayout ? { pdfLayout } : {}),
-    updatedAt: "2026-10-01T00:00:00.000Z",
+  });
+  if (!overrides) return base;
+  return {
+    ...base,
+    layoutSchemaV2: migrateLegacyTemplateToV2(
+      { ...(presetConfig(designId, kind) ?? {}), ...overrides },
+      kind,
+    ),
   };
 }
 

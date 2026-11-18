@@ -1,5 +1,6 @@
 /* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 import { z } from "zod";
+import { buildDesignForSchemaKind, designDefById } from "../template-designs";
 
 export const DOCUMENT_KINDS = [
   "quote",
@@ -351,12 +352,29 @@ const waterfallTotalsBlockSchema = z.object({
 });
 
 // 8. SignatureMatrixBlock
+export const TEMPLATE_FIELD_TYPES = [
+  "signature",
+  "initials",
+  "date_signed",
+  "full_name",
+  "email_address",
+  "title",
+  "company",
+  "textbox",
+  "checkbox",
+] as const;
+export type TemplateFieldType = (typeof TEMPLATE_FIELD_TYPES)[number];
+
 export interface SignatureColumn {
   label: string;
   name?: string;
   designation?: string;
   date?: boolean;
   stamp?: boolean;
+  /** Set on columns made from a typed field (the Signers and fields drawer): which field, signer and kind it is. */
+  fieldId?: string;
+  signerId?: string;
+  fieldType?: TemplateFieldType;
 }
 
 export interface SignatureMatrixBlock {
@@ -375,6 +393,9 @@ const signatureMatrixBlockSchema = z.object({
       designation: z.string().optional(),
       date: z.boolean().optional(),
       stamp: z.boolean().optional(),
+      fieldId: z.string().optional(),
+      signerId: z.string().optional(),
+      fieldType: z.enum(TEMPLATE_FIELD_TYPES).optional(),
     }),
   ),
 });
@@ -419,6 +440,104 @@ export const paymentTermsBlockSchema = z.object({
   terms: z.array(z.string()),
 });
 
+/* ------------------------------------------------------- Free-form blocks */
+
+/** Named text/rule colours. A palette, not raw hex, so a design never carries an arbitrary colour. */
+export const BLOCK_COLORS = [
+  "default",
+  "muted",
+  "accent",
+  "success",
+  "warning",
+  "danger",
+] as const;
+export type BlockColor = (typeof BLOCK_COLORS)[number];
+const blockColorSchema = z.enum(BLOCK_COLORS);
+
+export const TEXT_BLOCK_LEVELS = ["h1", "h2", "h3", "paragraph"] as const;
+export type TextBlockLevel = (typeof TEXT_BLOCK_LEVELS)[number];
+
+// 11. TextBlock: a free heading or paragraph; `{{variables}}` are filled when the document prints.
+export interface TextBlock {
+  type: "text";
+  id: string;
+  text: string;
+  level?: TextBlockLevel;
+  align?: "left" | "center" | "right";
+  bold?: boolean;
+  italic?: boolean;
+  color?: BlockColor;
+}
+
+const textBlockSchema = z.object({
+  type: z.literal("text"),
+  id: z.string(),
+  text: z.string(),
+  level: z.enum(TEXT_BLOCK_LEVELS).optional(),
+  align: z.enum(["left", "center", "right"]).optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  color: blockColorSchema.optional(),
+});
+
+// 12. ImageBlock: only pictures the organization already has (no uploads: a design snapshot is size-capped).
+export const IMAGE_BLOCK_SOURCES = [
+  "logo",
+  "letterhead",
+  "stamp",
+  "signature",
+] as const;
+export type ImageBlockSource = (typeof IMAGE_BLOCK_SOURCES)[number];
+export type ImageBlockSize = "small" | "medium" | "large";
+
+export interface ImageBlock {
+  type: "image";
+  id: string;
+  source: ImageBlockSource;
+  size?: ImageBlockSize;
+  align?: "left" | "center" | "right";
+  alt?: string;
+}
+
+const imageBlockSchema = z.object({
+  type: z.literal("image"),
+  id: z.string(),
+  source: z.enum(IMAGE_BLOCK_SOURCES).default("logo"),
+  size: z.enum(["small", "medium", "large"]).optional(),
+  align: z.enum(["left", "center", "right"]).optional(),
+  alt: z.string().optional(),
+});
+
+// 13. DividerBlock: a horizontal rule with space around it.
+export interface DividerBlock {
+  type: "divider";
+  id: string;
+  thickness?: number; // points
+  spacingMm?: number; // space above and below
+  color?: BlockColor;
+}
+
+const dividerBlockSchema = z.object({
+  type: z.literal("divider"),
+  id: z.string(),
+  thickness: z.number().min(0.25).max(6).optional(),
+  spacingMm: z.number().min(0).max(30).optional(),
+  color: blockColorSchema.optional(),
+});
+
+// 14. SpacerBlock: blank vertical space.
+export interface SpacerBlock {
+  type: "spacer";
+  id: string;
+  heightMm: number;
+}
+
+const spacerBlockSchema = z.object({
+  type: z.literal("spacer"),
+  id: z.string(),
+  heightMm: z.number().min(1).max(100),
+});
+
 /* ------------------------------------------------------------- TemplateBlock */
 
 export type TemplateBlock =
@@ -431,7 +550,11 @@ export type TemplateBlock =
   | WaterfallTotalsBlock
   | SignatureMatrixBlock
   | BankDetailsBlock
-  | PaymentTermsBlock;
+  | PaymentTermsBlock
+  | TextBlock
+  | ImageBlock
+  | DividerBlock
+  | SpacerBlock;
 
 export const templateBlockSchema = z.discriminatedUnion("type", [
   companyHeaderBlockSchema,
@@ -444,6 +567,10 @@ export const templateBlockSchema = z.discriminatedUnion("type", [
   signatureMatrixBlockSchema,
   bankDetailsBlockSchema,
   paymentTermsBlockSchema,
+  textBlockSchema,
+  imageBlockSchema,
+  dividerBlockSchema,
+  spacerBlockSchema,
 ]);
 
 /* ------------------------------------------------------------- 2D Grid Row */
@@ -476,12 +603,31 @@ export const layoutGridRowSchema = z.object({
 
 /* --------------------------------------------------- Root TemplateLayoutSchema */
 
+/** A person who signs the document. Absent `signers` on a template means the editor's generic defaults. */
+export interface TemplateSigner {
+  id: string;
+  name: string;
+  role: string;
+  email?: string;
+}
+
+/** A typed field placed for one signer; the signature block prints it. */
+export interface TemplateField {
+  id: string;
+  type: TemplateFieldType;
+  signerId: string;
+  label: string;
+  required: boolean;
+}
+
 export interface TemplateLayoutSchema {
   version: 2;
   kind: DocumentKind;
   pageConfig: PageConfig;
   brandConfig: BrandConfig;
   rows: LayoutGridRow[];
+  signers?: TemplateSigner[];
+  fields?: TemplateField[];
 }
 
 export const templateLayoutSchemaValidator = z.object({
@@ -490,786 +636,42 @@ export const templateLayoutSchemaValidator = z.object({
   pageConfig: pageConfigSchema,
   brandConfig: brandConfigSchema,
   rows: z.array(layoutGridRowSchema),
+  signers: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        role: z.string(),
+        email: z.string().optional(),
+      }),
+    )
+    .optional(),
+  fields: z
+    .array(
+      z.object({
+        id: z.string(),
+        type: z.enum(TEMPLATE_FIELD_TYPES),
+        signerId: z.string(),
+        label: z.string(),
+        required: z.boolean().default(true),
+      }),
+    )
+    .optional(),
 });
 
 /* ---------------------------------------------------- Default Factory Helper */
 
+/**
+ * The default canvas of a document kind. The designs themselves live in `../template-designs` (data only, no company,
+ * bank or country content); these two factories stay as the stable entry points.
+ */
 export function createDefaultTemplateSchema(
   kind: DocumentKind = "quote",
 ): TemplateLayoutSchema {
-  const isIpc = kind === "ipc_payment_app";
-  const isLetter = kind === "offer_letter" || kind === "noc_letter";
-  const isTaxInvoice = kind === "tax_invoice";
-  const isAgreement = kind === "subcontract_agreement";
-  const isCompletion = kind === "completion_certificate";
-
-  const rows: LayoutGridRow[] = [
-    // Row 1: Bilingual Header
-    {
-      id: "row_header",
-      visible: true,
-      columns: [
-        {
-          id: "col_header",
-          widthPct: 100,
-          block: {
-            type: "company_header",
-            id: "company_header_1",
-            settings: {
-              showLogo: true,
-              showArabicName: true,
-              showTagline: true,
-              showContactDetails: true,
-              showTrn: true,
-              showCrn: true,
-            },
-          },
-        },
-      ],
-    },
-    // Row 2: Document Title & Badge
-    {
-      id: "row_title",
-      visible: true,
-      columns: [
-        {
-          id: "col_title",
-          widthPct: 100,
-          block: {
-            type: "document_title",
-            id: "doc_title_1",
-            title: isIpc
-              ? "INTERIM PAYMENT APPLICATION (IPC)"
-              : isTaxInvoice
-                ? "TAX INVOICE"
-                : isAgreement
-                  ? "SUBCONTRACT AGREEMENT"
-                  : isCompletion
-                    ? "HANDOVER & JOB COMPLETION CERTIFICATE"
-                    : kind === "offer_letter"
-                      ? "FORMAL JOB OFFER LETTER"
-                      : kind === "noc_letter"
-                        ? "NO OBJECTION CERTIFICATE"
-                        : "QUOTATION / BILL OF QUANTITIES",
-            subtitle: isIpc
-              ? "Subcontractor Valuation & Progress Claim"
-              : isAgreement
-                ? "Standard Subcontract Terms & Scope of Work"
-                : isCompletion
-                  ? "Final Inspection, Handover & Acceptance"
-                  : undefined,
-            layoutStyle:
-              isTaxInvoice || isAgreement || isCompletion
-                ? "center_title_ref_left_date_right"
-                : "left_title_badge_right",
-            underline: isTaxInvoice || isAgreement || isCompletion,
-            referenceLabel: "Ref:",
-            dateLabel: "Date:",
-            showReferenceBadge: !isTaxInvoice && !isAgreement && !isCompletion,
-          },
-        },
-      ],
-    },
-    // Row 3: 2-Column Split: Client / Main Contractor Card (55%) + Project Metadata (45%)
-    {
-      id: "row_parties",
-      visible: true,
-      columns: [
-        {
-          id: "col_party",
-          widthPct: 55,
-          block: {
-            type: "party_card",
-            id: "party_card_1",
-            title:
-              isIpc || isTaxInvoice
-                ? "Main Contractor / Client Details"
-                : isAgreement
-                  ? "Subcontractor / First Party Details"
-                  : isCompletion
-                    ? "Client / Main Contractor Details"
-                    : "Billed To / Recipient",
-            partyType: "client",
-            showAddress: true,
-            showEmail: true,
-            showPhone: true,
-            showTrn: true,
-          },
-        },
-        {
-          id: "col_meta",
-          widthPct: 45,
-          block: {
-            type: "key_value_grid",
-            id: "key_value_grid_1",
-            pairs: isIpc
-              ? [
-                  { label: "Date", value: "{{doc.issue_date}}" },
-                  { label: "Valuation Period", value: "{{doc.valuation_period}}" },
-                  { label: "Project", value: "{{project.name}}" },
-                  { label: "Plot / Location", value: "{{project.plot_number}}" },
-                  { label: "Subcontract Ref", value: "{{doc.contract_ref}}" },
-                  { label: "Consultant", value: "{{project.consultant}}" },
-                ]
-              : isTaxInvoice
-                ? [
-                    { label: "Date", value: "{{doc.issue_date}}" },
-                    { label: "Valid Until", value: "{{doc.due_date}}" },
-                    { label: "Project", value: "{{project.name}}" },
-                    { label: "Reference", value: "{{doc.reference}}" },
-                    { label: "Subcontract Ref", value: "{{doc.contract_ref}}" },
-                  ]
-                : isAgreement
-                  ? [
-                      { label: "Agreement Date", value: "{{doc.issue_date}}" },
-                      { label: "Contract Ref", value: "{{doc.contract_ref}}" },
-                      { label: "Project", value: "{{project.name}}" },
-                      { label: "Plot / Location", value: "{{project.plot_number}}" },
-                    ]
-                  : isCompletion
-                    ? [
-                        { label: "Handover Date", value: "{{doc.issue_date}}" },
-                        { label: "Certificate No", value: "{{doc.reference}}" },
-                        { label: "Project", value: "{{project.name}}" },
-                        { label: "Subcontract Ref", value: "{{doc.contract_ref}}" },
-                      ]
-                    : [
-                        { label: "Date", value: "{{doc.issue_date}}" },
-                        { label: "Valid Until", value: "{{doc.due_date}}" },
-                        { label: "Project", value: "{{project.name}}" },
-                        { label: "Reference", value: "{{doc.reference}}" },
-                      ],
-          },
-        },
-      ],
-    },
-  ];
-
-  if (isLetter) {
-    // Offer letters / NOC letters have RichText body without tables
-    rows.push({
-      id: "row_letter_body",
-      visible: true,
-      columns: [
-        {
-          id: "col_letter_body",
-          widthPct: 100,
-          block: {
-            type: "rich_text_section",
-            id: "rich_text_body",
-            title: "Offer Terms & Job Scope",
-            contentHtml:
-              "<p>Dear <strong>{{client.name}}</strong>,</p><p>We are pleased to offer you the position at our company. Please review the terms outlined below...</p>",
-          },
-        },
-      ],
-    });
-  } else if (isTaxInvoice) {
-    // 6-column Subcontract Progress Table matching INV-2026-0006
-    rows.push({
-      id: "row_items_table",
-      visible: true,
-      columns: [
-        {
-          id: "col_items_table",
-          widthPct: 100,
-          block: {
-            type: "dynamic_table",
-            id: "items_table_1",
-            density: "standard",
-            gridStyle: "bordered",
-            headerStyle: "solid",
-            showSubtotal: false,
-            hasSectionHeaders: false,
-            isProgressValuation: true,
-            columns: [
-              { id: "c_sn", label: "S.N", header: "S.N", key: "sn", widthPct: 8, align: "center", visible: true },
-              { id: "c_desc", label: "DESCRIPTION", header: "DESCRIPTION", key: "description", widthPct: 40, align: "left", visible: true },
-              { id: "c_cval", label: "CONTRACT VALUE", header: "CONTRACT VALUE", key: "contract_value", widthPct: 13, align: "right", visible: true },
-              { id: "c_camt", label: "CERTIFIED AMOUNT", header: "CERTIFIED AMOUNT", key: "certified_amount", widthPct: 13, align: "right", visible: true },
-              { id: "c_prev", label: "PREVIOUS", header: "PREVIOUS", key: "previous", widthPct: 11, align: "right", visible: true },
-              { id: "c_curramt", label: "CERTIFIED CURRENT AMOUNT", header: "CERTIFIED CURRENT AMOUNT", key: "certified_current_amount", widthPct: 15, align: "right", visible: true },
-            ],
-            sampleRows: [
-              {
-                sn: "1",
-                description: "MEASURED WORK AT SITE",
-                contract_value: 103932,
-                contractValue: 103932,
-                certified_amount: 52246,
-                certifiedAmount: 52246,
-                previous: 0,
-                certified_current_amount: 52246,
-                certifiedCurrentAmount: 52246,
-              },
-              {
-                sn: "2",
-                description: "NET CERTIFIED VALUE",
-                contract_value: 0,
-                contractValue: 0,
-                certified_amount: 52246,
-                certifiedAmount: 52246,
-                previous: 0,
-                certified_current_amount: 52246,
-                certifiedCurrentAmount: 52246,
-              },
-              {
-                sn: "3",
-                description: "RETENTION LESS 10%",
-                contract_value: 0,
-                contractValue: 0,
-                certified_amount: 5224.6,
-                certifiedAmount: 5224.6,
-                previous: 0,
-                certified_current_amount: 5224.6,
-                certifiedCurrentAmount: 5224.6,
-              },
-              {
-                sn: "4",
-                description: "NET CERTIFIED VALUE AFTER RETENTION",
-                contract_value: 0,
-                contractValue: 0,
-                certified_amount: 47021.4,
-                certifiedAmount: 47021.4,
-                previous: 0,
-                certified_current_amount: 47021.4,
-                certifiedCurrentAmount: 47021.4,
-              },
-              {
-                sn: "5",
-                description: "VALUE ADDED TAX (VAT) 5%",
-                contract_value: 0,
-                contractValue: 0,
-                certified_amount: 2351.07,
-                certifiedAmount: 2351.07,
-                previous: 0,
-                certified_current_amount: 2351.07,
-                certifiedCurrentAmount: 2351.07,
-              },
-              {
-                sn: "6",
-                description: "TOTAL AMOUNT CURRENT CERTIFICATE",
-                contract_value: 103932,
-                contractValue: 103932,
-                certified_amount: 49372.47,
-                certifiedAmount: 49372.47,
-                previous: 0,
-                certified_current_amount: 49372.47,
-                certifiedCurrentAmount: 49372.47,
-              },
-            ],
-          },
-        },
-      ],
-    });
-
-    // Row: Payment Terms
-    rows.push({
-      id: "row_payment_terms",
-      visible: true,
-      columns: [
-        {
-          id: "col_payment_terms",
-          widthPct: 100,
-          block: {
-            type: "payment_terms",
-            id: "payment_terms_1",
-            title: "Payment Terms:",
-            terms: [
-              "90% Progress payment due within 30 days.",
-              "10% Retention upon final inspection & handover.",
-            ],
-          },
-        },
-      ],
-    });
-
-    // Row: Bank Details
-    rows.push({
-      id: "row_bank_details",
-      visible: true,
-      columns: [
-        {
-          id: "col_bank_details",
-          widthPct: 100,
-          block: {
-            type: "bank_details",
-            id: "bank_details_1",
-            title: "Direct Transfer of funds can also be made to our account which is furnished below.",
-            accountName: "NIKITH NOVA TECHNICAL SERVICES LLC",
-            accountNumber: "144622145200011",
-            iban: "AE62 0030 0144 6221 4920 001",
-            bankName: "Abu Dhabi Commercial Bank (ADCB)",
-            branch: "Al Jurf Branch, Ajman - UAE",
-            swiftCode: "ADCBAEAA",
-          },
-        },
-      ],
-    });
-  } else if (isAgreement) {
-    // Subcontract Agreement: Legal Scope & Milestone Payment Schedule
-    rows.push({
-      id: "row_agreement_scope",
-      visible: true,
-      columns: [
-        {
-          id: "col_agreement_scope",
-          widthPct: 100,
-          block: {
-            type: "rich_text_section",
-            id: "rich_text_agreement_scope",
-            title: "Articles of Agreement & General Scope",
-            contentHtml:
-              "<p>This Subcontract Agreement is entered into by and between the Main Contractor and Subcontractor for the execution of works described herein. The Subcontractor agrees to perform and complete the works in accordance with the project specifications, drawings, bill of quantities, and schedule of milestones outlined below.</p>",
-          },
-        },
-      ],
-    });
-
-    rows.push({
-      id: "row_items_table",
-      visible: true,
-      columns: [
-        {
-          id: "col_items_table",
-          widthPct: 100,
-          block: {
-            type: "dynamic_table",
-            id: "items_table_1",
-            density: "standard",
-            gridStyle: "bordered",
-            headerStyle: "solid",
-            showSubtotal: true,
-            hasSectionHeaders: false,
-            columns: [
-              { id: "c_sn", label: "Milestone", header: "Milestone", key: "item_number", widthPct: 15, align: "center", visible: true },
-              { id: "c_desc", label: "Deliverable / Scope Description", header: "Deliverable / Scope Description", key: "description", widthPct: 45, align: "left", visible: true },
-              { id: "c_due", label: "Target Completion", header: "Target Completion", key: "due_date", widthPct: 20, align: "center", visible: true },
-              { id: "c_val", label: "Milestone Value (AED)", header: "Milestone Value (AED)", key: "amount", widthPct: 20, align: "right", visible: true },
-            ],
-          },
-        },
-      ],
-    });
-
-    rows.push({
-      id: "row_agreement_terms",
-      visible: true,
-      columns: [
-        {
-          id: "col_agreement_terms",
-          widthPct: 100,
-          block: {
-            type: "payment_terms",
-            id: "payment_terms_agreement",
-            title: "Subcontract Special Conditions & Retention:",
-            terms: [
-              "10% Retention withheld from each progress payment until final defects liability period.",
-              "Defects Liability Period: 365 calendar days from issuance of Completion Certificate.",
-              "Liquidated damages for delayed milestones: AED 1,500 per calendar day.",
-            ],
-          },
-        },
-      ],
-    });
-  } else if (isCompletion) {
-    // Handover & Job Completion Certificate
-    rows.push({
-      id: "row_completion_statement",
-      visible: true,
-      columns: [
-        {
-          id: "col_completion_statement",
-          widthPct: 100,
-          block: {
-            type: "rich_text_section",
-            id: "rich_text_completion",
-            title: "Handover & Completion Statement",
-            contentHtml:
-              "<p>This is to certify that all works specified under the Subcontract Agreement have been fully inspected, tested, and commissioned to the satisfaction of the Supervising Consultant and Main Contractor. All snag/punch-list items have been completed satisfactorily, and the facility is formally handed over.</p>",
-          },
-        },
-      ],
-    });
-
-    rows.push({
-      id: "row_items_table",
-      visible: true,
-      columns: [
-        {
-          id: "col_items_table",
-          widthPct: 100,
-          block: {
-            type: "dynamic_table",
-            id: "items_table_1",
-            density: "standard",
-            gridStyle: "bordered",
-            headerStyle: "solid",
-            showSubtotal: false,
-            hasSectionHeaders: false,
-            columns: [
-              { id: "c_sn", label: "Item #", header: "Item #", key: "item_number", widthPct: 10, align: "center", visible: true },
-              { id: "c_scope", label: "Scope / System Handover", header: "Scope / System Handover", key: "description", widthPct: 45, align: "left", visible: true },
-              { id: "c_status", label: "Inspection Status", header: "Inspection Status", key: "status", widthPct: 20, align: "center", visible: true },
-              { id: "c_remarks", label: "Consultant Clearance", header: "Consultant Clearance", key: "remarks", widthPct: 25, align: "left", visible: true },
-            ],
-          },
-        },
-      ],
-    });
-  } else {
-    // BOQ or IPC dynamic table
-    rows.push({
-      id: "row_items_table",
-      visible: true,
-      columns: [
-        {
-          id: "col_items_table",
-          widthPct: 100,
-          block: {
-            type: "dynamic_table",
-            id: "items_table_1",
-            density: "standard",
-            gridStyle: "bordered",
-            headerStyle: "solid",
-            showSubtotal: true,
-            hasSectionHeaders: true,
-            isProgressValuation: isIpc,
-            columns: isIpc
-              ? [
-                  { id: "c_num", label: "#", header: "#", key: "item_number", widthPct: 4, align: "center", visible: true },
-                  { id: "c_desc", label: "Description of Work", header: "Description of Work", key: "description", widthPct: 22, align: "left", visible: true },
-                  { id: "c_uom", label: "UOM", header: "UOM", key: "uom", widthPct: 6, align: "center", visible: true },
-                  { id: "c_cqty", label: "Contract Qty", header: "Contract Qty", key: "contract_qty", widthPct: 8, align: "right", visible: true },
-                  { id: "c_rate", label: "Rate (AED)", header: "Rate (AED)", key: "rate", widthPct: 9, align: "right", visible: true },
-                  { id: "c_camt", label: "Contract Amt", header: "Contract Amt", key: "contract_amount", widthPct: 11, align: "right", visible: true, formula: "contract_qty * rate" },
-                  { id: "c_pqty", label: "Prev Qty", header: "Prev Qty", key: "previous_qty", widthPct: 8, align: "right", visible: true },
-                  { id: "c_iqty", label: "Curr Qty", header: "Curr Qty", key: "current_qty", widthPct: 8, align: "right", visible: true },
-                  { id: "c_totqty", label: "Cum Qty", header: "Cum Qty", key: "cumulative_qty", widthPct: 8, align: "right", visible: true, formula: "previous_qty + current_qty" },
-                  { id: "c_pct", label: "Work %", header: "Work %", key: "work_done_pct", widthPct: 6, align: "right", visible: true, formula: "(cumulative_qty / contract_qty) * 100" },
-                  { id: "c_amt", label: "Total Done (AED)", header: "Total Done (AED)", key: "amount", widthPct: 10, align: "right", visible: true, formula: "cumulative_qty * rate" },
-                ]
-              : [
-                  { id: "c_num", label: "S.No", header: "S.No", key: "sn", widthPct: 8, align: "center", visible: true },
-                  { id: "c_desc", label: "Scope of Job", header: "Scope of Job", key: "description", widthPct: 46, align: "left", visible: true },
-                  { id: "c_qty", label: "Quantity", header: "Quantity", key: "quantity", widthPct: 12, align: "right", visible: true },
-                  { id: "c_rate", label: "Rate per unit price", header: "Rate per unit price", key: "rate", widthPct: 17, align: "right", visible: true },
-                  { id: "c_amt", label: "Total", header: "Total", key: "amount", widthPct: 17, align: "right", visible: true, formula: "quantity * rate" },
-                ],
-            sampleRows: isIpc
-              ? undefined
-              : undefined,
-          },
-        },
-      ],
-    });
-
-    // Row: Terms & Totals Waterfall Split
-    rows.push({
-      id: "row_totals",
-      visible: true,
-      columns: [
-        {
-          id: "col_terms",
-          widthPct: 55,
-          block: {
-            type: "rich_text_section",
-            id: "rich_text_terms",
-            title: "Commercial Terms & Bank Details",
-            contentHtml:
-              "<p><strong>Payment Terms:</strong> 30 Days from submission.</p><p><strong>Bank:</strong> Emirates NBD | <strong>IBAN:</strong> AE123456789012345678901</p>",
-          },
-        },
-        {
-          id: "col_waterfall",
-          widthPct: 45,
-          block: {
-            type: "waterfall_totals",
-            id: "waterfall_totals_1",
-            showAmountInWords: isIpc,
-            currency: "AED",
-            items: isIpc
-              ? [
-                  { id: "cum_work", label: "Total Cumulative Work Done", kind: "subtotal", visible: true },
-                  { id: "less_prev", label: "Less: Previously Certified", kind: "previously_certified", visible: true },
-                  { id: "curr_claim", label: "Current Progress Claim", kind: "subtotal", visible: true },
-                  { id: "adv_recovery", label: "Less: Advance Recovery (10%)", kind: "advance_recovery", visible: true, percent: 10 },
-                  { id: "retention", label: "Less: Retention Withheld (10%)", kind: "retention", visible: true, percent: 10 },
-                  { id: "net_pre_vat", label: "Net Current Payable (Pre-VAT)", kind: "subtotal", visible: true },
-                  { id: "vat", label: "Add: 5% UAE VAT", kind: "vat", visible: true, percent: 5 },
-                  { id: "grand_total", label: "Total Certified for Payment", kind: "grand_total", visible: true },
-                ]
-              : [
-                  { id: "subtotal", label: "Subtotal", kind: "subtotal", visible: true },
-                  { id: "vat", label: "5% UAE VAT", kind: "vat", visible: true, percent: 5 },
-                  { id: "grand_total", label: "Total Amount (AED)", kind: "grand_total", visible: true },
-                ],
-          },
-        },
-      ],
-    });
-  }
-
-  // Row: Signature Matrix
-  rows.push({
-    id: "row_signatures",
-    visible: true,
-    columns: [
-      {
-        id: "col_signatures",
-        widthPct: 100,
-        block: {
-          type: "signature_matrix",
-          id: "signature_matrix_1",
-          columns: isIpc || isCompletion
-            ? [
-                { label: isCompletion ? "Executed By (Subcontractor)" : "Prepared By (Subcontractor)", name: "QS / Site Engineer", designation: "Commercial Dept", date: true, stamp: true },
-                { label: isCompletion ? "Certified By (Consultant)" : "Verified By (Main Contractor)", name: "Project Manager", designation: "Main Contractor PM", date: true, stamp: true },
-                { label: isCompletion ? "Accepted By (Main Contractor)" : "Approved By (Consultant)", name: "Resident Engineer", designation: "Supervising Consultant", date: true, stamp: true },
-              ]
-            : isAgreement
-              ? [
-                  { label: "First Party (Main Contractor)", name: "Managing Director", designation: "Main Contractor Representative", date: true, stamp: true },
-                  { label: "Second Party (Subcontractor)", name: "Authorized Signatory", designation: "Subcontractor Executive", date: true, stamp: true },
-                ]
-              : [
-                  { label: "Prepared By", name: "Sales / Project Engineer", designation: "Operations", date: true, stamp: false },
-                  { label: "Authorized Signatory", name: "General Manager", designation: "Executive Director", date: true, stamp: true },
-                ],
-        },
-      },
-    ],
-  });
-
-  return {
-    version: 2,
-    kind,
-    pageConfig: {
-      size: "A4",
-      orientation: "portrait",
-      isPreprintedLetterhead: false,
-      marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
-      fontFamilyEn: "Inter",
-      fontFamilyAr: "Cairo",
-      baseFontSizePt: 10,
-      watermark: kind === "tax_invoice" ? { enabled: true, text: "NNT", opacityPct: 6 } : undefined,
-    },
-    brandConfig: {
-      accentColor: "#0F172A",
-      secondaryTintColor: "#F8FAFC",
-      headerLayout: "bilingual_3col",
-      showLogo: true,
-      showArabicName: true,
-      showTagline: true,
-      showContactDetails: true,
-      showTrn: true,
-      trnLabel: "TRN:",
-      showCrn: true,
-      crnLabel: "License / CRN:",
-    },
-    rows,
-  };
+  return buildDesignForSchemaKind(kind);
 }
 
-/**
- * Standard Commercial Breakdown Tax Invoice Preset (matching SoloHQ INV-0009).
- * Features itemized Scope of Job table, Payment Terms, and right-aligned clean-ruled Waterfall Totals
- * with Discount, Tax, Shipping Charges, Adjustment, Round Off, Gross Total, Retention, and Balance Due Now.
- */
+/** The "Commercial invoice" design: itemised invoice with discount, shipping, retention and balance due now. */
 export function createCommercialTaxInvoiceSchema(): TemplateLayoutSchema {
-  return {
-    version: 2,
-    kind: "tax_invoice",
-    pageConfig: {
-      size: "A4",
-      orientation: "portrait",
-      isPreprintedLetterhead: false,
-      marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
-      fontFamilyEn: "Inter",
-      fontFamilyAr: "Cairo",
-      baseFontSizePt: 10,
-      watermark: {
-        enabled: true,
-        text: "NNT",
-        opacityPct: 6,
-      },
-    },
-    brandConfig: {
-      accentColor: "#0F172A",
-      secondaryTintColor: "#F8FAFC",
-      headerLayout: "bilingual_3col",
-      showLogo: true,
-      showArabicName: true,
-      showTagline: false,
-      showContactDetails: true,
-      showTrn: true,
-      trnLabel: "TRN:",
-      showCrn: true,
-      crnLabel: "CRN:",
-    },
-    rows: [
-      {
-        id: "row_header",
-        visible: true,
-        columns: [
-          {
-            id: "col_header",
-            widthPct: 100,
-            block: {
-              type: "company_header",
-              id: "company_header_1",
-              settings: {
-                showLogo: true,
-                showArabicName: true,
-                showContactDetails: true,
-                showTrn: true,
-                showCrn: true,
-              },
-            },
-          },
-        ],
-      },
-      {
-        id: "row_title",
-        visible: true,
-        columns: [
-          {
-            id: "col_title",
-            widthPct: 100,
-            block: {
-              type: "document_title",
-              id: "doc_title_1",
-              title: "TAX INVOICE",
-              layoutStyle: "left_title_badge_right",
-              referenceLabel: "Ref:",
-              showReferenceBadge: true,
-            },
-          },
-        ],
-      },
-      {
-        id: "row_parties",
-        visible: true,
-        columns: [
-          {
-            id: "col_party",
-            widthPct: 55,
-            block: {
-              type: "party_card",
-              id: "party_card_1",
-              title: "Billed To / Recipient",
-              partyType: "client",
-              showAddress: true,
-              showEmail: true,
-              showPhone: true,
-              showTrn: true,
-            },
-          },
-          {
-            id: "col_meta",
-            widthPct: 45,
-            block: {
-              type: "key_value_grid",
-              id: "key_value_grid_1",
-              pairs: [
-                { label: "Date", value: "04 Nov 2026" },
-                { label: "Valid Until", value: "19 Nov 2026" },
-                { label: "Project", value: "Skyline Tower Hotel & Residences" },
-                { label: "Reference", value: "INV-0009" },
-              ],
-            },
-          },
-        ],
-      },
-      {
-        id: "row_items_table",
-        visible: true,
-        columns: [
-          {
-            id: "col_items_table",
-            widthPct: 100,
-            block: {
-              type: "dynamic_table",
-              id: "items_table_1",
-              density: "standard",
-              gridStyle: "bordered",
-              headerStyle: "solid",
-              showSubtotal: false,
-              hasSectionHeaders: false,
-              columns: [
-                { id: "c_num", label: "S.No", header: "S.No", key: "sn", widthPct: 8, align: "center", visible: true },
-                { id: "c_desc", label: "Scope of Job", header: "Scope of Job", key: "description", widthPct: 46, align: "left", visible: true },
-                { id: "c_qty", label: "Quantity", header: "Quantity", key: "quantity", widthPct: 12, align: "right", visible: true },
-                { id: "c_rate", label: "Rate per unit price", header: "Rate per unit price", key: "rate", widthPct: 17, align: "right", visible: true },
-                { id: "c_amt", label: "Total", header: "Total", key: "amount", widthPct: 17, align: "right", visible: true, formula: "quantity * rate" },
-              ],
-              sampleRows: [
-                { sn: "1", description: "Test1", quantity: 1, rate: 23.0, total: 23.0, amount: 23.0 },
-                { sn: "2", description: "Test", quantity: 1, rate: 690.0, total: 690.0, amount: 690.0 },
-              ],
-            },
-          },
-        ],
-      },
-      {
-        id: "row_totals",
-        visible: true,
-        columns: [
-          {
-            id: "col_terms",
-            widthPct: 55,
-            block: {
-              type: "payment_terms",
-              id: "payment_terms_1",
-              title: "Payment Terms:",
-              terms: [
-                "95% Progress payment due within 15 days.",
-                "5% Retention upon final inspection & handover.",
-              ],
-            },
-          },
-          {
-            id: "col_waterfall",
-            widthPct: 45,
-            block: {
-              type: "waterfall_totals",
-              id: "waterfall_totals_1",
-              showAmountInWords: false,
-              currency: "AED",
-              layoutStyle: "clean_ruled",
-              items: [
-                { id: "subtotal", label: "Subtotal", kind: "subtotal", visible: true, customValue: 713.0 },
-                { id: "discount", label: "Discount (5%)", kind: "discount", percent: 5, visible: true, customValue: 35.65 },
-                { id: "tax", label: "Tax (5%)", kind: "tax", percent: 5, visible: true, customValue: 33.87 },
-                { id: "shipping", label: "Shipping Charges", kind: "shipping", visible: true, customValue: 78.0 },
-                { id: "adjustment", label: "Adjustment", kind: "adjustment", visible: true, customValue: 78.0 },
-                { id: "round_off", label: "Round Off", kind: "round_off", visible: true, customValue: 78.0 },
-                { id: "gross_total", label: "Gross Total", kind: "gross_total", visible: true, customValue: 945.22 },
-                { id: "retention", label: "Retention (5%) (Release: Nov 4, 2027)", kind: "retention", percent: 5, releaseDate: "Nov 4, 2027", visible: true, customValue: 47.26 },
-                { id: "balance_due", label: "Balance Due Now", kind: "balance_due", visible: true, customValue: 897.96 },
-              ],
-            },
-          },
-        ],
-      },
-      {
-        id: "row_signatures",
-        visible: true,
-        columns: [
-          {
-            id: "col_signatures",
-            widthPct: 100,
-            block: {
-              type: "signature_matrix",
-              id: "signature_matrix_1",
-              columns: [
-                { label: "Prepared By", name: "Operations / Sales", designation: "Commercial Dept", date: true, stamp: false },
-                { label: "Authorized Signatory", name: "General Manager", designation: "Executive Director", date: true, stamp: true },
-              ],
-            },
-          },
-        ],
-      },
-    ],
-  };
+  return designDefById("commercial_invoice")!.build();
 }

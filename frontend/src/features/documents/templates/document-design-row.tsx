@@ -1,11 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { UseFormReturn } from "react-hook-form";
-import { LayoutTemplate } from "lucide-react";
 import {
-  Button,
-  ConfirmDialog,
   FormField,
+  InlineAlert,
   Select,
   buttonVariants,
 } from "../../../design-system";
@@ -17,36 +15,34 @@ import {
   DEFAULT_DESIGN_LABEL,
   applySource,
   designState,
-  documentDesignValue,
-  sourceName,
-  writeDesign,
   type DesignSource,
 } from "./document-design";
-import { DocumentDesignDialog } from "./document-design-dialog";
-import { isPdfLayoutId, pdfLayoutLabel } from "./pdf-layouts";
 import {
-  STARTERS,
-  orgDefaultLayout,
-  starterById,
+  designById,
+  designsForKind,
   type TemplateKind,
 } from "./template-model";
-import type { TemplateValue } from "./template-value";
 
 export const DESIGN_FIELD_LABEL = "Document design";
-export const CUSTOMISE_LABEL = "Customise this document";
-export const RESET_LABEL = "Reset to template";
 export const MANAGE_LABEL = "Manage templates";
+export const TOO_LARGE_NOTICE =
+  "This design is too large to attach to the document, so the document keeps the layout it had.";
 
-/** Option values: a library template, a starter, or the two states that name a design that is not in the list. */
+/** Option values: a library template, a built-in design, or the two states that name a design that is not in the list. */
 const TEMPLATE_PREFIX = "t:";
-const STARTER_PREFIX = "s:";
+const DESIGN_PREFIX = "d:";
 const CUSTOM_VALUE = "custom";
 const DEFAULT_VALUE = "";
 
+/** A quote can also be a letter or an agreement, so its list offers those designs too. */
+function kindsOffered(kind: TemplateKind): TemplateKind[] {
+  return kind === "quote" ? ["quote", "letter"] : [kind];
+}
+
 /**
- * The one design control of a document: which template it uses, customising it for this document only, going back to the
- * template, and a way to the template library. Choosing a template copies it into the document form (see
- * `writeDesign`); later edits to the template never change the document.
+ * The one design control of a document: which template or design it uses, and a way to the template library. Choosing
+ * one copies its canvas into the document form (see `writeDesign`); later edits to the template never change the
+ * document, and the design itself is only ever edited in the template.
  *
  * `readOnly` is a viewer: the row names the design and offers nothing to change. `disabled` is a temporary lock (saving,
  * or an unfinished step after a save).
@@ -64,60 +60,51 @@ export function DocumentDesignRow({
 }) {
   const { organization, context } = useWorkspace();
   const { library } = useDocumentTemplates();
+  const snapshot = form.watch("templateLayoutV2");
   const customization = form.watch("templateCustomization");
   const templateRef = form.watch("templateRef");
-  const pdfLayout = form.watch("pdfLayout") || "letterhead";
-  const [customising, setCustomising] = useState(false);
-  const [resetting, setResetting] = useState<DesignSource | null>(null);
+  const [tooLarge, setTooLarge] = useState(false);
 
   const state = useMemo(
     () =>
       designState({
         kind,
         library,
+        snapshot,
         customization,
         templateRef,
-        pdfLayout,
         org: organization,
       }),
-    [kind, library, customization, templateRef, pdfLayout, organization],
+    [kind, library, snapshot, customization, templateRef, organization],
   );
-  const templates = library.items.filter((item) => item.kind === kind);
+  const offered = kindsOffered(kind);
+  const templates = library.items.filter((item) => offered.includes(item.kind));
 
   const value =
     state.kind === "template"
       ? `${TEMPLATE_PREFIX}${state.item.id}`
-      : state.kind === "starter"
-        ? `${STARTER_PREFIX}${state.starter.id}`
+      : state.kind === "design"
+        ? `${DESIGN_PREFIX}${state.design.id}`
         : state.kind === "custom"
           ? CUSTOM_VALUE
           : DEFAULT_VALUE;
   const locked = disabled || readOnly;
 
   function choose(next: string) {
+    let source: DesignSource | null = null;
     if (next.startsWith(TEMPLATE_PREFIX)) {
       const item = templates.find(
         (candidate) => candidate.id === next.slice(TEMPLATE_PREFIX.length),
       );
-      if (item) applySource(form, { type: "template", item }, kind);
-    } else if (next.startsWith(STARTER_PREFIX)) {
-      const starter = starterById(next.slice(STARTER_PREFIX.length));
-      if (starter) applySource(form, { type: "starter", starter }, kind);
+      if (item) source = { type: "template", item };
+    } else if (next.startsWith(DESIGN_PREFIX)) {
+      const design = designById(next.slice(DESIGN_PREFIX.length));
+      if (design && offered.includes(design.kind)) source = { type: "design", design };
     }
+    if (source) setTooLarge(!applySource(form, source, kind));
   }
 
-  // What the dialog starts from: the design this document prints now, on the layout it prints on.
-  const initial = useMemo<TemplateValue>(() => {
-    const current = documentDesignValue(customization ?? {}, pdfLayout, organization, kind);
-    return {
-      config: current.config,
-      // An id the PDF engine does not know prints as the standard layout, so the panel shows that.
-      pdfLayout: isPdfLayoutId(pdfLayout) ? pdfLayout : "modern",
-    };
-  }, [customization, pdfLayout, organization, kind]);
-
   const manageHref = `/org/${context.orgId}/documents/templates${kind === "invoice" ? "?kind=invoice" : ""}`;
-  const resetSource = state.kind === "custom" ? state.source : null;
 
   return (
     <section
@@ -134,7 +121,13 @@ export function DocumentDesignRow({
             )}
             {state.kind === "custom" && (
               <option value={CUSTOM_VALUE} disabled>
-                {CUSTOM_DESIGN_LABEL}
+                {state.source
+                  ? `${CUSTOM_DESIGN_LABEL}: ${
+                      state.source.type === "template"
+                        ? state.source.item.name
+                        : state.source.design.name
+                    }`
+                  : CUSTOM_DESIGN_LABEL}
               </option>
             )}
             {templates.length > 0 && (
@@ -146,40 +139,20 @@ export function DocumentDesignRow({
                 ))}
               </optgroup>
             )}
-            <optgroup label="Starters">
-              {STARTERS.map((starter) => (
-                <option key={starter.id} value={`${STARTER_PREFIX}${starter.id}`}>
-                  {starter.name}
-                </option>
-              ))}
-            </optgroup>
+            {offered.map((offeredKind) => (
+              <optgroup
+                key={offeredKind}
+                label={offeredKind === kind ? "Designs" : "Letters and agreements"}
+              >
+                {designsForKind(offeredKind).map((design) => (
+                  <option key={design.id} value={`${DESIGN_PREFIX}${design.id}`}>
+                    {design.blank && offeredKind !== kind ? "Blank letter" : design.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
           </Select>
         </FormField>
-        {!readOnly && (
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              onClick={() => setCustomising(true)}
-            >
-              <LayoutTemplate aria-hidden="true" />
-              <span>{CUSTOMISE_LABEL}</span>
-            </Button>
-            {resetSource && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={disabled}
-                onClick={() => setResetting(resetSource)}
-              >
-                {RESET_LABEL}
-              </Button>
-            )}
-          </>
-        )}
         <Link
           to={manageHref}
           className={buttonVariants({ variant: "ghost", size: "sm" })}
@@ -187,42 +160,7 @@ export function DocumentDesignRow({
           {MANAGE_LABEL}
         </Link>
       </div>
-      <p className="field-hint">{`Page layout: ${pdfLayoutLabel(pdfLayout).label}`}</p>
-      {customising && (
-        <DocumentDesignDialog
-          kind={kind}
-          initial={initial}
-          onClose={() => setCustomising(false)}
-          onApply={(applied) => {
-            // A null layout is "the organization's default": the preview drew that, so the document takes it.
-            writeDesign(
-              form,
-              applied.config,
-              applied.pdfLayout ?? orgDefaultLayout(organization) ?? "letterhead",
-              templateRef ?? null,
-            );
-            setCustomising(false);
-          }}
-        />
-      )}
-      <ConfirmDialog
-        open={resetting !== null}
-        title="Reset this document's design?"
-        description={
-          resetting
-            ? `Replace this document's design with "${sourceName(resetting)}". Changes made for this document are lost.`
-            : ""
-        }
-        confirmLabel="Reset design"
-        destructive={false}
-        onOpenChange={(open) => {
-          if (!open) setResetting(null);
-        }}
-        onConfirm={() => {
-          if (resetting) applySource(form, resetting, kind);
-          setResetting(null);
-        }}
-      />
+      {tooLarge && <InlineAlert tone="warning">{TOO_LARGE_NOTICE}</InlineAlert>}
     </section>
   );
 }

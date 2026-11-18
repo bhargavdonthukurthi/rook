@@ -83,8 +83,8 @@ describe("TemplateLayoutSchema v2 Definition & Validation", () => {
       bottom: 15,
       left: 15,
     });
-    expect(schema.brandConfig.accentColor).toBe("#0F172A");
-    expect(schema.brandConfig.headerLayout).toBe("bilingual_3col");
+    expect(schema.brandConfig.accentColor).toBe("#1E3A8A");
+    expect(schema.brandConfig.headerLayout).toBe("split_2col");
     expect(schema.brandConfig.showTrn).toBe(true);
     expect(schema.rows.length).toBeGreaterThan(0);
 

@@ -153,6 +153,19 @@ it("embeds tenant letterhead as vector background and merges every page in order
     result.text.indexOf("Second-page-marker"),
   );
 });
+it("draws a watermark behind the content and skips text the font cannot draw", async () => {
+  const spec = fixture();
+  spec.page = { watermark: { text: "DRAFT" } };
+  const plain = await renderPdf(fixture());
+  const marked = await renderPdf(spec);
+  // Same page count, and the watermark adds drawing operations to the page.
+  const pages = async (blob: Blob) =>
+    (await PDFDocument.load(await blob.arrayBuffer())).getPageCount();
+  expect(await pages(marked)).toBe(await pages(plain));
+  expect(marked.size).toBeGreaterThan(plain.size);
+  spec.page = { watermark: { text: "مسودة" } };
+  await expect(renderPdf(spec)).resolves.toBeInstanceOf(Blob);
+});
 it("supports explicit page orientation, 0/2 exponents and prevents unsafe branding/oversized merged loss", async () => {
   const spec = fixture();
   spec.page = { orientation: "landscape" };

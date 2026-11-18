@@ -10,7 +10,6 @@ import { WorkspaceContext } from "../../../app/workspace-context";
 import { stubObjectUrls } from "../../../test/template-fixtures";
 import { renderDocumentPdf } from "../../../api/render-document-pdf";
 import { documentPdfSpec, createDocumentPdf } from "../pdf";
-import { presetConfig } from "../template-customization";
 import {
   PdfPreviewFrame,
   PREVIEW_CAPTION,
@@ -20,8 +19,9 @@ import {
   type UseTemplatePreviewOptions,
 } from "./pdf-preview-frame";
 import { previewDraft } from "./sample";
-import { STARTERS, TEMPLATE_KINDS } from "./template-model";
-import { valueOfStarter, type TemplateValue } from "./template-value";
+import { DESIGNS, TEMPLATE_KINDS, designById } from "./template-model";
+import { valueOfDesign, valueOfSchema, type TemplateValue } from "./template-value";
+import type { TemplateLayoutSchema } from "./types/template-schema";
 
 vi.mock("../../../auth/provider", () => ({
   useAuth: () => ({ store: { isCurrent: () => true } }),
@@ -60,14 +60,18 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const classic = (kind: "quote" | "invoice" = "quote"): TemplateValue => ({
-  config: presetConfig("classic_corporate", kind)!,
-  pdfLayout: null,
-});
-const withAccent = (value: TemplateValue, accentColor: string): TemplateValue => ({
-  ...value,
-  config: { ...value.config, accentColor },
-});
+const classic = (kind: "quote" | "invoice" = "quote"): TemplateValue =>
+  valueOfDesign(designById(kind === "quote" ? "quotation" : "tax_invoice")!, kind);
+/** The same design with another canvas: the canvas is the design, the flat config follows from it. */
+const withSchema = (
+  value: TemplateValue,
+  change: (schema: TemplateLayoutSchema) => TemplateLayoutSchema,
+): TemplateValue => valueOfSchema(change(value.layoutSchemaV2!), "quote", value.pdfLayout);
+const withAccent = (value: TemplateValue, accentColor: string): TemplateValue =>
+  withSchema(value, (schema) => ({
+    ...schema,
+    brandConfig: { ...schema.brandConfig, accentColor },
+  }));
 
 let urls: ReturnType<typeof stubObjectUrls>;
 beforeEach(async () => {
@@ -104,10 +108,14 @@ describe("useTemplatePreview", () => {
     expect(view.result.current).toMatchObject({ url: "blob:preview-1", rendering: false });
   });
 
-  test.each(TEMPLATE_KINDS.flatMap((kind) => STARTERS.map((starter) => [kind, starter] as const)))(
+  test.each(
+    TEMPLATE_KINDS.flatMap((kind) =>
+      DESIGNS.filter((design) => design.kind === kind).map((design) => [kind, design.id] as const),
+    ),
+  )(
     "%s / %s: createDocumentPdf hands the engine exactly documentPdfSpec(org, previewDraft(...))",
-    async (kind, starter) => {
-      const value = valueOfStarter(starter, kind);
+    async (kind, designId) => {
+      const value = valueOfDesign(designById(designId)!, kind);
       const draft = previewDraft(org, kind, value);
       await createDocumentPdf(org, draft, context, () => true);
       expect(specOf(0)).toEqual(documentPdfSpec(org, draft));
@@ -137,16 +145,25 @@ describe("useTemplatePreview", () => {
     view.rerender({
       org,
       kind: "quote",
-      value: {
-        ...base,
-        config: {
-          ...base.config,
-          accentColor: "#AA0000",
-          tableHeaderStyle: "charcoal",
-          tableGridStyle: "minimal",
-          tableDensity: "relaxed",
-        },
-      },
+      value: withSchema(withAccent(base, "#AA0000"), (schema) => ({
+        ...schema,
+        rows: schema.rows.map((row) => ({
+          ...row,
+          columns: row.columns.map((column) =>
+            column.block.type === "dynamic_table"
+              ? {
+                  ...column,
+                  block: {
+                    ...column.block,
+                    headerStyle: "charcoal" as const,
+                    gridStyle: "minimal" as const,
+                    density: "relaxed" as const,
+                  },
+                }
+              : column,
+          ),
+        })),
+      })),
     });
     await settle(PREVIEW_DEBOUNCE_MS);
     const spec = specOf(render_.mock.calls.length - 1);

@@ -1,0 +1,840 @@
+import { useRef, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import {
+  Button,
+  FormField,
+  IconButton,
+  Input,
+  Select,
+  Textarea,
+} from "../../../design-system";
+import { sanitizeHtml } from "./canvas/atomic-blocks";
+import { TableColumnManager } from "./dnd/table-column-manager";
+import {
+  DENSITY_OPTIONS,
+  GRID_STYLE_OPTIONS,
+  HEADER_STYLE_OPTIONS,
+} from "./template-labels";
+import { Revealed, Toggle } from "./template-controls";
+import { VariableField, VariablePicker, insertVariable } from "./variable-field";
+import {
+  BLOCK_COLORS,
+  IMAGE_BLOCK_SOURCES,
+  type BankDetailsBlock,
+  type BlockColor,
+  type CompanyHeaderBlock,
+  type DividerBlock,
+  type DocumentTitleBlock,
+  type DynamicTableBlock,
+  type ImageBlock,
+  type KeyValueGridBlock,
+  type PartyCardBlock,
+  type PaymentTermsBlock,
+  type RichTextSectionBlock,
+  type SignatureColumn,
+  type SignatureMatrixBlock,
+  type SpacerBlock,
+  type TemplateBlock,
+  type TemplateLayoutSchema,
+  type TextBlock,
+  type TitleLayoutStyle,
+  type WaterfallItem,
+  type WaterfallTotalsBlock,
+} from "./types/template-schema";
+
+export function findBlock(
+  schema: TemplateLayoutSchema | undefined,
+  id: string | null | undefined,
+): TemplateBlock | undefined {
+  if (!schema || !id) return undefined;
+  for (const row of schema.rows)
+    for (const col of row.columns) if (col.block.id === id) return col.block;
+  return undefined;
+}
+
+/** Returns the schema with the block `id` merged with `patch`. */
+export function patchBlock(
+  schema: TemplateLayoutSchema,
+  id: string,
+  patch: Partial<TemplateBlock>,
+): TemplateLayoutSchema {
+  return {
+    ...schema,
+    rows: schema.rows.map((row) => ({
+      ...row,
+      columns: row.columns.map((col) =>
+        col.block.id === id
+          ? { ...col, block: { ...col.block, ...patch } as TemplateBlock }
+          : col,
+      ),
+    })),
+  };
+}
+
+const BLOCK_LABELS: Record<TemplateBlock["type"], string> = {
+  company_header: "Company header",
+  document_title: "Document title",
+  party_card: "Party card",
+  key_value_grid: "Key-value grid",
+  rich_text_section: "Rich text section",
+  dynamic_table: "Table",
+  waterfall_totals: "Totals",
+  signature_matrix: "Signatures",
+  bank_details: "Bank details",
+  payment_terms: "Payment terms",
+  text: "Text",
+  image: "Image",
+  divider: "Divider",
+  spacer: "Spacer",
+};
+
+const TEXT_LEVELS: { value: NonNullable<TextBlock["level"]>; label: string }[] = [
+  { value: "h1", label: "Heading 1" },
+  { value: "h2", label: "Heading 2" },
+  { value: "h3", label: "Heading 3" },
+  { value: "paragraph", label: "Paragraph" },
+];
+
+const ALIGNMENTS: { value: "left" | "center" | "right"; label: string }[] = [
+  { value: "left", label: "Left" },
+  { value: "center", label: "Center" },
+  { value: "right", label: "Right" },
+];
+
+const COLOR_LABELS: Record<BlockColor, string> = {
+  default: "Default",
+  muted: "Muted",
+  accent: "Brand accent",
+  success: "Green",
+  warning: "Amber",
+  danger: "Red",
+};
+
+const IMAGE_SOURCE_LABELS: Record<ImageBlock["source"], string> = {
+  logo: "Company logo",
+  letterhead: "Letterhead",
+  stamp: "Company stamp",
+  signature: "Signature",
+};
+
+const IMAGE_SIZES: { value: NonNullable<ImageBlock["size"]>; label: string }[] = [
+  { value: "small", label: "Small" },
+  { value: "medium", label: "Medium" },
+  { value: "large", label: "Large" },
+];
+
+const TITLE_STYLES: { value: TitleLayoutStyle; label: string }[] = [
+  { value: "left_title_badge_right", label: "Title left, reference right" },
+  {
+    value: "center_title_ref_left_date_right",
+    label: "Centered title, reference left, date right",
+  },
+  { value: "center_title_only", label: "Centered title only" },
+  { value: "left_title_only", label: "Title only, left" },
+];
+
+const PARTY_TYPES: { value: PartyCardBlock["partyType"]; label: string }[] = [
+  { value: "client", label: "Client" },
+  { value: "contractor", label: "Contractor" },
+  { value: "vendor", label: "Vendor" },
+  { value: "custom", label: "Custom" },
+];
+
+function TextField({
+  label,
+  value,
+  onChange,
+  max,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  max?: number;
+}) {
+  return (
+    <FormField label={label}>
+      <Input
+        type="text"
+        value={value}
+        maxLength={max}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </FormField>
+  );
+}
+
+function move<T>(list: T[], from: number, to: number): T[] {
+  if (to < 0 || to >= list.length) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  if (item !== undefined) next.splice(to, 0, item);
+  return next;
+}
+
+/** Up, down and remove buttons for one row of an editable list. */
+function RowTools({
+  noun,
+  index,
+  count,
+  onMove,
+  onRemove,
+  canRemove = true,
+}: {
+  noun: string;
+  index: number;
+  count: number;
+  onMove: (to: number) => void;
+  onRemove: () => void;
+  canRemove?: boolean;
+}) {
+  return (
+    <div className="tpl-row-tools">
+      <IconButton
+        label={`Move ${noun} up`}
+        disabled={index === 0}
+        onClick={() => onMove(index - 1)}
+      >
+        <ArrowUp size={14} aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        label={`Move ${noun} down`}
+        disabled={index === count - 1}
+        onClick={() => onMove(index + 1)}
+      >
+        <ArrowDown size={14} aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        label={`Remove ${noun}`}
+        disabled={!canRemove}
+        onClick={onRemove}
+      >
+        <Trash2 size={14} aria-hidden="true" />
+      </IconButton>
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="tpl-inspector-item">
+      <p className="tpl-tab-subhead">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- blocks */
+
+type Patch<B> = (patch: Partial<B>) => void;
+
+function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<DocumentTitleBlock> }) {
+  const is3Col = block.layoutStyle === "center_title_ref_left_date_right";
+  return (
+    <>
+      <VariableField label="Title" value={block.title} onChange={(title) => set({ title })} />
+      <VariableField
+        label="Subtitle"
+        value={block.subtitle ?? ""}
+        onChange={(subtitle) => set({ subtitle: subtitle || undefined })}
+      />
+      <FormField label="Layout style">
+        <Select
+          value={block.layoutStyle ?? "left_title_badge_right"}
+          onChange={(event) => set({ layoutStyle: event.target.value as TitleLayoutStyle })}
+        >
+          {TITLE_STYLES.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <TextField
+        label="Reference label"
+        value={block.referenceLabel ?? ""}
+        onChange={(referenceLabel) => set({ referenceLabel })}
+      />
+      <Toggle
+        label="Show reference badge"
+        checked={block.showReferenceBadge !== false}
+        onChange={(showReferenceBadge) => set({ showReferenceBadge })}
+      />
+      <Toggle
+        label="Underline title"
+        checked={block.underline ?? is3Col}
+        onChange={(underline) => set({ underline })}
+      />
+      <Toggle
+        label="Show date"
+        checked={block.showDate !== false}
+        onChange={(showDate) => set({ showDate })}
+      />
+      {block.showDate !== false && (
+        <Revealed>
+          <TextField
+            label="Date label"
+            value={block.dateLabel ?? ""}
+            onChange={(dateLabel) => set({ dateLabel })}
+          />
+        </Revealed>
+      )}
+    </>
+  );
+}
+
+function PartyInspector({ block, set }: { block: PartyCardBlock; set: Patch<PartyCardBlock> }) {
+  return (
+    <>
+      <VariableField label="Title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <FormField label="Party type">
+        <Select
+          value={block.partyType}
+          onChange={(event) => set({ partyType: event.target.value as PartyCardBlock["partyType"] })}
+        >
+          {PARTY_TYPES.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <VariableField
+        label="Custom party name"
+        value={block.customPartyName ?? ""}
+        onChange={(customPartyName) => set({ customPartyName })}
+      />
+      <Toggle label="Show address" checked={block.showAddress !== false} onChange={(showAddress) => set({ showAddress })} />
+      <Toggle label="Show email" checked={block.showEmail !== false} onChange={(showEmail) => set({ showEmail })} />
+      <Toggle label="Show phone" checked={block.showPhone !== false} onChange={(showPhone) => set({ showPhone })} />
+      <Toggle label="Show TRN" checked={block.showTrn !== false} onChange={(showTrn) => set({ showTrn })} />
+    </>
+  );
+}
+
+function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patch<KeyValueGridBlock> }) {
+  const pairs = block.pairs;
+  const update = (i: number, patch: Partial<KeyValueGridBlock["pairs"][number]>) =>
+    set({ pairs: pairs.map((p, idx) => (idx === i ? { ...p, ...patch } : p)) });
+  return (
+    <>
+      {pairs.map((pair, i) => (
+        <Group key={i} title={`Pair ${i + 1}`}>
+          <TextField label={`Label ${i + 1}`} value={pair.label} onChange={(label) => update(i, { label })} />
+          <VariableField label={`Value ${i + 1}`} value={pair.value} onChange={(value) => update(i, { value })} />
+          <RowTools
+            noun={`pair ${i + 1}`}
+            index={i}
+            count={pairs.length}
+            onMove={(to) => set({ pairs: move(pairs, i, to) })}
+            onRemove={() => set({ pairs: pairs.filter((_, idx) => idx !== i) })}
+          />
+        </Group>
+      ))}
+      <Button variant="secondary" onClick={() => set({ pairs: [...pairs, { label: "Label", value: "" }] })}>
+        <Plus aria-hidden="true" />
+        Add pair
+      </Button>
+    </>
+  );
+}
+
+function wrapSelection(
+  el: HTMLTextAreaElement | null,
+  text: string,
+  open: string,
+  close: string,
+): string {
+  const start = el?.selectionStart ?? text.length;
+  const end = el?.selectionEnd ?? text.length;
+  return `${text.slice(0, start)}${open}${text.slice(start, end)}${close}${text.slice(end)}`;
+}
+
+function RichTextInspector({ block, set }: { block: RichTextSectionBlock; set: Patch<RichTextSectionBlock> }) {
+  const area = useRef<HTMLTextAreaElement>(null);
+  const wrap = (open: string, close: string) =>
+    set({ contentHtml: wrapSelection(area.current, block.contentHtml, open, close) });
+  return (
+    <>
+      <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <FormField label="Content" hint="Simple markup: p, br, strong, em, u, ul, ol, li, h1-h4.">
+        <Textarea
+          ref={area}
+          rows={8}
+          value={block.contentHtml}
+          onChange={(event) => set({ contentHtml: event.target.value })}
+        />
+      </FormField>
+      <div className="tpl-row-tools">
+        <Button variant="secondary" onClick={() => wrap("<strong>", "</strong>")}>Bold</Button>
+        <Button variant="secondary" onClick={() => wrap("<em>", "</em>")}>Italic</Button>
+        <Button variant="secondary" onClick={() => wrap("<ul><li>", "</li></ul>")}>Bullet list</Button>
+      </div>
+      <VariablePicker
+        label="content"
+        onPick={(key) =>
+          set({
+            contentHtml: insertVariable(
+              block.contentHtml,
+              key,
+              area.current?.selectionStart ?? null,
+              area.current?.selectionEnd ?? null,
+            ),
+          })
+        }
+      />
+      <p className="tpl-tab-subhead">Preview</p>
+      <div
+        className="rich-text-container"
+        data-testid="rich-text-preview"
+        dangerouslySetInnerHTML={{ __html: sanitizeHtml(block.contentHtml) }}
+      />
+    </>
+  );
+}
+
+function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<DynamicTableBlock> }) {
+  return (
+    <>
+      <FormField label="Row density">
+        <Select value={block.density} onChange={(e) => set({ density: e.target.value as DynamicTableBlock["density"] })}>
+          {DENSITY_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="Grid style">
+        <Select value={block.gridStyle} onChange={(e) => set({ gridStyle: e.target.value as DynamicTableBlock["gridStyle"] })}>
+          {GRID_STYLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="Header style">
+        <Select value={block.headerStyle} onChange={(e) => set({ headerStyle: e.target.value as DynamicTableBlock["headerStyle"] })}>
+          {HEADER_STYLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </Select>
+      </FormField>
+      <Toggle label="Show subtotal" checked={block.showSubtotal === true} onChange={(showSubtotal) => set({ showSubtotal })} />
+      <TableColumnManager block={block} onChange={set} />
+    </>
+  );
+}
+
+function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: Patch<WaterfallTotalsBlock> }) {
+  const items = block.items;
+  const update = (i: number, patch: Partial<WaterfallItem>) =>
+    set({ items: items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)) });
+  return (
+    <>
+      <TextField label="Currency" value={block.currency ?? ""} max={8} onChange={(currency) => set({ currency })} />
+      <FormField label="Totals style">
+        <Select value={block.layoutStyle ?? "boxed"} onChange={(e) => set({ layoutStyle: e.target.value as "boxed" | "clean_ruled" })}>
+          <option value="boxed">Boxed</option>
+          <option value="clean_ruled">Clean ruled</option>
+        </Select>
+      </FormField>
+      <Toggle label="Show amount in words" checked={block.showAmountInWords === true} onChange={(showAmountInWords) => set({ showAmountInWords })} />
+      {items.map((item, i) => (
+        <Group key={item.id} title={`Line ${i + 1}`}>
+          <TextField label={`Line ${i + 1} label`} value={item.label} onChange={(label) => update(i, { label })} />
+          {item.percent !== undefined && (
+            <FormField label={`Line ${i + 1} percent`}>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                value={item.percent}
+                onChange={(e) => update(i, { percent: Number(e.target.value) })}
+              />
+            </FormField>
+          )}
+          <Toggle label={`Show line ${i + 1}`} checked={item.visible} onChange={(visible) => update(i, { visible })} />
+          <RowTools
+            noun={`line ${i + 1}`}
+            index={i}
+            count={items.length}
+            onMove={(to) => set({ items: move(items, i, to) })}
+            onRemove={() => set({ items: items.filter((_, idx) => idx !== i) })}
+          />
+        </Group>
+      ))}
+    </>
+  );
+}
+
+function SignatureInspector({ block, set }: { block: SignatureMatrixBlock; set: Patch<SignatureMatrixBlock> }) {
+  const cols = block.columns;
+  const update = (i: number, patch: Partial<SignatureColumn>) =>
+    set({ columns: cols.map((c, idx) => (idx === i ? { ...c, ...patch } : c)) });
+  return (
+    <>
+      {cols.map((col, i) => (
+        <Group key={i} title={`Column ${i + 1}`}>
+          <TextField label={`Column ${i + 1} label`} value={col.label} onChange={(label) => update(i, { label })} />
+          <TextField label={`Column ${i + 1} name`} value={col.name ?? ""} onChange={(name) => update(i, { name })} />
+          <Toggle label={`Date line for column ${i + 1}`} checked={col.date !== false} onChange={(date) => update(i, { date })} />
+          <Toggle label={`Stamp box for column ${i + 1}`} checked={col.stamp === true} onChange={(stamp) => update(i, { stamp })} />
+          <RowTools
+            noun={`column ${i + 1}`}
+            index={i}
+            count={cols.length}
+            canRemove={cols.length > 1}
+            onMove={(to) => set({ columns: move(cols, i, to) })}
+            onRemove={() => set({ columns: cols.filter((_, idx) => idx !== i) })}
+          />
+        </Group>
+      ))}
+      <Button variant="secondary" onClick={() => set({ columns: [...cols, { label: "Signature", name: "", date: true }] })}>
+        <Plus aria-hidden="true" />
+        Add column
+      </Button>
+    </>
+  );
+}
+
+function BankInspector({ block, set }: { block: BankDetailsBlock; set: Patch<BankDetailsBlock> }) {
+  return (
+    <>
+      <TextField label="Title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <TextField label="Account name" value={block.accountName} onChange={(accountName) => set({ accountName })} />
+      <TextField label="Account number" value={block.accountNumber} onChange={(accountNumber) => set({ accountNumber })} />
+      <TextField label="IBAN" value={block.iban} onChange={(iban) => set({ iban })} />
+      <TextField label="Bank name" value={block.bankName} onChange={(bankName) => set({ bankName })} />
+      <TextField label="Branch" value={block.branch ?? ""} onChange={(branch) => set({ branch })} />
+      <TextField label="SWIFT code" value={block.swiftCode ?? ""} onChange={(swiftCode) => set({ swiftCode })} />
+    </>
+  );
+}
+
+function TermsInspector({ block, set }: { block: PaymentTermsBlock; set: Patch<PaymentTermsBlock> }) {
+  const terms = block.terms;
+  return (
+    <>
+      <TextField label="Title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      {terms.map((term, i) => (
+        <Group key={i} title={`Term ${i + 1}`}>
+          <VariableField
+            label={`Term ${i + 1}`}
+            value={term}
+            onChange={(next) => set({ terms: terms.map((t, idx) => (idx === i ? next : t)) })}
+          />
+          <RowTools
+            noun={`term ${i + 1}`}
+            index={i}
+            count={terms.length}
+            onMove={(to) => set({ terms: move(terms, i, to) })}
+            onRemove={() => set({ terms: terms.filter((_, idx) => idx !== i) })}
+          />
+        </Group>
+      ))}
+      <Button variant="secondary" onClick={() => set({ terms: [...terms, ""] })}>
+        <Plus aria-hidden="true" />
+        Add term
+      </Button>
+    </>
+  );
+}
+
+/** A number field that only reports values inside [min, max]; an empty or out-of-range entry is ignored. */
+function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (next: number) => void;
+}) {
+  return (
+    <FormField label={label}>
+      <Input
+        type="number"
+        value={value}
+        min={min}
+        max={max}
+        step={step ?? 1}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          if (event.target.value !== "" && Number.isFinite(next) && next >= min && next <= max)
+            onChange(next);
+        }}
+      />
+    </FormField>
+  );
+}
+
+type Align = "left" | "center" | "right";
+
+function ColorSelect({
+  value,
+  onChange,
+}: {
+  value: BlockColor | undefined;
+  onChange: (next: BlockColor) => void;
+}) {
+  return (
+    <FormField label="Colour">
+      <Select
+        value={value ?? "default"}
+        onChange={(event) => onChange(event.target.value as BlockColor)}
+      >
+        {BLOCK_COLORS.map((c) => (
+          <option key={c} value={c}>
+            {COLOR_LABELS[c]}
+          </option>
+        ))}
+      </Select>
+    </FormField>
+  );
+}
+
+function AlignSelect({
+  value,
+  onChange,
+}: {
+  value: Align | undefined;
+  onChange: (next: Align) => void;
+}) {
+  return (
+    <FormField label="Alignment">
+      <Select
+        value={value ?? "left"}
+        onChange={(event) => onChange(event.target.value as Align)}
+      >
+        {ALIGNMENTS.map((a) => (
+          <option key={a.value} value={a.value}>
+            {a.label}
+          </option>
+        ))}
+      </Select>
+    </FormField>
+  );
+}
+
+function FreeTextInspector({ block, set }: { block: TextBlock; set: Patch<TextBlock> }) {
+  const level = block.level ?? "paragraph";
+  const heading = level !== "paragraph";
+  return (
+    <>
+      <VariableField
+        label="Text"
+        multiline
+        rows={4}
+        value={block.text}
+        onChange={(text) => set({ text })}
+      />
+      <FormField label="Style">
+        <Select
+          value={level}
+          onChange={(event) => set({ level: event.target.value as TextBlock["level"] })}
+        >
+          {TEXT_LEVELS.map((l) => (
+            <option key={l.value} value={l.value}>
+              {l.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <AlignSelect value={block.align} onChange={(align) => set({ align })} />
+      <ColorSelect value={block.color} onChange={(color) => set({ color })} />
+      <Toggle
+        label="Bold"
+        checked={heading ? block.bold !== false : !!block.bold}
+        onChange={(bold) => set({ bold })}
+      />
+      <Toggle
+        label="Italic"
+        checked={!!block.italic}
+        onChange={(italic) => set({ italic })}
+        hint="Shown on the canvas; the PDF prints upright text."
+      />
+    </>
+  );
+}
+
+function ImageInspector({ block, set }: { block: ImageBlock; set: Patch<ImageBlock> }) {
+  return (
+    <>
+      <FormField label="Picture" hint="Pictures you set in Settings, Branding.">
+        <Select
+          value={block.source}
+          onChange={(event) => set({ source: event.target.value as ImageBlock["source"] })}
+        >
+          {IMAGE_BLOCK_SOURCES.map((source) => (
+            <option key={source} value={source}>
+              {IMAGE_SOURCE_LABELS[source]}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="Size">
+        <Select
+          value={block.size ?? "medium"}
+          onChange={(event) => set({ size: event.target.value as ImageBlock["size"] })}
+        >
+          {IMAGE_SIZES.map((size) => (
+            <option key={size.value} value={size.value}>
+              {size.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <AlignSelect value={block.align} onChange={(align) => set({ align })} />
+      <TextField
+        label="Description"
+        value={block.alt ?? ""}
+        onChange={(alt) => set({ alt: alt || undefined })}
+      />
+    </>
+  );
+}
+
+function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<DividerBlock> }) {
+  return (
+    <>
+      <NumberField
+        label="Thickness (pt)"
+        value={block.thickness ?? 0.5}
+        min={0.25}
+        max={6}
+        step={0.25}
+        onChange={(thickness) => set({ thickness })}
+      />
+      <NumberField
+        label="Space above and below (mm)"
+        value={block.spacingMm ?? 3}
+        min={0}
+        max={30}
+        onChange={(spacingMm) => set({ spacingMm })}
+      />
+      <ColorSelect value={block.color} onChange={(color) => set({ color })} />
+    </>
+  );
+}
+
+function SpacerInspector({ block, set }: { block: SpacerBlock; set: Patch<SpacerBlock> }) {
+  return (
+    <NumberField
+      label="Height (mm)"
+      value={block.heightMm}
+      min={1}
+      max={100}
+      onChange={(heightMm) => set({ heightMm })}
+    />
+  );
+}
+
+const HEADER_TOGGLES = [
+  ["showLogo", "Show logo"],
+  ["showArabicName", "Show Arabic name"],
+  ["showTagline", "Show tagline"],
+  ["showContactDetails", "Show contact details"],
+  ["showTrn", "Show TRN"],
+  ["showCrn", "Show CRN"],
+] as const;
+
+function HeaderInspector({
+  block,
+  brand,
+  set,
+}: {
+  block: CompanyHeaderBlock;
+  brand: TemplateLayoutSchema["brandConfig"];
+  set: Patch<CompanyHeaderBlock>;
+}) {
+  const brandFlags = brand as unknown as Record<string, boolean | undefined>;
+  return (
+    <>
+      {HEADER_TOGGLES.map(([key, label]) => (
+        <Toggle
+          key={key}
+          label={label}
+          checked={block.settings?.[key] ?? brandFlags[key] ?? true}
+          onChange={(checked) => set({ settings: { ...block.settings, [key]: checked } })}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
+ * Edits the one selected canvas block. Every control writes a field the block's schema already has; nothing is
+ * selected, nothing is shown but a hint.
+ */
+export function BlockInspector({
+  schema,
+  selectedBlockId,
+  onChange,
+}: {
+  schema: TemplateLayoutSchema | undefined;
+  selectedBlockId: string | null | undefined;
+  onChange: (next: TemplateLayoutSchema) => void;
+}) {
+  const block = findBlock(schema, selectedBlockId);
+  if (!schema || !block)
+    return (
+      <p className="field-hint" data-testid="inspector-empty">
+        Select a block on the canvas to edit it here.
+      </p>
+    );
+  const set = (patch: Partial<TemplateBlock>) => onChange(patchBlock(schema, block.id, patch));
+  let body: ReactNode;
+  switch (block.type) {
+    case "document_title":
+      body = <TitleInspector block={block} set={set} />;
+      break;
+    case "party_card":
+      body = <PartyInspector block={block} set={set} />;
+      break;
+    case "key_value_grid":
+      body = <KeyValueInspector block={block} set={set} />;
+      break;
+    case "rich_text_section":
+      body = <RichTextInspector block={block} set={set} />;
+      break;
+    case "dynamic_table":
+      body = <TableInspector block={block} set={set} />;
+      break;
+    case "waterfall_totals":
+      body = <WaterfallInspector block={block} set={set} />;
+      break;
+    case "signature_matrix":
+      body = <SignatureInspector block={block} set={set} />;
+      break;
+    case "bank_details":
+      body = <BankInspector block={block} set={set} />;
+      break;
+    case "payment_terms":
+      body = <TermsInspector block={block} set={set} />;
+      break;
+    case "text":
+      body = <FreeTextInspector block={block} set={set} />;
+      break;
+    case "image":
+      body = <ImageInspector block={block} set={set} />;
+      break;
+    case "divider":
+      body = <DividerInspector block={block} set={set} />;
+      break;
+    case "spacer":
+      body = <SpacerInspector block={block} set={set} />;
+      break;
+    case "company_header":
+      body = <HeaderInspector block={block} brand={schema.brandConfig} set={set} />;
+      break;
+  }
+  return (
+    <div className="tpl-inspector">
+      <p className="tpl-tab-subhead">{BLOCK_LABELS[block.type]}</p>
+      {body}
+    </div>
+  );
+}

@@ -1,0 +1,247 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
+import { renderPdfBytes } from "../../../document-engine/renderer";
+import { newDocument } from "../model";
+import { documentPdfSpec } from "../pdf";
+import { schemaBytes } from "./design-compact";
+import {
+  LAYOUT_SNAPSHOT_KEY,
+  LAYOUT_SNAPSHOT_MAX_BYTES,
+  layoutSnapshot,
+  minimalLayout,
+} from "./document-design";
+import { DESIGN_DEFS } from "./template-designs";
+import {
+  DESIGNS,
+  TEMPLATE_KINDS,
+  blankDesignForKind,
+  designSchema,
+  designsForKind,
+  type Design,
+} from "./template-model";
+import {
+  createCommercialTaxInvoiceSchema,
+  createDefaultTemplateSchema,
+  DOCUMENT_KINDS,
+  templateLayoutSchemaValidator,
+  type TemplateBlock,
+  type TemplateLayoutSchema,
+} from "./types/template-schema";
+import { TEMPLATE_VARIABLES } from "./variables";
+
+const fonts = {
+  regular: new Uint8Array(readFileSync("public/fonts/documents/Inter.ttf")),
+  bold: new Uint8Array(readFileSync("public/fonts/documents/Inter-Bold-latin.woff")),
+};
+const org = {
+  id: 21,
+  name: "Alpha Supplies",
+  currency: "AED",
+  brand_color: "0F3284",
+  address: "12 Main Road",
+  email: "billing@alpha.test",
+  phone: "+000 111 2222",
+  tax_id: "100200300",
+  registration_number: "REG-1",
+  meta_json: {},
+};
+
+function blocksOf(schema: TemplateLayoutSchema): TemplateBlock[] {
+  return schema.rows.flatMap((row) => row.columns.map((column) => column.block));
+}
+
+function documentFor(design: Design, schema: TemplateLayoutSchema, currency = "AED") {
+  const d = newDocument(org, design.kind === "invoice" ? "invoice" : "quote", "2026-10-10");
+  d.reference = "DOC-1";
+  d.currencyCode = currency;
+  d.clientName = "Client Co";
+  d.clientAddress = "Client Street 5";
+  d.clientEmail = "client@x.test";
+  d.project = "Tower";
+  d.notes = "Note one";
+  d.paymentTerms = "Net 30";
+  d.bankDetails = "IBAN 0000";
+  d.taxPercent = 5;
+  d.retentionPercent = 10;
+  d.showSubtotal = true;
+  d.dueDate = "2026-11-10" as typeof d.dueDate;
+  d.items = [
+    { description: "Cable tray", quantity: 2, unitPrice: 10, type: "standard" },
+    { description: "Cable", quantity: 1, unitPrice: 5, type: "standard" },
+  ];
+  d.metaJson = { ...d.metaJson, [LAYOUT_SNAPSHOT_KEY]: minimalLayout(schema) };
+  return d;
+}
+
+function printed(printedSpec: PdfDocumentSpec): string[] {
+  const flat = (b: PdfBlock): string[] =>
+    b.type === "text"
+      ? [b.text]
+      : b.type === "money"
+        ? [b.label]
+        : b.type === "table"
+          ? [`TABLE:${b.table.headers.join("|")}`]
+          : b.type === "columns"
+            ? b.cells.flatMap((cell) => cell.blocks.flatMap(flat))
+            : [];
+  return printedSpec.blocks.flatMap(flat);
+}
+const at = (lines: string[], needle: string | RegExp) =>
+  lines.findIndex((l) => (typeof needle === "string" ? l.includes(needle) : needle.test(l)));
+
+describe("the built-in designs", () => {
+  it("offer a blank design and purpose-built designs for every document type", () => {
+    for (const kind of TEMPLATE_KINDS) {
+      expect(designsForKind(kind).filter((d) => d.blank)).toHaveLength(1);
+      expect(blankDesignForKind(kind).kind).toBe(kind);
+      expect(designsForKind(kind).length).toBeGreaterThanOrEqual(5);
+    }
+    const names = DESIGNS.map((d) => d.name);
+    for (const wanted of [
+      "Quotation",
+      "Proposal",
+      "Tax invoice",
+      "Commercial invoice",
+      "Interim payment application",
+      "Purchase order",
+      "Delivery note",
+      "Subcontract agreement",
+      "Completion certificate",
+      "Offer letter",
+      "No objection letter",
+    ])
+      expect(names).toContain(wanted);
+    expect(new Set(DESIGNS.map((d) => d.id)).size).toBe(DESIGNS.length);
+    expect(DESIGNS.map((d) => d.name).join(" ")).not.toMatch(/starter|preset/i);
+  });
+
+  it("every canvas kind has a default design and the old factories still work", () => {
+    for (const kind of DOCUMENT_KINDS) {
+      const schema = createDefaultTemplateSchema(kind);
+      expect(schema.kind).toBe(kind);
+      expect(templateLayoutSchemaValidator.safeParse(schema).success).toBe(true);
+    }
+    expect(createCommercialTaxInvoiceSchema().kind).toBe("tax_invoice");
+  });
+
+  for (const design of DESIGNS) {
+    describe(design.id, () => {
+      const schema = designSchema(design);
+      const text = JSON.stringify(schema) + design.name + design.description;
+
+      it("validates and keeps its rows, blocks and ids unique", () => {
+        const parsed = templateLayoutSchemaValidator.safeParse(schema);
+        expect(parsed.success).toBe(true);
+        expect(schema.rows.length).toBeGreaterThan(0);
+        const rowIds = schema.rows.map((r) => r.id);
+        expect(new Set(rowIds).size).toBe(rowIds.length);
+        const blockIds = blocksOf(schema).map((b) => b.id);
+        expect(new Set(blockIds).size).toBe(blockIds.length);
+      });
+
+      it("invents no company, bank or country content", () => {
+        expect(text).not.toMatch(/emirates|al rook|arabtec|uae|dubai|abu dhabi|ajman|nnt|\bAED\b|iban\s*:?\s*[A-Z]{2}\d/i);
+        const bank = blocksOf(schema).find((b) => b.type === "bank_details");
+        if (bank?.type === "bank_details")
+          expect([bank.accountName, bank.accountNumber, bank.iban, bank.bankName]).toEqual(["", "", "", ""]);
+        expect(schema.pageConfig.watermark).toBeUndefined();
+      });
+
+      it("uses only known merge variables", () => {
+        const known = new Set(TEMPLATE_VARIABLES.map((v) => v.key));
+        const used = [...text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]!);
+        for (const key of used) expect(known.has(key), key).toBe(true);
+      });
+
+      it("fits the document snapshot cap", () => {
+        const bytes = schemaBytes(minimalLayout(schema));
+        expect(bytes).toBeLessThanOrEqual(LAYOUT_SNAPSHOT_MAX_BYTES);
+        expect(layoutSnapshot(schema)).not.toBeNull();
+      });
+
+      it("prints from the canvas in the designed order and renders with real fonts", async () => {
+        const spec = documentPdfSpec(org, documentFor(design, schema, "KWD"));
+        const lines = printed(spec);
+        if (!design.blank) {
+          const party = at(lines, "Client Co");
+          expect(party).toBeGreaterThanOrEqual(0);
+          const table = at(lines, "TABLE:");
+          const sign = at(lines, "____");
+          const firstTable = blocksOf(schema).findIndex((b) => b.type === "dynamic_table");
+          if (firstTable >= 0) {
+            expect(table).toBeGreaterThan(party);
+            const total = at(lines, /^(Total|Net certified|Order total|Contract value|Gross total|Balance)/);
+            if (blocksOf(schema).some((b) => b.type === "waterfall_totals"))
+              expect(total).toBeGreaterThan(table);
+          }
+          if (blocksOf(schema).some((b) => b.type === "signature_matrix")) {
+            expect(sign).toBeGreaterThan(table >= 0 ? table : party);
+            expect(sign).toBeGreaterThan(party);
+          }
+        }
+        // the currency of every money line is the document's own
+        const moneys = spec.blocks.filter((b) => b.type === "money");
+        for (const m of moneys) expect(m.currency).toBe("KWD");
+        // the document's own notes and terms are never lost
+        expect(lines.join("\n")).toContain("Note one");
+        const bytes = await renderPdfBytes({ ...spec, fonts });
+        expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+      }, 30_000);
+    });
+  }
+
+  it("has a landscape payment application and distinct looks", () => {
+    expect(designSchema("ipc_payment_application").pageConfig.orientation).toBe("landscape");
+    const accents = new Set(
+      DESIGN_DEFS.filter((d) => !d.blank).map((d) => d.build().brandConfig.accentColor),
+    );
+    expect(accents.size).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe("tax invoice design", () => {
+  const design = DESIGNS.find((d) => d.id === "tax_invoice")!;
+  const schema = designSchema(design);
+
+  it("prints the standard tax invoice fields", () => {
+    const d = documentFor(design, schema);
+    d.kind = "invoice";
+    const spec = documentPdfSpec(org, d);
+    const lines = printed(spec);
+    const all = lines.join("\n");
+    expect(spec.title).toBe("TAX INVOICE");
+    expect(spec.reference).toContain("DOC-1");
+    // supplier name, address and tax registration number
+    expect(spec.branding.name).toBe("Alpha Supplies");
+    expect(all).toContain("Supplier");
+    expect(all).toContain("Alpha Supplies");
+    expect(all).toContain("12 Main Road");
+    expect(all).toContain("Tax registration no.: 100200300");
+    // recipient name and address
+    expect(all).toContain("Client Co");
+    expect(all).toContain("Client Street 5");
+    // dates, line items with quantity and unit price, tax %, tax amount, total payable, terms, bank
+    expect(all).toContain("Issue date: 2026-10-10");
+    expect(all).toContain("Due date: 2026-11-10");
+    const header = lines.find((l) => l.startsWith("TABLE:"))!;
+    expect(header).toContain("Qty");
+    expect(header).toContain("Unit price");
+    expect(all).toContain("Tax amount (5%)");
+    expect(all).toContain("Total payable");
+    expect(all).toContain("Net 30");
+    expect(all).toContain("Bank details");
+    expect(all).toContain("IBAN 0000");
+  });
+
+  it("takes the tax percentage and the currency from the document", () => {
+    const d = documentFor(design, schema, "JPY");
+    d.kind = "invoice";
+    d.taxPercent = 7.5;
+    const spec = documentPdfSpec(org, d);
+    const lines = printed(spec);
+    expect(lines.join("\n")).toContain("Tax amount (7.5%)");
+    expect(spec.blocks.filter((b) => b.type === "money").every((b) => b.currency === "JPY")).toBe(true);
+  });
+});

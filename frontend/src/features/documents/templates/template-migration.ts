@@ -1,26 +1,25 @@
 /* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
-import type { DocumentTemplateConfig } from "../template-customization";
 import {
-  createDefaultTemplateSchema,
-  createCommercialTaxInvoiceSchema,
-  type DocumentKind,
-  type TemplateLayoutSchema,
-  type DocumentTitleBlock,
-  type DynamicTableBlock,
-  type WaterfallTotalsBlock,
-  type WaterfallItem,
-  type SignatureMatrixBlock,
-  type RichTextSectionBlock,
+  DEFAULT_BLOCK_ORDER,
+  DEFAULT_TEMPLATE_CONFIG,
+  type DocumentTemplateConfig,
+  type TemplateBlockId,
+} from "../template-customization";
+import type {
+  DocumentKind,
+  GridColumn,
+  LayoutGridRow,
+  TemplateBlock,
+  TemplateLayoutSchema,
+  WaterfallItem,
 } from "./types/template-schema";
 
-export interface StarterPresetV2 {
-  id: string;
-  name: string;
-  description: string;
-  icon: string;
-  kind: DocumentKind;
-  schema: TemplateLayoutSchema;
-}
+/**
+ * Reads a template stored before canvas designs (a flat `DocumentTemplateConfig`: a starter plus overrides) as a canvas
+ * design. The result prints the way the flat design did: the same sections in the same order, hidden sections kept as
+ * hidden rows (so they can be switched back on), the same table look, totals lines, headings and signatory.
+ * Pure; used when a stored template has no canvas yet.
+ */
 
 export function mapHeaderLayout(
   legacy?: "standard" | "modern" | "letterhead" | "minimal",
@@ -38,203 +37,326 @@ export function mapHeaderLayout(
   }
 }
 
-/**
- * Migrates a legacy DocumentTemplateConfig v1 to a full 2D TemplateLayoutSchema v2.
- */
+const HEX = /^#?[0-9a-fA-F]{6}$/;
+
+const escapeHtml = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const one = (id: string, block: TemplateBlock): GridColumn => ({
+  id: `col_${id}`,
+  widthPct: 100,
+  block,
+});
+
+function schemaKindOf(
+  kind: DocumentKind | "invoice" | "letter",
+): DocumentKind {
+  if (kind === "invoice") return "tax_invoice";
+  if (kind === "letter") return "noc_letter";
+  return kind;
+}
+
+const isInvoiceKind = (kind: DocumentKind) =>
+  kind === "tax_invoice" || kind === "ipc_payment_app" || kind === "delivery_note";
+
+/** Migrates a flat template design to a canvas design. */
 export function migrateLegacyTemplateToV2(
   legacy?: Partial<DocumentTemplateConfig>,
   kind: DocumentKind | "invoice" | "letter" = "quote",
 ): TemplateLayoutSchema {
-  const normalizedKind: DocumentKind =
-    kind === "invoice"
-      ? "tax_invoice"
-      : kind === "letter"
-        ? "noc_letter"
-        : kind;
-  const base = createDefaultTemplateSchema(normalizedKind);
-  if (!legacy) return base;
+  const defined = Object.fromEntries(
+    Object.entries(legacy ?? {}).filter(([, v]) => v !== undefined && v !== null),
+  ) as Partial<DocumentTemplateConfig>;
+  const c: DocumentTemplateConfig = { ...DEFAULT_TEMPLATE_CONFIG, ...defined };
+  const schemaKind = schemaKindOf(kind);
+  const invoice = isInvoiceKind(schemaKind);
+  const letterhead = c.headerLayout === "letterhead";
 
-  // 1. Brand Config
-  if (legacy.accentColor) base.brandConfig.accentColor = legacy.accentColor;
-  if (legacy.headerLayout)
-    base.brandConfig.headerLayout = mapHeaderLayout(legacy.headerLayout);
-  if (legacy.showLogo !== undefined) base.brandConfig.showLogo = legacy.showLogo;
-  if (legacy.showArabicName !== undefined)
-    base.brandConfig.showArabicName = legacy.showArabicName;
-  if (legacy.showTagline !== undefined)
-    base.brandConfig.showTagline = legacy.showTagline;
-  if (legacy.showContactInfo !== undefined)
-    base.brandConfig.showContactDetails = legacy.showContactInfo;
-  if (legacy.showTaxId !== undefined)
-    base.brandConfig.showTrn = legacy.showTaxId;
-  if (legacy.showRegistration !== undefined)
-    base.brandConfig.showCrn = legacy.showRegistration;
+  const listed: TemplateBlockId[] =
+    c.blockOrder && c.blockOrder.length > 0
+      ? [...c.blockOrder]
+      : [...DEFAULT_BLOCK_ORDER];
+  const order = [...new Set(listed)];
+  // A section the stored order does not list printed nothing: keep it as a hidden row so it can be switched on.
+  for (const id of DEFAULT_BLOCK_ORDER) if (!order.includes(id)) order.push(id);
+  const hidden = new Set<TemplateBlockId>(c.hiddenBlocks ?? []);
+  for (const id of DEFAULT_BLOCK_ORDER) if (!listed.includes(id)) hidden.add(id);
 
-  // 2. Row blocks customizations
-  for (const row of base.rows) {
-    for (const col of row.columns) {
-      const block = col.block;
+  const totalsItems: WaterfallItem[] = [
+    { id: "subtotal", label: "Subtotal", kind: "subtotal", visible: c.showSubtotal },
+    { id: "discount", label: "Discount", kind: "discount", visible: true },
+    { id: "tax", label: "Tax", kind: "tax", visible: c.showTaxBreakdown },
+    { id: "shipping", label: "Shipping charges", kind: "shipping", visible: true },
+    { id: "adjustment", label: "Adjustment", kind: "adjustment", visible: true },
+    { id: "round_off", label: "Round off", kind: "round_off", visible: true },
+    { id: "total", label: "Total", kind: "grand_total", visible: true },
+    { id: "retention", label: "Retention", kind: "retention", visible: c.showRetention },
+    ...(invoice
+      ? [{ id: "balance", label: "Balance due", kind: "balance_due" as const, visible: true }]
+      : []),
+  ];
 
-      // Document Title
-      if (block.type === "document_title" && legacy.documentTitle) {
-        (block as DocumentTitleBlock).title = legacy.documentTitle;
+  const sectionRows = (id: TemplateBlockId): LayoutGridRow[] => {
+    switch (id) {
+      case "header":
+        return [];
+      case "meta":
+        return [
+          {
+            id: "row_meta",
+            visible: true,
+            columns: [
+              one("meta", {
+                type: "key_value_grid",
+                id: "key_value_grid_1",
+                pairs: [
+                  { label: "Date", value: "{{doc.issue_date}}" },
+                  {
+                    label: invoice ? "Due date" : "Valid until",
+                    value: "{{doc.due_date}}",
+                  },
+                ],
+              }),
+            ],
+          },
+        ];
+      case "recipient":
+        return [
+          {
+            id: "row_parties",
+            visible: true,
+            columns: [
+              one("party", {
+                type: "party_card",
+                id: "party_card_1",
+                title: c.recipientPrefix,
+                partyType: "client",
+                showAddress: c.showClientAddress,
+                showEmail: c.showClientEmail,
+              }),
+            ],
+          },
+        ];
+      case "scope": {
+        const pairs = [
+          ...(c.showProject ? [{ label: "Project", value: "{{project.name}}" }] : []),
+          ...(c.showSubject ? [{ label: "Subject", value: "{{project.subject}}" }] : []),
+        ];
+        if (pairs.length === 0) return [];
+        return [
+          {
+            id: "row_scope",
+            visible: true,
+            columns: [one("scope", { type: "key_value_grid", id: "key_value_grid_scope", pairs })],
+          },
+        ];
       }
-
-      // Dynamic Table
-      if (block.type === "dynamic_table") {
-        const table = block as DynamicTableBlock;
-        if (legacy.tableDensity) table.density = legacy.tableDensity;
-        if (legacy.tableGridStyle) table.gridStyle = legacy.tableGridStyle;
-        if (legacy.tableHeaderStyle) table.headerStyle = legacy.tableHeaderStyle;
-        if (legacy.showSubtotal !== undefined)
-          table.showSubtotal = legacy.showSubtotal;
+      case "items":
+        return [
+          {
+            id: "row_items_table",
+            visible: true,
+            columns: [
+              one("items_table", {
+                type: "dynamic_table",
+                id: "items_table_1",
+                density: c.tableDensity,
+                gridStyle: c.tableGridStyle,
+                headerStyle: c.tableHeaderStyle,
+                showSubtotal: c.showSubtotal,
+                columns: [
+                  { id: "c_sn", label: "#", key: "sn", widthPct: 6, align: "center", visible: true },
+                  { id: "c_desc", label: "Description", key: "description", widthPct: 46, align: "left", visible: true },
+                  { id: "c_qty", label: "Qty", key: "quantity", widthPct: 12, align: "right", visible: true },
+                  { id: "c_rate", label: "Rate", key: "rate", widthPct: 18, align: "right", visible: true },
+                  { id: "c_amt", label: "Amount", key: "amount", widthPct: 18, align: "right", visible: true, formula: "quantity * rate" },
+                ],
+              }),
+            ],
+          },
+        ];
+      case "totals":
+        return [
+          {
+            id: "row_totals",
+            visible: true,
+            columns: [
+              one("totals", {
+                type: "waterfall_totals",
+                id: "waterfall_totals_1",
+                layoutStyle: c.totalsStyle === "boxed" ? "boxed" : "clean_ruled",
+                items: totalsItems,
+              }),
+            ],
+          },
+        ];
+      case "notes":
+        return [
+          {
+            id: "row_notes",
+            visible: true,
+            columns: [
+              one("notes", {
+                type: "rich_text_section",
+                id: "rich_text_notes",
+                title: c.notesTitle,
+                contentHtml: "",
+              }),
+            ],
+          },
+        ];
+      case "terms": {
+        const termsBlock: TemplateBlock = {
+          type: "payment_terms",
+          id: "payment_terms_1",
+          title: c.termsTitle,
+          terms: ["{{doc.payment_terms}}"],
+        };
+        const withBank = invoice && c.showBankDetails;
+        return [
+          {
+            id: "row_terms",
+            visible: true,
+            columns: withBank
+              ? [
+                  { id: "col_terms", widthPct: 55, block: termsBlock },
+                  {
+                    id: "col_bank",
+                    widthPct: 45,
+                    block: {
+                      type: "bank_details",
+                      id: "bank_details_1",
+                      accountName: "",
+                      accountNumber: "",
+                      iban: "",
+                      bankName: "",
+                    },
+                  },
+                ]
+              : [one("terms", termsBlock)],
+          },
+        ];
       }
-
-      // Waterfall Totals
-      if (block.type === "waterfall_totals") {
-        const totals = block as WaterfallTotalsBlock;
-        if (legacy.showRetention !== undefined) {
-          const retItem = totals.items.find((i: WaterfallItem) => i.kind === "retention");
-          if (retItem) retItem.visible = legacy.showRetention;
-        }
-        if (legacy.showTaxBreakdown !== undefined) {
-          const vatItem = totals.items.find((i: WaterfallItem) => i.kind === "vat");
-          if (vatItem) vatItem.visible = legacy.showTaxBreakdown;
-        }
-      }
-
-      // Signatures
-      if (block.type === "signature_matrix") {
-        const sig = block as SignatureMatrixBlock;
-        if (legacy.signatoryName || legacy.signatoryTitle || legacy.showStampBox !== undefined) {
-          const mainCol = sig.columns[sig.columns.length - 1];
-          if (mainCol) {
-            if (legacy.signatoryName) mainCol.name = legacy.signatoryName;
-            if (legacy.signatoryTitle) mainCol.designation = legacy.signatoryTitle;
-            if (legacy.showStampBox !== undefined) mainCol.stamp = legacy.showStampBox;
-          }
-        }
-      }
-
-      // Notes & Terms
-      if (block.type === "rich_text_section") {
-        const rich = block as RichTextSectionBlock;
-        if (rich.id === "rich_text_terms" && legacy.termsTitle) {
-          rich.title = legacy.termsTitle;
-        }
-        if (rich.id === "rich_text_notes" && legacy.notesTitle) {
-          rich.title = legacy.notesTitle;
-        }
+      case "signatures": {
+        const column = c.showSignatoryBlock
+          ? {
+              label: "",
+              name: c.signatoryName,
+              designation: c.signatoryTitle,
+              stamp: c.showStampBox,
+            }
+          : { label: "", stamp: c.showStampBox };
+        return [
+          {
+            id: "row_signatures",
+            visible: true,
+            columns: [
+              one("signatures", {
+                type: "signature_matrix",
+                id: "signature_matrix_1",
+                columns: [column],
+              }),
+            ],
+          },
+        ];
       }
     }
-  }
+  };
 
-  // 3. Hidden blocks visibility
-  if (legacy.hiddenBlocks && legacy.hiddenBlocks.length > 0) {
-    const hidden = new Set(legacy.hiddenBlocks);
-    for (const row of base.rows) {
-      for (const col of row.columns) {
-        if (
-          (col.block.type === "signature_matrix" && hidden.has("signatures")) ||
-          (col.block.type === "rich_text_section" &&
-            (hidden.has("terms") || hidden.has("notes"))) ||
-          (col.block.type === "dynamic_table" && hidden.has("items")) ||
-          (col.block.type === "waterfall_totals" && hidden.has("totals"))
-        ) {
-          row.visible = false;
-        }
-      }
-    }
-  }
-
-  return base;
-}
-
-/* --------------------------------------------------- UAE Subcontractor Presets */
-
-export const UAE_STARTER_PRESETS_V2: Record<string, StarterPresetV2> = {
-  subcontractor_boq_quote: {
-    id: "subcontractor_boq_quote",
-    name: "UAE Subcontractor BOQ Quote",
-    description: "Detailed Bill of Quantities with 10% retention, dual TRN, and bilingual header.",
-    icon: "Building2",
-    kind: "quote",
-    schema: createDefaultTemplateSchema("quote"),
-  },
-  subcontractor_ipc: {
-    id: "subcontractor_ipc",
-    name: "10-Column Interim Payment Application (IPC)",
-    description: "Subcontractor valuation tracking Contract Qty, Previous Qty, Current Qty, Cumulative Qty, Work %, and Advance/Retention recovery.",
-    icon: "FileSpreadsheet",
-    kind: "ipc_payment_app",
-    schema: createDefaultTemplateSchema("ipc_payment_app"),
-  },
-  uae_tax_invoice: {
-    id: "uae_tax_invoice",
-    name: "Official UAE Tax Invoice",
-    description: "FTA-compliant Tax Invoice with 15-digit TRN for Buyer and Seller, 5% VAT, and IBAN wire instructions.",
-    icon: "Receipt",
-    kind: "tax_invoice",
-    schema: createDefaultTemplateSchema("tax_invoice"),
-  },
-  commercial_tax_invoice: {
-    id: "commercial_tax_invoice",
-    name: "Standard Commercial Tax Invoice",
-    description: "Standard itemized invoice with Discount, 5% VAT, Shipping, Retention release date, and Balance Due Now.",
-    icon: "Receipt",
-    kind: "tax_invoice",
-    schema: createCommercialTaxInvoiceSchema(),
-  },
-  formal_offer_letter: {
-    id: "formal_offer_letter",
-    name: "Formal Employment / Subcontract Offer Letter",
-    description: "Table-free correspondence layout with letterhead branding, dynamic merge chips, and dual signatory matrix.",
-    icon: "FileText",
-    kind: "offer_letter",
-    schema: createDefaultTemplateSchema("offer_letter"),
-  },
-  subcontract_agreement: {
-    id: "subcontract_agreement",
-    name: "Standard Subcontract Agreement",
-    description: "Subcontract Agreement with milestone scope, payment schedule, retention terms, and dual signatory matrix.",
-    icon: "FileCheck",
-    kind: "subcontract_agreement",
-    schema: createDefaultTemplateSchema("subcontract_agreement"),
-  },
-  completion_certificate: {
-    id: "completion_certificate",
-    name: "Handover & Job Completion Certificate",
-    description: "Official Handover & Job Completion Certificate with punch-list sign-off and 3-party verification matrix.",
-    icon: "Award",
-    kind: "completion_certificate",
-    schema: createDefaultTemplateSchema("completion_certificate"),
-  },
-  clean_service_quote: {
-    id: "clean_service_quote",
-    name: "Clean Consulting Proposal",
-    description: "Minimal modern consulting layout with slate accents, milestone scope, and net-30 terms.",
-    icon: "Briefcase",
-    kind: "quote",
-    schema: {
-      ...createDefaultTemplateSchema("quote"),
-      brandConfig: {
-        accentColor: "#0284C7", // Sky blue
-        secondaryTintColor: "#F0F9FF",
-        headerLayout: "split_2col",
-        showLogo: true,
-        showArabicName: false,
-        showTagline: true,
-        showContactDetails: true,
-        showTrn: true,
-        trnLabel: "TRN:",
-        showCrn: true,
-        crnLabel: "CRN:",
-      },
+  const rows: LayoutGridRow[] = [
+    {
+      id: "row_header",
+      visible: true,
+      columns: [
+        one("header", {
+          type: "company_header",
+          id: "company_header_1",
+          settings: {
+            showLogo: c.showLogo,
+            showArabicName: c.showArabicName,
+            showTagline: c.showTagline,
+            showContactDetails: c.showContactInfo,
+            showTrn: c.showTaxId,
+            showCrn: c.showRegistration,
+          },
+        }),
+      ],
     },
-  },
-};
+    {
+      id: "row_title",
+      visible: true,
+      columns: [
+        one("title", {
+          type: "document_title",
+          id: "doc_title_1",
+          title: c.documentTitle,
+          referenceLabel: c.referencePrefix,
+          showReferenceBadge: true,
+          layoutStyle: "left_title_badge_right",
+        }),
+      ],
+    },
+  ];
+  for (const id of order) {
+    for (const row of sectionRows(id)) {
+      const off =
+        hidden.has(id) ||
+        (id === "signatures" && !c.showSignatoryBlock && !c.showStampBox);
+      rows.push(off ? { ...row, visible: false } : row);
+    }
+  }
+  if (c.footerNote.trim())
+    // The canvas has no footer text of its own; the note becomes the last paragraph of the page.
+    rows.push({
+      id: "row_footer_note",
+      visible: true,
+      columns: [
+        one("footer_note", {
+          type: "rich_text_section",
+          id: "rich_text_footer",
+          contentHtml: `<p>${escapeHtml(c.footerNote.trim())}</p>`,
+        }),
+      ],
+    });
 
-export function getPresetSchemaV2(presetId: string): TemplateLayoutSchema {
-  const preset = UAE_STARTER_PRESETS_V2[presetId];
-  return preset ? structuredClone(preset.schema) : createDefaultTemplateSchema("quote");
+  const accent = HEX.test(c.accentColor) ? c.accentColor : DEFAULT_TEMPLATE_CONFIG.accentColor;
+  return {
+    version: 2,
+    kind: schemaKind,
+    pageConfig: {
+      size: "A4",
+      orientation: c.pageOrientation ?? "portrait",
+      isPreprintedLetterhead: letterhead,
+      marginsMm: c.pageMarginsMm
+        ? { ...c.pageMarginsMm }
+        : { top: 15, right: 15, bottom: 15, left: 15 },
+      fontFamilyEn: "Inter",
+      fontFamilyAr: "Cairo",
+      baseFontSizePt: 10,
+      ...(c.watermarkText?.trim()
+        ? {
+            watermark: {
+              enabled: true,
+              text: c.watermarkText.trim(),
+              opacityPct: 6,
+            },
+          }
+        : {}),
+    },
+    brandConfig: {
+      accentColor: accent.startsWith("#") ? accent : `#${accent}`,
+      secondaryTintColor: "#F8FAFC",
+      headerLayout: mapHeaderLayout(c.headerLayout),
+      showLogo: c.showLogo,
+      showArabicName: c.showArabicName,
+      showTagline: c.showTagline,
+      showContactDetails: c.showContactInfo,
+      showTrn: c.showTaxId,
+      // The labels the flat design printed.
+      trnLabel: "TRN:",
+      showCrn: c.showRegistration,
+      crnLabel: "CR:",
+    },
+    rows,
+  };
 }

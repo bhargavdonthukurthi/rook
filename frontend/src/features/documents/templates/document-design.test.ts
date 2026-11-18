@@ -1,108 +1,188 @@
-/* eslint-disable local/feature-policy -- the tests compare user-chosen document colours (user data, not theme colours) */
-import { expect, test } from "vitest";
+/* eslint-disable local/feature-policy -- brand colours used as test data */
+import { describe, expect, test } from "vitest";
 import type { Organization } from "../../../api/contracts";
-import { documentDraft } from "../../../domain/document";
-import { newDocument } from "../model";
-import { formDefaults, formDraft } from "../schemas";
-import { presetConfig } from "../template-customization";
-import { designMatches, designState } from "./document-design";
-import { emptyLibrary, type TemplateItem, type TemplateLibrary } from "./template-model";
-import { valueOfStarter, valueOfTemplate } from "./template-value";
-import { STARTERS } from "./template-model";
+import {
+  LAYOUT_SNAPSHOT_KEY,
+  LAYOUT_SNAPSHOT_MAX_BYTES,
+  designState,
+  layoutSnapshot,
+  minimalLayout,
+  readLayoutSnapshot,
+  sameLayout,
+  sourceName,
+} from "./document-design";
+import {
+  addTemplate,
+  applyTemplateToDocument,
+  createTemplate,
+  designById,
+  designSchema,
+  emptyLibrary,
+  updateTemplate,
+  type TemplateLibrary,
+} from "./template-model";
+import { schemaBytes } from "./design-compact";
 
-const org = { id: 21, name: "Alpha", currency: "AED", meta_json: {} } as unknown as Organization;
-const item: TemplateItem = {
-  id: "q1",
-  name: "Site quote",
-  kind: "quote",
-  basePreset: "construction_subcontractor",
-  overrides: {},
-  updatedAt: "",
-};
-const library: TemplateLibrary = { ...emptyLibrary(), items: [item] };
-const site = presetConfig("construction_subcontractor", "quote")!;
-type Input = Parameters<typeof designState>[0];
-/** The form holds the design as a plain record; the tests hand in typed configs. */
-const state = (extra: Partial<Omit<Input, "customization">> & { customization?: object | null }) =>
-  designState({
-    kind: "quote",
-    library,
-    templateRef: null,
-    pdfLayout: "letterhead",
+const org = { id: 21, name: "Alpha", brand_color: "0F3284", meta_json: {} } as unknown as Organization;
+
+function library(): TemplateLibrary {
+  const r = addTemplate(
+    emptyLibrary(),
+    createTemplate("Mine", "quote", "quotation", { id: "tpl" }),
+    {},
+  );
+  if (!r.ok) throw new Error("add");
+  return r.library;
+}
+
+const held = (schema: unknown) => schema as Record<string, unknown>;
+
+describe("snapshot", () => {
+  test("drops the sample rows, validates, and refuses what is over the cap", () => {
+    const schema = designSchema("tax_invoice");
+    const rows = schema.rows.map((row) => ({
+      ...row,
+      columns: row.columns.map((c) =>
+        c.block.type === "dynamic_table"
+          ? { ...c, block: { ...c.block, sampleRows: [{ sn: "1" }] } }
+          : c,
+      ),
+    }));
+    const withSamples = { ...schema, rows };
+    expect(JSON.stringify(layoutSnapshot(withSamples))).not.toContain("sampleRows");
+    expect(layoutSnapshot(null)).toBeNull();
+    expect(layoutSnapshot({ ...schema, version: 3 } as never)).toBeNull();
+    const huge = {
+      ...schema,
+      rows: [
+        ...schema.rows,
+        {
+          id: "big",
+          visible: true,
+          columns: [
+            {
+              id: "c",
+              widthPct: 100,
+              block: {
+                type: "rich_text_section" as const,
+                id: "r",
+                contentHtml: "x".repeat(LAYOUT_SNAPSHOT_MAX_BYTES),
+              },
+            },
+          ],
+        },
+      ],
+    };
+    expect(layoutSnapshot(huge)).toBeNull();
+    expect(minimalLayout(huge)).not.toBeNull();
+  });
+
+  test("every built-in design fits the cap", () => {
+    for (const id of ["quotation", "tax_invoice", "ipc_payment_application", "subcontract_agreement"])
+      expect(schemaBytes(layoutSnapshot(designSchema(id))!)).toBeLessThanOrEqual(LAYOUT_SNAPSHOT_MAX_BYTES);
+  });
+
+  test("a document reads its snapshot back, and a broken one as none", () => {
+    const schema = designSchema("quotation");
+    expect(readLayoutSnapshot({ [LAYOUT_SNAPSHOT_KEY]: layoutSnapshot(schema) })?.kind).toBe("quote");
+    expect(readLayoutSnapshot({ [LAYOUT_SNAPSHOT_KEY]: { version: 9 } })).toBeNull();
+    expect(readLayoutSnapshot({ [LAYOUT_SNAPSHOT_KEY]: [] })).toBeNull();
+    expect(readLayoutSnapshot({ [LAYOUT_SNAPSHOT_KEY]: { ...schema, rows: [] } })).toBeNull();
+    expect(readLayoutSnapshot(null)).toBeNull();
+  });
+
+  test("sameLayout ignores key order and sample rows", () => {
+    const a = designSchema("quotation");
+    const reverse = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(reverse)
+        : v && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reverse(x)]))
+          : v;
+    const reordered = reverse(a) as typeof a;
+    expect(sameLayout(a, reordered)).toBe(true);
+    expect(sameLayout(a, designSchema("proposal"))).toBe(false);
+    expect(sameLayout(a, null)).toBe(false);
+  });
+});
+
+describe("designState", () => {
+  const input = (over: Partial<Parameters<typeof designState>[0]> = {}) => ({
+    kind: "quote" as const,
+    library: library(),
+    snapshot: null as Record<string, unknown> | null,
+    customization: null as Record<string, unknown> | null,
+    templateRef: null as string | null,
     org,
-    ...extra,
-    customization: extra.customization as Record<string, unknown> | null | undefined,
+    ...over,
   });
 
-test("no saved design is the default design", () => {
-  expect(state({}).kind).toBe("default");
-  expect(state({ customization: null }).kind).toBe("default");
-});
-
-test("a design equal to the referenced template is that template, whatever the colour's spelling", () => {
-  expect(state({ customization: site, templateRef: "q1" })).toEqual({ kind: "template", item });
-  const spelled = { ...site, accentColor: site.accentColor.replace("#", "").toUpperCase() };
-  expect(state({ customization: spelled, templateRef: "q1" }).kind).toBe("template");
-});
-
-test("a template that implies a page layout counts the layout, one that does not ignores it", () => {
-  const withLayout: TemplateItem = { ...item, pdfLayout: "construction_subcontractor" };
-  const lib = { ...library, items: [withLayout] };
-  expect(
-    state({ library: lib, customization: site, templateRef: "q1", pdfLayout: "construction_subcontractor" }).kind,
-  ).toBe("template");
-  expect(
-    state({ library: lib, customization: site, templateRef: "q1", pdfLayout: "compact_clean" }).kind,
-  ).toBe("custom");
-  // Without an implied layout the document's own layout is not a difference.
-  expect(state({ customization: site, templateRef: "q1", pdfLayout: "compact_clean" }).kind).toBe("template");
-});
-
-test("a template of the other kind or a deleted template is never matched", () => {
-  const other: TemplateItem = { ...item, kind: "invoice" };
-  // (This starter implies the construction page layout, so the layout is part of the match.)
-  expect(
-    state({
-      library: { ...library, items: [other] },
-      customization: site,
-      templateRef: "q1",
-      pdfLayout: "construction_subcontractor",
-    }),
-  ).toEqual({
-    kind: "starter",
-    starter: STARTERS.find((s) => s.id === "construction_subcontractor"),
+  test("a document with no canvas is the default state", () => {
+    expect(designState(input())).toEqual({ kind: "default" });
+    expect(designState(input({ snapshot: { version: 1 } }))).toEqual({ kind: "default" });
   });
-  const edited = { ...site, accentColor: "#123456" };
-  // A reference to something gone leaves no source to reset to, even though the design came from a starter.
-  expect(state({ customization: edited, templateRef: "gone" })).toEqual({ kind: "custom", source: null });
-});
 
-test("a design saved before references existed is a starter only when it equals it, otherwise custom with that starter to reset to", () => {
-  expect(state({ customization: presetConfig("clean_minimal", "quote") }).kind).toBe("starter");
-  const edited = { ...presetConfig("clean_minimal", "quote")!, documentTitle: "OFFER" };
-  const custom = state({ customization: edited });
-  expect(custom.kind).toBe("custom");
-  expect(custom.kind === "custom" && custom.source?.type === "starter" && custom.source.starter.id).toBe("clean_minimal");
-  expect(state({ customization: { accentColor: "#123456" } })).toEqual({ kind: "custom", source: null });
-});
+  test("a snapshot equal to its template is that template", () => {
+    const lib = library();
+    const applied = applyTemplateToDocument(lib.items[0]!, "quote");
+    const state = designState(
+      input({
+        library: lib,
+        snapshot: held(layoutSnapshot(applied.layoutSchemaV2)),
+        customization: held(applied.config),
+        templateRef: "tpl",
+      }),
+    );
+    expect(state.kind).toBe("template");
+  });
 
-test("designMatches compares what prints, not the order blocks were hidden in", () => {
-  const a = valueOfTemplate({ ...item, overrides: { hiddenBlocks: ["notes", "scope"] } });
-  const b = { ...a, config: { ...a.config, hiddenBlocks: ["scope", "notes"] as typeof a.config.hiddenBlocks } };
-  expect(designMatches(a, b, "quote")).toBe(true);
-  expect(designMatches(a, valueOfStarter(STARTERS[0]!, "quote"), "quote")).toBe(false);
-});
+  test("a snapshot equal to a built-in design is that design, also in the organization's colour", () => {
+    const design = designById("proposal")!;
+    const applied = applyTemplateToDocument(design, "quote");
+    const plain = designState(
+      input({ snapshot: held(layoutSnapshot(applied.layoutSchemaV2)), customization: held(applied.config) }),
+    );
+    expect(plain).toMatchObject({ kind: "design", design: { id: "proposal" } });
+    const branded = designSchema(design);
+    branded.brandConfig.accentColor = "#0F3284";
+    const inBrand = designState(
+      input({ snapshot: held(layoutSnapshot(branded)), customization: held(applied.config) }),
+    );
+    expect(inBrand.kind).toBe("design");
+    branded.brandConfig.accentColor = "#00FF00";
+    expect(
+      designState(input({ snapshot: held(layoutSnapshot(branded)), customization: held(applied.config) })).kind,
+    ).toBe("custom");
+  });
 
-test("the template reference round-trips through the form and is only written when there is one", () => {
-  const base = newDocument({ id: 21, currency: "AED", meta_json: {} }, "quote");
-  const legacy = documentDraft({ ...base, metaJson: { keep: 1, template_customization: site } });
-  expect(formDefaults(legacy).templateRef).toBeNull();
-  expect(formDraft(legacy, formDefaults(legacy)).metaJson).not.toHaveProperty("template_ref");
+  test("a template edited since the document took it reads as custom, with that template to name", () => {
+    const lib = library();
+    const applied = applyTemplateToDocument(lib.items[0]!, "quote");
+    const edited = updateTemplate(lib, "tpl", { layoutSchemaV2: designSchema("proposal") }, {});
+    if (!edited.ok) throw new Error("update");
+    const state = designState(
+      input({
+        library: edited.library,
+        snapshot: held(layoutSnapshot(applied.layoutSchemaV2)),
+        templateRef: "tpl",
+      }),
+    );
+    expect(state).toMatchObject({ kind: "custom", source: { type: "template" } });
+    if (state.kind === "custom" && state.source) expect(sourceName(state.source)).toBe("Mine");
+  });
 
-  const linked = documentDraft({ ...base, metaJson: { template_ref: "q1", template_customization: site } });
-  const form = formDefaults(linked);
-  expect(form.templateRef).toBe("q1");
-  expect(formDraft(linked, form).metaJson.template_ref).toBe("q1");
-  // Choosing a starter clears it.
-  expect(formDraft(linked, { ...form, templateRef: null }).metaJson).not.toHaveProperty("template_ref");
+  test("a deleted template or an unknown canvas is custom with nothing to name", () => {
+    const applied = applyTemplateToDocument(designById("quotation")!, "quote");
+    const state = designState(
+      input({
+        library: emptyLibrary(),
+        snapshot: held(layoutSnapshot(applied.layoutSchemaV2)),
+        templateRef: "gone",
+      }),
+    );
+    expect(state).toEqual({ kind: "custom", source: null });
+    expect(
+      designState(input({ snapshot: held(layoutSnapshot(designSchema("noc_letter"))) })),
+    ).toEqual({ kind: "custom", source: null });
+  });
 });

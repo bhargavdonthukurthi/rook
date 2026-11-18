@@ -6,8 +6,9 @@ import { FormDialog, RHFField, RHFSelect } from "../../../design-system";
 import { KIND_LABEL } from "./template-labels";
 import { nameTaken } from "./template-names";
 import {
-  STARTERS,
   TEMPLATE_TEXT_LIMITS,
+  blankDesignForKind,
+  designsForKind,
   type TemplateKind,
   type TemplateLibrary,
 } from "./template-model";
@@ -31,16 +32,16 @@ function nameSchema(
     );
 }
 
-/** Where a new template starts: one of the five starters, or a copy of one of the organization's own templates. */
+/** Where a new template starts: a built-in design, or a copy of one of the organization's own templates. */
 export type StartFrom =
-  | { type: "starter"; id: string }
+  | { type: "design"; id: string }
   | { type: "template"; id: string };
 
 const startValue = (from: StartFrom) => `${from.type}:${from.id}`;
 function parseStart(value: string): StartFrom | null {
   const [type, ...rest] = value.split(":");
   const id = rest.join(":");
-  if ((type === "starter" || type === "template") && id) return { type, id };
+  if ((type === "design" || type === "template") && id) return { type, id };
   return null;
 }
 
@@ -68,9 +69,9 @@ export function NewTemplateDialog({
   );
   type Values = z.infer<typeof schema>;
   const options = [
-    ...STARTERS.map((starter) => ({
-      value: startValue({ type: "starter", id: starter.id }),
-      label: `${starter.name} (starter)`,
+    ...designsForKind(kind).map((design) => ({
+      value: startValue({ type: "design", id: design.id }),
+      label: design.blank ? "Blank" : `${design.name} (design)`,
     })),
     ...library.items
       .filter((item) => item.kind === kind)
@@ -84,7 +85,7 @@ export function NewTemplateDialog({
     defaultValues: {
       name: "",
       start: startValue(
-        initialStart ?? { type: "starter", id: STARTERS[0]!.id },
+        initialStart ?? { type: "design", id: blankDesignForKind(kind).id },
       ),
     },
   });
@@ -93,7 +94,7 @@ export function NewTemplateDialog({
     <FormDialog
       open
       title="New template"
-      description={`A template sets how your ${KIND_LABEL[kind].many} look. Start from a starter or copy one of your own, then change what you need.`}
+      description={`A template sets how your ${KIND_LABEL[kind].many} look. Start from a design or copy one of your own, then change what you need.`}
       submitLabel="Create template"
       dirty={form.formState.isDirty}
       onOpenChange={(open) => {

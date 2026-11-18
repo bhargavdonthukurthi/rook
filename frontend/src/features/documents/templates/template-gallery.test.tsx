@@ -9,7 +9,14 @@ import {
   templateWorld,
 } from "../../../test/template-fixtures";
 import { chooseOption } from "../../../test/select";
-import { readLibrary, TOO_LARGE_MESSAGE, type TemplateItem } from "./template-model";
+import {
+  createTemplate,
+  designSchema,
+  designsForKind,
+  readLibrary,
+  TOO_LARGE_MESSAGE,
+  type TemplateItem,
+} from "./template-model";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
@@ -19,9 +26,10 @@ afterEach(() => {
 afterAll(() => server.close());
 
 const GALLERY = "/org/21/documents/templates";
-const standard = templateItem("q1", "Standard quote", "quote", "classic_corporate", {}, "classic_corporate");
-const site = templateItem("q2", "Site quote", "quote", "construction_subcontractor");
-const invoice = templateItem("i1", "Standard invoice", "invoice", "modern_agency");
+const standard = templateItem("q1", "Standard quote", "quote", "quotation");
+const site = templateItem("q2", "Site quote", "quote", "boq_quote");
+const invoice = templateItem("i1", "Standard invoice", "invoice", "tax_invoice");
+const designNames = (kind: "quote" | "invoice" | "letter") => designsForKind(kind).map((d) => d.name);
 
 function worldWith(items: TemplateItem[] = [standard, site, invoice]) {
   return templateWorld(libraryWith(items, { quote: "q1" }));
@@ -30,36 +38,25 @@ const savedLibrary = (world: ReturnType<typeof templateWorld>) => readLibrary(wo
 const titles = () =>
   screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 
-test("lists the organization's templates first, then the read-only starters, with the default marked", async () => {
+test("lists the organization's templates first, then the built-in designs, with the default marked", async () => {
   await setupTemplates(GALLERY, { world: worldWith() });
   await screen.findByRole("heading", { name: "Document templates", level: 1 });
-  expect(titles()).toEqual([
-    "Standard quote",
-    "Site quote",
-    "Classic Corporate",
-    "Subcontracting & BOQ",
-    "Modern Agency",
-    "Clean Minimal",
-    "Official Letterhead",
-  ]);
+  expect(titles()).toEqual(["Standard quote", "Site quote", ...designNames("quote")]);
   const card = screen.getByRole("article", { name: "Standard quote" });
   expect(within(card).getByText("Default")).toBeVisible();
   expect(within(screen.getByRole("article", { name: "Site quote" })).queryByText("Default")).toBeNull();
-  // Plain lines from the real settings; the Classic starter is Solid colour, bordered, standard rows, boxed totals.
-  expect(
-    within(card).getByText("Table header: Solid colour · Grid: Bordered · Rows: Standard"),
-  ).toBeVisible();
-  expect(within(card).getByText("Totals: Boxed")).toBeVisible();
-  expect(within(card).getByText("Page: Classic corporate")).toBeVisible();
-  expect(within(card).getByText("Includes: Signature line")).toBeVisible();
+  // Plain lines from the real canvas: the document type, the blocks it holds and the accent colour.
+  expect(within(card).getByText("Quote template.")).toBeVisible();
+  expect(within(card).getByText(/^Contains: Company header, Title, Party details/)).toBeVisible();
   expect(within(card).getByText("Accent colour #1E3A8A")).toBeVisible();
-  expect(within(card).getByText("Based on Classic Corporate.")).toBeVisible();
-  const starter = screen.getByRole("article", { name: "Modern Agency" });
-  expect(within(starter).getByText("Starter")).toBeVisible();
-  expect(within(starter).getByText("Totals: Plain list")).toBeVisible();
-  expect(within(starter).getByText("Page: Organization default")).toBeVisible();
-  // No picture of a page: the cards carry text only.
+  const design = screen.getByRole("article", { name: "Proposal" });
+  expect(within(design).getByText("Design")).toBeVisible();
+  expect(within(design).getByText("Document type: Quote")).toBeVisible();
+  expect(within(design).getByText(/^Contains: Company header, Title/)).toBeVisible();
+  // No picture of a page and none of the old wording: the cards carry text only.
   expect(document.querySelector(".tpl-card img, .tpl-card canvas, .tpl-card iframe")).toBeNull();
+  expect(screen.queryByText(/starter|preset|page layout|boxed|totals:|page:/i)).toBeNull();
+  expect(screen.getByRole("heading", { name: "Designs", level: 2 })).toBeVisible();
   expect(screen.getByText("3 of 8 templates")).toBeVisible();
 });
 
@@ -68,11 +65,11 @@ test("the Quotes and Invoices tabs follow the kind in the URL", async () => {
   const tabs = await screen.findByRole("navigation", { name: "Document types" });
   expect(within(tabs).getByRole("link", { name: "Invoices" })).toHaveAttribute("aria-current", "page");
   expect(within(tabs).getByRole("link", { name: "Quotes" })).not.toHaveAttribute("aria-current");
-  expect(titles()[0]).toBe("Standard invoice");
+  expect(titles()).toEqual(["Standard invoice", ...designNames("invoice")]);
   expect(screen.queryByRole("heading", { name: "Standard quote" })).toBeNull();
-  // An invoice has bank details by default, a quote does not.
+  // The tax invoice design carries bank details.
   expect(
-    within(screen.getByRole("article", { name: "Standard invoice" })).getByText(/Bank details/),
+    within(screen.getByRole("article", { name: "Tax invoice" })).getByText(/Bank details/),
   ).toBeVisible();
   await user.click(within(tabs).getByRole("link", { name: "Quotes" }));
   expect(await screen.findByRole("heading", { name: "Standard quote" })).toBeVisible();
@@ -116,8 +113,10 @@ test("Duplicate saves a copy with a free name", async () => {
     "Standard invoice",
     "Standard quote copy",
   ]);
+  // Each design is a few KB of the 14 KB the organization keeps for templates: the next copy does not fit, and says so.
   await user.click(screen.getByRole("button", { name: "Duplicate Standard quote" }));
-  expect(await screen.findByRole("heading", { name: "Standard quote copy 2" })).toBeVisible();
+  expect(await screen.findByText(TOO_LARGE_MESSAGE)).toBeVisible();
+  expect(savedLibrary(world).items).toHaveLength(4);
 });
 
 test("Rename validates the name and saves it", async () => {
@@ -158,26 +157,34 @@ test("Delete says what happens to documents and the default, then removes the te
   expect(saved.defaultByKind.quote).toBeUndefined();
 });
 
-test("New template creates from a starter or one of your own and opens the editor", async () => {
-  const { user, world } = await setupTemplates(GALLERY, { world: worldWith() });
+test("New template creates from a design or one of your own and saves its canvas", async () => {
+  const { user, world } = await setupTemplates(GALLERY, { world: worldWith([standard, invoice]) });
   await screen.findByText("Standard quote");
   await user.click(screen.getByRole("button", { name: "New template" }));
   const dialog = await screen.findByRole("dialog", { name: "New template" });
   expect(within(dialog).getByText(/This template is for quotes/)).toBeVisible();
-  // Own templates of the same kind are offered next to the starters; the other kind's are not.
-  await user.click(within(dialog).getByRole("combobox", { name: "Start from" }));
+  // Blank is the first choice; own templates of the same kind are offered next to the designs, the other kind's are not.
+  const start = within(dialog).getByRole("combobox", { name: "Start from" });
+  expect(start).toHaveValue("Blank");
+  await user.click(start);
   const listbox = await screen.findByRole("listbox");
   const labels = within(listbox).getAllByRole("option").map((option) => option.textContent ?? "");
   expect(labels.some((label) => label.includes("Standard quote (your template)"))).toBe(true);
+  expect(labels.some((label) => label.includes("Proposal (design)"))).toBe(true);
   expect(labels.some((label) => label.includes("Standard invoice"))).toBe(false);
+  expect(labels.some((label) => /starter/i.test(label))).toBe(false);
   await user.keyboard("{Escape}");
   await user.type(within(dialog).getByLabelText(/^Name/), "Retainer quote");
-  await chooseOption(user, within(dialog).getByRole("combobox", { name: "Start from" }), /Clean Minimal/);
+  await chooseOption(user, start, /Proposal/);
   await user.click(within(dialog).getByRole("button", { name: "Create template" }));
-  expect(await screen.findByRole("heading", { name: "Edit template" })).toBeVisible();
-  expect(screen.getByLabelText("Template name")).toHaveValue("Retainer quote");
+  await waitFor(() => expect(savedLibrary(world).items.some((item) => item.name === "Retainer quote")).toBe(true));
   const created = savedLibrary(world).items.find((item) => item.name === "Retainer quote");
-  expect(created).toMatchObject({ kind: "quote", basePreset: "clean_minimal" });
+  expect(created).toMatchObject({ kind: "quote" });
+  expect(created?.layoutSchemaV2).toEqual(
+    savedLibrary(templateWorld(libraryWith([createTemplate("x", "quote", "proposal", { id: "x" })]))).items[0]!
+      .layoutSchemaV2,
+  );
+  expect(world.meta.unknown).toEqual({ keep: 1 });
 });
 
 test("the name must be given and free; the template limit and size limit are shown in plain words", async () => {
@@ -218,29 +225,42 @@ test("a server refusal for size reads as a plain size message", async () => {
 });
 
 test("a library close to the size limit shows a warning", async () => {
-  const bulky = templateItem("big", "Bulky", "quote", "classic_corporate", {
-    note: "x".repeat(12500),
-  } as TemplateItem["overrides"]);
+  const schema = designSchema("quotation");
+  schema.rows.push({
+    id: "row_bulk",
+    visible: true,
+    columns: [
+      {
+        id: "col_bulk",
+        widthPct: 100,
+        block: { type: "rich_text_section", id: "rich_text_bulk", contentHtml: `<p>${"x".repeat(12500)}</p>` },
+      },
+    ],
+  });
+  const bulky = createTemplate("Bulky", "quote", "quotation", { id: "big", layoutSchemaV2: schema });
   await setupTemplates(GALLERY, { world: templateWorld(libraryWith([bulky])) });
   expect(await screen.findByText("Your templates are close to the size limit")).toBeVisible();
   expect(screen.getByText(/of the space for template settings is used/)).toBeVisible();
 });
 
-test("with no templates of its own the page explains and offers to customise a starter", async () => {
+test("with no templates of its own the page explains, and a design becomes a template in one step", async () => {
   const { user, world } = await setupTemplates(GALLERY);
   expect(await screen.findByText("No quote templates of your own yet")).toBeVisible();
   expect(screen.getByText("0 of 8 templates")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Customise a starter" }));
-  const dialog = await screen.findByRole("dialog", { name: "New template" });
-  expect(within(dialog).getByRole("combobox", { name: "Start from" })).toHaveValue(
-    "Classic Corporate (starter)",
-  );
-  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  // A starter card customises in one step: "<Starter> (custom)", then the editor.
-  await user.click(screen.getByRole("button", { name: "Customise Modern Agency" }));
-  expect(await screen.findByRole("heading", { name: "Edit template" })).toBeVisible();
-  expect(screen.getByLabelText("Template name")).toHaveValue("Modern Agency (custom)");
-  expect(savedLibrary(world).items).toHaveLength(1);
+  // One step from a design: named like the design, saved as its canvas.
+  await user.click(screen.getByRole("button", { name: "Use the Proposal design" }));
+  await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));
+  expect(savedLibrary(world).items[0]).toMatchObject({ name: "Proposal", kind: "quote" });
+  expect(savedLibrary(world).items[0]!.layoutSchemaV2.rows.length).toBeGreaterThan(3);
+});
+
+test("Start from blank makes a blank template of the page's kind", async () => {
+  const { user, world } = await setupTemplates(`${GALLERY}?kind=invoice`);
+  await user.click((await screen.findAllByRole("button", { name: "Start from blank" }))[0]!);
+  await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));
+  const [blank] = savedLibrary(world).items;
+  expect(blank).toMatchObject({ name: "Blank template", kind: "invoice" });
+  expect(blank!.layoutSchemaV2.rows.length).toBeLessThanOrEqual(3);
 });
 
 test("a viewer sees everything and can change nothing", async () => {
@@ -253,14 +273,15 @@ test("a viewer sees everything and can change nothing", async () => {
   expect(screen.queryByRole("button", { name: /Use .* as default/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Duplicate/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Customise/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use the .* design/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start from blank" })).toBeNull();
   expect(screen.getByRole("link", { name: "View Standard quote" })).toHaveAttribute(
     "href",
     "/org/21/documents/templates/q1",
   );
-  expect(screen.getByRole("link", { name: "View Modern Agency" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "View Proposal" })).toHaveAttribute(
     "href",
-    "/org/21/documents/templates/modern_agency?kind=quote",
+    "/org/21/documents/templates/proposal?kind=quote",
   );
   // The Default badge is information, not an action, so it stays.
   expect(within(screen.getByRole("article", { name: "Standard quote" })).getByText("Default")).toBeVisible();

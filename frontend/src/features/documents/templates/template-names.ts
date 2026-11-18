@@ -38,7 +38,17 @@ export function nameProblem(
   return null;
 }
 
-/** "Name (custom)", "Name (custom 2)" ...: the first free name for a template made from a starter or another template. */
+/** The name itself when it is free, otherwise the first free "Name (custom)", "Name (custom 2)" ... */
+export function freeName(
+  base: string,
+  kind: TemplateKind,
+  library: TemplateLibrary,
+): string {
+  const name = base.slice(0, TEMPLATE_TEXT_LIMITS.name).trimEnd();
+  return nameTaken(library, kind, name) ? customName(base, kind, library) : name;
+}
+
+/** "Name (custom)", "Name (custom 2)" ...: the first free name for a template made from a design or another template. */
 export function customName(
   base: string,
   kind: TemplateKind,

@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { chooseOption } from "../../../../test/select";
 import { SignersFieldDrawer } from "./signers-field-drawer";
-import { SignatureMatrixBlockView, type BlockRenderContext } from "../canvas/atomic-blocks";
+import {
+  SignatureMatrixBlockView,
+  type BlockRenderContext,
+} from "../canvas/atomic-blocks";
 import type { SignatureMatrixBlock } from "../types/template-schema";
 
 describe("SignersFieldDrawer", () => {
@@ -14,12 +17,16 @@ describe("SignersFieldDrawer", () => {
       <SignersFieldDrawer
         signers={[
           { id: "s1", name: "Al Rook (Subcontractor)", role: "subcontractor" },
-          { id: "s2", name: "Arabtec (Main Contractor)", role: "main_contractor" },
+          {
+            id: "s2",
+            name: "Arabtec (Main Contractor)",
+            role: "main_contractor",
+          },
         ]}
         selectedSignerId="s1"
         onSelectSigner={vi.fn()}
         onAddField={onAddField}
-      />
+      />,
     );
 
     expect(screen.getByText("Signers and fields")).toBeInTheDocument();
@@ -52,7 +59,7 @@ describe("SignersFieldDrawer", () => {
         selectedSignerId="s1"
         onSelectSigner={onSelect}
         onAddField={vi.fn()}
-      />
+      />,
     );
 
     const select = screen.getByRole("combobox", { name: /signer/i });
@@ -71,7 +78,7 @@ describe("SignersFieldDrawer", () => {
         onAddField={vi.fn()}
         onClose={onClose}
         onAddSigner={onAddSigner}
-      />
+      />,
     );
 
     const closeBtn = screen.getByRole("button", { name: /close/i });
@@ -124,7 +131,7 @@ describe("SignatureMatrixBlockView", () => {
 
   it("renders signature matrix with interactive active bounding box and badges", () => {
     const { container } = render(
-      <SignatureMatrixBlockView block={sampleBlock} context={dummyContext} />
+      <SignatureMatrixBlockView block={sampleBlock} context={dummyContext} />,
     );
 
     // Initial state: first slot is active
@@ -156,5 +163,3 @@ describe("SignatureMatrixBlockView", () => {
     expect(secondBox).not.toHaveClass("active-signature-box");
   });
 });
-
-

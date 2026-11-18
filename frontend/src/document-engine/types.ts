@@ -7,6 +7,9 @@ export type PdfBranding = {
   details?: string[];
   color?: string;
   logo?: PdfImage;
+  /** Organization pictures an image block can print inline. A missing one prints nothing. */
+  stamp?: PdfImage;
+  signature?: PdfImage;
   letterhead?:
     PdfImage | { bytes: Uint8Array; format: "pdf"; pageIndex: number };
 };
@@ -15,13 +18,24 @@ export type PdfFonts = {
   bold?: Uint8Array;
   arabic?: Uint8Array;
 };
+/** Named ink colours (a palette, not raw hex). "accent" is the organization brand colour. */
+export type PdfInk =
+  | "default"
+  | "muted"
+  | "accent"
+  | "success"
+  | "warning"
+  | "danger";
 export type PdfText = {
   type: "text";
   text: string;
   size?: number;
   bold?: boolean;
+  color?: PdfInk;
   align?: "left" | "right" | "center";
   keepTogether?: boolean;
+  /** Moves to the next page with the block that follows when that block would not start on this one (headings). */
+  keepWithNext?: boolean;
 };
 export type PdfMoney = {
   type: "money";
@@ -31,7 +45,40 @@ export type PdfMoney = {
   boxed?: boolean;
 };
 export type PdfTable = { type: "table"; table: CustomTable; currency: string };
-export type PdfBlock = PdfText | PdfMoney | PdfTable | { type: "page-break" };
+/** An organization picture drawn inline in the flow. Nothing is drawn when the organization has none. */
+export type PdfImageBlock = {
+  type: "image";
+  source: "logo" | "letterhead" | "stamp" | "signature";
+  size?: "small" | "medium" | "large";
+  align?: "left" | "center" | "right";
+};
+/** A horizontal rule with `spacing` points above and below it. */
+export type PdfRule = {
+  type: "rule";
+  thickness?: number;
+  spacing?: number;
+  color?: PdfInk;
+};
+export type PdfSpacer = { type: "spacer"; height: number };
+/** Content that can sit in a side-by-side cell. */
+export type PdfCellBlock = PdfText | PdfMoney;
+/**
+ * Cells laid out left to right (widths are percentages of the page width, a gap between them); the row is as tall as
+ * the tallest cell and moves to the next page as a unit when it fits on one, else the cells print one under the other.
+ */
+export type PdfColumns = {
+  type: "columns";
+  cells: { widthPct: number; blocks: PdfCellBlock[] }[];
+};
+export type PdfBlock =
+  | PdfText
+  | PdfMoney
+  | PdfTable
+  | PdfImageBlock
+  | PdfRule
+  | PdfSpacer
+  | PdfColumns
+  | { type: "page-break" };
 export type PdfOverlay = {
   image: PdfImage;
   page: "all" | "last" | number;
@@ -78,8 +125,16 @@ export type PdfDocumentSpec = {
     top?: number;
     bottom?: number;
     orientation?: "portrait" | "landscape";
+    /** Pre-printed stationery: no company name, details or logo are drawn on the first page and 35 mm stays clear. */
+    preprinted?: boolean;
+    /** Faint diagonal text behind every page. Text the document font cannot draw is skipped, never an error. */
+    watermark?: { text: string; opacity?: number };
   };
   overlays?: PdfOverlay[];
+  /** Centred small print at the foot of every page, beside "Page X of Y". Body content stops above it. */
+  footerNote?: string;
+  /** Base text size in points (default 10). Body text, money, branding and the title scale with it. */
+  baseFontSize?: 9 | 10 | 11;
 };
 export class DocumentEngineError extends Error {
   constructor(

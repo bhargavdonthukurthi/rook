@@ -11,6 +11,10 @@ import { useDocument } from "./hooks";
 import { newDocument, toDraft, duplicateDocument } from "./model";
 import { DocumentEditor } from "./document-editor";
 import {
+  LAYOUT_SNAPSHOT_KEY,
+  layoutSnapshot,
+} from "./templates/document-design";
+import {
   TEMPLATE_REF_KEY,
   resolveInitialTemplate,
 } from "./templates/template-model";
@@ -57,20 +61,19 @@ export default function DocumentFormPage() {
   if (duplicate) initial = duplicateDocument(initial);
   else if (!query.data) {
     initial.taxPercent = taxes.data?.find((t) => t.is_default)?.percent ?? 0;
-    // An organization with a default template starts the document from it (copied, not linked). Without one the
-    // document starts exactly as before: no stored design, the organization's default page layout.
+    // A new document starts from a canvas design, copied (not linked): the organization's default template when it set
+    // one, otherwise the built-in default design of the kind in its brand colour.
     const start = resolveInitialTemplate(organization, kind);
-    if (start.source === "library") {
-      initial.metaJson = {
-        ...initial.metaJson,
-        template_customization: start.config,
-        ...(start.templateRef ? { [TEMPLATE_REF_KEY]: start.templateRef } : {}),
-      };
-      initial.hideTableHeaders = start.config.hideTableHeaders;
-      initial.showSubtotal = start.config.showSubtotal;
-      if (start.pdfLayout) initial.pdfLayout = start.pdfLayout;
-    } else if (typeof organization.default_pdf_template === "string")
-      initial.pdfLayout = organization.default_pdf_template;
+    const snapshot = layoutSnapshot(start.layoutSchemaV2);
+    initial.metaJson = {
+      ...initial.metaJson,
+      template_customization: start.config,
+      ...(start.templateRef ? { [TEMPLATE_REF_KEY]: start.templateRef } : {}),
+      ...(snapshot ? { [LAYOUT_SNAPSHOT_KEY]: snapshot } : {}),
+    };
+    initial.hideTableHeaders = start.config.hideTableHeaders;
+    initial.showSubtotal = start.config.showSubtotal;
+    if (start.pdfLayout) initial.pdfLayout = start.pdfLayout;
   }
   return (
     <DocumentEditor
