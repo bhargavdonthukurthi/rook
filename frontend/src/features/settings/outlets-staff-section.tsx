@@ -59,21 +59,11 @@ const vehicleSchema = z.object({
 });
 type VehicleFormData = z.infer<typeof vehicleSchema>;
 
-export function OutletsStaffSection() {
+function OutletsStaffContent() {
   const { store } = useAuth();
-  const { context, organization, role, modules } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
   const action = useResourceAction();
   const manage = canManage(role);
-
-  const isEnabled = isSettingEnabled({ requiredModules: RETAIL_MODULES }, modules);
-  if (!isEnabled) {
-    return (
-      <EmptyState
-        title="This module is not enabled"
-        description="Outlets, billing counters, sales staff, and delivery vehicles are only available when retail and sales operations are enabled. You can enable them under Modules & Features."
-      />
-    );
-  }
 
   const config = parseRetailStaffConfig(organization.meta_json);
 
@@ -792,4 +782,19 @@ export function OutletsStaffSection() {
       />
     </div>
   );
+}
+
+export function OutletsStaffSection() {
+  const { modules } = useWorkspace();
+  const isEnabled = isSettingEnabled({ requiredModules: RETAIL_MODULES }, modules);
+  if (!isEnabled) {
+    return (
+      <EmptyState
+        title="This module is not enabled"
+        description="Outlets, billing counters, sales staff, and delivery vehicles are only available when retail and sales operations are enabled. You can enable them under Modules & Features."
+      />
+    );
+  }
+
+  return <OutletsStaffContent />;
 }

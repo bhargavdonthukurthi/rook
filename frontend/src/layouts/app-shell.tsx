@@ -150,7 +150,6 @@ export function AppHeader({
   collapsed = false,
   onToggleCollapse,
   settingsMode = false,
-  returnToHref: _returnToHref,
   search,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
