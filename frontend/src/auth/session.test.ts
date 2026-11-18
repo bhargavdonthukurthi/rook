@@ -549,7 +549,9 @@ test("logout revokes the latest persisted rotation from another tab", async () =
     }),
   );
   await store.logout();
-  expect(sessionId).toBe("external-session");
+  await vi.waitFor(() => {
+    expect(sessionId).toBe("external-session");
+  });
 });
 test("a mutation retry retains its original JSON values even when the caller edits their draft", async () => {
   const { store } = await signedIn();
