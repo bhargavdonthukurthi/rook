@@ -290,7 +290,7 @@ export function GettingStarted({
   ];
   const finished = steps.filter((step) => step.done).length;
   return (
-    <DetailPanel title="Get your shop ready">
+    <DetailPanel title="Get your business ready">
       <p className="text-secondary">
         {finished} of {steps.length} steps done. This takes a few minutes, and
         after it every sale lands on the right customer's account.

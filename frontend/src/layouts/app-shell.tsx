@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   useState,
   useRef,
@@ -8,12 +8,12 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   Bell,
   ChevronRight,
   Menu,
   Settings,
   PanelLeft,
+  Search,
   type LucideIcon,
 } from "lucide-react";
 import { Dialog, IconButton, cn } from "../design-system";
@@ -124,6 +124,21 @@ export type AppHeaderProps = {
   /** Record source for the global search palette; navigation entries are always searchable. */
   search?: WorkspaceSearch;
 };
+const SETTINGS_SECTION_NAMES: Record<string, string> = {
+  profile: "Profile",
+  branding: "Branding",
+  general: "General Preferences",
+  outlets: "Outlets & Staff",
+  payments: "Payment Modes",
+  taxes: "Taxes & VAT",
+  modules: "Modules & Features",
+  accounting: "Accounting & Tally",
+  security: "Security & Access",
+  notifications: "Notifications",
+  api: "API & Webhooks",
+  data: "Data & Storage",
+};
+
 export function AppHeader({
   workspace,
   actions,
@@ -135,11 +150,19 @@ export function AppHeader({
   collapsed = false,
   onToggleCollapse,
   settingsMode = false,
-  returnToHref,
   search,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const location = useLocation();
+  const settingsMatch = settingsMode
+    ? location.pathname.match(/\/settings(?:\/([a-z0-9-]+))?/i)
+    : null;
+  const sectionKey = settingsMatch?.[1];
+  const sectionLabel = sectionKey
+    ? SETTINGS_SECTION_NAMES[sectionKey] ??
+      sectionKey.charAt(0).toUpperCase() + sectionKey.slice(1)
+    : undefined;
   const firstNavigationLink = useRef<HTMLAnchorElement | null>(null);
   const disabledHint = useId();
   const current = navigation.find((item) => item.current);
@@ -165,10 +188,10 @@ export function AppHeader({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [searchOpen]);
   return (
-    <header className="app-header">
-      <div className="header-actions header-context">
+    <header className="sticky top-0 z-30 min-h-14 py-2 px-4 lg:px-6 border-b border-border bg-background/95 backdrop-blur flex items-center justify-between gap-4 app-header">
+      <div className="header-actions header-context flex items-center gap-2 min-w-0">
         {onToggleCollapse && !settingsMode && (
-          <div className="hidden md:block">
+          <div className="hidden md:block shrink-0">
             <IconButton
               label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               variant="ghost"
@@ -179,7 +202,7 @@ export function AppHeader({
             </IconButton>
           </div>
         )}
-        <div className="mobile-menu">
+        <div className="mobile-menu shrink-0">
           <Dialog
             initialFocusRef={firstNavigationLink}
             open={open}
@@ -209,51 +232,39 @@ export function AppHeader({
             </div>
           </Dialog>
         </div>
-        {workspace ? (
-          <div className="header-workspace-breadcrumb">
-            <div className="header-workspace">{workspace}</div>
-            {settingsMode ? (
-              <div className="header-breadcrumb-item">
-                <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
-                <span className="header-breadcrumb-current">Settings</span>
-                {returnToHref && (
-                  <Link
-                    to={returnToHref}
-                    className="header-back-link"
-                    title="Back to workspace"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Back to workspace</span>
-                  </Link>
-                )}
-              </div>
-            ) : current ? (
-              <div className="header-breadcrumb-item">
-                <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
-                <span className="header-breadcrumb-current">{current.label}</span>
-              </div>
-            ) : null}
-          </div>
-        ) : settingsMode ? (
-          <div className="header-page-label">
-            <span>Settings</span>
-            {returnToHref && (
-              <Link to={returnToHref} className="header-back-link" title="Back to workspace">
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Back to workspace</span>
-              </Link>
+        {settingsMode ? (
+          <div className="header-breadcrumb-item flex items-center gap-1.5 shrink-0 text-sm">
+            <span className={cn(!sectionLabel ? "header-breadcrumb-current font-semibold text-foreground" : "text-muted-foreground font-medium")}>
+              Settings
+            </span>
+            {sectionLabel && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
+                <span className="header-breadcrumb-current font-semibold text-foreground">{sectionLabel}</span>
+              </>
             )}
           </div>
         ) : (
-          <div className="header-page-label">
-            <span>Workspace</span>
-            <ChevronRight aria-hidden="true" />
-            <strong>{current?.label ?? "Overview"}</strong>
+          <div className="header-page-label text-sm flex items-center gap-1.5">
+            <span className="text-muted-foreground font-medium">Workspace</span>
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
+            <strong className="header-breadcrumb-current font-semibold text-foreground">{current?.label ?? "Overview"}</strong>
           </div>
         )}
       </div>
-      <div className="header-search-slot">
-        <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+      <div className="header-search-slot flex-1 flex justify-center max-w-sm mx-auto">
+        <div className="hidden md:flex w-full justify-center">
+          <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+        </div>
+        <div className="md:hidden">
+          <IconButton
+            label="Search workspace (Ctrl K)"
+            variant="ghost"
+            onClick={() => setSearchOpen(true)}
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </IconButton>
+        </div>
         <CommandPalette
           open={searchOpen}
           onOpenChange={setSearchOpen}
@@ -261,9 +272,12 @@ export function AppHeader({
           search={search}
         />
       </div>
-      <div className="header-actions header-utilities">
+      <div className="header-actions header-utilities flex items-center gap-2 shrink-0">
         {actions}
-        {settingsHref && (
+        {workspace && (
+          <div className="header-workspace min-w-0 shrink-0">{workspace}</div>
+        )}
+        {settingsHref && !settingsMode && (
           <Link
             className={cn(
               "header-utility-link",

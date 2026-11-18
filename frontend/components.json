@@ -10,11 +10,11 @@
     "cssVariables": true
   },
   "aliases": {
-    "components": "./src/design-system",
-    "ui": "./src/design-system",
-    "utils": "./src/design-system/utils",
-    "lib": "./src/design-system",
-    "hooks": "./src/design-system"
+    "components": "@/design-system/primitives",
+    "ui": "@/design-system/primitives",
+    "utils": "@/design-system/utils",
+    "lib": "@/design-system",
+    "hooks": "@/hooks"
   },
   "iconLibrary": "lucide"
 }

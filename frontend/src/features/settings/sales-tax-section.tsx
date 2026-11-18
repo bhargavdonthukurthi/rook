@@ -117,7 +117,7 @@ export function SalesTaxSection() {
               label="Default tax rate (%)"
               hint={
                 shopRate
-                  ? `Leave empty to use the shop's default tax rate, ${formatTaxRate(Number(shopRate.percent))} (${shopRate.name}).`
+                  ? `Leave empty to use the organization's default tax rate, ${formatTaxRate(Number(shopRate.percent))} (${shopRate.name}).`
                   : "Leave empty for no default. Add a default tax rate above to use it here."
               }
               inputProps={{ inputMode: "decimal", placeholder: "e.g. 18" }}

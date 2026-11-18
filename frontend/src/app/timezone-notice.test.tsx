@@ -12,7 +12,7 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-const NOTICE = "Your shop timezone is UTC. Set it so daily totals match your day.";
+const NOTICE = "Your organization timezone is UTC. Set it so daily totals match your day.";
 const zone = (name: string) => {
   const real = Intl.DateTimeFormat.prototype.resolvedOptions;
   vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(
@@ -32,7 +32,7 @@ function quietOverview() {
   );
 }
 
-test("an owner on the retail dashboard is told the shop timezone is UTC while the device is elsewhere", async () => {
+test("an owner on the retail dashboard is told the organization timezone is UTC while the device is elsewhere", async () => {
   zone("Asia/Kolkata");
   quietOverview();
   await coreSetup("/org/21", "owner", modules, retail);
@@ -77,11 +77,11 @@ test("the Settings profile shows the same notice without a link back to itself",
   zone("Asia/Kolkata");
   quietOverview();
   await coreSetup("/org/21/settings/profile", "owner", modules, retail);
-  expect(await screen.findByText(/Your shop timezone is UTC/)).toBeVisible();
+  expect(await screen.findByText(/Your organization timezone is UTC/)).toBeVisible();
   expect(screen.queryByRole("link", { name: "Set timezone" })).toBeNull();
 });
 
-test("not shown once the shop timezone is set", async () => {
+test("not shown once the organization timezone is set", async () => {
   zone("Asia/Kolkata");
   quietOverview();
   await coreSetup("/org/21", "owner", modules, { ...retail, timezone: "Asia/Kolkata" });

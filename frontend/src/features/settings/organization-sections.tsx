@@ -556,7 +556,7 @@ export function ProfileSection() {
             <div className="settings-card-tip">
               <Clock className="h-4 w-4 text-warning" aria-hidden="true" />
               <span>
-                Your shop timezone is UTC. Set it to match your physical
+                Your organization timezone is UTC. Set it to match your physical
                 operations so daily reports align with your day.
               </span>
             </div>

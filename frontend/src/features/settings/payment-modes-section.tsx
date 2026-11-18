@@ -249,7 +249,7 @@ export function PaymentModesSection() {
 
           <div className="settings-field-group">
             <h3 className="settings-group-title">Counter Defaulting</h3>
-            <div className="flex flex-col gap-1 max-w-sm">
+            <div className="flex flex-col gap-1 w-full">
               <label htmlFor="pm-default" className="text-sm font-medium">
                 Default Payment Channel at Sale
               </label>

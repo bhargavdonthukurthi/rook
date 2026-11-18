@@ -18,6 +18,7 @@ import {
 import {
   Badge,
   Button,
+  EmptyState,
   FormDialog,
   ConfirmDialog,
   RHFField,
@@ -34,6 +35,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { organizationPayload } from "./schemas";
 import { canManage } from "../../auth/permissions";
+import { isSettingEnabled, RETAIL_MODULES } from "./settings-registry";
 import {
   parseRetailStaffConfig,
   writeRetailStaffConfig,
@@ -57,7 +59,7 @@ const vehicleSchema = z.object({
 });
 type VehicleFormData = z.infer<typeof vehicleSchema>;
 
-export function OutletsStaffSection() {
+function OutletsStaffContent() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const action = useResourceAction();
@@ -566,7 +568,7 @@ export function OutletsStaffSection() {
             title="This Workstation Settings"
             description="Configure which counter, cashier, and vehicle are remembered on this physical computer. Changes apply only to this browser."
           >
-            <div className="flex flex-col gap-4 max-w-xl">
+            <div className="flex flex-col gap-4 w-full">
               {deviceSavedNotice && (
                 <InlineAlert tone="success">{deviceSavedNotice}</InlineAlert>
               )}
@@ -780,4 +782,19 @@ export function OutletsStaffSection() {
       />
     </div>
   );
+}
+
+export function OutletsStaffSection() {
+  const { modules } = useWorkspace();
+  const isEnabled = isSettingEnabled({ requiredModules: RETAIL_MODULES }, modules);
+  if (!isEnabled) {
+    return (
+      <EmptyState
+        title="This module is not enabled"
+        description="Outlets, billing counters, sales staff, and delivery vehicles are only available when retail and sales operations are enabled. You can enable them under Modules & Features."
+      />
+    );
+  }
+
+  return <OutletsStaffContent />;
 }

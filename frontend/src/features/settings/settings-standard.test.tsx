@@ -93,7 +93,11 @@ test.each<[Role, string[]]>([
 ])(
   "%s sees only the settings sections the role can use, in nav and mobile selector",
   async (role, expected) => {
-    const { user } = await coreSetup("/org/21/settings/profile", role);
+    const { user } = await coreSetup(
+      "/org/21/settings/profile",
+      role,
+      ["clients", "projects", "invoices", "quotes", "sales"],
+    );
     const nav = await screen.findByRole("navigation", {
       name: "Settings sections",
     });
@@ -105,8 +109,43 @@ test.each<[Role, string[]]>([
   },
 );
 
+test("organization without retail modules does not see Outlets & Staff in settings navigation", async () => {
+  await coreSetup("/org/21/settings/profile", "owner", [
+    "clients",
+    "projects",
+    "invoices",
+    "quotes",
+  ]);
+  const nav = await screen.findByRole("navigation", {
+    name: "Settings sections",
+  });
+  expect(linkNames(nav)).not.toContain("Outlets & Staff");
+});
+
+test("navigating directly to a section whose module is disabled shows module disabled empty state", async () => {
+  await coreSetup("/org/21/settings/outlets", "owner", [
+    "clients",
+    "projects",
+    "invoices",
+    "quotes",
+  ]);
+  expect(
+    await screen.findByRole("heading", {
+      name: "This module is not enabled",
+      level: 2,
+    }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Go to Modules & Features" }),
+  ).toHaveAttribute("href", "/org/21/settings/modules");
+});
+
 test("section search appears from six sections, filters by name and reports no match", async () => {
-  const { user } = await coreSetup("/org/21/settings/profile");
+  const { user } = await coreSetup(
+    "/org/21/settings/profile",
+    "owner",
+    ["clients", "projects", "invoices", "quotes", "sales"],
+  );
   const nav = await screen.findByRole("navigation", {
     name: "Settings sections",
   });

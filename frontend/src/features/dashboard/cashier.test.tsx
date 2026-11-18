@@ -32,7 +32,7 @@ test("a cashier gets Record sale and Record payment but no Add item and no setup
   expect(screen.getByRole("link", { name: "Record sale" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Record payment" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Add item" })).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Get your shop ready" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Get your business ready" })).toBeNull();
 });
 
 test("the low stock card leaves out Stock value when the server hides it (null), instead of showing zero", async () => {

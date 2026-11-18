@@ -117,6 +117,25 @@ export const server = setupServer(
   http.get(`${base}/organizations/:id/pay-groups`, () => HttpResponse.json([])),
   http.get(`${base}/deleted-organizations`, () => HttpResponse.json([])),
 );
+
+let activeServerListeners = 0;
+const originalServerListen = server.listen.bind(server);
+const originalServerClose = server.close.bind(server);
+
+server.listen = ((options?: Parameters<typeof originalServerListen>[0]) => {
+  activeServerListeners++;
+  if (activeServerListeners === 1) {
+    return originalServerListen({ onUnhandledFrame: "error", ...options });
+  }
+}) as typeof server.listen;
+
+server.close = (() => {
+  activeServerListeners--;
+  if (activeServerListeners <= 0) {
+    activeServerListeners = 0;
+    return originalServerClose();
+  }
+}) as typeof server.close;
 export function memoryStorage() {
   const entries = new Map<string, string>();
   return {

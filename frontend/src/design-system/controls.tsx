@@ -17,6 +17,7 @@ import {
 } from "react-hook-form";
 import { LoaderCircle } from "lucide-react";
 import { cn } from "./utils";
+import { Button as ShadcnButton } from "./primitives/button";
 
 // Shared shadcn-style variant wrapper; native button keeps explicit submit semantics.
 // Compose these existing shared styles with semantic navigation links as well as buttons.
@@ -25,6 +26,7 @@ export const buttonVariants = cva("button", {
     variant: {
       primary: "button-primary",
       secondary: "button-secondary",
+      outline: "button-secondary",
       ghost: "button-ghost",
       destructive: "button-destructive",
     },
@@ -39,7 +41,42 @@ export const buttonVariants = cva("button", {
   defaultVariants: { variant: "primary", size: "md" },
 });
 export type ButtonProps = ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & { pending?: boolean };
+  VariantProps<typeof buttonVariants> & { pending?: boolean; asChild?: boolean };
+
+function mapVariantToShadcn(variant?: "primary" | "secondary" | "outline" | "ghost" | "destructive" | null) {
+  switch (variant) {
+    case "primary":
+      return "default" as const;
+    case "secondary":
+      return "secondary" as const;
+    case "outline":
+      return "outline" as const;
+    case "ghost":
+      return "ghost" as const;
+    case "destructive":
+      return "destructive" as const;
+    default:
+      return "default" as const;
+  }
+}
+
+function mapSizeToShadcn(size?: "xs" | "sm" | "md" | "lg" | "icon-sm" | null) {
+  switch (size) {
+    case "xs":
+      return "xs" as const;
+    case "sm":
+      return "sm" as const;
+    case "md":
+      return "default" as const;
+    case "lg":
+      return "lg" as const;
+    case "icon-sm":
+      return "icon-sm" as const;
+    default:
+      return "default" as const;
+  }
+}
+
 export function Button({
   className,
   variant,
@@ -48,19 +85,23 @@ export function Button({
   disabled,
   children,
   type = "button",
+  asChild,
   ...props
 }: ButtonProps) {
   return (
-    <button
+    <ShadcnButton
       {...props}
       type={type}
+      asChild={asChild}
+      variant={mapVariantToShadcn(variant)}
+      size={mapSizeToShadcn(size)}
       className={cn(buttonVariants({ variant, size }), className)}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
     >
       <span className="button-label">{children}</span>
       {pending && <LoaderCircle className="pending-icon" aria-hidden="true" />}
-    </button>
+    </ShadcnButton>
   );
 }
 export type IconButtonProps = Omit<ButtonProps, "children" | "aria-label"> & {

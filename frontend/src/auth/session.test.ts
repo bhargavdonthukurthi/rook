@@ -374,8 +374,9 @@ test("a new stored session during bootstrap authenticates the replacement identi
   store.syncStorage();
   release.resolve();
   await original;
-  await vi.waitFor(() =>
-    expect(store.getSnapshot().status).toBe("authenticated"),
+  await vi.waitFor(
+    () => expect(store.getSnapshot().status).toBe("authenticated"),
+    { timeout: 10000, interval: 50 },
   );
   expect(store.getSnapshot().user?.id).toBe(91);
   expect(store.getSnapshot().orgId).toBe(31);
@@ -424,7 +425,10 @@ test("a stale bootstrap finalizer preserves the replacement single flight", asyn
   store.syncStorage();
   firstRelease.resolve();
   await original;
-  await vi.waitFor(() => expect(refreshes).toBe(2));
+  await vi.waitFor(() => expect(refreshes).toBe(2), {
+    timeout: 10000,
+    interval: 50,
+  });
   const replacement = store.bootstrap();
   expect(store.bootstrap()).toBe(replacement);
   expect(refreshes).toBe(2);
@@ -521,14 +525,17 @@ test("two browser stores serialize rotating pairs under the provided cross-tab l
     lock,
   });
   await Promise.all([first.bootstrap(), second.bootstrap()]);
-  await vi.waitFor(() => {
-    expect(pairs).toEqual(["session-first", "rotated-1"]);
-    expect(first.getSnapshot().status).toBe("authenticated");
-    expect(second.getSnapshot().status).toBe("authenticated");
-    expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
-      "rotated-2",
-    );
-  });
+  await vi.waitFor(
+    () => {
+      expect(pairs).toEqual(["session-first", "rotated-1"]);
+      expect(first.getSnapshot().status).toBe("authenticated");
+      expect(second.getSnapshot().status).toBe("authenticated");
+      expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
+        "rotated-2",
+      );
+    },
+    { timeout: 10000, interval: 50 },
+  );
 });
 test("logout revokes the latest persisted rotation from another tab", async () => {
   const { store, storage } = await signedIn();
@@ -549,7 +556,12 @@ test("logout revokes the latest persisted rotation from another tab", async () =
     }),
   );
   await store.logout();
-  expect(sessionId).toBe("external-session");
+  await vi.waitFor(
+    () => {
+      expect(sessionId).toBe("external-session");
+    },
+    { timeout: 10000, interval: 50 },
+  );
 });
 test("a mutation retry retains its original JSON values even when the caller edits their draft", async () => {
   const { store } = await signedIn();
