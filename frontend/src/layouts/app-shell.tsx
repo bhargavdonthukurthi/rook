@@ -188,7 +188,7 @@ export function AppHeader({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [searchOpen]);
   return (
-    <header className="sticky top-0 z-30 min-h-14 py-2 px-4 lg:px-6 border-b border-border bg-background/95 backdrop-blur flex items-center justify-between gap-4 app-header">
+    <header className="sticky top-0 z-30 min-h-14 py-2 px-3 sm:px-4 lg:px-6 border-b border-border bg-background/95 backdrop-blur flex items-center justify-between gap-2 sm:gap-4 app-header">
       <div className="header-actions header-context flex items-center gap-2 min-w-0">
         {onToggleCollapse && !settingsMode && (
           <div className="hidden md:block shrink-0">
@@ -216,6 +216,11 @@ export function AppHeader({
             }
           >
             <div className="mobile-nav">
+              {workspace && (
+                <div className="sidebar-workspace mb-3 pb-3 border-b border-border">
+                  {workspace}
+                </div>
+              )}
               {navigation.map((item, index) => (
                 <Link
                   key={item.href}
@@ -233,26 +238,26 @@ export function AppHeader({
           </Dialog>
         </div>
         {settingsMode ? (
-          <div className="header-breadcrumb-item flex items-center gap-1.5 shrink-0 text-sm">
+          <div className="header-breadcrumb-item flex items-center gap-1.5 shrink-0 text-sm min-w-0">
             <span className={cn(!sectionLabel ? "header-breadcrumb-current font-semibold text-foreground" : "text-muted-foreground font-medium")}>
               Settings
             </span>
             {sectionLabel && (
               <>
                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-                <span className="header-breadcrumb-current font-semibold text-foreground">{sectionLabel}</span>
+                <span className="header-breadcrumb-current font-semibold text-foreground truncate">{sectionLabel}</span>
               </>
             )}
           </div>
         ) : (
-          <div className="header-page-label text-sm flex items-center gap-1.5">
-            <span className="text-muted-foreground font-medium">Workspace</span>
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" aria-hidden="true" />
-            <strong className="header-breadcrumb-current font-semibold text-foreground">{current?.label ?? "Overview"}</strong>
+          <div className="header-page-label text-sm flex items-center gap-1.5 min-w-0">
+            <span className="text-muted-foreground font-medium hidden sm:inline">Workspace</span>
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0 hidden sm:inline" aria-hidden="true" />
+            <strong className="header-breadcrumb-current font-semibold text-foreground truncate">{current?.label ?? "Overview"}</strong>
           </div>
         )}
       </div>
-      <div className="header-search-slot flex-1 flex justify-center max-w-sm mx-auto">
+      <div className="header-search-slot flex-1 flex justify-center max-w-sm mx-auto min-w-0">
         <div className="hidden md:flex w-full justify-center">
           <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
         </div>
@@ -272,10 +277,10 @@ export function AppHeader({
           search={search}
         />
       </div>
-      <div className="header-actions header-utilities flex items-center gap-2 shrink-0">
+      <div className="header-actions header-utilities flex items-center gap-1.5 sm:gap-2 shrink-0">
         {actions}
         {workspace && (
-          <div className="header-workspace min-w-0 shrink-0">{workspace}</div>
+          <div className="header-workspace min-w-0 hidden md:block">{workspace}</div>
         )}
         {settingsHref && !settingsMode && (
           <Link

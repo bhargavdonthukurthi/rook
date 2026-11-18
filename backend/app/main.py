@@ -75,7 +75,7 @@ def _docs_enabled() -> bool:
 
 # The interactive docs and the raw schema describe every route; production serves neither (set ENABLE_API_DOCS=true to override).
 _DOCS = _docs_enabled()
-app = FastAPI(title="Rook API", version="1.0.0", openapi_url="/api/v1/openapi.json" if _DOCS else None,
+app = FastAPI(title="Rook API", version="1.0.1", openapi_url="/api/v1/openapi.json" if _DOCS else None,
               docs_url="/docs" if _DOCS else None, redoc_url="/redoc" if _DOCS else None, lifespan=lifespan,
               generate_unique_id_function=lambda route: route.name)
 app.router.route_class = IdempotentRoute   # must be set before any route is declared
